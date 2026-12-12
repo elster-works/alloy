@@ -1,4 +1,4 @@
-# The game classifier service (machine-learning/runtime): FastAPI on ONNX
+# The game classifier service (machine-learning): FastAPI on ONNX
 # Runtime, CPU only. No model is part of the package; at run time the service
 # downloads one to MACHINE_LEARNING_CACHE_FOLDER or reads a bundle placed
 # there by hand.
@@ -7,11 +7,11 @@
   # pyproject.toml requires Python below 3.14, which is older than nixpkgs'
   # default python3.
   python313Packages,
-  version ? (lib.importTOML ../machine-learning/runtime/pyproject.toml).project.version,
+  version ? (lib.importTOML ../machine-learning/pyproject.toml).project.version,
 }:
 
 let
-  root = ../machine-learning/runtime;
+  root = ../machine-learning;
   cleaned = lib.fileset.fromSource (import ./source.nix { inherit lib root; });
 in
 python313Packages.buildPythonApplication {

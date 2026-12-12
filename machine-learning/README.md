@@ -37,7 +37,7 @@ labels.json
 model.onnx.data      optional, external tensor data
 ```
 
-`machine-learning/SPEC.md` describes their contents.
+[SPEC.md](SPEC.md) describes their contents.
 
 ## Downloads
 
@@ -75,16 +75,18 @@ If the preload model is on disk, startup waits until it is loaded. If it has to 
 
 ## Local development
 
+Dataset preparation, training and ONNX export live in [alloy-ml-models](https://github.com/zekurio/alloy-ml-models). To use its local exports, set `MACHINE_LEARNING_CACHE_FOLDER` to the absolute path of that checkout’s `data/ml/model-cache` directory.
+
 ```bash
-cd machine-learning/runtime
+cd machine-learning
 uv sync
-MACHINE_LEARNING_CACHE_FOLDER=../../data/ml/model-cache uv run alloy-ml
+MACHINE_LEARNING_CACHE_FOLDER=../data/ml/model-cache uv run alloy-ml
 ```
 
 Run the test suite. It replaces `huggingface_hub.hf_hub_download` with a fake and uses no network.
 
 ```bash
-cd machine-learning/runtime
+cd machine-learning
 uv run pytest
 ```
 
@@ -93,7 +95,7 @@ uv run pytest
 The image contains no model. This container downloads the default model into the `alloy-ml-cache` volume when the first request asks for it.
 
 ```bash
-docker build -t alloy-ml machine-learning/runtime
+docker build -t alloy-ml machine-learning
 docker run --rm -p 3003:3003 -v alloy-ml-cache:/cache alloy-ml
 ```
 
@@ -113,7 +115,7 @@ Returns the service version, the default model, the models in memory, the availa
 
 ### `POST /predict`
 
-Takes `multipart/form-data` with 1 to 8 JPEG, PNG or WebP files in `image` or `images`, and an optional `entries` JSON field that names the model and the options. It returns the predicted games, the out-of-distribution energy score and, on request, an embedding. `machine-learning/SPEC.md` has the formats.
+Takes `multipart/form-data` with 1 to 8 JPEG, PNG or WebP files in `image` or `images`, and an optional `entries` JSON field that names the model and the options. It returns the predicted games, the out-of-distribution energy score and, on request, an embedding. [SPEC.md](SPEC.md) has the formats.
 
 If the model is not on disk, `/predict` does not wait for it. It starts the download and answers `503` at once.
 

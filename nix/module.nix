@@ -441,7 +441,7 @@ in
         };
         description = ''
           Additional environment variables for the local classifier; see
-          `machine-learning/runtime/README.md`. Values here override the ones
+          `machine-learning/README.md`. Values here override the ones
           this module sets.
         '';
       };

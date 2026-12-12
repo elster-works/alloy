@@ -5,7 +5,7 @@ and development shell. `.#alloy` is the Go server (`server/`) serving the
 SolidJS web app (`web/`); `.#alloy-server` is the same package under its
 earlier name, and `.#alloy-web` the web app alone. `.#dockerImage` is the
 server's container image. `.#alloy-ml` is the game classifier the server can
-call (`machine-learning/runtime`).
+call (`machine-learning`).
 
 ## Files
 

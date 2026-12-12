@@ -15,8 +15,8 @@ Leave unrelated working-tree changes alone.
 - `api`: `openapi.yaml`, the `/api/v1` contract, and its conventions.
 - `web`: SolidJS 2 web app (`@alloy/web`, Vite), with its English-keyed
   message catalogs in `web/src/i18n`.
-- `machine-learning`: optional game classifier (dataset, training, and the
-  `alloy-ml` service) behind game suggestions at upload.
+- `machine-learning`: the `alloy-ml` service for game suggestions at upload.
+  Dataset preparation and training live in [alloy-ml-models](https://github.com/zekurio/alloy-ml-models).
 - `scripts`: release tooling. `tools/oxlint`: custom lint rules.
   `nix`: packages, NixOS module, and dev shell.
 
