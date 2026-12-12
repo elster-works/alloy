@@ -49,7 +49,7 @@ export function ShortcutSettings(props: RecorderForm) {
           <SettingRows>
             <For each={["clip", "screenshot"] as const}>
               {(id) => (
-                <SettingRow title={labels[id]}>
+                <SettingRow class="py-2" title={labels[id]}>
                   <Show
                     when={state().supported}
                     fallback={
@@ -89,7 +89,7 @@ export function ShortcutSettings(props: RecorderForm) {
                     typeof props.recording.bindShortcuts === "function")
               }
             >
-              <SettingRow title={t("System shortcuts")}>
+              <SettingRow class="py-2" title={t("System shortcuts")}>
                 <Button
                   type="button"
                   variant="secondary"

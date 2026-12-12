@@ -471,7 +471,7 @@ function SettingsSectionView(props: {
           <For each={search.groups()}>
             {(group) => (
               <div class="flex flex-col gap-0.5">
-                {/* Both groups get a heading; the first one's "Settings" label
+                {/* Each group gets a heading. The first one's "Settings" label
                     would only repeat the sidebar title. */}
                 <div
                   class={cn(

@@ -8,9 +8,10 @@ export async function installBridge(page: Page, loopback: string) {
       backend: "ready",
       replayActive: true,
       activeGame: "Avalanche",
-      availableGpus: [],
-      availableCodecs: ["h264"],
+      availableGpus: ["adapter:0:NVIDIA GeForce RTX 4070"],
+      availableCodecs: ["h264", "hevc", "av1"],
       availableAudioDevices: [
+        { id: "output", kind: "output", label: "Speakers" },
         { id: "mic", kind: "input", label: "Microphone" },
       ],
       availableAudioApplications: [],
@@ -22,7 +23,15 @@ export async function installBridge(page: Page, loopback: string) {
       allowedGames: [],
       deniedGames: [],
       audioMode: "devices",
-      audioDevices: [],
+      audioDevices: [
+        {
+          id: "output",
+          kind: "output",
+          label: "Speakers",
+          enabled: true,
+          volume: 95,
+        },
+      ],
       audioApplications: [],
       encoder: "hardware",
       gpu: "auto",
@@ -105,14 +114,19 @@ export async function installBridge(page: Page, loopback: string) {
       async getStatus() {
         return status
       },
+      async restartBackend() {
+        mark("restarted")
+        return status
+      },
       async getShortcuts() {
         return { supported: false, shortcuts: [] }
       },
       async getStorageInfo() {
         return {
           outputFolder: settings.outputFolder,
-          availableBytes: 1000000000,
-          clipsBytes: 48000,
+          totalBytes: 512 * 1024 ** 3,
+          availableBytes: 168 * 1024 ** 3,
+          clipsBytes: 24 * 1024 ** 3,
         }
       },
       async selectOutputFolder() {
@@ -121,7 +135,13 @@ export async function installBridge(page: Page, loopback: string) {
         return settings.outputFolder
       },
       async listNotificationSounds() {
-        return []
+        return [{ name: "Bell", path: "Bell.wav" }]
+      },
+      async previewNotificationSound(event: string) {
+        mark("previewed", event)
+      },
+      async openNotificationSoundsFolder() {
+        mark("sounds")
       },
       async getLibrary() {
         return {
@@ -179,6 +199,18 @@ export async function installBridge(page: Page, loopback: string) {
     Object.defineProperty(window, "alloyDesktop", {
       value: {
         recording,
+        autostart: {
+          async getState() {
+            return { supported: true, enabled: false }
+          },
+          async setEnabled(enabled: boolean) {
+            mark("autostart", String(enabled))
+            return { supported: true, enabled }
+          },
+        },
+        async openLogsFolder() {
+          mark("logs")
+        },
         async openConnect() {
           mark("connected")
         },

@@ -1,6 +1,6 @@
 import { getRuntimeLocale, message, translate, type Locale } from "@/i18n"
 
-export type SettingsGroup = "account" | "admin"
+export type SettingsGroup = "account" | "desktop" | "admin"
 
 interface SettingsKeyword {
   label: string
@@ -163,22 +163,73 @@ const CATEGORIES = [
   },
   {
     id: "desktop",
-    group: "account",
-    label: message("Desktop"),
+    group: "desktop",
+    label: message("Capture"),
     description: message("Recording, shortcuts and captures on this computer."),
     options: [
       message("Recording settings"),
-      message("Replay length"),
-      message("Video quality"),
-      message("Audio"),
+      message("Capture source"),
+      message("Game detection"),
       message("Shortcuts"),
-      message("Notification sounds"),
       message("Capture folder"),
+      message("Restart recorder"),
+    ],
+    aliases: [
+      alias("desktop", message("Recording settings")),
+      alias("hotkeys", message("Shortcuts")),
+      alias("clips", message("Recording settings")),
+    ],
+  },
+  {
+    id: "desktop/quality",
+    group: "desktop",
+    label: message("Quality"),
+    description: message("Video quality, encoding and replay length."),
+    options: [
+      message("Quality preset"),
+      message("Resolution"),
+      message("Frame rate"),
+      message("Bitrate"),
+      message("Video encoder"),
+      message("Codec"),
+      message("Replay length"),
+      message("Buffer storage"),
+    ],
+    aliases: [
+      alias("desktop", message("Quality preset")),
+      alias("fps", message("Frame rate")),
+      alias("gpu", message("Video encoder")),
+    ],
+  },
+  {
+    id: "desktop/audio",
+    group: "desktop",
+    label: message("Audio"),
+    description: message("Recording sources, volume and notification sounds."),
+    options: [
+      message("Devices"),
+      message("Applications"),
+      message("Notification sounds"),
+      message("Sound file"),
+    ],
+    aliases: [
+      alias("desktop", message("Audio sources")),
+      alias("microphone", message("Devices")),
+    ],
+  },
+  {
+    id: "desktop/app",
+    group: "desktop",
+    label: message("App"),
+    description: message("Server connection, startup and desktop logs."),
+    options: [
+      message("Switch server"),
+      message("Start Alloy when I sign in"),
       message("Open logs"),
     ],
     aliases: [
-      alias("hotkeys", message("Shortcuts")),
-      alias("clips", message("Recording settings")),
+      alias("desktop", message("Connected server")),
+      alias("autostart", message("Start Alloy when I sign in")),
     ],
   },
   {

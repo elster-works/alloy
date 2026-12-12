@@ -199,7 +199,8 @@ Leave the code exchange and token storage to the native host.
 
 The selected server's top-level window can expose `window.alloyDesktop`.
 Check for the methods a feature needs in [src/lib/desktop](src/lib/desktop).
-Recording preferences live at `/settings/desktop` and local captures at
+The Desktop group opens Capture at `/settings/desktop`. Quality, Audio and App
+use `/settings/desktop/{quality,audio,app}`. The local capture library lives at
 `/captures`. Both require an active account. Keep local searches, file paths
 and token-bearing loopback URLs out of navigation and server requests.
 Opening a capture in the upload editor reads only the selected media from

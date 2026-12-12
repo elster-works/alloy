@@ -1,12 +1,11 @@
 import {
-  createEffect,
+  type Component,
   createMemo,
   createSignal,
   onSettled,
   Show,
 } from "solid-js"
 
-import { recorderLabel } from "@/components/desktop/recording-activity"
 import { LoadErrorCallout } from "@/components/routes/load-error"
 import { t } from "@/i18n"
 import { desktopSettings } from "@/lib/desktop/active"
@@ -20,7 +19,6 @@ import type {
   RecordingStatus,
 } from "@/lib/desktop/recording"
 import { errorMessage } from "@/lib/error-message"
-import { formatBytes } from "@/lib/storage-format"
 import { Button } from "@/ui/components/button"
 import { LoadingState } from "@/ui/components/loading-state"
 import { SettingRow, SettingRows } from "@/ui/components/setting-row"
@@ -29,16 +27,22 @@ import { toast } from "@/ui/lib/toast"
 
 import { SettingsSections, SettingsSubsection } from "../settings-panel"
 import { useSettingsSaveBar } from "../settings-save-context"
-import { AudioSettings, NotificationSettings } from "./audio-settings"
-import { CaptureSettings, QualitySettings } from "./capture-settings"
-import { ShortcutSettings } from "./shortcut-settings"
+import { AudioSettings } from "./audio-settings"
+import { CaptureSettings } from "./capture-settings"
+import { QualitySettings } from "./quality-settings"
 
-export default function DesktopSettings() {
-  return (
-    <Show when={desktopSettings()} keyed>
-      {(host) => <Preferences host={host} />}
-    </Show>
-  )
+export const DesktopCapturePanel = recorderPanel(CaptureSettings)
+export const DesktopQualityPanel = recorderPanel(QualitySettings)
+export const DesktopAudioPanel = recorderPanel(AudioSettings)
+
+function recorderPanel(Panel: Component<RecorderForm>) {
+  return function RecorderPanel() {
+    return (
+      <Show when={desktopSettings()} keyed>
+        {(host) => <Preferences recording={host.recording} Panel={Panel} />}
+      </Show>
+    )
+  }
 }
 
 export interface RecorderForm {
@@ -46,16 +50,20 @@ export interface RecorderForm {
   settings: RecordingSettings
   status: RecordingStatus | null
   edit: (changes: Partial<RecordingSettings>) => void
+  folderSelected: (folder: string) => void
+  restart: () => Promise<void>
 }
 
-function Preferences(props: { host: DesktopBridge }) {
-  const { recording } = props.host
+function Preferences(props: {
+  recording: DesktopRecording
+  Panel: Component<RecorderForm>
+}) {
+  const { recording } = props
   const [saved, setSaved] = createSignal<RecordingSettings | null>(null)
   const [edits, setEdits] = createSignal<Partial<RecordingSettings>>({})
   const [saving, setSaving] = createSignal(false)
   const [failure, setFailure] = createSignal<string | null>(null)
   const [status, setStatus] = createSignal<RecordingStatus | null>(null)
-  const [restarting, setRestarting] = createSignal(false)
   const draft = createMemo(() => {
     const current = saved()
     return current && { ...current, ...edits() }
@@ -121,17 +129,6 @@ function Preferences(props: { host: DesktopBridge }) {
     return unsubscribe
   })
 
-  async function restart() {
-    setRestarting(true)
-    try {
-      setStatus(await recording.restartBackend())
-    } catch (cause) {
-      toast.error(errorMessage(cause))
-    } finally {
-      setRestarting(false)
-    }
-  }
-
   return (
     <Show
       when={draft()}
@@ -141,191 +138,77 @@ function Preferences(props: { host: DesktopBridge }) {
         </Show>
       }
     >
-      {(settings) => {
-        const form: RecorderForm = {
-          recording,
-          get settings() {
-            return settings()
-          },
-          get status() {
-            return status()
-          },
-          edit,
-        }
-        return (
-          <fieldset disabled={saving()} class="min-w-0">
-            <SettingsSections>
-              <SettingsSubsection
-                id="recording"
-                title={t("Recording settings")}
-              >
-                <SettingRows>
-                  <SettingRow
-                    title={t("Replay buffer")}
-                    description={t(
-                      "Keep a rolling recording so you can save the last moments with a shortcut.",
-                    )}
-                  >
-                    <Switch
-                      checked={settings().enabled}
-                      onCheckedChange={(enabled) => edit({ enabled })}
-                    />
-                  </SettingRow>
-                  <CaptureSettings {...form} />
-                </SettingRows>
-              </SettingsSubsection>
-              <QualitySettings {...form} />
-              <AudioSettings {...form} />
-              <Show when={typeof recording.getShortcuts === "function"}>
-                <ShortcutSettings {...form} />
-              </Show>
-              <Show
-                when={typeof recording.listNotificationSounds === "function"}
-              >
-                <NotificationSettings {...form} />
-              </Show>
-              <SettingsSubsection id="device" title={t("This computer")}>
-                <SettingRows>
-                  <Show
-                    when={typeof recording.selectOutputFolder === "function"}
-                  >
-                    <FolderRow
-                      recording={recording}
-                      folder={settings().outputFolder}
-                      onSelect={(outputFolder) =>
-                        setSaved((base) => base && { ...base, outputFolder })
-                      }
-                    />
-                  </Show>
-                  <AutostartRow host={props.host} />
-                  <Show when={typeof recording.restartBackend === "function"}>
-                    <SettingRow
-                      title={recorderLabel(status())}
-                      description={
-                        status()?.message ??
-                        status()?.activeGame ??
-                        status()?.activeDisplay?.name
-                      }
-                    >
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        disabled={restarting()}
-                        onClick={restart}
-                      >
-                        {t("Restart recorder")}
-                      </Button>
-                    </SettingRow>
-                  </Show>
-                  <Show when={typeof props.host.openLogsFolder === "function"}>
-                    <SettingRow title={t("Desktop logs")}>
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        onClick={() =>
-                          props.host
-                            .openLogsFolder()
-                            .catch((cause) => toast.error(errorMessage(cause)))
-                        }
-                      >
-                        {t("Open logs")}
-                      </Button>
-                    </SettingRow>
-                  </Show>
-                  <Show when={typeof props.host.openConnect === "function"}>
-                    <SettingRow
-                      title={t("Connected server")}
-                      description={window.location.origin}
-                    >
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        disabled={dirty()}
-                        onClick={() =>
-                          props.host
-                            .openConnect()
-                            .catch((cause) => toast.error(errorMessage(cause)))
-                        }
-                      >
-                        {t("Switch server")}
-                      </Button>
-                    </SettingRow>
-                  </Show>
-                </SettingRows>
-              </SettingsSubsection>
-            </SettingsSections>
-          </fieldset>
-        )
-      }}
+      {(settings) => (
+        <fieldset disabled={saving()} class="@container min-w-0">
+          <SettingsSections class="gap-4! @lg:gap-6! [&>section]:gap-3">
+            <props.Panel
+              recording={recording}
+              settings={settings()}
+              status={status()}
+              edit={edit}
+              folderSelected={(outputFolder) =>
+                setSaved((base) => base && { ...base, outputFolder })
+              }
+              restart={async () => {
+                setStatus(await recording.restartBackend())
+              }}
+            />
+          </SettingsSections>
+        </fieldset>
+      )}
     </Show>
   )
 }
 
-function FolderRow(props: {
-  recording: DesktopRecording
-  folder: string
-  onSelect: (path: string) => void
-}) {
-  const [info, setInfo] = createSignal<Awaited<
-    ReturnType<DesktopRecording["getStorageInfo"]>
-  > | null>(null)
-  const [picking, setPicking] = createSignal(false)
-  createEffect(
-    () => props.folder,
-    () => {
-      let current = true
-      setInfo(null)
-      void props.recording
-        .getStorageInfo?.()
-        .then((value) => {
-          if (current) setInfo(value)
-        })
-        .catch(() => undefined)
-      return () => {
-        current = false
-      }
-    },
-  )
-  async function choose() {
-    setPicking(true)
-    try {
-      // The chooser applies the folder in the host immediately.
-      const folder = await props.recording.selectOutputFolder()
-      if (folder) props.onSelect(folder)
-    } catch (cause) {
-      toast.error(errorMessage(cause))
-    } finally {
-      setPicking(false)
-    }
-  }
+export function DesktopAppPanel() {
   return (
-    <SettingRow
-      title={t("Capture folder")}
-      description={
-        <>
-          <span class="block break-all">
-            {info()?.outputFolder ?? props.folder}
-          </span>
-          <Show when={info()}>
-            {(space) =>
-              t("{used} in captures · {free} free", {
-                used: formatBytes(space().clipsBytes),
-                free: formatBytes(space().availableBytes),
-              })
-            }
-          </Show>
-        </>
-      }
-    >
-      <Button
-        type="button"
-        variant="secondary"
-        disabled={picking()}
-        onClick={choose}
-      >
-        {t("Choose folder")}
-      </Button>
-    </SettingRow>
+    <Show when={desktopSettings()} keyed>
+      {(host) => (
+        <SettingsSections>
+          <SettingsSubsection id="device" title={t("This computer")}>
+            <SettingRows>
+              <Show when={typeof host.openConnect === "function"}>
+                <SettingRow
+                  class="py-2.5"
+                  title={t("Connected server")}
+                  description={
+                    <span class="break-all">{window.location.origin}</span>
+                  }
+                >
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() =>
+                      host
+                        .openConnect()
+                        .catch((cause) => toast.error(errorMessage(cause)))
+                    }
+                  >
+                    {t("Switch server")}
+                  </Button>
+                </SettingRow>
+              </Show>
+              <AutostartRow host={host} />
+              <Show when={typeof host.openLogsFolder === "function"}>
+                <SettingRow class="py-2.5" title={t("Desktop logs")}>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() =>
+                      host
+                        .openLogsFolder()
+                        .catch((cause) => toast.error(errorMessage(cause)))
+                    }
+                  >
+                    {t("Open logs")}
+                  </Button>
+                </SettingRow>
+              </Show>
+            </SettingRows>
+          </SettingsSubsection>
+        </SettingsSections>
+      )}
+    </Show>
   )
 }
 
@@ -355,7 +238,7 @@ function AutostartRow(props: { host: DesktopBridge }) {
         typeof props.host.autostart.setEnabled === "function"
       }
     >
-      <SettingRow title={t("Start Alloy when I sign in")}>
+      <SettingRow class="py-2.5" title={t("Start Alloy when I sign in")}>
         <Switch
           disabled={busy()}
           checked={state()?.enabled ?? false}

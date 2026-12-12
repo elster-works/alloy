@@ -15,7 +15,7 @@ import { PlayIcon } from "@/ui/icons"
 import { toast } from "@/ui/lib/toast"
 import { sliderValue } from "@/ui/lib/utils"
 
-import { ChoiceSetting } from "../choice-setting"
+import { ChoiceSelect, ChoiceSetting } from "../choice-setting"
 import { SettingsSubsection } from "../settings-panel"
 import type { RecorderForm } from "./desktop-settings"
 
@@ -30,6 +30,7 @@ function Volume(props: {
       <Show when={props.value.enabled}>
         <div class="w-24">
           <Slider
+            class="[&_[data-slot=slider-track]]:bg-foreground/15"
             min={0}
             max={100}
             step={1}
@@ -58,6 +59,17 @@ const deviceKey = (device: AudioDevice) => device.kind + ":" + device.id
 // Retain disconnected devices and apps so users can disable them. New
 // devices stay off until the user opts in, including microphones.
 export function AudioSettings(props: RecorderForm) {
+  return (
+    <>
+      <AudioSources {...props} />
+      <Show when={typeof props.recording.listNotificationSounds === "function"}>
+        <NotificationSettings {...props} />
+      </Show>
+    </>
+  )
+}
+
+function AudioSources(props: RecorderForm) {
   const byApp = () => props.settings.audioMode === "applications"
   const devices = createMemo(() => {
     const sources = new Map(
@@ -92,9 +104,10 @@ export function AudioSettings(props: RecorderForm) {
       applications().filter((a) => a.enabled && a.window).length >=
     63
   return (
-    <SettingsSubsection id="audio" title={t("Audio")}>
+    <SettingsSubsection id="audio" title={t("Audio sources")}>
       <SettingRows>
         <ChoiceSetting
+          compact
           id="capture-audio"
           title={t("Capture audio from")}
           value={props.settings.audioMode}
@@ -107,6 +120,7 @@ export function AudioSettings(props: RecorderForm) {
         <For each={devices()} keyed={deviceKey}>
           {(device) => (
             <SettingRow
+              class="py-2.5 break-words"
               title={device().label}
               description={device().kind === "input" ? t("Input") : t("Output")}
             >
@@ -130,7 +144,11 @@ export function AudioSettings(props: RecorderForm) {
         </For>
         <For each={applications()} keyed={(app) => app.id}>
           {(app) => (
-            <SettingRow title={app().name} description={app().window}>
+            <SettingRow
+              class="py-2.5 break-words"
+              title={app().name}
+              description={app().window}
+            >
               <Volume
                 label={app().name}
                 value={app()}
@@ -159,7 +177,7 @@ export function AudioSettings(props: RecorderForm) {
   )
 }
 
-export function NotificationSettings(props: RecorderForm) {
+function NotificationSettings(props: RecorderForm) {
   const [sounds, setSounds] = createSignal<{ path: string; name: string }[]>([])
   onSettled(() => {
     void props.recording
@@ -214,54 +232,53 @@ export function NotificationSettings(props: RecorderForm) {
                 },
               })
             return (
-              <>
-                <SettingRow title={titles[event]}>
-                  <div class="flex items-center gap-3">
-                    <Show
-                      when={
-                        typeof props.recording.previewNotificationSound ===
-                        "function"
+              <SettingRow class="py-2.5" title={titles[event]} stack>
+                <div class="flex flex-wrap items-center justify-end gap-3">
+                  <Show
+                    when={
+                      sound().enabled && (sounds().length > 0 || sound().path)
+                    }
+                  >
+                    <ChoiceSelect
+                      id={"sound-" + event}
+                      class="mr-auto w-36"
+                      aria-label={titles[event] + " · " + t("Sound file")}
+                      value={sound().path}
+                      options={["", ...sounds().map((option) => option.path)]}
+                      getOptionLabel={label}
+                      onChange={(path) => change({ path })}
+                    />
+                  </Show>
+                  <Show
+                    when={
+                      typeof props.recording.previewNotificationSound ===
+                      "function"
+                    }
+                  >
+                    <Button
+                      type="button"
+                      size="icon"
+                      variant="ghost"
+                      aria-label={t("Preview {name}", {
+                        name: titles[event],
+                      })}
+                      disabled={!sound().enabled}
+                      onClick={() =>
+                        props.recording
+                          .previewNotificationSound(event)
+                          .catch((cause) => toast.error(errorMessage(cause)))
                       }
                     >
-                      <Button
-                        type="button"
-                        size="icon"
-                        variant="ghost"
-                        aria-label={t("Preview {name}", {
-                          name: titles[event],
-                        })}
-                        disabled={!sound().enabled}
-                        onClick={() =>
-                          props.recording
-                            .previewNotificationSound(event)
-                            .catch((cause) => toast.error(errorMessage(cause)))
-                        }
-                      >
-                        <PlayIcon />
-                      </Button>
-                    </Show>
-                    <Volume
-                      label={titles[event]}
-                      value={sound()}
-                      onChange={change}
-                    />
-                  </div>
-                </SettingRow>
-                <Show
-                  when={
-                    sound().enabled && (sounds().length > 0 || sound().path)
-                  }
-                >
-                  <ChoiceSetting
-                    id={"sound-" + event}
-                    title={t("Sound file")}
-                    value={sound().path}
-                    options={["", ...sounds().map((option) => option.path)]}
-                    getOptionLabel={label}
-                    onChange={(path) => change({ path })}
+                      <PlayIcon />
+                    </Button>
+                  </Show>
+                  <Volume
+                    label={titles[event]}
+                    value={sound()}
+                    onChange={change}
                   />
-                </Show>
-              </>
+                </div>
+              </SettingRow>
             )
           }}
         </For>

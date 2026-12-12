@@ -1,19 +1,17 @@
 import { createEffect, createSignal, For, Show } from "solid-js"
 
+import { recorderLabel } from "@/components/desktop/recording-activity"
 import { t } from "@/i18n"
-import {
-  BITRATES,
-  FRAME_RATES,
-  PRESETS,
-  RESOLUTIONS,
-  type Game,
-  type GameProcess,
-  type RecordingDisplay,
-  type RecordingSettings,
+import type { DesktopRecording } from "@/lib/desktop/bridge"
+import type {
+  Game,
+  GameProcess,
+  RecordingDisplay,
 } from "@/lib/desktop/recording"
 import { errorMessage } from "@/lib/error-message"
-import { formatMediaDurationMs } from "@/lib/media-time"
+import { formatBytes, storageUsagePercent } from "@/lib/storage-format"
 import { Button } from "@/ui/components/button"
+import { ConfirmActionDialog } from "@/ui/components/confirm-action-dialog"
 import {
   Dialog,
   DialogBody,
@@ -22,17 +20,132 @@ import {
   DialogTitle,
 } from "@/ui/components/dialog"
 import { Input } from "@/ui/components/input"
+import { Progress } from "@/ui/components/progress"
 import { SettingRow, SettingRows } from "@/ui/components/setting-row"
+import { Switch } from "@/ui/components/switch"
 import { XIcon } from "@/ui/icons"
 import { toast } from "@/ui/lib/toast"
 
 import { ChoiceSetting } from "../choice-setting"
 import { SettingsSubsection } from "../settings-panel"
 import type { RecorderForm } from "./desktop-settings"
-
-const replayLengths = Array.from({ length: 40 }, (_, index) => (index + 1) * 15)
+import { ShortcutSettings } from "./shortcut-settings"
 
 export function CaptureSettings(props: RecorderForm) {
+  return (
+    <>
+      <SettingsSubsection id="recording" title={t("Recording settings")}>
+        <SettingRows>
+          <ReplayRow {...props} />
+          <CaptureSource {...props} />
+        </SettingRows>
+      </SettingsSubsection>
+      <Show when={typeof props.recording.getShortcuts === "function"}>
+        <ShortcutSettings {...props} />
+      </Show>
+      <Show when={typeof props.recording.selectOutputFolder === "function"}>
+        <SettingsSubsection id="folder" title={t("Capture folder")}>
+          <SettingRows>
+            <FolderRow
+              recording={props.recording}
+              folder={props.settings.outputFolder}
+              onSelect={props.folderSelected}
+            />
+          </SettingRows>
+        </SettingsSubsection>
+      </Show>
+    </>
+  )
+}
+
+function ReplayRow(props: RecorderForm) {
+  const [confirmRestart, setConfirmRestart] = createSignal(false)
+  const [restarting, setRestarting] = createSignal(false)
+  const [restartError, setRestartError] = createSignal<string | null>(null)
+  async function restart() {
+    setRestartError(null)
+    setRestarting(true)
+    try {
+      await props.restart()
+      setConfirmRestart(false)
+    } catch (cause) {
+      setRestartError(errorMessage(cause))
+    } finally {
+      setRestarting(false)
+    }
+  }
+
+  return (
+    <SettingRow
+      class="py-2"
+      title={t("Replay buffer")}
+      description={
+        <Show
+          when={props.status}
+          fallback={t(
+            "Keep a rolling recording so you can save the last moments with a shortcut.",
+          )}
+        >
+          {(current) => (
+            <span class="flex items-center gap-1.5">
+              <span
+                class={[
+                  "size-1.5 shrink-0 rounded-full",
+                  current().replayActive ? "bg-live" : "bg-foreground-faint",
+                ]}
+              />
+              {[
+                recorderLabel(current()),
+                current().message ??
+                  current().activeGame ??
+                  current().activeDisplay?.name,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </span>
+          )}
+        </Show>
+      }
+    >
+      <div class="flex items-center gap-4">
+        <Show when={typeof props.recording.restartBackend === "function"}>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            disabled={restarting()}
+            onClick={() => {
+              setRestartError(null)
+              setConfirmRestart(true)
+            }}
+          >
+            {t("Restart recorder")}
+          </Button>
+          <ConfirmActionDialog
+            open={confirmRestart()}
+            onOpenChange={setConfirmRestart}
+            title={t("Restart the recorder?")}
+            description={t(
+              "Recording will pause and the current replay buffer will be cleared.",
+            )}
+            confirmLabel={t("Restart recorder")}
+            pendingLabel={t("Restarting…")}
+            pending={restarting()}
+            error={restartError()}
+            onConfirm={restart}
+            confirmVariant="primary"
+          />
+        </Show>
+        <Switch
+          checked={props.settings.enabled}
+          onCheckedChange={(enabled) => props.edit({ enabled })}
+        />
+      </div>
+    </SettingRow>
+  )
+}
+
+function CaptureSource(props: RecorderForm) {
   const [displays, setDisplays] = createSignal<RecordingDisplay[]>([])
   createEffect(
     () => props.settings.captureMode,
@@ -55,6 +168,7 @@ export function CaptureSettings(props: RecorderForm) {
   return (
     <>
       <ChoiceSetting
+        compact
         id="capture-mode"
         title={t("Capture source")}
         value={props.settings.captureMode}
@@ -73,6 +187,7 @@ export function CaptureSettings(props: RecorderForm) {
         }
       >
         <ChoiceSetting
+          compact
           id="capture-display"
           title={t("Display")}
           description={t(
@@ -84,138 +199,7 @@ export function CaptureSettings(props: RecorderForm) {
           onChange={(selectedDisplayId) => props.edit({ selectedDisplayId })}
         />
       </Show>
-      <ChoiceSetting
-        id="replay-length"
-        title={t("Replay length")}
-        value={props.settings.replayBufferSeconds}
-        options={replayLengths}
-        getOptionLabel={(length) => formatMediaDurationMs(length * 1000)}
-        onChange={(replayBufferSeconds) => props.edit({ replayBufferSeconds })}
-      />
-      <ChoiceSetting
-        id="buffer-storage"
-        title={t("Buffer storage")}
-        value={props.settings.bufferStorage}
-        options={["memory", "disk"] as const}
-        getOptionLabel={(type) => (type === "memory" ? t("Memory") : t("Disk"))}
-        onChange={(bufferStorage) => props.edit({ bufferStorage })}
-      />
     </>
-  )
-}
-
-const codecs = { h264: "H.264", hevc: "HEVC", av1: "AV1" }
-
-export function QualitySettings(props: RecorderForm) {
-  const profiles = {
-    low: t("Low"),
-    standard: t("Standard"),
-    high: t("High"),
-    custom: t("Custom"),
-  }
-  const selectPreset = (
-    qualityProfile: RecordingSettings["qualityProfile"],
-  ) => {
-    const quality =
-      qualityProfile === "custom"
-        ? props.settings.customQuality
-        : PRESETS[qualityProfile]
-    props.edit({ ...quality, qualityProfile })
-  }
-  const customize = (values: Partial<RecordingSettings["customQuality"]>) => {
-    const { resolution, fps, bitrate } = props.settings
-    const customQuality = { resolution, fps, bitrate, ...values }
-    props.edit({ ...customQuality, qualityProfile: "custom", customQuality })
-  }
-  const gpuOptions = () => [
-    ...new Set([
-      "auto",
-      ...(props.status?.availableGpus ?? []),
-      props.settings.gpu,
-    ]),
-  ]
-  const codecOptions = () =>
-    props.settings.encoder === "software"
-      ? (["h264"] as const)
-      : (props.status?.availableCodecs ?? [])
-  return (
-    <SettingsSubsection id="quality" title={t("Video quality")}>
-      <SettingRows>
-        <ChoiceSetting
-          id="capture-quality"
-          title={t("Quality preset")}
-          value={props.settings.qualityProfile}
-          options={["low", "standard", "high", "custom"] as const}
-          getOptionLabel={(option) => profiles[option]}
-          onChange={selectPreset}
-        />
-        <ChoiceSetting
-          id="capture-resolution"
-          title={t("Resolution")}
-          value={props.settings.resolution}
-          options={RESOLUTIONS}
-          getOptionLabel={(value) => (value === "source" ? t("Source") : value)}
-          onChange={(resolution) => customize({ resolution })}
-        />
-        <ChoiceSetting
-          id="capture-fps"
-          title={t("Frame rate")}
-          value={props.settings.fps}
-          options={FRAME_RATES}
-          getOptionLabel={(fps) => fps + " FPS"}
-          onChange={(fps) => customize({ fps })}
-        />
-        <ChoiceSetting
-          id="capture-bitrate"
-          title={t("Bitrate")}
-          value={props.settings.bitrate}
-          options={BITRATES}
-          getOptionLabel={(value) =>
-            value === "auto" ? t("Automatic") : value + " Mbps"
-          }
-          onChange={(bitrate) => customize({ bitrate })}
-        />
-        <ChoiceSetting
-          id="capture-encoder"
-          title={t("Video encoder")}
-          value={props.settings.encoder}
-          options={["hardware", "software"] as const}
-          getOptionLabel={(encoder) => (encoder === "hardware" ? "GPU" : "CPU")}
-          onChange={(encoder) =>
-            props.edit({
-              encoder,
-              codec: encoder === "software" ? "h264" : props.settings.codec,
-            })
-          }
-        />
-        <Show
-          when={
-            props.settings.encoder === "hardware" && gpuOptions().length > 1
-          }
-        >
-          <ChoiceSetting
-            id="capture-gpu"
-            title="GPU"
-            value={props.settings.gpu}
-            options={gpuOptions()}
-            getOptionLabel={(gpu) =>
-              gpu === "auto" ? t("Automatic") : gpu.replace(/^adapter:\d+:/, "")
-            }
-            onChange={(gpu) => props.edit({ gpu })}
-          />
-        </Show>
-        <Show when={codecOptions().length}>
-          <ChoiceSetting
-            id="capture-codec"
-            title={t("Codec")}
-            value={props.settings.codec}
-            options={codecOptions()}
-            getOptionLabel={(codec) => codecs[codec]}
-            onChange={(codec) => props.edit({ codec })}
-          />
-        </Show>
-      </SettingRows>
-    </SettingsSubsection>
   )
 }
 
@@ -264,6 +248,7 @@ function GameRules(props: RecorderForm) {
   return (
     <>
       <SettingRow
+        class="py-2"
         title={t("Game detection")}
         description={t("Include a game the recorder missed or exclude an app.")}
       >
@@ -281,6 +266,7 @@ function GameRules(props: RecorderForm) {
       >
         {(game) => (
           <SettingRow
+            class="py-2"
             title={game.name}
             description={
               props.settings.allowedGames.includes(game)
@@ -373,5 +359,91 @@ function GameRules(props: RecorderForm) {
         </DialogContent>
       </Dialog>
     </>
+  )
+}
+
+function FolderRow(props: {
+  recording: DesktopRecording
+  folder: string
+  onSelect: (path: string) => void
+}) {
+  const [info, setInfo] = createSignal<Awaited<
+    ReturnType<DesktopRecording["getStorageInfo"]>
+  > | null>(null)
+  const [picking, setPicking] = createSignal(false)
+  createEffect(
+    () => props.folder,
+    () => {
+      let current = true
+      setInfo(null)
+      void props.recording
+        .getStorageInfo?.()
+        .then((value) => {
+          if (current) setInfo(value)
+        })
+        .catch(() => undefined)
+      return () => {
+        current = false
+      }
+    },
+  )
+  async function choose() {
+    setPicking(true)
+    try {
+      // The chooser applies the folder in the host immediately.
+      const folder = await props.recording.selectOutputFolder()
+      if (folder) props.onSelect(folder)
+    } catch (cause) {
+      toast.error(errorMessage(cause))
+    } finally {
+      setPicking(false)
+    }
+  }
+  return (
+    <SettingRow
+      title={
+        <span class="break-all">{info()?.outputFolder ?? props.folder}</span>
+      }
+      footer={
+        <Show when={info()}>
+          {(space) => (
+            <Show when={space().totalBytes > 0}>
+              <Progress
+                value={storageUsagePercent(
+                  space().totalBytes - space().availableBytes,
+                  space().totalBytes,
+                )}
+                aria-label={t("Disk usage")}
+              />
+            </Show>
+          )}
+        </Show>
+      }
+      description={
+        <Show when={info()}>
+          {(space) => {
+            const values = () => ({
+              used: formatBytes(space().clipsBytes),
+              free: formatBytes(space().availableBytes),
+            })
+            return space().totalBytes > 0
+              ? t("{used} in captures · {free} of {total} free", {
+                  ...values(),
+                  total: formatBytes(space().totalBytes),
+                })
+              : t("{used} in captures · {free} free", values())
+          }}
+        </Show>
+      }
+    >
+      <Button
+        type="button"
+        variant="secondary"
+        disabled={picking()}
+        onClick={choose}
+      >
+        {t("Choose folder")}
+      </Button>
+    </SettingRow>
   )
 }

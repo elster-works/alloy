@@ -49,6 +49,7 @@ export interface DesktopRecording extends DesktopLibrary {
   restartBackend(): Promise<RecordingStatus>
   getStorageInfo(): Promise<{
     outputFolder: string
+    totalBytes: number
     availableBytes: number
     clipsBytes: number
   }>

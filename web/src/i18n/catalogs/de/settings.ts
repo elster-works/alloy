@@ -21,13 +21,16 @@ export const SETTINGS_MESSAGES = {
   "Added {count} themes": "{count} Themes hinzugefügt",
   "Alloy Web {version}": "Alloy Web {version}",
   "Announce my clips": "Meine Clips ankündigen",
+  App: "App",
   Appearance: "Aussehen",
   Applications: "Anwendungen",
+  "Audio sources": "Audioquellen",
   Background: "Hintergrund",
   Bitrate: "Bitrate",
   Border: "Rahmen",
   Borders: "Rahmen",
   "Buffer storage": "Pufferspeicher",
+  Capture: "Aufnahme",
   "Capture audio from": "Audio aufnehmen von",
   "Capture folder": "Aufnahmeordner",
   "Capture source": "Aufnahmequelle",
@@ -58,7 +61,7 @@ export const SETTINGS_MESSAGES = {
   "Couldn't save preference": "Einstellung konnte nicht gespeichert werden",
   "Couldn't save theme": "Theme konnte nicht gespeichert werden",
   "Create theme": "Theme erstellen",
-  Custom: "Benutzerdefiniert",
+  Custom: "Manuell",
   Danger: "Gefahr",
   Dark: "Dunkel",
   "Dark mode accent": "Akzent im dunklen Modus",
@@ -71,6 +74,7 @@ export const SETTINGS_MESSAGES = {
   "Dim accent": "Gedämpfter Akzent",
   "Dim text": "Blasser Text",
   Disk: "Festplatte",
+  "Disk usage": "Speicherplatzbelegung",
   Display: "Bildschirm",
   "Drop Alloy theme .json files here.":
     "Ziehe .json-Dateien mit Alloy-Themes hierher.",
@@ -144,6 +148,10 @@ export const SETTINGS_MESSAGES = {
   "Recorder unavailable": "Rekorder nicht verfügbar",
   Recording: "Aufnahme läuft",
   "Recording settings": "Aufnahmeeinstellungen",
+  "Recording sources, volume and notification sounds.":
+    "Aufnahmequellen, Lautstärke und Benachrichtigungstöne.",
+  "Recording will pause and the current replay buffer will be cleared.":
+    "Die Aufnahme wird unterbrochen und der aktuelle Replay-Puffer geleert.",
   "Recording, shortcuts and captures on this computer.":
     "Rekorder, Tastenkürzel und Aufnahmen auf diesem Computer.",
   "Remove variant": "Variante entfernen",
@@ -152,10 +160,14 @@ export const SETTINGS_MESSAGES = {
   "Replay length": "Replay-Dauer",
   Resolution: "Auflösung",
   "Restart recorder": "Rekorder neu starten",
+  "Restart the recorder?": "Rekorder neu starten?",
+  "Restarting…": "Wird neu gestartet…",
   "Save changes": "Änderungen speichern",
   "Save replay": "Replay speichern",
   "Save theme": "Theme speichern",
   "Search settings": "Einstellungen durchsuchen",
+  "Server connection, startup and desktop logs.":
+    "Serververbindung, Autostart und Desktop-Protokolle.",
   Settings: "Einstellungen",
   Shortcuts: "Tastenkürzel",
   "Sound file": "Audiodatei",
@@ -199,7 +211,9 @@ export const SETTINGS_MESSAGES = {
   "Variant name": "Variantenname",
   Variants: "Varianten",
   "Video encoder": "Video-Encoder",
-  "Video quality": "Videoqualität",
+  "Video encoding": "Videokodierung",
+  "Video quality, encoding and replay length.":
+    "Videoqualität, Kodierung und Replay-Dauer.",
   Warning: "Warnung",
   "e.g. Aurora": "z. B. Aurora",
   "{appearance} {number}": "{appearance} {number}",
@@ -215,4 +229,6 @@ export const SETTINGS_MESSAGES = {
   "{theme} will be deleted from your account. Modes that use it go back to Alloy.":
     "{theme} wird aus deinem Konto gelöscht. Modi, die es nutzen, wechseln zurück zu Alloy.",
   "{used} in captures · {free} free": "{used} für Aufnahmen · {free} frei",
+  "{used} in captures · {free} of {total} free":
+    "{used} für Aufnahmen · {free} von {total} frei",
 } satisfies TranslationCatalog

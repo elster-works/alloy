@@ -218,18 +218,59 @@ test("desktop window controls, tray and recorder preferences", async ({
     exact: true,
   })
   await expect(enabled).toBeChecked()
+  await button("Restart recorder").click()
+  await page
+    .getByRole("alertdialog")
+    .getByRole("button", { name: "Cancel" })
+    .click()
+  await expect(page.getByRole("alertdialog")).toBeHidden()
+  await expect(html).not.toHaveAttribute("data-restarted")
+  await button("Restart recorder").click()
+  await page
+    .getByRole("alertdialog")
+    .getByRole("button", { name: "Restart recorder" })
+    .click()
+  await expect(html).toHaveAttribute("data-restarted", "true")
   await enabled.click()
   await button("Choose app").click()
   await button("Include").click()
   await expect(page.getByText("Included", { exact: true })).toBeVisible()
-  await page.getByRole("combobox", { name: "Quality preset" }).click()
-  await page.getByRole("option", { name: "High", exact: true }).click()
-  await page.getByRole("switch", { name: "Microphone" }).click()
   await button("Save replay").click()
   await page.keyboard.press("Control+Shift+F7")
   await button("Choose folder").click()
   await button("Save changes").click()
   await expect(html).toHaveAttribute("data-saved", /"enabled":false/)
+  const search = page.getByLabel("Search settings")
+  await search.fill("fps")
+  await expect(button("Audio")).toHaveCount(0)
+  await page.getByRole("button", { name: "Quality Frame rate" }).click()
+  await expect(page).toHaveURL(/\/settings\/desktop\/quality$/)
+  await search.clear()
+  const high = page.getByRole("radio", { name: "High" })
+  await expect(page.getByRole("radio", { name: "Standard" })).toBeChecked()
+  await page.getByText("High", { exact: true }).click()
+  await expect(high).toBeChecked()
+  const resolution = page.getByRole("combobox", { name: "Resolution" })
+  await expect(resolution).toHaveText("1440p")
+  await resolution.click()
+  await page.getByRole("option", { name: "1080p", exact: true }).click()
+  await expect(page.getByRole("radio", { name: "Custom" })).toBeChecked()
+  await button("Cancel").click()
+  await expect(page.getByRole("radio", { name: "Standard" })).toBeChecked()
+  await page.getByText("High", { exact: true }).click()
+  const length = page.getByRole("slider", { name: "Replay length" })
+  await length.press("ArrowRight")
+  await expect(page.getByText("0:45", { exact: true })).toBeVisible()
+  await button("Save changes").click()
+  await expect(html).toHaveAttribute("data-saved", /"qualityProfile":"high"/)
+  await button("Audio").click()
+  await page.getByRole("switch", { name: "Microphone" }).click()
+  await page.getByRole("combobox", { name: "Clip saved · Sound file" }).click()
+  await page.getByRole("option", { name: "Bell" }).click()
+  await button("Save changes").click()
+  await expect(html).toHaveAttribute("data-saved", /"path":"Bell.wav"/)
+  await button("Preview Clip saved").click()
+  await expect(html).toHaveAttribute("data-previewed", "clipSaved")
   await expect(html).toHaveAttribute("data-saved", /"extraSetting":"retained"/)
   expect(
     JSON.parse((await html.getAttribute("data-saved")) ?? "null"),
@@ -239,13 +280,50 @@ test("desktop window controls, tray and recorder preferences", async ({
     resolution: "1440p",
     bitrate: "30",
     hotkeys: { clip: "Ctrl+Shift+F7", screenshot: "F9" },
-    audioDevices: [{ id: "mic", enabled: true }],
+    replayBufferSeconds: 45,
+    audioDevices: [
+      { id: "output", enabled: true },
+      { id: "mic", enabled: true },
+    ],
   })
   await expect(html).toHaveAttribute(
     "data-saved",
     /"outputFolder":"\/home\/alice\/Captures"/,
   )
+  await button("App").click()
+  await page.getByRole("switch", { name: "Start Alloy when I sign in" }).click()
+  await expect(html).toHaveAttribute("data-autostart", "true")
+  await button("Open logs").click()
+  await expect(html).toHaveAttribute("data-logs", "true")
+  await button("Switch server").click()
+  await expect(html).toHaveAttribute("data-connected", "true")
   await button("Close settings").click()
+})
+
+test("desktop settings fit the minimum window with German labels", async ({
+  desktop: page,
+}) => {
+  await page.setViewportSize({ width: 800, height: 600 })
+  await page.evaluate(() => localStorage.setItem("alloy.locale", "de"))
+  await page.goto("/settings/desktop")
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true })
+  await expect(button("Ordner auswählen")).toBeInViewport({ ratio: 1 })
+  await button("Qualität").click()
+  const standard = page.getByRole("radio", { name: "Standard" })
+  await expect(standard).toBeChecked()
+  await expect(
+    page.getByRole("combobox", { name: "Pufferspeicher" }),
+  ).toBeInViewport({ ratio: 1 })
+  await standard.press("ArrowRight")
+  await expect(page.getByRole("radio", { name: "Hoch" })).toBeChecked()
+  await button("Abbrechen").click()
+  await button("Audio").click()
+  await expect(
+    page.getByRole("switch", { name: "Clip gespeichert" }),
+  ).toBeInViewport({ ratio: 1 })
+  await button("App").click()
+  await expect(button("Protokolle öffnen")).toBeInViewport({ ratio: 1 })
 })
 
 test("desktop local captures stay local until posted and can be downloaded again", async ({
@@ -450,5 +528,11 @@ test("a regular browser cannot open desktop settings or local captures", async (
   await page.goto("/settings/desktop")
   await expect(page.getByRole("dialog")).toBeVisible()
   await expect(page.getByText("Replay buffer", { exact: true })).toHaveCount(0)
+  await page.goto("/settings/desktop/quality")
+  await expect(page.getByRole("dialog")).toBeVisible()
+  await expect(page.getByRole("radio", { name: "High" })).toHaveCount(0)
+  await expect(
+    page.getByRole("button", { name: "Capture", exact: true }),
+  ).toHaveCount(0)
   await expect(page.getByRole("button", { name: "Hide window" })).toHaveCount(0)
 })

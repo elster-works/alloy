@@ -43,6 +43,7 @@ import {
 } from "@/ui/components/select"
 import { SettingRow, SettingRows } from "@/ui/components/setting-row"
 import {
+  ClapperboardIcon,
   DatabaseIcon,
   FilmIcon,
   Gamepad2Icon,
@@ -53,9 +54,11 @@ import {
   PaletteIcon,
   Settings2Icon,
   ShieldUserIcon,
+  SlidersHorizontalIcon,
   SparklesIcon,
   UserIcon,
   UsersIcon,
+  Volume2Icon,
   WebhookIcon,
   type IconProps,
 } from "@/ui/icons"
@@ -74,6 +77,7 @@ export interface SettingsCategory extends SettingsSearchCategory {
 
 export const SETTINGS_GROUPS: { id: SettingsGroup; label: string }[] = [
   { id: "account", label: t("Settings") },
+  { id: "desktop", label: t("Desktop") },
   { id: "admin", label: t("Administration") },
 ]
 
@@ -198,6 +202,8 @@ function GeneralPanel() {
   )
 }
 
+const loadDesktopPanels = () => import("./desktop/desktop-settings")
+
 const CATEGORY_PANELS = {
   profile: { icon: UserIcon, Panel: ProfilePanel },
   account: { icon: ShieldUserIcon, Panel: AccountPanel },
@@ -205,8 +211,20 @@ const CATEGORY_PANELS = {
   general: { icon: Settings2Icon, Panel: GeneralPanel },
   storage: { icon: DatabaseIcon, Panel: StoragePanel },
   desktop: {
+    icon: ClapperboardIcon,
+    Panel: lazy(loadDesktopPanels, { export: "DesktopCapturePanel" }),
+  },
+  "desktop/quality": {
+    icon: SlidersHorizontalIcon,
+    Panel: lazy(loadDesktopPanels, { export: "DesktopQualityPanel" }),
+  },
+  "desktop/audio": {
+    icon: Volume2Icon,
+    Panel: lazy(loadDesktopPanels, { export: "DesktopAudioPanel" }),
+  },
+  "desktop/app": {
     icon: MonitorIcon,
-    Panel: lazy(() => import("./desktop/desktop-settings")),
+    Panel: lazy(loadDesktopPanels, { export: "DesktopAppPanel" }),
   },
   "admin/branding": { icon: PaintbrushIcon, Panel: AdminAppearancePanel },
   "admin/authentication": { icon: KeyRoundIcon, Panel: AdminAuthPanel },
@@ -237,10 +255,17 @@ const ALL_CATEGORIES: SettingsCategory[] = settingsSearchCategories().map(
 export function useSettingsCategories(): Accessor<SettingsCategory[]> {
   return createMemo(() => {
     const admin = isAdmin()
+    const host = desktopSettings()
+    const hasAppSettings =
+      typeof host?.openConnect === "function" ||
+      typeof host?.openLogsFolder === "function" ||
+      (typeof host?.autostart?.getState === "function" &&
+        typeof host.autostart.setEnabled === "function")
     return ALL_CATEGORIES.filter(
       (category) =>
         (category.group !== "admin" || admin) &&
-        (category.id !== "desktop" || desktopSettings() !== null),
+        (category.group !== "desktop" || host !== null) &&
+        (category.id !== "desktop/app" || hasAppSettings),
     )
   })
 }
