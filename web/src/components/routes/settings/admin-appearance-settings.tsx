@@ -66,21 +66,9 @@ export function AppearanceSettingsContent(props: { config: AdminConfig }) {
       <SectionContent class="py-0">
         <SettingsSections>
           <AdminAccentSettings config={props.config} />
-          <SettingsSubsection
-            id="login-backdrop"
-            title={t("Login backdrop")}
-            description={t(
-              "The generated wall of clip thumbnails behind the login form.",
-            )}
-          >
+          <SettingsSubsection id="login-backdrop" title={t("Login backdrop")}>
             <SettingRows>
-              <SettingRow
-                title={t("Show the backdrop")}
-                description={t(
-                  "Show a sloped, scrolling wall of random public clip thumbnails behind the login form.",
-                )}
-                align="start"
-              >
+              <SettingRow title={t("Show the backdrop")}>
                 <div class="flex flex-col items-end gap-1.5">
                   <Switch
                     checked={splash().enabled}

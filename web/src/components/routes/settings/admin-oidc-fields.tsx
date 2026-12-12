@@ -30,6 +30,7 @@ const TOKEN_AUTH_METHODS = [
 type TextRowProps = {
   id: string
   title: string
+  hint?: JSX.Element
   description?: JSX.Element
   footer?: JSX.Element
   value: string
@@ -47,6 +48,7 @@ export function TextRow(props: TextRowProps) {
     props,
     "id",
     "title",
+    "hint",
     "description",
     "footer",
     "value",
@@ -56,6 +58,7 @@ export function TextRow(props: TextRowProps) {
   return (
     <SettingRow
       title={props.title}
+      hint={props.hint}
       description={props.description}
       footer={props.footer}
       htmlFor={props.id}
@@ -74,15 +77,17 @@ export function TextRow(props: TextRowProps) {
 
 export function ToggleRow(props: {
   title: string
-  description: string
+  hint?: JSX.Element
+  description?: JSX.Element
   checked: boolean
   onCheckedChange: (checked: boolean) => void
 }) {
   return (
     <SettingRow
       title={props.title}
+      hint={props.hint}
       description={props.description}
-      align="start"
+      align={props.description ? "start" : "center"}
     >
       <Switch
         checked={props.checked}
@@ -98,14 +103,7 @@ export function TokenAuthMethodRow(props: {
   onChange: (value: OidcTokenAuthMethod) => void
 }) {
   return (
-    <SettingRow
-      title={t("Token auth method")}
-      description={t(
-        "How Alloy sends the client secret to the token endpoint.",
-      )}
-      htmlFor={props.id}
-      stack
-    >
+    <SettingRow title={t("Token auth method")} htmlFor={props.id} stack>
       <Select
         value={props.value}
         onValueChange={(next) => {
@@ -147,16 +145,14 @@ export function CallbackUrlRow(props: { id: string; value: string }) {
   return (
     <SettingRow
       title={t("Callback URL")}
+      hint={t("Register this redirect URI with the provider.")}
       description={
-        <>
-          {t("Register this redirect URI with the provider.")}
-          <code
-            id={props.id}
-            class="text-foreground mt-1 block font-mono break-all select-all"
-          >
-            {props.value}
-          </code>
-        </>
+        <code
+          id={props.id}
+          class="text-foreground block font-mono break-all select-all"
+        >
+          {props.value}
+        </code>
       }
       align="start"
     >

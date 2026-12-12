@@ -179,21 +179,20 @@ export function OidcSettings(props: { config: AdminConfig }) {
       <SettingsSubsection
         id="single-sign-on"
         title={t("Single sign-on")}
-        description={t(
-          "Sign in through an OpenID Connect provider. Empty fields use their default, shown as the placeholder.",
+        hint={t(
+          "OpenID Connect. Leave fields empty to use the placeholder defaults.",
         )}
       >
         <SettingRows>
           <ToggleRow
             title={t("Enabled")}
-            description={t("Show the sign-in button for this provider.")}
             checked={draft().enabled}
             onCheckedChange={(enabled) => setField("enabled", enabled)}
           />
           <ToggleRow
             title={t("Create accounts")}
-            description={t(
-              "Give people an account on their first sign-in. When off, only accounts that are already linked can sign in.",
+            hint={t(
+              "Create an account on first sign-in. When off, only linked accounts can sign in.",
             )}
             checked={draft().allowSignUp}
             onCheckedChange={(allowSignUp) =>
@@ -202,8 +201,8 @@ export function OidcSettings(props: { config: AdminConfig }) {
           />
           <ToggleRow
             title={t("Manage usernames")}
-            description={t(
-              "Set linked accounts' usernames from the username claim on every sign-in. People can't change them here.",
+            hint={t(
+              "Sync usernames from the provider on sign-in and lock local edits.",
             )}
             checked={draft().manageUsernames}
             onCheckedChange={(manageUsernames) =>
@@ -216,7 +215,7 @@ export function OidcSettings(props: { config: AdminConfig }) {
             defaults={defaults()}
             onChange={setField}
             title={t("Display name")}
-            description={t("Shown on the button as Continue with {name}.", {
+            hint={t("Shown on the button as Continue with {name}.", {
               name: draft().displayName.trim() || defaults().displayName,
             })}
             maxlength={64}
@@ -227,14 +226,12 @@ export function OidcSettings(props: { config: AdminConfig }) {
             defaults={defaults()}
             onChange={setField}
             title={t("Issuer URL")}
-            description={
+            hint={
               defaults().issuerUrl
                 ? t(
-                    "Set by ALLOY_OIDC_ISSUER_URL. You can replace it here; to use the endpoints under Advanced instead, unset the variable.",
+                    "Set by ALLOY_OIDC_ISSUER_URL. Unset it to use manual endpoints instead.",
                   )
-                : t(
-                    "The provider's issuer or the full URL of its discovery document.",
-                  )
+                : t("Provider issuer or discovery document URL.")
             }
             type="url"
             wide
@@ -263,8 +260,8 @@ export function OidcSettings(props: { config: AdminConfig }) {
       <SettingsSubsection
         id="single-sign-on-advanced"
         title={t("Advanced")}
-        description={t(
-          "Endpoints are only needed when the provider has no discovery document. Claims name the profile fields Alloy reads.",
+        hint={t(
+          "Manual endpoints (only without discovery) and OIDC claim mappings.",
         )}
         action={
           <Button
@@ -316,7 +313,7 @@ export function OidcSettings(props: { config: AdminConfig }) {
             <TextRow
               id="oidc-scopes"
               title={t("Scopes")}
-              description={t("Separate scopes with spaces.")}
+              hint={t("Separate scopes with spaces.")}
               value={draft().scopes}
               placeholder={defaults().scopes.join(" ")}
               onChange={(scopes) => setField("scopes", scopes)}
@@ -328,17 +325,13 @@ export function OidcSettings(props: { config: AdminConfig }) {
             />
             <ToggleRow
               title={t("PKCE")}
-              description={t(
-                "Secure the authorization flow with Proof Key for Code Exchange.",
-              )}
+              hint={t("Proof Key for Code Exchange.")}
               checked={draft().pkce}
               onCheckedChange={(pkce) => setField("pkce", pkce)}
             />
             <ToggleRow
               title={t("Fetch user info")}
-              description={t(
-                "Read claims from the user info endpoint as well as the ID token.",
-              )}
+              hint={t("Also read claims from the user info endpoint.")}
               checked={draft().fetchUserInfo}
               onCheckedChange={(fetchUserInfo) =>
                 setField("fetchUserInfo", fetchUserInfo)
@@ -350,8 +343,8 @@ export function OidcSettings(props: { config: AdminConfig }) {
               defaults={defaults()}
               onChange={setField}
               title={t("UID claim")}
-              description={t(
-                "Identifies the account at the provider. Changing it breaks existing links.",
+              hint={t(
+                "Provider account ID. Changing this breaks existing links.",
               )}
             />
             <FieldRow
@@ -360,8 +353,8 @@ export function OidcSettings(props: { config: AdminConfig }) {
               defaults={defaults()}
               onChange={setField}
               title={t("Username claim")}
-              description={t(
-                "Suggests the username for new accounts, and sets it on every sign-in while usernames are managed.",
+              hint={t(
+                "Username for new accounts, and synced on sign-in when managed.",
               )}
             />
             <FieldRow
@@ -370,9 +363,7 @@ export function OidcSettings(props: { config: AdminConfig }) {
               defaults={defaults()}
               onChange={setField}
               title={t("Avatar claim")}
-              description={t(
-                "Profile picture URL, imported for accounts without an avatar.",
-              )}
+              hint={t("Avatar URL imported if none is set.")}
             />
             <FieldRow
               field="quotaClaim"
@@ -380,7 +371,7 @@ export function OidcSettings(props: { config: AdminConfig }) {
               defaults={defaults()}
               onChange={setField}
               title={t("Quota claim")}
-              description={t("Storage quota in GiB for new accounts.")}
+              hint={t("Storage quota in GiB for new accounts.")}
             />
             <FieldRow
               field="roleClaim"
@@ -388,9 +379,7 @@ export function OidcSettings(props: { config: AdminConfig }) {
               defaults={defaults()}
               onChange={setField}
               title={t("Role claim")}
-              description={t(
-                "Sets the role to admin or user on every sign-in.",
-              )}
+              hint={t("Sets admin or user role on sign-in.")}
             />
           </SettingRows>
         </Show>
@@ -406,6 +395,7 @@ function FieldRow(props: {
   defaults: AdminOidcConfig
   onChange: SetDraftField
   title: string
+  hint?: JSX.Element
   description?: JSX.Element
   type?: "url"
   wide?: boolean
@@ -415,6 +405,7 @@ function FieldRow(props: {
     <TextRow
       id={`oidc-${props.field}`}
       title={props.title}
+      hint={props.hint}
       description={props.description}
       type={props.type}
       wide={props.wide}

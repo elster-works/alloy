@@ -2,6 +2,7 @@ import type { JSX } from "@solidjs/web"
 import { createContext, createUniqueId, Show, useContext } from "solid-js"
 import type { Accessor } from "solid-js"
 
+import { InfoTooltip } from "@/ui/components/info-tooltip"
 import { cn } from "@/ui/lib/utils"
 
 // null outside a row's control slot; `undefined` would make the context
@@ -40,6 +41,8 @@ export function SettingRows(props: { children: JSX.Element; class?: string }) {
  */
 export function SettingRow(props: {
   title: JSX.Element
+  /** Technical nuance shown in a tooltip beside the title. */
+  hint?: JSX.Element
   description?: JSX.Element
   /** Full-width content below the row, e.g. a callout about this setting. */
   footer?: JSX.Element
@@ -78,20 +81,25 @@ export function SettingRow(props: {
         )}
       >
         <div class="min-w-0">
-          <Show
-            when={props.htmlFor}
-            fallback={
-              <div id={titleId} class="text-sm font-medium">
-                {props.title}
-              </div>
-            }
-          >
-            {(htmlFor) => (
-              <label id={titleId} for={htmlFor()} class="text-sm font-medium">
-                {props.title}
-              </label>
-            )}
-          </Show>
+          <div class="flex items-center gap-1.5">
+            <Show
+              when={props.htmlFor}
+              fallback={
+                <div id={titleId} class="text-sm font-medium">
+                  {props.title}
+                </div>
+              }
+            >
+              {(htmlFor) => (
+                <label id={titleId} for={htmlFor()} class="text-sm font-medium">
+                  {props.title}
+                </label>
+              )}
+            </Show>
+            <Show when={props.hint}>
+              {(hint) => <InfoTooltip>{hint()}</InfoTooltip>}
+            </Show>
+          </div>
           <Show when={props.description}>
             <p class="text-foreground-dim mt-1 text-xs">{props.description}</p>
           </Show>

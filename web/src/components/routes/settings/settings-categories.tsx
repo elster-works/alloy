@@ -108,14 +108,7 @@ function ProfilePanel() {
     <Show when={user()?.id} keyed>
       {(userId) => (
         <SettingsSections>
-          <SettingsSubsection
-            id="identity"
-            title={t("Identity")}
-            titleHidden
-            description={t(
-              "How you appear to everyone else on this server. Click the banner or picture to change it.",
-            )}
-          >
+          <SettingsSubsection id="identity" title={t("Identity")} titleHidden>
             <ProfileCard
               userId={userId}
               initialUsername={user()?.username ?? ""}
@@ -137,11 +130,7 @@ function AccountPanel() {
     <SettingsSections>
       <SecuritySettings />
       <SessionsCard />
-      <SettingsSubsection
-        id="danger-zone"
-        title={t("Danger zone")}
-        description={t("Actions here affect your whole account.")}
-      >
+      <SettingsSubsection id="danger-zone" title={t("Danger zone")}>
         <DangerZoneCard />
       </SettingsSubsection>
     </SettingsSections>
@@ -151,11 +140,7 @@ function AccountPanel() {
 function StoragePanel() {
   return (
     <SettingsSections>
-      <SettingsSubsection
-        id="storage"
-        title={t("Storage")}
-        description={t("How much of your quota your clips are using.")}
-      >
+      <SettingsSubsection id="storage" title={t("Storage")} titleHidden>
         <StorageUsageCard />
       </SettingsSubsection>
       <SettingsSubsection id="clips" title={t("Clips")}>
@@ -188,11 +173,7 @@ function GeneralPanel() {
     <SettingsSections>
       <SettingsSubsection id="preferences" title={t("Preferences")}>
         <SettingRows>
-          <SettingRow
-            title={t("Language")}
-            description={t("Choose the language used by Alloy.")}
-            htmlFor="locale"
-          >
+          <SettingRow title={t("Language")} htmlFor="locale">
             <Select value={locale()} onValueChange={changeLocale}>
               <SelectTrigger id="locale" size="sm" class="w-40">
                 <SelectValue>{LOCALE_LABELS[locale()]}</SelectValue>

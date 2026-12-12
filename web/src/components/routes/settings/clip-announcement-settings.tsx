@@ -41,18 +41,14 @@ export function ClipAnnouncementRow() {
       {(user) => (
         <SettingRow
           title={t("Announce my clips")}
+          hint={t("Post your public clips to server webhooks.")}
           htmlFor={CLIP_ANNOUNCEMENTS_ID}
           description={
-            <>
-              {t(
-                "Let this server post your public clips to the webhooks it has configured.",
-              )}
-              <Show when={saveError()}>
-                <span role="alert" class="text-destructive mt-1 block">
-                  {saveError()}
-                </span>
-              </Show>
-            </>
+            saveError() ? (
+              <span role="alert" class="text-destructive block">
+                {saveError()}
+              </span>
+            ) : undefined
           }
         >
           <Switch

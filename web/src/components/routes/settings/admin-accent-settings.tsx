@@ -91,9 +91,7 @@ export function AdminAccentSettings(props: { config: AdminConfig }) {
     <SettingsSubsection
       id="accent-color"
       title={t("Accent color")}
-      description={t(
-        "Colors buttons, links, and highlights in the Alloy theme for everyone on this server.",
-      )}
+      hint={t("Applies to the Alloy theme for everyone on this server.")}
     >
       <div class="flex flex-wrap items-center gap-x-6 gap-y-4">
         <div

@@ -131,7 +131,7 @@ export function ThemeSettings() {
       <SettingsSubsection
         id="themes"
         title={t("Themes")}
-        description={t(
+        hint={t(
           "Pick a theme for both modes, or one of its swatches for just light or dark.",
         )}
         action={
@@ -229,12 +229,7 @@ function ColorSchemeSection(props: { theme: ThemeState }) {
     <SettingsSubsection id="color-scheme" title={t("Color scheme")}>
       <ColorSchemePicker theme={props.theme} />
       <SettingRows>
-        <SettingRow
-          title={t("Sync across devices")}
-          description={t(
-            "Use the same color scheme and themes everywhere you sign in.",
-          )}
-        >
+        <SettingRow title={t("Sync across devices")}>
           <Switch
             checked={props.theme.preferences.sync}
             onCheckedChange={(checked) => setThemeSync(checked)}

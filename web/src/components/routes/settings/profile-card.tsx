@@ -257,7 +257,6 @@ export function ProfileCard(props: ProfileCardProps) {
     () => [
       {
         autoComplete: "nickname",
-        description: t("Shown instead of your username."),
         label: t("Display name"),
         name: "displayName",
         placeholder: t("Optional"),

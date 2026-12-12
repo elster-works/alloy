@@ -21,57 +21,46 @@ import { useSettingsSaveBar } from "./settings-save-context"
 
 const MIB = 1024 * 1024
 const GIB = 1024 * MIB
-const FIELDS = [
+const FIELDS: readonly {
+  key: keyof UploadLimits
+  label: string
+  hint?: string
+  scale: number
+  max: number
+}[] = [
   {
     key: "screenshotMaxBytes",
     label: message("Screenshot size (MiB)"),
-    description: message(
-      "Maximum size of an uploaded screenshot and its stored PNG.",
-    ),
     scale: MIB,
     max: UPLOAD_MAX_BYTES,
   },
   {
     key: "screenshotMaxPixels",
     label: message("Screenshot resolution (megapixels)"),
-    description: message(
-      "Maximum width × height, including rotated screenshot edits.",
-    ),
+    hint: message("Maximum width × height, including rotated edits."),
     scale: 1_000_000,
     max: UPLOAD_MAX_PIXELS,
   },
   {
     key: "avatarMaxBytes",
     label: message("Avatar size (MiB)"),
-    description: message(
-      "Applies to uploaded avatars and avatars synced from sign-in providers.",
-    ),
+    hint: message("Includes avatars synced from sign-in providers."),
     scale: MIB,
     max: UPLOAD_MAX_BYTES,
   },
   {
     key: "bannerMaxBytes",
     label: message("Profile banner size (MiB)"),
-    description: message("Maximum size of an uploaded profile banner."),
     scale: MIB,
     max: UPLOAD_MAX_BYTES,
   },
   {
     key: "gameAssetMaxBytes",
     label: message("Game artwork size (MiB)"),
-    description: message(
-      "Maximum size of each uploaded game cover, hero, logo, or icon.",
-    ),
     scale: MIB,
     max: UPLOAD_MAX_BYTES,
   },
-] as const satisfies readonly {
-  key: keyof UploadLimits
-  label: string
-  description: string
-  scale: number
-  max: number
-}[]
+]
 
 type UploadLimitsDraft = { [Key in keyof UploadLimits]: string }
 
@@ -155,7 +144,7 @@ export function UploadLimitsSettingsContent(props: { config: AdminConfig }) {
             return (
               <SettingRow
                 title={t(field.label)}
-                description={t(field.description)}
+                hint={field.hint ? t(field.hint) : undefined}
                 htmlFor={field.key}
               >
                 <Input
@@ -186,18 +175,14 @@ export function UploadLimitsSettingsContent(props: { config: AdminConfig }) {
       <SettingsSubsection
         id="screenshots"
         title={t("Screenshots")}
-        description={t(
-          "Changes apply immediately to new uploads, screenshot edits, and queued screenshots when processing starts.",
-        )}
+        hint={t("Applies to new uploads, edits, and queued screenshots.")}
       >
         {renderFields(FIELDS.slice(0, 2))}
       </SettingsSubsection>
       <SettingsSubsection
         id="other-images"
         title={t("Profile images & artwork")}
-        description={t(
-          "File size limits before resizing. These images also have a 24-megapixel decoding limit.",
-        )}
+        hint={t("Limits apply before resizing (24 MP decode cap).")}
       >
         {renderFields(FIELDS.slice(2))}
       </SettingsSubsection>
@@ -279,15 +264,13 @@ function StorageLimitsSettings(props: { config: AdminConfig }) {
     <SettingsSubsection
       id="storage-limits"
       title={t("Storage & uploads")}
-      description={t(
-        "Applies to accounts created from now on and to upload links issued after saving.",
-      )}
+      hint={t("Applies to new accounts and future upload links.")}
     >
       <SettingRows>
         <SettingRow
           title={t("Default storage quota (GiB)")}
-          description={t(
-            "Storage each new account starts with. Leave empty for unlimited; admins can change it per user.",
+          hint={t(
+            "Starting quota for new accounts. Leave empty for unlimited.",
           )}
           htmlFor="default-storage-quota"
         >
@@ -308,9 +291,7 @@ function StorageLimitsSettings(props: { config: AdminConfig }) {
         </SettingRow>
         <SettingRow
           title={t("Upload link lifetime (minutes)")}
-          description={t(
-            "How long a clip upload has to finish before its upload link expires.",
-          )}
+          hint={t("Time before a clip upload link expires.")}
           htmlFor="upload-ttl"
         >
           <Input

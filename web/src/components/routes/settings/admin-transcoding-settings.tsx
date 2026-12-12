@@ -1,4 +1,5 @@
 import { query } from "@solidjs/router"
+import type { JSX } from "@solidjs/web"
 import { createMemo, createSignal, For, onSettled, Show } from "solid-js"
 
 import { api } from "@/api/client"
@@ -30,6 +31,7 @@ import {
 } from "@/components/routes/settings/admin-transcoding-validation"
 import {
   SettingsSections,
+  SettingsServiceStatus,
   SettingsSubsection,
 } from "@/components/routes/settings/settings-panel"
 import { useSettingsSaveBar } from "@/components/routes/settings/settings-save-context"
@@ -39,9 +41,7 @@ import {
   useActionFeedback,
   type ActionFeedback,
 } from "@/lib/use-action-feedback"
-import { Badge } from "@/ui/components/badge"
 import { Callout } from "@/ui/components/callout"
-import { FeedbackButton } from "@/ui/components/feedback-button"
 import { Input } from "@/ui/components/input"
 import { Section, SectionContent } from "@/ui/components/section"
 import {
@@ -52,7 +52,8 @@ import {
   SelectValue,
 } from "@/ui/components/select"
 import { SettingRow, SettingRows } from "@/ui/components/setting-row"
-import { RefreshCwIcon, TriangleAlertIcon } from "@/ui/icons"
+import { Spinner } from "@/ui/components/spinner"
+import { TriangleAlertIcon } from "@/ui/icons"
 
 /** The cached ffmpeg probe (`getAdminTranscodingCapabilities`). */
 const getTranscodingCapabilities = query(
@@ -169,54 +170,34 @@ export function TranscodingSettingsContent(props: { config: AdminConfig }) {
           <SettingsSubsection
             id="codec"
             title={t("Codec & encoding")}
-            description={
-              probe.loading() ? (
-                t("Detecting encoders...")
-              ) : probe.error() && !capabilities() ? (
-                // A failed probe says nothing about ffmpeg; Re-detect retries.
-                <span role="alert" class="text-destructive">
-                  {errorMessage(probe.error(), t("Couldn't detect encoders"))}
-                </span>
-              ) : (
-                (capabilities()?.version ?? t("ffmpeg not detected"))
-              )
-            }
             action={
-              <div class="flex min-w-0 items-center gap-2">
-                <Show when={capabilities()?.version ? capabilities() : null}>
-                  {(caps) => (
-                    <Badge variant={caps().jellyfin ? "accent" : "default"}>
-                      {ffmpegBadgeLabel(caps())}
-                    </Badge>
-                  )}
-                </Show>
-                <FeedbackButton
-                  type="button"
-                  variant="secondary"
-                  state={detectionFeedback.feedback().state}
-                  pendingLabel={t("Detecting...")}
-                  successLabel={t("Detected")}
-                  errorLabel={detectionErrorLabel(detectionFeedback.feedback())}
-                  onClick={() =>
-                    void detectionFeedback.run(
-                      probe.reDetect,
-                      t("Couldn't detect encoders"),
-                    )
-                  }
-                  disabled={probe.loading()}
-                  class="shrink-0"
-                >
-                  <RefreshCwIcon />
-                  {t("Re-detect")}
-                </FeedbackButton>
-              </div>
+              <TranscodingStatusHeader
+                capabilities={capabilities()}
+                loading={probe.loading()}
+                error={probe.error()}
+                feedback={detectionFeedback.feedback()}
+                onReDetect={() =>
+                  void detectionFeedback.run(
+                    probe.reDetect,
+                    t("Couldn't detect encoders"),
+                  )
+                }
+              />
             }
           >
+            <Show when={probe.error() && !capabilities()}>
+              <Callout tone="destructive" class="text-xs">
+                <TriangleAlertIcon />
+                <span>
+                  {errorMessage(probe.error(), t("Couldn't detect encoders"))}
+                </span>
+              </Callout>
+            </Show>
             <SettingRows>
               <TranscodingChoiceSetting
                 title={t("Video codec")}
-                description={t(
-                  "Default codec for every rendition. Individual tiers in the ladder can override it.",
+                hint={t(
+                  "Default for all renditions; individual tiers can override it.",
                 )}
                 id="transcoding-codec"
                 value={values().videoCodec}
@@ -229,11 +210,8 @@ export function TranscodingSettingsContent(props: { config: AdminConfig }) {
 
               <SettingRow
                 title={t("Hardware acceleration")}
-                description={t(
-                  "Encoder used for GPU-accelerated encoding. Decoding and scaling always stay on the CPU.",
-                )}
+                hint={t("Decoding and scaling always run on the CPU.")}
                 htmlFor="transcoding-hwaccel"
-                align="start"
                 stack
                 footer={
                   <HardwareAccelerationNote
@@ -290,11 +268,8 @@ export function TranscodingSettingsContent(props: { config: AdminConfig }) {
               <Show when={values().hardwareAcceleration === "vaapi"}>
                 <SettingRow
                   title={t("VA-API device")}
-                  description={t(
-                    "Render node passed to ffmpeg for VA-API encoding.",
-                  )}
                   htmlFor="transcoding-vaapi-device"
-                  align="start"
+                  align={validation().vaapiDeviceMessage ? "start" : "center"}
                   stack
                 >
                   <div class="flex w-full flex-col gap-1.5 @lg:w-56">
@@ -327,9 +302,7 @@ export function TranscodingSettingsContent(props: { config: AdminConfig }) {
             <SettingRows>
               <TranscodingChoiceSetting
                 title={t("Audio bitrate")}
-                description={t(
-                  "Stereo AAC bitrate applied to every rendition.",
-                )}
+                hint={t("Stereo AAC bitrate for all renditions.")}
                 id="transcoding-audio"
                 value={values().audioBitrateKbps}
                 options={AUDIO_BITRATES}
@@ -348,9 +321,7 @@ export function TranscodingSettingsContent(props: { config: AdminConfig }) {
           />
 
           <p class="text-foreground-dim text-xs">
-            {t(
-              "Changes apply to new uploads. Existing clips re-encode in the background and keep playing their current renditions until replacements are ready.",
-            )}
+            {t("Existing clips re-encode in the background.")}
           </p>
         </SettingsSections>
       </SectionContent>
@@ -367,13 +338,72 @@ export function TranscodingSettingsContent(props: { config: AdminConfig }) {
   }
 }
 
+function TranscodingStatusHeader(props: {
+  capabilities: TranscodingCapabilities | null
+  loading: boolean
+  error: unknown
+  feedback: ActionFeedback
+  onReDetect: () => void
+}) {
+  const badge = createMemo<{
+    label: JSX.Element
+    variant: "default" | "accent" | "danger"
+    tooltip?: string
+  }>(() => {
+    if (props.loading) {
+      return {
+        label: (
+          <>
+            <Spinner class="size-3" />
+            {t("Detecting...")}
+          </>
+        ),
+        variant: "default",
+      }
+    }
+    if (props.error && !props.capabilities) {
+      return {
+        label: t("Unavailable"),
+        variant: "danger",
+        tooltip: errorMessage(props.error, t("Couldn't detect encoders")),
+      }
+    }
+    if (props.capabilities?.version) {
+      return {
+        label: ffmpegBadgeLabel(props.capabilities),
+        variant: props.capabilities.jellyfin ? "accent" : "default",
+        tooltip: props.capabilities.version,
+      }
+    }
+    return {
+      label: t("ffmpeg not detected"),
+      variant: "danger",
+    }
+  })
+
+  return (
+    <SettingsServiceStatus
+      badge={badge().label}
+      badgeVariant={badge().variant}
+      badgeTooltip={badge().tooltip}
+      refreshLabel={t("Re-detect")}
+      refreshState={props.feedback.state}
+      refreshPendingLabel={t("Detecting...")}
+      refreshSuccessLabel={t("Detected")}
+      refreshErrorLabel={detectionErrorLabel(props.feedback)}
+      refreshDisabled={props.loading}
+      onRefresh={props.onReDetect}
+    />
+  )
+}
+
 function detectionErrorLabel(feedback: ActionFeedback): string {
   return feedback.state === "error" ? feedback.message : t("Try again")
 }
 
 function TranscodingChoiceSetting<T extends string | number>(props: {
   title: string
-  description: string
+  hint?: string
   id: string
   value: T
   options: readonly T[]
@@ -381,13 +411,7 @@ function TranscodingChoiceSetting<T extends string | number>(props: {
   onChange: (value: T) => void
 }) {
   return (
-    <SettingRow
-      title={props.title}
-      description={props.description}
-      htmlFor={props.id}
-      align="start"
-      stack
-    >
+    <SettingRow title={props.title} hint={props.hint} htmlFor={props.id} stack>
       <Select
         value={String(props.value)}
         onValueChange={(next) => {

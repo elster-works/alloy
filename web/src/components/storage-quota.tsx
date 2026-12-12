@@ -10,6 +10,7 @@ import {
   type StorageUsageTone,
 } from "@/lib/storage-format"
 import { getStorageUsage, userKeys } from "@/lib/user-queries"
+import { InfoTooltip } from "@/ui/components/info-tooltip"
 import { Progress } from "@/ui/components/progress"
 import { cn } from "@/ui/lib/utils"
 
@@ -77,11 +78,11 @@ function StorageQuotaView(props: {
   return (
     <div class={cn("flex flex-col gap-3 py-4", props.class)}>
       <div class="flex items-center justify-between gap-4">
-        <div class="min-w-0">
+        <div class="flex min-w-0 items-center gap-1.5">
           <div class="text-sm font-medium">{t("Storage")}</div>
-          <p class="text-foreground-dim mt-0.5 text-xs">
+          <InfoTooltip>
             {t("Source clips count toward your quota. Encoded copies do not.")}
-          </p>
+          </InfoTooltip>
         </div>
         <div
           class={cn(

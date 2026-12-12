@@ -2,11 +2,7 @@ import type { TranslationCatalog } from "../catalog"
 
 export const ACCOUNT_MESSAGES = {
   " and {count} {label}": " und {count} {label}",
-  "A secret, shown once, that gets you back in if you lose every passkey.":
-    "Ein Geheimnis, das nur einmal angezeigt wird und dich wieder in dein Konto lässt, wenn du alle Passkeys verlierst.",
   Account: "Konto",
-  "Actions here affect your whole account.":
-    "Aktionen hier betreffen dein gesamtes Konto.",
   "Active now": "Gerade aktiv",
   "Active within the last hour": "In der letzten Stunde aktiv",
   "Add a passkey": "Passkey hinzufügen",
@@ -25,10 +21,6 @@ export const ACCOUNT_MESSAGES = {
   "Avatar imported from {provider}": "Avatar von {provider} importiert",
   "Back to sign in": "Zurück zur Anmeldung",
   Banner: "Banner",
-  "Browsers signed in to your account.":
-    "Browser, die bei deinem Konto angemeldet sind.",
-  "Connect additional sign-in methods to your account.":
-    "Verbinde weitere Anmeldemethoden mit deinem Konto.",
   Connected: "Verbunden",
   "Connected as {label}": "Verbunden als {label}",
   "Continue with a passkey": "Mit Passkey fortfahren",
@@ -101,8 +93,6 @@ export const ACCOUNT_MESSAGES = {
     "Gib diesem Passkey einen Namen, damit du ihn später wiedererkennst.",
   "Hide your profile and clips until you reactivate your account.":
     "Blende dein Profil und deine Clips aus, bis du dein Konto reaktivierst.",
-  "How you appear to everyone else on this server. Click the banner or picture to change it.":
-    "Wie du für alle anderen auf diesem Server erscheinst. Klicke auf das Banner oder Bild, um es zu ändern.",
   "I've saved it": "Ich habe ihn gespeichert",
   Identity: "Identität",
   "If you lose every passkey, open {url} and enter your username and this key.":
@@ -125,10 +115,8 @@ export const ACCOUNT_MESSAGES = {
     "Dein Wiederherstellungsschlüssel wird erstellt…",
   "Most viewed": "Meiste Aufrufe",
   "Name (optional)": "Name (optional)",
-  "No passkeys yet. Add one for faster, password-free sign-in.":
-    "Noch keine Passkeys. Füge einen hinzu, um dich schneller und ohne Passwort anzumelden.",
-  "No recovery key yet. Make one so you can get back in if you lose every passkey.":
-    "Noch kein Wiederherstellungsschlüssel. Erstelle einen, damit du wieder in dein Konto kommst, wenn du alle Passkeys verlierst.",
+  "No passkeys yet.": "Noch keine Passkeys.",
+  "No recovery key yet.": "Noch kein Wiederherstellungsschlüssel.",
   "No users found": "Keine Nutzer gefunden",
   "Not linked": "Nicht verknüpft",
   "Not now": "Nicht jetzt",
@@ -176,8 +164,8 @@ export const ACCOUNT_MESSAGES = {
   "Set up your profile": "Richte dein Profil ein",
   "Show profile": "Profil anzeigen",
   "Show this profile?": "Dieses Profil anzeigen?",
-  "Shown instead of your username.":
-    "Wird anstelle deines Nutzernamens angezeigt.",
+  "Shown once. Recovers your account if you lose all passkeys.":
+    "Wird einmal angezeigt. Stellt dein Konto wieder her, falls du alle Passkeys verlierst.",
   "Sign in": "Anmelden",
   "Sign in again before linking this account.":
     "Melde dich erneut an, bevor du dieses Konto verknüpfst.",

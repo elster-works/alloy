@@ -37,9 +37,9 @@ const inputGroupAddonVariants = cva(
     variants: {
       align: {
         "inline-start":
-          "order-first pl-2 has-[>button]:ml-[-0.3rem] has-[>kbd]:ml-[-0.15rem]",
+          "order-first pl-2 has-[>button]:ml-[-0.3rem] has-[>a]:ml-[-0.3rem] has-[>kbd]:ml-[-0.15rem]",
         "inline-end":
-          "order-last pr-2 has-[>button]:mr-[-0.3rem] has-[>kbd]:mr-[-0.15rem]",
+          "order-last pr-2 has-[>button]:mr-[-0.3rem] has-[>a]:mr-[-0.3rem] has-[>kbd]:mr-[-0.15rem]",
         "block-start":
           "order-first w-full justify-start px-2.5 pt-2 group-has-[>input]/input-group:pt-2 [.border-b]:pb-2",
         "block-end":
@@ -66,7 +66,10 @@ function InputGroupAddon(
       // Clicking the addon's text focuses the group's input; a caller's
       // onClick replaces this, as it did before.
       onClick={(event) => {
-        if (event.target instanceof Element && event.target.closest("button")) {
+        if (
+          event.target instanceof Element &&
+          event.target.closest("button, a")
+        ) {
           return
         }
         event.currentTarget.parentElement?.querySelector("input")?.focus()
