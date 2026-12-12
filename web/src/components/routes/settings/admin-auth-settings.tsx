@@ -25,28 +25,22 @@ type AuthToggleKey = keyof UpdateAdminAuthConfigRequest
 const AUTH_TOGGLES: {
   key: AuthToggleKey
   label: string
-  description: string
+  hint?: string
 }[] = [
   {
     key: "openRegistrations",
     label: t("Open registrations"),
-    description: t(
-      "Let anyone create an account with a passkey. Single sign-on has its own Create accounts setting.",
+    hint: t(
+      "Passkey sign-up only. Single sign-on has its own Create accounts setting.",
     ),
   },
   {
     key: "passkeyEnabled",
     label: t("Passkeys"),
-    description: t(
-      "Enable password-free sign-in and registration with passkeys.",
-    ),
   },
   {
     key: "requireAuthToBrowse",
     label: t("Require sign-in to browse"),
-    description: t(
-      "Redirect signed-out visitors to login before they can browse.",
-    ),
   },
 ]
 
@@ -70,21 +64,11 @@ export function AuthSettingsContent(props: { config: AdminConfig }) {
     <Section>
       <SectionContent class="py-0">
         <SettingsSections>
-          <SettingsSubsection
-            id="sign-in"
-            title={t("Sign-in")}
-            description={t(
-              "Who can create an account and how they authenticate.",
-            )}
-          >
+          <SettingsSubsection id="sign-in" title={t("Sign-in")}>
             <SettingRows>
               <For each={AUTH_TOGGLES}>
                 {(item) => (
-                  <SettingRow
-                    title={item.label}
-                    description={item.description}
-                    align="start"
-                  >
+                  <SettingRow title={item.label} hint={item.hint}>
                     <Switch
                       checked={props.config[item.key]}
                       onCheckedChange={(enabled, details) => {
@@ -136,7 +120,7 @@ function SignUpNotice(props: { config: AdminConfig }) {
         <InfoIcon />
         <span>
           {t(
-            "Open registrations is off, but {provider} still creates accounts on first sign-in. Turn off Create accounts under Single sign-on to stop it.",
+            "{provider} still creates accounts on first sign-in. Disable Create accounts below to stop it.",
             { provider: props.config.oidc.displayName },
           )}
         </span>

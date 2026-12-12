@@ -45,9 +45,7 @@ export function AdminWebhooksCard() {
       <div class="flex flex-col gap-4">
         <SettingsIntro action={<CreateWebhookDialog />}>
           <p>
-            {t(
-              "Every public clip is announced once per webhook. Authors can opt out in their preferences.",
-            )}
+            {t("Announces public clips once per webhook. Authors can opt out.")}
           </p>
         </SettingsIntro>
 

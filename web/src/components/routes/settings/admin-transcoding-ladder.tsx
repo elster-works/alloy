@@ -105,8 +105,8 @@ export function TranscodingLadder(props: {
     <SettingsSubsection
       id="ladder"
       title={t("Rendition ladder")}
-      description={t(
-        "Every upload is encoded into these renditions. Tiers above the source resolution are skipped, and the selected link preview tier powers social embeds.",
+      hint={t(
+        "Tiers above the source resolution are skipped. Link preview is used for social embeds.",
       )}
       action={
         <Button

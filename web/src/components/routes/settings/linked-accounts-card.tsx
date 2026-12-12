@@ -50,11 +50,7 @@ export function LinkedAccountsCard(props: LinkedAccountsCardProps) {
   const actions = useLinkedAccountActions(props)
 
   return (
-    <SettingsSubsection
-      id="linked-accounts"
-      title={t("Linked accounts")}
-      description={t("Connect additional sign-in methods to your account.")}
-    >
+    <SettingsSubsection id="linked-accounts" title={t("Linked accounts")}>
       <Show when={actions.actionError()}>
         {(failure) => (
           <Callout tone="destructive" class="mb-3">

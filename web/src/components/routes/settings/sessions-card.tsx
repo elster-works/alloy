@@ -92,7 +92,6 @@ function SessionsList() {
     <SettingsSubsection
       id="sessions"
       title={t("Sessions")}
-      description={t("Browsers signed in to your account.")}
       action={
         <Show when={hasOtherSessions()}>
           <Button
@@ -242,11 +241,7 @@ function sessionActivity(session: AuthSessionSummary, now: number): string {
 /** The load failure, with a retry that refetches before re-rendering. */
 function sessionsLoadError(error: () => unknown, reset: () => void) {
   return (
-    <SettingsSubsection
-      id="sessions"
-      title={t("Sessions")}
-      description={t("Browsers signed in to your account.")}
-    >
+    <SettingsSubsection id="sessions" title={t("Sessions")}>
       <LoadErrorCallout
         message={errorMessage(error(), t("Couldn't load sessions"))}
         onRetry={() => {

@@ -16,6 +16,7 @@ import {
 import { ToggleRow } from "@/components/routes/settings/admin-oidc-fields"
 import {
   SettingsSections,
+  SettingsServiceStatus,
   SettingsSubsection,
 } from "@/components/routes/settings/settings-panel"
 import { useSettingsSaveBar } from "@/components/routes/settings/settings-save-context"
@@ -29,17 +30,26 @@ import {
 } from "@/lib/use-action-feedback"
 import { usePolling } from "@/lib/use-polling"
 import { Callout } from "@/ui/components/callout"
-import { FeedbackButton } from "@/ui/components/feedback-button"
 import { Input } from "@/ui/components/input"
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "@/ui/components/input-group"
 import { Section, SectionContent } from "@/ui/components/section"
 import { SettingRow, SettingRows } from "@/ui/components/setting-row"
+import { Spinner } from "@/ui/components/spinner"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/ui/components/tooltip"
 import {
   CircleAlertIcon,
-  CircleCheckIcon,
   ExternalLinkIcon,
-  InfoIcon,
   Loader2Icon,
-  RefreshCwIcon,
+  RotateCcwIcon,
 } from "@/ui/icons"
 
 /** `GameIdentificationConfig.model` in the API contract. */
@@ -96,9 +106,7 @@ function modelError(value: string): string | null {
   if (model.length > MODEL_MAX_LENGTH)
     return t("Use at most {count} characters.", { count: MODEL_MAX_LENGTH })
   if (!MODEL_PATTERN.test(model))
-    return t(
-      "Use owner/name, optionally followed by @revision, or a plain name. Only letters, digits, dots, dashes and underscores.",
-    )
+    return t("Use owner/name[@revision] or a local model name.")
   return null
 }
 
@@ -176,6 +184,7 @@ export function GameIdentificationSettingsContent(props: {
   const saved = () => props.config.gameIdentification
   const defaults = () => props.config.defaults.gameIdentification
   const classifier = useClassifierStatus()
+  const checkFeedback = useActionFeedback()
   const saveConfig = useAdminConfigMutation(
     (body: UpdateAdminGameIdentificationConfigRequest) =>
       api.updateAdminGameIdentificationConfig({ body }),
@@ -202,6 +211,12 @@ export function GameIdentificationSettingsContent(props: {
 
   const urlMessage = createMemo(() => urlError(draft().url))
   const modelMessage = createMemo(() => modelError(draft().model))
+  const modelLink = createMemo(() =>
+    modelMessage() === null ? huggingFaceUrl(draft().model) : null,
+  )
+  const showDefaultModel = createMemo(
+    () => draft().model.trim() !== defaults().model,
+  )
   const dirty = createMemo(() => {
     const patch = patchFromDraft(draft(), saved())
     return (
@@ -217,6 +232,12 @@ export function GameIdentificationSettingsContent(props: {
     valid: () => urlMessage() === null && modelMessage() === null,
   })
 
+  const recheck = () =>
+    void checkFeedback.run(async () => {
+      await classifier.check()
+      if (classifier.error()) throw classifier.error()
+    }, t("Couldn't check the classifier"))
+
   return (
     <Section>
       <SectionContent class="py-0">
@@ -224,16 +245,21 @@ export function GameIdentificationSettingsContent(props: {
           <SettingsSubsection
             id="classifier"
             title={t("Classifier")}
-            description={t(
-              "When someone uploads a clip, Alloy sends a few of its frames to an alloy-ml classifier and suggests the games it recognizes.",
+            hint={t(
+              "Sends clip frames to alloy-ml to suggest the game on upload.",
             )}
+            action={
+              <ClassifierStatusHeader
+                status={classifier.status()}
+                error={classifier.error()}
+                feedback={checkFeedback.feedback()}
+                onRecheck={recheck}
+              />
+            }
           >
             <SettingRows>
               <ToggleRow
                 title={t("Enabled")}
-                description={t(
-                  "Show suggested games under the game picker of new uploads.",
-                )}
                 checked={draft().enabled}
                 onCheckedChange={(enabled) =>
                   form().setValue("enabled", enabled)
@@ -242,9 +268,6 @@ export function GameIdentificationSettingsContent(props: {
               <FieldRow
                 id="game-identification-url"
                 title={t("Classifier URL")}
-                description={t(
-                  "Where alloy-ml listens. Leave empty to turn suggestions off.",
-                )}
                 error={urlMessage()}
               >
                 <Input
@@ -265,67 +288,110 @@ export function GameIdentificationSettingsContent(props: {
               <FieldRow
                 id="game-identification-model"
                 title={t("Model")}
-                description={t(
-                  "A Hugging Face repository, owner/name with an optional @revision, that the classifier downloads on first use. A name without a slash is a model placed on the classifier's disk by hand.",
+                hint={t(
+                  "Hugging Face repo (owner/name[@revision]) or a local model name.",
                 )}
                 error={modelMessage()}
-                actions={
-                  <ModelActions
-                    model={draft().model}
-                    valid={modelMessage() === null}
-                    defaultModel={defaults().model}
+              >
+                <InputGroup>
+                  <InputGroupInput
+                    id="game-identification-model"
+                    autocomplete="off"
+                    autocapitalize="off"
+                    spellcheck={false}
+                    maxlength={MODEL_MAX_LENGTH}
+                    value={draft().model}
+                    placeholder={defaults().model}
                     disabled={saving()}
-                    onUseDefault={() =>
-                      form().setValue("model", defaults().model)
+                    aria-invalid={modelMessage() ? "true" : undefined}
+                    class="px-3"
+                    onInput={(event) =>
+                      form().setValue("model", event.currentTarget.value)
                     }
                   />
-                }
-              >
-                <Input
-                  id="game-identification-model"
-                  autocomplete="off"
-                  autocapitalize="off"
-                  spellcheck={false}
-                  maxlength={MODEL_MAX_LENGTH}
-                  value={draft().model}
-                  placeholder={defaults().model}
-                  disabled={saving()}
-                  aria-invalid={modelMessage() ? "true" : undefined}
-                  onInput={(event) =>
-                    form().setValue("model", event.currentTarget.value)
-                  }
-                />
+                  <Show when={showDefaultModel() || modelLink()}>
+                    <InputGroupAddon align="inline-end" class="gap-0.5">
+                      <Show when={showDefaultModel()}>
+                        <Tooltip delay={150}>
+                          <TooltipTrigger
+                            render={(triggerProps) => (
+                              <InputGroupButton
+                                {...triggerProps}
+                                size="icon-xs"
+                                disabled={saving()}
+                                aria-label={t("Use default ({model})", {
+                                  model: defaults().model,
+                                })}
+                                class="text-foreground-dim hover:text-foreground"
+                                onClick={() =>
+                                  form().setValue("model", defaults().model)
+                                }
+                              >
+                                <RotateCcwIcon class="size-3.5" />
+                              </InputGroupButton>
+                            )}
+                          />
+                          <TooltipContent>
+                            {t("Use default ({model})", {
+                              model: defaults().model,
+                            })}
+                          </TooltipContent>
+                        </Tooltip>
+                      </Show>
+                      <Show when={modelLink()}>
+                        {(href) => (
+                          <Tooltip delay={150}>
+                            <TooltipTrigger
+                              render={(triggerProps) => (
+                                <a
+                                  {...triggerProps}
+                                  href={href()}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  aria-label={t("View on Hugging Face")}
+                                  class="text-foreground-dim hover:text-foreground focus-visible:ring-ring inline-flex size-6 items-center justify-center rounded-[calc(var(--radius)-3px)] transition-colors outline-none focus-visible:ring-2"
+                                >
+                                  <ExternalLinkIcon class="size-3.5" />
+                                </a>
+                              )}
+                            />
+                            <TooltipContent>
+                              {t("View on Hugging Face")}
+                            </TooltipContent>
+                          </Tooltip>
+                        )}
+                      </Show>
+                    </InputGroupAddon>
+                  </Show>
+                </InputGroup>
               </FieldRow>
             </SettingRows>
-          </SettingsSubsection>
 
-          <ClassifierStatusSection
-            status={classifier.status()}
-            error={classifier.error()}
-            check={classifier.check}
-            dirty={dirty()}
-          />
+            <ClassifierStatusAlert
+              status={classifier.status()}
+              error={classifier.error()}
+            />
+          </SettingsSubsection>
         </SettingsSections>
       </SectionContent>
     </Section>
   )
 }
 
-/** A text setting whose input, message and actions share the control column. */
+/** A text setting whose input and validation message share the control column. */
 function FieldRow(props: {
   id: string
   title: string
-  description: string
+  hint?: JSX.Element
   error: string | null
-  actions?: JSX.Element
   children: JSX.Element
 }) {
   return (
     <SettingRow
       title={props.title}
-      description={props.description}
+      hint={props.hint}
       htmlFor={props.id}
-      align="start"
+      align={props.error ? "start" : "center"}
       stack
     >
       <div class="flex w-full flex-col gap-1.5 @lg:w-96">
@@ -333,122 +399,146 @@ function FieldRow(props: {
         <Show when={props.error}>
           {(message) => <p class="text-destructive text-2xs">{message()}</p>}
         </Show>
-        {props.actions}
       </div>
     </SettingRow>
   )
 }
 
-function ModelActions(props: {
-  model: string
-  valid: boolean
-  defaultModel: string
-  disabled: boolean
-  onUseDefault: () => void
+function ClassifierStatusHeader(props: {
+  status: GameIdentificationStatus | null
+  error: unknown
+  feedback: ActionFeedback
+  onRecheck: () => void
 }) {
-  const link = () => (props.valid ? huggingFaceUrl(props.model) : null)
-  const showDefault = () => props.model.trim() !== props.defaultModel
+  const badge = createMemo<{
+    label: JSX.Element
+    variant: "default" | "accent" | "danger"
+    tooltip?: string
+  }>(() => {
+    if (props.error !== null) {
+      return {
+        label: t("Unavailable"),
+        variant: "danger",
+        tooltip: errorMessage(props.error, t("Couldn't check the classifier")),
+      }
+    }
+    const status = props.status
+    if (!status) {
+      return {
+        label: (
+          <>
+            <Spinner class="size-3" />
+            {t("Checking...")}
+          </>
+        ),
+        variant: "default",
+      }
+    }
+    switch (status.state) {
+      case "ready":
+        return {
+          label: status.serviceVersion
+            ? t("alloy-ml {version}", { version: status.serviceVersion })
+            : t("Ready"),
+          variant: "accent",
+          tooltip: readyDetail(status),
+        }
+      case "downloading":
+        return {
+          label: (
+            <>
+              <Spinner class="size-3" />
+              {t("Downloading")}
+            </>
+          ),
+          variant: "accent",
+          tooltip: t("Downloading {model}…", { model: status.model }),
+        }
+      case "failed":
+        return {
+          label: t("Failed"),
+          variant: "danger",
+          tooltip:
+            status.message ??
+            t("Couldn't load {model}", { model: status.model }),
+        }
+      case "unreachable":
+        return {
+          label: t("Unreachable"),
+          variant: "danger",
+          tooltip: status.message ?? t("Couldn't reach the classifier"),
+        }
+      case "unconfigured":
+        return { label: t("Not set"), variant: "default" }
+      case "disabled":
+        return { label: t("Disabled"), variant: "default" }
+    }
+  })
+
   return (
-    <Show when={link() || showDefault()}>
-      <div class="text-foreground-dim flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-        <Show when={link()}>
-          {(href) => (
-            <a
-              href={href()}
-              target="_blank"
-              rel="noopener noreferrer"
-              class="hover:text-foreground inline-flex items-center gap-1 underline underline-offset-2"
-            >
-              {t("View on Hugging Face")}
-              <ExternalLinkIcon class="size-3" />
-            </a>
-          )}
-        </Show>
-        <Show when={showDefault()}>
-          <button
-            type="button"
-            disabled={props.disabled}
-            class="hover:text-foreground min-w-0 text-left break-all underline underline-offset-2 disabled:opacity-50"
-            onClick={() => props.onUseDefault()}
-          >
-            {t("Use the default, {model}", { model: props.defaultModel })}
-          </button>
-        </Show>
-      </div>
-    </Show>
+    <SettingsServiceStatus
+      badge={badge().label}
+      badgeVariant={badge().variant}
+      badgeTooltip={badge().tooltip}
+      refreshLabel={t("Check again")}
+      refreshState={props.feedback.state}
+      refreshPendingLabel={t("Checking...")}
+      refreshSuccessLabel={t("Checked")}
+      refreshErrorLabel={checkErrorLabel(props.feedback)}
+      refreshDisabled={props.status === null && props.error === null}
+      onRefresh={props.onRecheck}
+    />
   )
 }
 
-function ClassifierStatusSection(props: {
+function ClassifierStatusAlert(props: {
   status: GameIdentificationStatus | null
   error: unknown
-  check: () => Promise<void>
-  dirty: boolean
 }) {
-  const feedback = useActionFeedback()
-  const recheck = () =>
-    void feedback.run(async () => {
-      await props.check()
-      if (props.error) throw props.error
-    }, t("Couldn't check the classifier"))
-
   return (
-    <SettingsSubsection
-      id="classifier-status"
-      title={t("Status")}
-      description={
-        props.status?.serviceVersion
-          ? t("alloy-ml {version}", { version: props.status.serviceVersion })
-          : undefined
-      }
-      action={
-        <FeedbackButton
-          type="button"
-          variant="secondary"
-          state={feedback.feedback().state}
-          pendingLabel={t("Checking...")}
-          successLabel={t("Checked")}
-          errorLabel={checkErrorLabel(feedback.feedback())}
-          onClick={recheck}
-          disabled={props.status === null && props.error === null}
-          class="shrink-0"
-        >
-          <RefreshCwIcon />
-          {t("Check again")}
-        </FeedbackButton>
-      }
-    >
-      <Show when={props.dirty}>
-        <p class="text-foreground-dim flex items-center gap-1.5 text-xs">
-          <InfoIcon class="size-3.5 shrink-0" />
-          {t("This is the status of the saved settings. Save to check yours.")}
-        </p>
+    <>
+      <Show when={props.error !== null}>
+        <Callout tone="destructive" class="text-xs">
+          <CircleAlertIcon />
+          <StatusText
+            title={t("Couldn't check the classifier")}
+            message={errorMessage(props.error, t("Something went wrong"))}
+          />
+        </Callout>
       </Show>
-      <Show
-        when={props.error === null}
-        fallback={
-          <Callout tone="destructive">
-            <CircleAlertIcon />
-            <StatusText
-              title={t("Couldn't check the classifier")}
-              detail={errorMessage(props.error, t("Something went wrong"))}
-            />
-          </Callout>
-        }
-      >
-        <Show
-          when={props.status}
-          fallback={
-            <p class="text-foreground-dim flex items-center gap-1.5 text-xs">
-              <Loader2Icon class="size-3.5 shrink-0 animate-spin" />
-              {t("Checking the classifier…")}
-            </p>
-          }
-        >
-          {(status) => <StatusBody status={status()} />}
-        </Show>
+      <Show when={props.error === null ? props.status : null}>
+        {(status) => (
+          <>
+            <Show when={status().state === "downloading"}>
+              <Callout tone="info" role="status" class="text-xs">
+                <Loader2Icon class="text-info animate-spin" />
+                <span class="animate-text-shimmer font-medium">
+                  {t("Downloading {model}…", { model: status().model })}
+                </span>
+              </Callout>
+            </Show>
+            <Show when={status().state === "failed"}>
+              <Callout tone="destructive" class="text-xs">
+                <CircleAlertIcon />
+                <StatusText
+                  title={t("Couldn't load {model}", { model: status().model })}
+                  message={status().message}
+                />
+              </Callout>
+            </Show>
+            <Show when={status().state === "unreachable"}>
+              <Callout tone="destructive" class="text-xs">
+                <CircleAlertIcon />
+                <StatusText
+                  title={t("Couldn't reach the classifier")}
+                  message={status().message}
+                />
+              </Callout>
+            </Show>
+          </>
+        )}
       </Show>
-    </SettingsSubsection>
+    </>
   )
 }
 
@@ -456,89 +546,20 @@ function checkErrorLabel(feedback: ActionFeedback): string {
   return feedback.state === "error" ? feedback.message : t("Try again")
 }
 
-function StatusBody(props: { status: GameIdentificationStatus }) {
-  return (
-    <>
-      <Show when={props.status.state === "ready"}>
-        <Callout>
-          <CircleCheckIcon class="text-success" />
-          <StatusText
-            title={t("Ready to suggest games")}
-            detail={readyDetail(props.status)}
-          />
-        </Callout>
-      </Show>
-      <Show when={props.status.state === "downloading"}>
-        <Callout tone="info" role="status">
-          <Loader2Icon class="text-info animate-spin" />
-          <StatusText
-            title={
-              <span class="animate-text-shimmer">
-                {t("Downloading {model}…", { model: props.status.model })}
-              </span>
-            }
-            detail={t(
-              "The classifier is fetching a couple hundred megabytes from Hugging Face, which can take a few minutes. Suggestions start working as soon as it finishes, even if you close settings.",
-            )}
-          />
-        </Callout>
-      </Show>
-      <Show when={props.status.state === "failed"}>
-        <Callout tone="destructive">
-          <CircleAlertIcon />
-          <StatusText
-            title={t("Couldn't load {model}", { model: props.status.model })}
-            message={props.status.message}
-            detail={t(
-              "Suggestions stay off until it loads. A failed download is retried when you check again after a minute.",
-            )}
-          />
-        </Callout>
-      </Show>
-      <Show when={props.status.state === "unreachable"}>
-        <Callout tone="destructive">
-          <CircleAlertIcon />
-          <StatusText
-            title={t("Couldn't reach the classifier")}
-            message={props.status.message}
-            detail={t(
-              "Check the URL and that alloy-ml is running. Uploads work without suggestions meanwhile.",
-            )}
-          />
-        </Callout>
-      </Show>
-      <Show when={props.status.state === "unconfigured"}>
-        <p class="text-foreground-dim text-xs">
-          {t("Add the classifier URL above to start suggesting games.")}
-        </p>
-      </Show>
-      <Show when={props.status.state === "disabled"}>
-        <p class="text-foreground-dim text-xs">
-          {t("Game suggestions are off. New uploads don't ask the classifier.")}
-        </p>
-      </Show>
-    </>
-  )
-}
-
 function readyDetail(status: GameIdentificationStatus): string {
   const info = status.modelInfo
   if (!info) return status.model
   const games = tp(info.classes, "{count} game", "{count} games")
   return info.trainedAt
-    ? t("{model} · recognizes {games} · trained {date}", {
+    ? t("{model} · {games} · trained {date}", {
         model: status.model,
         games,
         date: formatCalendarDate(info.trainedAt),
       })
-    : t("{model} · recognizes {games}", { model: status.model, games })
+    : t("{model} · {games}", { model: status.model, games })
 }
 
-function StatusText(props: {
-  title: JSX.Element
-  detail: string
-  message?: string | null
-}) {
+function StatusText(props: { title: JSX.Element; message?: string | null }) {
   return (
     <div class="flex min-w-0 flex-col gap-0.5">
       <p class="text-foreground font-medium break-words">{props.title}</p>
@@ -549,7 +570,6 @@ function StatusText(props: {
           </p>
         )}
       </Show>
-      <p class="text-foreground-muted text-xs break-words">{props.detail}</p>
     </div>
   )
 }

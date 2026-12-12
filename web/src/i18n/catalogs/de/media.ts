@@ -91,8 +91,6 @@ export const MEDIA_MESSAGES = {
   "Description can be at most {max} characters":
     "Die Beschreibung darf höchstens {max} Zeichen lang sein",
   "Detecting game…": "Spiel wird erkannt…",
-  "Download a zip archive with the original files for your clips.":
-    "Lade ein ZIP-Archiv mit den Originaldateien deiner Clips herunter.",
   "Download clips": "Clips herunterladen",
   Downloading: "Wird heruntergeladen",
   "Drag image to reposition crop":
@@ -288,6 +286,8 @@ export const MEDIA_MESSAGES = {
   Volume: "Lautstärke",
   "Wide page header": "Breiter Seitenkopf",
   "Your library is empty": "Deine Bibliothek ist leer",
+  "Zip archive of your original files.":
+    "ZIP-Archiv mit deinen Originaldateien.",
   Zoom: "Zoom",
   "Zoom in": "Vergrößern",
   "Zoom out": "Verkleinern",

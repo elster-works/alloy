@@ -283,10 +283,10 @@ const CATEGORIES = [
       message("Classifier"),
       message("Classifier URL"),
       message("Model"),
-      message("Status"),
     ],
     aliases: [
       alias("alloy-ml"),
+      alias("status", message("Classifier")),
       alias("machine learning", message("Classifier")),
       alias("game detection", message("Game suggestions")),
       alias("identify games", message("Game suggestions")),

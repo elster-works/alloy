@@ -197,11 +197,11 @@ export function InviteDialog() {
           copy={{
             confirmTitle: t("Invite someone"),
             confirmDescription: t(
-              "Create a link that lets one person make an account here with a username and a passkey.",
+              "Create a one-time link to register an account with a passkey.",
             ),
             resultTitle: t("Invite link"),
             resultDescription: t(
-              "Send this link to the person you're inviting. It works once, for 7 days, and you can't see it again after closing this.",
+              "Single-use, expires in 7 days. Won't be shown again.",
             ),
           }}
         />
@@ -230,13 +230,13 @@ export function PasskeyLinkDialog(props: {
               username: props.user.username,
             }),
             confirmDescription: t(
-              "Whoever opens the link can add a passkey to this account and sign in. It replaces any earlier link for this account.",
+              "Lets the recipient add a passkey and sign in. Replaces any earlier link.",
             ),
             resultTitle: t("Passkey link for {username}", {
               username: props.user.username,
             }),
             resultDescription: t(
-              "Send them this link. It lets them add a passkey and sign in. It works once, for an hour, and you can't see it again after closing this.",
+              "Single-use, expires in 1 hour. Won't be shown again.",
             ),
           }}
         />

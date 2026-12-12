@@ -36,9 +36,7 @@ function RecoveryKeySubsection(props: {
     <SettingsSubsection
       id="recovery-key"
       title={t("Recovery key")}
-      description={t(
-        "A secret, shown once, that gets you back in if you lose every passkey.",
-      )}
+      hint={t("Shown once. Recovers your account if you lose all passkeys.")}
       action={props.action}
     >
       {props.children}
@@ -131,11 +129,7 @@ function RecoveryKeyStatus() {
       <Show
         when={createdAt()}
         fallback={
-          <p class="text-foreground-dim text-xs">
-            {t(
-              "No recovery key yet. Make one so you can get back in if you lose every passkey.",
-            )}
-          </p>
+          <p class="text-foreground-dim text-xs">{t("No recovery key yet.")}</p>
         }
       >
         {(date) => (

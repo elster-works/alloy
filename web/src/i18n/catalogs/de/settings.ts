@@ -28,7 +28,6 @@ export const SETTINGS_MESSAGES = {
   "Changes preview live": "Live-Vorschau",
   "Changes saved.": "Änderungen gespeichert.",
   "Choose files": "Dateien auswählen",
-  "Choose the language used by Alloy.": "Wähle die Sprache für Alloy aus.",
   "Click anything to find its color. Esc cancels.":
     "Klicke auf ein Element, um seine Farbe zu finden. Esc bricht ab.",
   "Clip announcements": "Clip-Ankündigungen",
@@ -82,8 +81,6 @@ export const SETTINGS_MESSAGES = {
   Language: "Sprache",
   "Language and announcement settings.":
     "Sprach- und Ankündigungseinstellungen.",
-  "Let this server post your public clips to the webhooks it has configured.":
-    "Erlaube diesem Server, deine öffentlichen Clips an seine konfigurierten Webhooks zu senden.",
   Light: "Hell",
   "Light mode accent": "Akzent im hellen Modus",
   "Light variant": "Helle Variante",
@@ -96,6 +93,8 @@ export const SETTINGS_MESSAGES = {
     "Wähle ein Theme für beide Modi oder eines seiner Farbfelder nur für hell oder dunkel.",
   "Pick two colors; Alloy derives the rest.":
     "Wähle zwei Farben, Alloy leitet den Rest ab.",
+  "Post your public clips to server webhooks.":
+    "Sendet deine öffentlichen Clips an Server-Webhooks.",
   Preferences: "Einstellungen",
   "Raised surface": "Erhöhte Fläche",
   "Remove variant": "Variante entfernen",
@@ -126,8 +125,6 @@ export const SETTINGS_MESSAGES = {
   "Unsaved changes": "Ungespeicherte Änderungen",
   "Unsupported theme file version.":
     "Diese Version der Theme-Datei wird nicht unterstützt.",
-  "Use the same color scheme and themes everywhere you sign in.":
-    "Nutze überall, wo du angemeldet bist, dasselbe Farbschema und dieselben Themes.",
   "Use {theme} for light and dark mode":
     "{theme} für hellen und dunklen Modus verwenden",
   "Used in dark mode": "Im dunklen Modus verwendet",
