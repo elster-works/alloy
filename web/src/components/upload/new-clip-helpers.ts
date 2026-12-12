@@ -9,6 +9,8 @@ import { probeFile } from "./new-clip-media"
 
 /** Metadata derived from a real File for display in the library editor. */
 export interface SelectedFile {
+  /** Only editable text crosses from local captures. Never retain a host URL or path. */
+  localDraft?: { title: string; description: string; tags: string[] }
   /** The actual File the parent will upload. */
   file: File
   contentType: AcceptedMediaContentType

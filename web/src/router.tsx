@@ -23,6 +23,8 @@ import {
   requireSignUpOpen,
 } from "@/lib/auth-guards"
 import { getClip } from "@/lib/clip-queries"
+import { requireDesktopSignIn } from "@/lib/desktop-authorize"
+import { desktopLibrary } from "@/lib/desktop/active"
 import { getGamesList } from "@/lib/game-queries"
 import { settingsHistory } from "@/lib/settings-location"
 import { getUserProfile, getUserProfileViewer } from "@/lib/user-queries"
@@ -132,6 +134,15 @@ const routes = defineRoutes([
         ],
       },
       {
+        path: "/captures",
+        info: {
+          guard: allGuards(requireSignedIn, () =>
+            desktopLibrary() ? null : "/library",
+          ),
+        },
+        component: page(() => import("./routes/(app)/_app.captures")),
+      },
+      {
         // `/settings` too: the splat may be empty.
         path: "/settings/*rest",
         info: { guard: requireSignedIn },
@@ -188,6 +199,13 @@ const routes = defineRoutes([
         path: "/login",
         info: { guard: redirectSignedInUnlessLinking },
         component: page(() => import("./routes/(auth)/_auth.login")),
+      },
+      {
+        path: "/desktop/authorize",
+        info: { guard: requireDesktopSignIn },
+        component: page(
+          () => import("./routes/(auth)/_auth.desktop.authorize"),
+        ),
       },
       {
         path: "/sign-up",

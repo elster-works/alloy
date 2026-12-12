@@ -190,6 +190,25 @@ with `completeSignOutFlow()` from `@/lib/auth-flow`.
 When the web dev server runs without an API server, the config falls back
 to a fixed signed-out one (DEV only; the branch is not in builds).
 
+## Desktop app
+
+The separate `alloy-desktop` client loads this same web build. It opens
+[desktop sign-in](../api/README.md#desktop-sign-in) in the system browser
+and installs the resulting HttpOnly session cookie in its own window.
+Leave the code exchange and token storage to the native host.
+
+The selected server's top-level window can expose `window.alloyDesktop`.
+Check for the methods a feature needs in [src/lib/desktop](src/lib/desktop).
+Recording preferences live at `/settings/desktop` and local captures at
+`/captures`. Both require an active account. Keep local searches, file paths
+and token-bearing loopback URLs out of navigation and server requests.
+Opening a capture in the upload editor reads only the selected media from
+the host. Posting or creating a link starts the normal upload.
+
+[The desktop browser tests](e2e/desktop.spec.ts) use a simulated preload
+and a loopback media listener. They exercise the real server, approval
+form, session management and editor without requiring a native installation.
+
 ## Talking to the API
 
 `src/api/client.ts` exposes every operation by its `operationId`:

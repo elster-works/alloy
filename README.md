@@ -14,8 +14,10 @@ Alloy is early and under active development. Expect sharp edges.
 ### Desktop app
 
 The desktop recording client is a work in progress and lives in a separate
-repository (`alloy-desktop`). Until it is ready, upload clips and screenshots
-directly through the web app.
+repository (`alloy-desktop`). This server supports browser approval for the
+client. When opened in a connected desktop window, the web app also shows
+recording settings and local captures. You can still upload clips and
+screenshots directly through a browser.
 
 ### Server
 

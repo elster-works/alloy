@@ -340,6 +340,7 @@ export function PlayerCore(input: PlayerCoreProps) {
   const renderVideo = (onClick?: (event: VideoMouseEvent) => void) => (
     <VideoFrame
       videoRef={setVideo}
+      anonymousMedia={props.anonymousMedia}
       mediaUrl={engine.src()}
       poster={props.poster}
       posterBlurHash={props.posterBlurHash}

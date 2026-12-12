@@ -162,6 +162,26 @@ const CATEGORIES = [
     ],
   },
   {
+    id: "desktop",
+    group: "account",
+    label: message("Desktop"),
+    description: message("Recording, shortcuts and captures on this computer."),
+    options: [
+      message("Recording settings"),
+      message("Replay length"),
+      message("Video quality"),
+      message("Audio"),
+      message("Shortcuts"),
+      message("Notification sounds"),
+      message("Capture folder"),
+      message("Open logs"),
+    ],
+    aliases: [
+      alias("hotkeys", message("Shortcuts")),
+      alias("clips", message("Recording settings")),
+    ],
+  },
+  {
     id: "admin/branding",
     group: "admin",
     label: message("Branding"),

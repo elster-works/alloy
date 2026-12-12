@@ -20,6 +20,7 @@ export const MEDIA_MESSAGES = {
   "Back to library": "Zurück zur Bibliothek",
   "Be the first to post one.": "Sei der Erste, der etwas postet.",
   Blur: "Weichzeichnen",
+  "Capture saved": "Aufnahme gespeichert",
   "Captures and clips will appear here.":
     "Aufnahmen und Clips erscheinen hier.",
   "Choose an MP4 video or a PNG, JPEG, or WebP image.":
@@ -64,6 +65,8 @@ export const MEDIA_MESSAGES = {
   "Couldn't load this game": "Dieses Spiel konnte nicht geladen werden",
   "Couldn't open image": "Bild konnte nicht geöffnet werden",
   "Couldn't reach SteamGridDB": "SteamGridDB konnte nicht erreicht werden",
+  "Couldn't read this capture. Refresh the library and try again.":
+    "Diese Aufnahme konnte nicht gelesen werden. Aktualisiere die Bibliothek und versuche es erneut.",
   "Couldn't search": "Suche fehlgeschlagen",
   "Couldn't share clip": "Clip konnte nicht geteilt werden",
   "Couldn't start download": "Download konnte nicht gestartet werden",
@@ -92,11 +95,13 @@ export const MEDIA_MESSAGES = {
     "Die Beschreibung darf höchstens {max} Zeichen lang sein",
   "Detecting game…": "Spiel wird erkannt…",
   "Download clips": "Clips herunterladen",
+  "Download failed": "Download fehlgeschlagen",
   Downloading: "Wird heruntergeladen",
   "Drag image to reposition crop":
     "Zieh das Bild, um den Ausschnitt neu zu positionieren",
   "Drag to scrub, pinch to zoom": "Zum Spulen ziehen, zum Zoomen kneifen",
   "Edit cover": "Cover bearbeiten",
+  "Edit for upload": "Für den Upload bearbeiten",
   "Edit icon": "Symbol bearbeiten",
   "Edit {title}": "{title} bearbeiten",
   "Exit fullscreen": "Vollbild beenden",
@@ -109,12 +114,14 @@ export const MEDIA_MESSAGES = {
   Free: "Frei",
   Fullscreen: "Vollbild",
   Game: "Spiel",
+  "Game (optional)": "Spiel (optional)",
   "Game not found": "Spiel nicht gefunden",
   Games: "Spiele",
   "Image dimensions": "Bildabmessungen",
   "Image dimensions are too large": "Die Bildabmessungen sind zu groß",
   "Image editing is unavailable": "Die Bildbearbeitung ist nicht verfügbar",
   "Image tools": "Bildwerkzeuge",
+  "Import to local captures": "In lokale Aufnahmen importieren",
   "It may have been deleted, or you may not have access to it.":
     "Vielleicht wurde es gelöscht oder du hast keinen Zugriff darauf.",
   "Keep editing": "Weiter bearbeiten",
@@ -125,10 +132,13 @@ export const MEDIA_MESSAGES = {
   "Link created": "Link erstellt",
   "Link created, but couldn't copy it":
     "Link erstellt, aber er konnte nicht kopiert werden",
+  "Local captures": "Lokale Aufnahmen",
   "Media type": "Medientyp",
   "More clip options": "Weitere Clip-Optionen",
   "More clips": "Weitere Clips",
   "More post options": "Weitere Post-Optionen",
+  "Move to trash": "In den Papierkorb verschieben",
+  "Move to trash?": "In den Papierkorb verschieben?",
   "Move trim window": "Trimmfenster verschieben",
   Mute: "Stumm",
   "Network error while loading the video.":
@@ -150,6 +160,7 @@ export const MEDIA_MESSAGES = {
   "No games found": "Keine Spiele gefunden",
   "No games yet": "Noch keine Spiele",
   "No inline match": "Kein Inline-Match",
+  "No local captures yet": "Noch keine lokalen Aufnahmen",
   "No other videos yet": "Noch keine weiteren Videos",
   "No posts yet": "Noch keine Beiträge",
   "No public clips yet": "Noch keine öffentlichen Clips",
@@ -182,6 +193,7 @@ export const MEDIA_MESSAGES = {
   Posts: "Beiträge",
   "Press Enter to add {name}": "Drück Enter, um {name} hinzuzufügen.",
   "Press Tab to add #{tag}": "Drück Tab, um #{tag} hinzuzufügen.",
+  "Preview unavailable": "Keine Vorschau verfügbar",
   "Preview unavailable in this browser — scrubbing and trimming still work.":
     "Vorschau in diesem Browser nicht verfügbar — Scrubbing und Zuschneiden funktionieren weiterhin.",
   "Previous clip": "Vorheriger Clip",
@@ -195,6 +207,7 @@ export const MEDIA_MESSAGES = {
   Recommended: "Empfohlen",
   Redo: "Wiederholen",
   "Redo (Ctrl+Shift+Z)": "Wiederholen (Strg+Umschalt+Z)",
+  "Refresh local captures": "Lokale Aufnahmen aktualisieren",
   "Remove #{tag}": "#{tag} entfernen",
   "Remove from queue": "Aus Warteschlange entfernen",
   "Reset trim": "Zuschnitt zurücksetzen",
@@ -204,7 +217,12 @@ export const MEDIA_MESSAGES = {
   "Rotated image dimensions are too large":
     "Die Abmessungen des gedrehten Bildes sind zu groß",
   Rotation: "Drehung",
+  "Save a replay, take a screenshot or import a file to see it here.":
+    "Speichere einen Replay-Clip, nimm einen Screenshot auf oder importiere eine Datei, damit sie hier erscheint.",
+  "Save to local captures": "In lokalen Aufnahmen speichern",
   "Save trim": "Zuschnitt speichern",
+  "Saved to local captures": "In lokalen Aufnahmen gespeichert",
+  "Saving to local captures…": "Wird in den lokalen Aufnahmen gespeichert…",
   Screenshot: "Screenshot",
   "Screenshot exceeds {limit}": "Der Screenshot ist größer als {limit}",
   "Screenshot preview": "Screenshot-Vorschau",
@@ -212,6 +230,7 @@ export const MEDIA_MESSAGES = {
   "Search SteamGridDB…": "SteamGridDB durchsuchen…",
   "Search clips and games...": "Clips und Spiele suchen...",
   "Search failed": "Suche fehlgeschlagen",
+  "Search local captures": "Lokale Aufnahmen durchsuchen",
   "Search...": "Suchen...",
   Seek: "Spulen",
   Select: "Auswählen",
@@ -238,6 +257,8 @@ export const MEDIA_MESSAGES = {
     "Sie werden vom Server entfernt. Das kann nicht rückgängig gemacht werden.",
   "This clip is no longer available.": "Dieser Clip ist nicht mehr verfügbar.",
   "This game doesn't exist.": "Dieses Spiel gibt es nicht.",
+  "This moves “{title}” to the trash on this computer. Uploaded clips are unaffected.":
+    "„{title}“ wird auf diesem Computer in den Papierkorb verschoben. Hochgeladene Clips bleiben erhalten.",
   "This video source is not supported by the browser.":
     "Diese Videoquelle wird vom Browser nicht unterstützt.",
   Title: "Titel",

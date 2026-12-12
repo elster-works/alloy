@@ -74,15 +74,18 @@ export function UploadEditorBody(props: UploadEditorBodyProps) {
   const aspectRatio = () =>
     mediaAspectRatio(props.selected.width, props.selected.height)
   const metadata = useClipMetadataDraft(() => ({
-    title: stripExtension(props.selected.name),
-    description: "",
+    title:
+      props.selected.localDraft?.title ?? stripExtension(props.selected.name),
+    description: props.selected.localDraft?.description ?? "",
     game: null,
     mentions: [],
-    tags: [],
+    tags: props.selected.localDraft?.tags ?? [],
   }))
   const gameIdentification = useGameIdentification(
     () => props.selected,
     () =>
+      // Opening a local capture must not send frames to the server.
+      !props.selected.localDraft &&
       metadata.game() === null &&
       !props.uploadAction.publishing &&
       !props.uploadAction.awaitingLinkCopy,

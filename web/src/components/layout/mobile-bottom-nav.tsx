@@ -3,11 +3,13 @@ import { Show } from "solid-js"
 
 import { GlobalUploadControl } from "@/components/upload/global-upload-control"
 import { t } from "@/i18n"
+import { desktopLibrary } from "@/lib/desktop/active"
 import {
   ClapperboardIcon,
   GamepadIcon,
   ImageIcon,
   LayersIcon,
+  MonitorIcon,
 } from "@/ui/icons"
 import { cn } from "@/ui/lib/utils"
 
@@ -33,7 +35,11 @@ export function MobileBottomNav(props: { session: boolean }) {
       <div
         class={cn(
           "grid h-[var(--bottomnav-h)] items-stretch",
-          props.session ? "grid-cols-5" : "grid-cols-4",
+          desktopLibrary()
+            ? "grid-cols-6"
+            : props.session
+              ? "grid-cols-5"
+              : "grid-cols-4",
         )}
       >
         <BottomNavLink
@@ -63,6 +69,14 @@ export function MobileBottomNav(props: { session: boolean }) {
           label={t("Library")}
           icon={<LayersIcon />}
         />
+        <Show when={desktopLibrary()}>
+          <BottomNavLink
+            href="/captures"
+            active={flags().isLocal}
+            label={t("Local captures")}
+            icon={<MonitorIcon />}
+          />
+        </Show>
       </div>
     </nav>
   )
@@ -84,7 +98,7 @@ const tabClass = cn(
 )
 
 function BottomNavLink(props: {
-  href: "/" | "/library" | "/games" | "/screenshots"
+  href: "/" | "/library" | "/games" | "/screenshots" | "/captures"
   active: boolean
   label: string
   icon: JSX.Element

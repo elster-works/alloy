@@ -37,7 +37,10 @@ export interface WebUploadAction {
   readonly selected: SelectedFile | null
   /** Object URL for the picked file, driving the editor's preview + trimmer. */
   readonly previewUrl: string | null
-  select: (file: File | null) => Promise<void>
+  select: (
+    file: File | null,
+    localDraft?: SelectedFile["localDraft"],
+  ) => Promise<void>
   discard: () => void
   publish: (metadata: WebUploadMetadata) => Promise<void>
   retryLinkCopy: () => Promise<void>
@@ -147,13 +150,17 @@ export function useWebUploadAction(
     dispatch({ type: "clear" })
   }
 
-  const select = async (file: File | null) => {
+  const select = async (
+    file: File | null,
+    localDraft?: SelectedFile["localDraft"],
+  ) => {
     if (!file || state.picking || state.publishing || state.selection) return
     dispatch({ type: "pick" })
     // Fetch the editor while the picked file is still being probed.
     const editorReady = loadLibraryEditorPage().catch(() => {})
     try {
       const prepared = await prepareSelectedClipFile(file)
+      if (localDraft) prepared.localDraft = localDraft
       // Keep the current page, and the trigger's spinner, up until the
       // editor's chunk is here instead of blanking the main area.
       await editorReady

@@ -31,6 +31,7 @@ import {
   type Locale,
 } from "@/i18n"
 import { isAdmin } from "@/lib/auth-access"
+import { desktopSettings } from "@/lib/desktop/active"
 import { publicConfig } from "@/lib/public-config"
 import { currentUser } from "@/lib/session"
 import {
@@ -47,6 +48,7 @@ import {
   Gamepad2Icon,
   GaugeIcon,
   KeyRoundIcon,
+  MonitorIcon,
   PaintbrushIcon,
   PaletteIcon,
   Settings2Icon,
@@ -202,6 +204,10 @@ const CATEGORY_PANELS = {
   appearance: { icon: PaletteIcon, Panel: AppearancePanel },
   general: { icon: Settings2Icon, Panel: GeneralPanel },
   storage: { icon: DatabaseIcon, Panel: StoragePanel },
+  desktop: {
+    icon: MonitorIcon,
+    Panel: lazy(() => import("./desktop/desktop-settings")),
+  },
   "admin/branding": { icon: PaintbrushIcon, Panel: AdminAppearancePanel },
   "admin/authentication": { icon: KeyRoundIcon, Panel: AdminAuthPanel },
   "admin/upload-limits": {
@@ -232,7 +238,9 @@ export function useSettingsCategories(): Accessor<SettingsCategory[]> {
   return createMemo(() => {
     const admin = isAdmin()
     return ALL_CATEGORIES.filter(
-      (category) => category.group !== "admin" || admin,
+      (category) =>
+        (category.group !== "admin" || admin) &&
+        (category.id !== "desktop" || desktopSettings() !== null),
     )
   })
 }

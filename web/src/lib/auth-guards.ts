@@ -3,6 +3,7 @@ import type { SearchParams } from "@solidjs/router"
 import type { PublicAuthConfig } from "@/api/schema.gen"
 
 import { canSignUp } from "./auth-access"
+import { desktopBridge } from "./desktop/bridge"
 import { sanitizeLoginRedirect } from "./login-redirect"
 import type { Session } from "./session"
 
@@ -103,6 +104,8 @@ const CLIP_PERMALINK = /^\/games\/[^/]+\/clips\/[^/]+\/?$/
  * reachable, as on the server: the API decides whether its clip is public.
  */
 export const browseGate: RouteGuard = ({ config, session, pathname }) => {
+  if (desktopBridge())
+    return session?.user.status === "active" ? null : "/login"
   if (!config.requireAuthToBrowse) return null
   if (session?.user.status === "active") return null
   return CLIP_PERMALINK.test(pathname) ? null : "/login"
@@ -115,4 +118,8 @@ export const browseGate: RouteGuard = ({ config, session, pathname }) => {
  * the link exists.
  */
 export const redirectSignedInUnlessLinking: RouteGuard = (context) =>
-  context.query.link === "true" ? null : redirectSignedIn(context)
+  desktopBridge() && context.session?.user.status !== "active"
+    ? null
+    : context.query.link === "true"
+      ? null
+      : redirectSignedIn(context)

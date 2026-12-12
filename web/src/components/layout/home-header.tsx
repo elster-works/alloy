@@ -2,10 +2,15 @@ import { useLocation } from "@solidjs/router"
 import type { JSX } from "@solidjs/web"
 import { createEffect, createSignal, onSettled, Show } from "solid-js"
 
+import { localQuery, setLocalQuery } from "@/components/desktop/local-search"
+import { RecordingActivity } from "@/components/desktop/recording-activity"
+import { WindowControls } from "@/components/desktop/window-controls"
 import { useAppSearchStore } from "@/components/search/app-search"
 import { SearchResultsPopover } from "@/components/search/search-results-popover"
 import { UploadCenter } from "@/components/upload/upload-center"
 import { t } from "@/i18n"
+import { activeDesktop } from "@/lib/desktop/active"
+import { desktopWindow } from "@/lib/desktop/bridge"
 import { AlloyLogo } from "@/ui/components/alloy-logo"
 import {
   AppHeader,
@@ -22,6 +27,7 @@ import {
 import { useWindowEvent } from "@/ui/hooks/use-window-event"
 import { ChevronLeftIcon, ChevronRightIcon } from "@/ui/icons"
 
+import { useNavFlags } from "./use-nav-flags"
 import { UserMenu } from "./user-menu"
 
 /**
@@ -29,7 +35,11 @@ import { UserMenu } from "./user-menu"
  * passes it for signed-in viewers while no editor is open.
  */
 export function HomeHeader(props: { uploads?: boolean }) {
+  const host = desktopWindow()
   const search = useAppSearchStore()
+  const flags = useNavFlags()
+  const local = () => flags().isLocal
+  const query = () => (local() ? localQuery() : search.query())
   let input: HTMLInputElement | undefined
 
   useWindowEvent("keydown", (event) => {
@@ -42,7 +52,13 @@ export function HomeHeader(props: { uploads?: boolean }) {
   })
 
   return (
-    <AppHeader>
+    <AppHeader
+      class={
+        host
+          ? "desktop-titlebar md:[grid-template-columns:minmax(max-content,1fr)_minmax(0,36rem)_minmax(max-content,1fr)]"
+          : undefined
+      }
+    >
       <AppHeaderBrand
         showText
         class="max-md:hidden"
@@ -67,29 +83,36 @@ export function HomeHeader(props: { uploads?: boolean }) {
       </a>
       <AppHeaderSearch
         ref={(el: HTMLInputElement) => (input = el)}
-        value={search.query()}
-        placeholder={t("Search...")}
-        aria-label={t("Search")}
+        value={query()}
+        placeholder={local() ? t("Search local captures") : t("Search...")}
+        aria-label={local() ? t("Search local captures") : t("Search")}
         autocomplete="off"
         spellcheck={false}
         onFocus={() => {
-          if (search.query().trim().length > 0) search.setOpen(true)
+          if (!local() && query().trim().length > 0) search.setOpen(true)
         }}
         onInteractOutside={() => search.setOpen(false)}
         onInput={(event) => {
-          search.setQuery(event.currentTarget.value)
+          if (local()) setLocalQuery(event.currentTarget.value)
+          else search.setQuery(event.currentTarget.value)
         }}
         onClear={() => {
           const hadInputFocus = document.activeElement === input
-          search.clear()
+          if (local()) setLocalQuery("")
+          else search.clear()
           // Keep focus so the user can keep typing without reaching
           // for the mouse after hitting the clear button.
           if (hadInputFocus) input?.focus()
         }}
       >
-        <SearchResultsPopover />
+        <Show when={!local()}>
+          <SearchResultsPopover />
+        </Show>
       </AppHeaderSearch>
-      <AppHeaderActions class="h-full gap-2">
+      <AppHeaderActions class={["h-full gap-2", { "md:pr-0": !!host }]}>
+        <Show when={activeDesktop()?.recording} keyed>
+          {(recording) => <RecordingActivity recording={recording} />}
+        </Show>
         <Show when={props.uploads}>
           <div class="hidden items-center md:flex">
             <UploadCenter />
@@ -97,6 +120,9 @@ export function HomeHeader(props: { uploads?: boolean }) {
         </Show>
         {/* Wide layouts keep the account menu at the foot of the sidebar. */}
         <UserMenu class="md:hidden" />
+        <Show when={host} keyed>
+          {(desktop) => <WindowControls host={desktop} />}
+        </Show>
       </AppHeaderActions>
     </AppHeader>
   )

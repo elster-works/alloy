@@ -43,6 +43,7 @@ type ClipCardProps = ComponentProps<"article"> &
     duration?: string
     /** Status shown over the thumbnail's top-left corner, such as "Unlisted". */
     thumbnailTag?: JSX.Element
+    anonymousMedia?: boolean
     thumbnail?: string
     /** Resized copies of `thumbnail`. */
     thumbnailSrcSet?: string
@@ -106,6 +107,7 @@ const OWN_PROPS = [
   "postedAt",
   "duration",
   "thumbnailTag",
+  "anonymousMedia",
   "thumbnail",
   "thumbnailSrcSet",
   "thumbnailBlurHash",
@@ -202,6 +204,7 @@ function ClipCard(props: ClipCardProps) {
         )}
       >
         <ClipCardThumb
+          anonymousMedia={props.anonymousMedia}
           fillBands={props.fillThumbnailBands}
           title={props.title}
           thumbnail={props.thumbnail}

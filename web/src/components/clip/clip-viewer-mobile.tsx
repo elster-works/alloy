@@ -284,7 +284,7 @@ function MobileClipViewerBody(props: MobileClipViewerBodyProps) {
               shareDisabled={props.row.privacy === "private"}
               iconSizeClassName={isLandscape() ? "size-6" : "size-7"}
               onShare={() => void share.share()}
-              onDownload={() => startClipDownload(props.row.id)}
+              onDownload={() => startClipDownload(props.row)}
               onEdit={() => {
                 // The edit view lives at its own route; navigating there drops the
                 // `clip` search param and closes this viewer.

@@ -547,6 +547,15 @@ export function MegaphoneIcon(props: IconProps) {
   )
 }
 
+export function MonitorIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <rect x="2" y="3" width="20" height="14" rx="2" />
+      <path d="M12 17v4M8 21h8" />
+    </Icon>
+  )
+}
+
 export function MinusIcon(props: IconProps) {
   return (
     <Icon {...props}>

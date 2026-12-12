@@ -20,6 +20,7 @@ type VideoHandler<E extends Event = Event> = JSX.EventHandler<
 
 type VideoFrameProps = {
   videoRef: (element: HTMLVideoElement) => void
+  anonymousMedia?: boolean
   mediaUrl: string | null
   poster?: string
   posterBlurHash?: string | null
@@ -111,6 +112,7 @@ export function VideoFrame(props: VideoFrameProps) {
           video = element
           props.videoRef(element)
         }}
+        crossorigin={props.anonymousMedia ? "anonymous" : undefined}
         src={props.mediaUrl ?? undefined}
         autoplay={props.autoPlay}
         loop={props.loop}

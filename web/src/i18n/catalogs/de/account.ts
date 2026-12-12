@@ -12,15 +12,20 @@ export const ACCOUNT_MESSAGES = {
   "Add or replace avatar": "Avatar hinzufügen oder ersetzen",
   "Add or replace banner": "Banner hinzufügen oder ersetzen",
   "Add passkey": "Passkey hinzufügen",
+  "Alloy Desktop": "Alloy Desktop",
+  "Alloy Desktop on {device}": "Alloy Desktop auf {device}",
   "Alloy recovery key": "Alloy-Wiederherstellungsschlüssel",
   "Already have an account?": "Hast du schon ein Konto?",
   "Auth attempt cancelled.": "Authentifizierungsversuch abgebrochen.",
+  "Authorize desktop app": "Desktop-App autorisieren",
   Avatar: "Profilbild",
   "Avatar imported from your sign-in provider":
     "Avatar von deinem Anmeldeanbieter importiert",
   "Avatar imported from {provider}": "Avatar von {provider} importiert",
   "Back to sign in": "Zurück zur Anmeldung",
   Banner: "Banner",
+  "Choose a server": "Server auswählen",
+  "Connect Alloy Desktop": "Alloy Desktop verbinden",
   Connected: "Verbunden",
   "Connected as {label}": "Verbunden als {label}",
   "Continue with a passkey": "Mit Passkey fortfahren",
@@ -84,8 +89,8 @@ export const ACCOUNT_MESSAGES = {
   "Enter your recovery key": "Gib deinen Wiederherstellungsschlüssel ein",
   "Enter your username and recovery key. You'll create a new passkey and be signed in.":
     "Gib deinen Nutzernamen und deinen Wiederherstellungsschlüssel ein. Du erstellst einen neuen Passkey und wirst angemeldet.",
-  "Every other browser will need to sign in again.":
-    "Alle anderen Browser müssen sich erneut anmelden.",
+  "Every other device will need to sign in again.":
+    "Du musst dich auf allen anderen Geräten erneut anmelden.",
   "Get back into your account": "Zugang zu deinem Konto wiederherstellen",
   "Getting back in creates a new passkey. Open this page in a browser that supports them.":
     "Um wieder in dein Konto zu kommen, erstellst du einen neuen Passkey. Öffne diese Seite in einem Browser, der Passkeys unterstützt.",
@@ -121,6 +126,8 @@ export const ACCOUNT_MESSAGES = {
   "Not linked": "Nicht verknüpft",
   "Not now": "Nicht jetzt",
   "Not your account?": "Nicht dein Konto?",
+  "Only continue if you started this request in the desktop app. You can sign it out later in your account settings.":
+    "Fahre nur fort, wenn du diese Anfrage in der Desktop-App gestartet hast. Du kannst die App später in deinen Kontoeinstellungen abmelden.",
   "Open account menu for {name}": "Kontomenü für {name} öffnen",
   "Open library": "Bibliothek öffnen",
   "Open the link in a browser that does.":
@@ -160,6 +167,8 @@ export const ACCOUNT_MESSAGES = {
   "Search people": "Nutzer suchen",
   "Search people...": "Nutzer suchen...",
   "Search users": "Nutzer suchen",
+  "Select a server in the desktop app, then sign in using your browser.":
+    "Wähle in der Desktop-App einen Server aus und melde dich dann in deinem Browser an.",
   Sessions: "Sitzungen",
   "Set up your profile": "Richte dein Profil ein",
   "Show profile": "Profil anzeigen",
@@ -169,6 +178,9 @@ export const ACCOUNT_MESSAGES = {
   "Sign in": "Anmelden",
   "Sign in again before linking this account.":
     "Melde dich erneut an, bevor du dieses Konto verknüpfst.",
+  "Sign in to Alloy Desktop": "Bei Alloy Desktop anmelden",
+  "Sign in to Alloy Desktop on this computer as {username}?":
+    "Auf diesem Computer als {username} bei Alloy Desktop anmelden?",
   "Sign in without a password using your device or hardware key.":
     "Melde dich ohne Passwort mit deinem Gerät oder Hardware-Schlüssel an.",
   "Sign out": "Abmelden",
@@ -219,6 +231,8 @@ export const ACCOUNT_MESSAGES = {
     "Das entfernt dauerhaft jeden Clip, den du hochgeladen hast.",
   "This removes their sessions and clips. It can't be undone.":
     "Das entfernt ihre Sitzungen und Clips. Es kann nicht rückgängig gemacht werden.",
+  "This sign-in link is invalid. Start again from Alloy Desktop.":
+    "Dieser Anmeldelink ist ungültig. Starte die Anmeldung in Alloy Desktop erneut.",
   "This user doesn't exist.": "Diesen Nutzer gibt es nicht.",
   "To make a new one, go to Settings → Account → Recovery key.":
     "Einen neuen erstellst du unter Einstellungen → Konto → Wiederherstellungsschlüssel.",

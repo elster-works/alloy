@@ -4,6 +4,7 @@ import { api } from "@/api/client"
 import type { AuthUser, Session } from "@/api/schema.gen"
 
 import { clientLogger } from "./client-log"
+import { desktopBridge } from "./desktop/bridge"
 
 export type { Session }
 
@@ -49,8 +50,8 @@ export function setCurrentUser(user: AuthUser): void {
 
 /**
  * The server sets this non-HttpOnly cookie beside the session cookie, so page
- * code can tell whether a session probably exists without a request. Without
- * it there is nothing to ask the server about.
+ * code can tell whether a session probably exists without a request. The
+ * desktop host installs only the HttpOnly cookie after browser sign-in.
  */
 function hasSessionCookie(): boolean {
   return document.cookie
@@ -82,7 +83,7 @@ let loadWarningLogged = false
 
 /** The server's answer, or undefined when it couldn't be asked. */
 async function readSession(): Promise<Session | null | undefined> {
-  if (!hasSessionCookie()) return null
+  if (!hasSessionCookie() && !desktopBridge()) return null
   try {
     return await api.getSession()
   } catch (cause) {

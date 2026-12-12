@@ -11,7 +11,9 @@ export interface LibraryGroupView {
   totalCount: number
 }
 
-export function buildLibraryGroups(uploaded: ClipRow[]): LibraryGroupView[] {
+export function buildLibraryGroups(
+  uploaded: Pick<ClipRow, "game" | "gameRef">[],
+): LibraryGroupView[] {
   const map = new Map<string, LibraryGroupView>()
   for (const row of uploaded) {
     const key = libraryGroupKey(row)
