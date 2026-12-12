@@ -33,6 +33,7 @@ export const SETTINGS_MESSAGES = {
   Capture: "Aufnahme",
   "Capture audio from": "Audio aufnehmen von",
   "Capture folder": "Aufnahmeordner",
+  "Capture off": "Aufnahme aus",
   "Capture source": "Aufnahmequelle",
   "Changes preview live": "Live-Vorschau",
   "Changes saved.": "Änderungen gespeichert.",
@@ -214,6 +215,7 @@ export const SETTINGS_MESSAGES = {
   "Video encoding": "Videokodierung",
   "Video quality, encoding and replay length.":
     "Videoqualität, Kodierung und Replay-Dauer.",
+  "Waiting for game": "Warte auf Spiel",
   Warning: "Warnung",
   "e.g. Aurora": "z. B. Aurora",
   "{appearance} {number}": "{appearance} {number}",

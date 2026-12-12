@@ -1,6 +1,6 @@
 import { createEffect, createSignal, For, Show } from "solid-js"
 
-import { recorderLabel } from "@/components/desktop/recording-activity"
+import { recorderDescription } from "@/components/desktop/recording-activity"
 import { t } from "@/i18n"
 import type { DesktopRecording } from "@/lib/desktop/bridge"
 import type {
@@ -86,24 +86,7 @@ function ReplayRow(props: RecorderForm) {
             "Keep a rolling recording so you can save the last moments with a shortcut.",
           )}
         >
-          {(current) => (
-            <span class="flex items-center gap-1.5">
-              <span
-                class={[
-                  "size-1.5 shrink-0 rounded-full",
-                  current().replayActive ? "bg-live" : "bg-foreground-faint",
-                ]}
-              />
-              {[
-                recorderLabel(current()),
-                current().message ??
-                  current().activeGame ??
-                  current().activeDisplay?.name,
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            </span>
-          )}
+          {(current) => recorderDescription(current())}
         </Show>
       }
     >

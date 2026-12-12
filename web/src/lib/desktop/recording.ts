@@ -100,6 +100,7 @@ export interface RecordingStatus {
   backend: "missing" | "ready" | "error"
   replayActive: boolean
   activeGame: string | null
+  activeGameDetail?: Pick<Game, "name" | "iconUrl"> | null
   activeDisplay: RecordingDisplay | null
   availableGpus: string[]
   availableCodecs: RecordingSettings["codec"][]

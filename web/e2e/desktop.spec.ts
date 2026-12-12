@@ -208,40 +208,64 @@ test("the sidebar shows the live recording target and opens Capture settings", a
   const sidebar = page.getByRole("complementary")
   const activity = sidebar.getByRole("button", { name: /^Recording settings/ })
   await expect(activity).toBeInViewport({ ratio: 1 })
-  await expect(activity.getByText("Recording", { exact: true })).toBeVisible()
-  await expect(activity.getByText("Avalanche")).toBeVisible()
+  await expect(activity).toHaveText("Avalanche")
+  await expect(activity).toHaveAccessibleName(/Recording · Avalanche/)
+  const icon = activity.locator("img")
+  await expect(icon).toHaveJSProperty("naturalWidth", 32)
   await expect(
     page.getByRole("button", { name: /^Recording settings/ }),
   ).toHaveCount(1)
+  const update = (changes: Partial<RecordingStatus>) =>
+    page.evaluate((detail) => {
+      window.dispatchEvent(new CustomEvent("alloy:test-status", { detail }))
+    }, changes)
+  const display = {
+    id: "display1",
+    name: "Monitor 1",
+    primary: true,
+    width: 1920,
+    height: 1080,
+  }
+  await update({ activeDisplay: display })
+  await expect(activity).toHaveText("Avalanche")
+  await expect(activity).toHaveAccessibleName(
+    /Recording · Avalanche · Monitor 1/,
+  )
+  await expect(icon).toHaveJSProperty("naturalWidth", 32)
   await activity.click()
   await expect(page).toHaveURL(/\/settings\/desktop$/)
+  await expect(
+    page.getByText("Recording · Avalanche · Monitor 1"),
+  ).toBeVisible()
   await expect(
     page.getByRole("switch", { name: "Replay buffer", exact: true }),
   ).toBeVisible()
   await page.getByRole("button", { name: "Close settings" }).click()
   await expect(page.getByRole("dialog")).toBeHidden()
 
-  const update = (changes: Partial<RecordingStatus>) =>
-    page.evaluate((detail) => {
-      window.dispatchEvent(new CustomEvent("alloy:test-status", { detail }))
-    }, changes)
   const longGame = "Avalanche Championship International Edition"
-  await update({ activeGame: longGame })
+  await update({
+    activeGame: longGame,
+    activeGameDetail: null,
+    activeDisplay: null,
+  })
+  await expect(icon).toHaveCount(0)
   await expect(activity).toHaveAccessibleName(new RegExp(longGame))
   await expect(activity).toHaveAttribute("title", new RegExp(longGame))
   await update({
+    activeGame: "Local game",
+    activeGameDetail: { name: "Local game", iconUrl: "/private/game.png" },
+  })
+  await expect(activity).toHaveText("Local game")
+  await expect(icon).toHaveCount(0)
+  await update({
     activeGame: null,
-    activeDisplay: {
-      id: "display1",
-      name: "Monitor 1",
-      primary: true,
-      width: 1920,
-      height: 1080,
-    },
+    activeGameDetail: null,
+    activeDisplay: display,
   })
   await expect(activity.getByText("Monitor 1")).toBeVisible()
-  await update({ replayActive: false })
-  await expect(activity).toHaveText("Recorder idle")
+  await update({ replayActive: false, activeDisplay: null })
+  await expect(activity).toHaveText("Waiting for game")
   await update({ backend: "error" })
   await expect(activity).toHaveText("Recorder unavailable")
 })
@@ -343,6 +367,9 @@ test("desktop window controls, tray and recorder preferences", async ({
   await button("Switch server").click()
   await expect(html).toHaveAttribute("data-connected", "true")
   await button("Close settings").click()
+  await expect(
+    page.getByRole("button", { name: /^Recording settings/ }),
+  ).toHaveText("Capture off")
 })
 
 test("desktop settings fit the minimum window with German labels", async ({

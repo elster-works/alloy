@@ -8,6 +8,17 @@ export async function installBridge(page: Page, loopback: string) {
       backend: "ready",
       replayActive: true,
       activeGame: "Avalanche",
+      activeGameDetail: {
+        name: "Avalanche",
+        iconUrl:
+          "data:image/svg+xml;base64," +
+          btoa(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32">' +
+              '<rect width="32" height="32" rx="6" fill="#0756b5"/>' +
+              '<path d="M1 27 13 5l8 14 4-6 7 14Z" fill="#94dbff"/>' +
+              '<path d="m3 24 10-19 8 14-8-6-3 6Z" fill="white"/></svg>',
+          ),
+      },
       availableGpus: ["adapter:0:NVIDIA GeForce RTX 4070"],
       availableCodecs: ["h264", "hevc", "av1"],
       availableAudioDevices: [
