@@ -13,27 +13,32 @@ const test = base.extend<{ loopback: string; desktop: Page; slots: string }>({
   loopback: async ({ baseURL }, use) => {
     const dir = process.env.ALLOY_E2E_INPUTS
     if (!dir || !baseURL) throw new Error("Missing browser fixtures")
-    const shot = readFileSync(join(dir, "shot.png"))
     const listener = createServer((req, res) => {
-      const url = new URL(req.url ?? "/", "http://127.0.0.1")
+      const url = new URL(req.url ?? "/", baseURL)
       if (url.pathname === "/callback") {
         res.end("Return to Alloy Desktop")
         return
       }
       if (
         req.headers.cookie ||
-        req.headers.origin !== new URL(baseURL).origin ||
-        url.pathname !== "/thumbnail/test" ||
-        url.searchParams.get("token") !== "local-only"
+        req.headers.origin ||
+        req.headers.referer ||
+        req.headers.authorization ||
+        req.headers["x-alloy-preview"] !== "fixture" ||
+        url.search
       ) {
         res.writeHead(403).end()
         return
       }
-      res.writeHead(200, {
-        "Content-Type": "image/png",
-        "Access-Control-Allow-Origin": req.headers.origin,
-      })
-      res.end(shot)
+      if (url.pathname === "/thumbnail/still") {
+        res.writeHead(200, { "Content-Type": "image/png" })
+        res.end(readFileSync(join(dir, "shot.png")))
+      } else if (url.pathname === "/media/replay") {
+        res.writeHead(200, { "Content-Type": "video/mp4" })
+        res.end(readFileSync(join(dir, "video.mp4")))
+      } else {
+        res.writeHead(404).end()
+      }
     })
     listener.listen(0, "127.0.0.1")
     await once(listener, "listening")
@@ -380,21 +385,56 @@ test("an immediate desktop mount skips the web grid request until released", asy
   expect(queries).toHaveLength(1)
 })
 
-test("an active desktop session can render a loopback thumbnail in a closed shadow root", async ({
+test("the desktop can display local previews while page fetch stays same-origin", async ({
   desktop: page,
   loopback,
+  request,
 }) => {
-  const url = loopback + "/thumbnail/test?token=local-only"
-  const width = await slot(page, "library").evaluate(async (host, src) => {
-    const image = new Image()
-    image.crossOrigin = "anonymous"
-    image.src = src
-    host.attachShadow({ mode: "closed" }).append(image)
-    host.setAttribute("data-alloy-mounted", "")
-    await image.decode()
-    return image.naturalWidth
-  }, url)
-  expect(width).toBeGreaterThan(0)
+  // Model the host's network handler with a separate cookie jar. A page
+  // must never put the authorization header or token in the preview URL.
+  await page.route(loopback + "/**", async (route) => {
+    const resource = route.request()
+    expect(["image", "media"]).toContain(resource.resourceType())
+    expect(resource.headers().origin).toBeUndefined()
+    const response = await request.get(resource.url(), {
+      headers: { "X-Alloy-Preview": "fixture" },
+    })
+    await route.fulfill({ response })
+  })
+  const previews = await slot(page, "library").evaluate(
+    async (host, origin) => {
+      const image = new Image()
+      const video = document.createElement("video")
+      host.attachShadow({ mode: "closed" }).append(image, video)
+      host.setAttribute("data-alloy-mounted", "")
+      const loaded = new Promise<void>((resolve, reject) => {
+        video.onloadedmetadata = () => resolve()
+        video.onerror = () => reject(new Error("Local video failed to load"))
+      })
+      image.src = origin + "/thumbnail/still"
+      video.src = origin + "/media/replay"
+      await Promise.all([image.decode(), loaded])
+      return [image.naturalWidth, video.videoWidth]
+    },
+    loopback,
+  )
+  expect(previews).toEqual([96, 256])
+  const blockedBy = await page.evaluate(async (origin) => {
+    const violation = new Promise<string>((resolve) => {
+      document.addEventListener(
+        "securitypolicyviolation",
+        (event) => resolve(event.effectiveDirective),
+        { once: true },
+      )
+    })
+    try {
+      await fetch(origin + "/media/replay", { mode: "no-cors" })
+      return "allowed"
+    } catch {
+      return violation
+    }
+  }, loopback)
+  expect(blockedBy).toBe("connect-src")
   expect(await page.evaluate(() => document.cookie)).not.toContain(
     "alloy_session=",
   )

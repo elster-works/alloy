@@ -370,11 +370,12 @@ static files, media, `/health`, errors and 404s:
     `frame-ancestors 'none'` and `X-Frame-Options: DENY`. Its `form-action`
     also allows `http://127.0.0.1:*/callback` for the server redirect.
     The sign-in redirects use `Referrer-Policy: no-referrer`.
-  - For an active desktop session, the host serves local media at
-    `http://127.0.0.1:*`. The shell adds `/thumbnail/` and `/media/` to
-    `img-src`, `/media/` to `media-src`, and `/media/` and `/export/` to
-    `connect-src` at that address. The host checks a per-origin token.
-    Ordinary browser sessions retain the default policy.
+  - For an active desktop session, the shell permits image previews from
+    `/thumbnail/` and `/media/` and video previews from `/media/` on
+    `http://127.0.0.1:*`. The desktop host authorizes the preview requests.
+    `connect-src` stays `'self'` for every session. Uploads and exports of
+    local captures run in the native client. Ordinary browser sessions
+    retain the default policy.
 
 ## 8. `HEAD`
 

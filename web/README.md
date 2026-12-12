@@ -226,9 +226,13 @@ The desktop can dispatch a cancelable `alloy:open-settings` event on
 panel, preserving the page underneath. A direct link works too. Remote
 clips still open at `/library/clips/{clipId}` in the web editor.
 
-Keep native IPC, local paths, local queries and token-bearing media URLs
-private to the desktop app. Never use page events or attributes to authorize
-a native operation. Fetch the signed-in user's remote library through the
+Keep native IPC, local paths, local queries and access tokens private to
+the desktop app. Use opaque URLs for local image and video previews. The
+[page policy](../api/web-serving.md) keeps fetch requests same-origin, so
+the native client handles uploads and exports of local files. Never use page
+events or attributes to authorize a native operation.
+
+Fetch the signed-in user's remote library through the
 [versioned HTTP API](../api/README.md) using `listUserClips`. Joining it to
 local files belongs in the desktop app.
 

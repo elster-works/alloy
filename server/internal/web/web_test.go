@@ -767,9 +767,10 @@ func TestDesktopContentPolicies(t *testing.T) {
 		csp := r.header.Get("Content-Security-Policy")
 		if strings.Contains(csp, "http://127.0.0.1:*/callback") != tc.consent ||
 			strings.Contains(csp, "frame-ancestors 'none'") != tc.consent ||
-			strings.Contains(csp, "http://127.0.0.1:*/media/") != tc.media ||
-			strings.Contains(csp, "http://127.0.0.1:*/thumbnail/") != tc.media ||
-			strings.Contains(csp, "http://127.0.0.1:*/export/") != tc.media ||
+			strings.Contains(csp, "img-src 'self' http://127.0.0.1:*/thumbnail/ http://127.0.0.1:*/media/") != tc.media ||
+			strings.Contains(csp, "media-src 'self' http://127.0.0.1:*/media/") != tc.media ||
+			strings.Contains(csp, "http://127.0.0.1:*/export/") ||
+			!strings.Contains(csp, "connect-src 'self';") ||
 			!strings.Contains(csp, "script-src 'self' 'nonce-") {
 			t.Errorf("%+v: %s", tc, csp)
 		}

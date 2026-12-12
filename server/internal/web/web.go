@@ -281,12 +281,11 @@ var consentCSPSuffix = strings.NewReplacer(
 	"form-action 'self'", "form-action 'self' http://127.0.0.1:*/callback",
 ).Replace(cspSuffix)
 
-// The selected desktop serves token-protected captures on a random port.
-// Keep loopback access to those paths and leave script-src untouched.
+// The desktop host authorizes local image and video previews on a random
+// port. Page scripts can still only fetch from the server's own origin.
 var desktopCSPSuffix = strings.NewReplacer(
 	"img-src 'self'", "img-src 'self' http://127.0.0.1:*/thumbnail/ http://127.0.0.1:*/media/",
 	"media-src 'self'", "media-src 'self' http://127.0.0.1:*/media/",
-	"connect-src 'self'", "connect-src 'self' http://127.0.0.1:*/media/ http://127.0.0.1:*/export/",
 ).Replace(cspSuffix)
 
 // writeNotFound is the plain-text 404 for paths outside /api.
