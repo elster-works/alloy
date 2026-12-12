@@ -93,6 +93,117 @@ paths:
         "500":
           $ref: "#/components/responses/Internal"
 
+  /auth/desktop/authorize:
+    get:
+      operationId: startDesktopSignIn
+      tags: [auth]
+      summary: Open desktop sign-in in the system browser
+      description: |
+        The native host opens this URL with a fresh state, a PKCE S256
+        challenge and its loopback callback. Each parameter must occur once.
+        Redirects to the web confirmation page at `/desktop/authorize` with
+        the validated parameters, or to `/setup` before first-run setup.
+        This step never issues a code or contacts the loopback listener.
+      security: []
+      parameters:
+        - name: redirect_uri
+          in: query
+          required: true
+          schema: { $ref: "#/components/schemas/DesktopCallback" }
+        - name: state
+          in: query
+          required: true
+          schema: { $ref: "#/components/schemas/DesktopState" }
+        - name: code_challenge
+          in: query
+          required: true
+          schema: { $ref: "#/components/schemas/DesktopChallenge" }
+        - name: code_challenge_method
+          in: query
+          required: true
+          schema: { type: string, const: S256 }
+      responses:
+        "302":
+          description: The web confirmation page or first-run setup.
+          headers:
+            Location:
+              required: true
+              schema: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
+    post:
+      operationId: authorizeDesktop
+      tags: [auth]
+      summary: Confirm desktop access in the signed-in browser
+      description: |
+        A browser form submission after explicit confirmation. Requires
+        same-origin fetch metadata or a trusted Origin. Rechecks the loopback
+        URI, state, challenge and S256 method. An active session is required
+        to issue a code.
+        If the session disappeared or the displayed account changed, returns
+        to confirmation. A disabled account cannot authorize the app.
+        Approval redirects to the callback with `code`, `state` and a `locale`
+        hint. Declining redirects to the validated callback with only
+        `error=access_denied` and the original `state`, issuing no code.
+        The code expires in two minutes and requires the original verifier,
+        exact callback URI and a still-active authorizing session at exchange.
+      security:
+        - {}
+        - sessionCookie: []
+      x-rate-limit: 10 per minute per IP (strict auth bucket)
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: { $ref: "#/components/schemas/AuthorizeDesktopRequest" }
+      responses:
+        "302":
+          description: The local callback, web confirmation page or first-run setup.
+          headers:
+            Location:
+              required: true
+              schema: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /auth/desktop/token:
+    post:
+      operationId: exchangeDesktopCode
+      tags: [auth]
+      summary: Exchange a one-time desktop code for a separate session
+      description: |
+        The native host calls this without cookies, Origin or browser fetch
+        metadata. Browser requests are refused. A matching code, PKCE verifier
+        and exact redirectUri can be used once. Invalid, expired and previously
+        used codes return 400.
+        Rechecks account and authorizing session before creating an
+        independently revocable desktop session. No Set-Cookie is sent.
+        The host installs the token as a host-only HttpOnly `alloy_session`
+        cookie at / with SameSite=Lax, Secure on HTTPS and the supplied
+        expiry. The token must never be given to the renderer.
+      security: []
+      x-rate-limit: 30 per minute per IP (shared auth bucket)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ExchangeDesktopCodeRequest" }
+      responses:
+        "200":
+          description: Desktop session credentials.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DesktopSession" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+
   /auth/reactivate:
     post:
       operationId: reactivateAccount
@@ -5035,7 +5146,9 @@ paths:
         Public, unauthenticated metadata about this Alloy instance: the
         application version and the effective upload limits clients must
         respect before uploading (screenshot, avatar, banner and game asset
-        sizes). Contains no session-specific data.
+        sizes). Contains no session-specific data. Desktop clients discover
+        sign-in through `product` and `features.desktopSignIn`. The server
+        version is informational.
 
         Not gated by "require sign-in to browse": it answers anonymous callers
         while that setting is on.
@@ -7435,6 +7548,70 @@ components:
           items:
             $ref: "#/components/schemas/UserTheme"
 
+    DesktopCallback:
+      type: string
+      description: The host's literal IPv4 loopback callback with port 1024–65535 and no query, fragment or credentials.
+      pattern: "^http://127[.]0[.]0[.]1:[1-9][0-9]{3,4}/callback$"
+
+    DesktopState:
+      type: string
+      description: Random state generated and checked by the host.
+      pattern: "^[A-Za-z0-9_-]{1,128}$"
+
+    DesktopChallenge:
+      type: string
+      description: Unpadded base64url SHA-256 of the verifier (PKCE S256).
+      pattern: "^[A-Za-z0-9_-]{43}$"
+
+    AuthorizeDesktopRequest:
+      type: object
+      required:
+        [
+          redirect_uri,
+          state,
+          code_challenge,
+          code_challenge_method,
+          userId,
+          decision,
+        ]
+      properties:
+        redirect_uri: { $ref: "#/components/schemas/DesktopCallback" }
+        state: { $ref: "#/components/schemas/DesktopState" }
+        code_challenge: { $ref: "#/components/schemas/DesktopChallenge" }
+        code_challenge_method: { type: string, const: S256 }
+        decision: { type: string, enum: [approve, deny] }
+        userId:
+          type: string
+          format: uuid
+          description: The account shown on the confirmation page, checked against the session.
+        locale:
+          type: string
+          enum: [en, de]
+
+    ExchangeDesktopCodeRequest:
+      type: object
+      required: [code, codeVerifier, redirectUri]
+      properties:
+        redirectUri:
+          $ref: "#/components/schemas/DesktopCallback"
+        code:
+          type: string
+          pattern: "^[A-Za-z0-9_-]{43}$"
+        codeVerifier:
+          type: string
+          pattern: "^[A-Za-z0-9._~-]{43,128}$"
+        deviceName:
+          type: string
+          maxLength: 256
+          description: Optional name of this computer for the session list.
+
+    DesktopSession:
+      type: object
+      required: [sessionToken, cookieExpiresAt]
+      properties:
+        sessionToken: { type: string, pattern: "^[A-Za-z0-9_-]{43}$" }
+        cookieExpiresAt: { type: string, format: date-time }
+
     AuthSessionSummary:
       type: object
       description: |
@@ -7443,7 +7620,18 @@ components:
         `os` are parsed from the stored User-Agent (first 512 characters) when
         the list is read, for display only.
       required:
-        [id, current, browser, os, ipAddress, createdAt, lastSeenAt, expiresAt]
+        [
+          id,
+          current,
+          clientKind,
+          deviceName,
+          browser,
+          os,
+          ipAddress,
+          createdAt,
+          lastSeenAt,
+          expiresAt,
+        ]
       properties:
         id:
           type: string
@@ -7451,6 +7639,14 @@ components:
         current:
           type: boolean
           description: Whether this is the session that made the request.
+        clientKind:
+          type: string
+          enum: [web, desktop]
+          description: How the session was issued, independent of its User-Agent.
+        deviceName:
+          type: [string, "null"]
+          maxLength: 64
+          description: Host-reported computer name for desktop sessions when available.
         browser:
           type: [string, "null"]
           enum: [Firefox, Chrome, Edge, Safari, Opera, null]
@@ -8737,8 +8933,17 @@ components:
     InstanceInfo:
       type: object
       description: Public, unauthenticated instance metadata.
-      required: [version, uploadLimits, gameIdentificationEnabled]
+      required:
+        [product, version, features, uploadLimits, gameIdentificationEnabled]
       properties:
+        product: { type: string, const: alloy }
+        features:
+          type: object
+          required: [desktopSignIn]
+          properties:
+            desktopSignIn:
+              type: boolean
+              description: Supports browser approval for a separate desktop session.
         version:
           type: string
           description: Informational application SemVer, from the server's package version.

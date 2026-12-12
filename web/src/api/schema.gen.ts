@@ -348,6 +348,43 @@ export type UserThemeList = {
 }
 
 /**
+ * The host's literal IPv4 loopback callback with port 1024–65535 and no query, fragment or credentials.
+ */
+export type DesktopCallback = string
+
+/**
+ * Random state generated and checked by the host.
+ */
+export type DesktopState = string
+
+/**
+ * Unpadded base64url SHA-256 of the verifier (PKCE S256).
+ */
+export type DesktopChallenge = string
+
+export type AuthorizeDesktopRequest = {
+  redirect_uri: DesktopCallback
+  state: DesktopState
+  code_challenge: DesktopChallenge
+  code_challenge_method: "S256"
+  decision: "approve" | "deny"
+  userId: string
+  locale?: "en" | "de"
+}
+
+export type ExchangeDesktopCodeRequest = {
+  redirectUri: DesktopCallback
+  code: string
+  codeVerifier: string
+  deviceName?: string
+}
+
+export type DesktopSession = {
+  sessionToken: string
+  cookieExpiresAt: string
+}
+
+/**
  * One of the signed-in user's sessions, as listed in their settings. The
  * token hash, owner and raw User-Agent stay on the server; `browser` and
  * `os` are parsed from the stored User-Agent (first 512 characters) when
@@ -356,6 +393,8 @@ export type UserThemeList = {
 export type AuthSessionSummary = {
   id: string
   current: boolean
+  clientKind: "web" | "desktop"
+  deviceName: string | null
   browser: "Firefox" | "Chrome" | "Edge" | "Safari" | "Opera" | null
   os: "Windows" | "macOS" | "Linux" | "Android" | "iOS" | "ChromeOS" | null
   ipAddress: string | null
@@ -931,6 +970,10 @@ export type IdentifyGameResponse = {
  * Public, unauthenticated instance metadata.
  */
 export type InstanceInfo = {
+  product: "alloy"
+  features: {
+    desktopSignIn: boolean
+  }
   version: string
   uploadLimits: UploadLimits
   gameIdentificationEnabled: boolean
@@ -1443,6 +1486,26 @@ export interface Operations {
   /** Sign out — `DELETE /auth/session` */
   signOut: {
     response: void
+  }
+  /** Open desktop sign-in in the system browser — `GET /auth/desktop/authorize` */
+  startDesktopSignIn: {
+    query: {
+      redirect_uri: DesktopCallback
+      state: DesktopState
+      code_challenge: DesktopChallenge
+      code_challenge_method: "S256"
+    }
+    response: Response
+  }
+  /** Confirm desktop access in the signed-in browser — `POST /auth/desktop/authorize` */
+  authorizeDesktop: {
+    body: RawBody
+    response: Response
+  }
+  /** Exchange a one-time desktop code for a separate session — `POST /auth/desktop/token` */
+  exchangeDesktopCode: {
+    body: ExchangeDesktopCodeRequest
+    response: DesktopSession
   }
   /** Reactivate a self-disabled account and sign in — `POST /auth/reactivate` */
   reactivateAccount: {
@@ -2252,6 +2315,9 @@ export const OPERATIONS: Readonly<
 > = {
   getSession: ["GET", "/auth/session"],
   signOut: ["DELETE", "/auth/session"],
+  startDesktopSignIn: ["GET", "/auth/desktop/authorize"],
+  authorizeDesktop: ["POST", "/auth/desktop/authorize"],
+  exchangeDesktopCode: ["POST", "/auth/desktop/token"],
   reactivateAccount: ["POST", "/auth/reactivate"],
   startPasskeySignUp: ["POST", "/auth/passkey/sign-up/options"],
   finishPasskeySignUp: ["POST", "/auth/passkey/sign-up/verify"],

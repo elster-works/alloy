@@ -156,6 +156,32 @@ cookies" clears both and `alloy_account_reactivation`.
 **Schemas.** Named in `components.schemas`, `PascalCase`. A request body
 schema is named `<Operation>Request` when it is not a resource itself.
 
+## Desktop sign-in
+
+The desktop client checks `GET /api/v1/instance` for `product: "alloy"` and
+`features.desktopSignIn: true`, then `GET /api/v1/instance/auth` for
+`setupRequired`. The app and server can have different release versions.
+
+1. Bind an ephemeral port on IPv4 loopback. Open
+   `GET /api/v1/auth/desktop/authorize` in the system browser with a random
+   `state`, `redirect_uri=http://127.0.0.1:<port>/callback`, a fresh PKCE
+   `code_challenge` and `code_challenge_method=S256`. Keep the verifier in
+   the native process.
+2. The browser signs in normally. On the confirmation page, the user
+   approves or declines access for the displayed account. The page submits
+   a URL-encoded form to the same API endpoint. Only approval by that
+   account can create a code. A decline returns `error=access_denied` and
+   the original state to the validated callback.
+3. Check the returned state before accepting a code or cancellation. Exchange
+   the code within two minutes using `POST /api/v1/auth/desktop/token` with
+   JSON `{ code, codeVerifier, redirectUri, deviceName? }`. Use the exact
+   callback from step 1. Send no cookies or browser headers. The code is
+   single-use and the approving session must still be active.
+4. Install the returned token as the HttpOnly `alloy_session` cookie for the
+   selected server. Keep it out of renderer JavaScript. The device session
+   can be revoked independently in account settings. Downloads use
+   `GET /api/v1/clips/{clipId}/media/download` with that session.
+
 ## Unversioned aliases
 
 Some URLs that predate `/api/v1` are stored or embedded outside the server:

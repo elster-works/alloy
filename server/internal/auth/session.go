@@ -73,18 +73,20 @@ type Session struct {
 	ExpiresAt  time.Time
 	IPAddress  *string
 	UserAgent  *string
+	ClientKind string
+	DeviceName *string
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
 	LastSeenAt time.Time
 }
 
 const sessionColumns = `s.id, s.user_id, s.expires_at, s.ip_address, s.user_agent,
-	s.created_at, s.updated_at, s.last_seen_at`
+	s.created_at, s.updated_at, s.last_seen_at, s.client_kind, s.device_name`
 
 func sessionScanTargets(s *Session) []any {
 	return []any{
 		&s.ID, &s.UserID, &s.ExpiresAt, &s.IPAddress, &s.UserAgent,
-		&s.CreatedAt, &s.UpdatedAt, &s.LastSeenAt,
+		&s.CreatedAt, &s.UpdatedAt, &s.LastSeenAt, &s.ClientKind, &s.DeviceName,
 	}
 }
 
@@ -253,7 +255,22 @@ func nullable(s string) *string {
 // Create signs userID in from this request and returns the new session's
 // token. It locks the account row, so it cannot race a disable or delete, and
 // fails with ErrInactiveAccount when the account is missing or not active.
-func (s *Sessions) Create(ctx context.Context, r *http.Request, userID string) (token string, data *SessionData, err error) {
+func (s *Sessions) Create(ctx context.Context, r *http.Request, userID string) (string, *SessionData, error) {
+	return s.create(ctx, r, userID, nil)
+}
+
+// DesktopGrant ties the exchange to the browser session that confirmed it.
+// Once issued, the two sessions have independent lifetimes.
+type DesktopGrant struct {
+	BrowserSessionID string
+	DeviceName       string
+}
+
+func (s *Sessions) CreateDesktop(ctx context.Context, r *http.Request, userID string, grant DesktopGrant) (string, *SessionData, error) {
+	return s.create(ctx, r, userID, &grant)
+}
+
+func (s *Sessions) create(ctx context.Context, r *http.Request, userID string, grant *DesktopGrant) (token string, data *SessionData, err error) {
 	token = RandomToken(32)
 	now := s.now()
 	userAgent := r.UserAgent()
@@ -271,13 +288,29 @@ func (s *Sessions) Create(ctx context.Context, r *http.Request, userID string) (
 		if err != nil {
 			return err
 		}
+		kind, device := "web", ""
+		if grant != nil {
+			// A sign-out or revocation since approval also invalidates the
+			// code. Hold the session until the new one has been issued.
+			var present bool
+			err = tx.QueryRow(ctx, `select true from auth_session
+				where id = $1 and user_id = $2 and expires_at > now() for share`,
+				grant.BrowserSessionID, userID).Scan(&present)
+			if db.IsNoRows(err) {
+				return ErrInactiveAccount
+			}
+			if err != nil {
+				return err
+			}
+			kind, device = "desktop", grant.DeviceName
+		}
 		return tx.QueryRow(ctx,
 			`insert into auth_session as s
-			   (token_hash, user_id, expires_at, ip_address, user_agent, last_seen_at)
-			 values ($1, $2, $3, $4, $5, $6)
+			   (token_hash, user_id, expires_at, ip_address, user_agent, last_seen_at, client_kind, device_name)
+			 values ($1, $2, $3, $4, $5, $6, $7, $8)
 			 returning `+sessionColumns,
 			HashToken(token), userID, now.Add(sessionIdleTTL),
-			nullable(s.ips.ClientIP(r)), nullable(userAgent), now,
+			nullable(s.ips.ClientIP(r)), nullable(userAgent), now, kind, nullable(device),
 		).Scan(sessionScanTargets(&data.Session)...)
 	})
 	if err != nil {

@@ -116,8 +116,8 @@ Steps, in order:
    permalink whose clip an anonymous visitor may see.
 3. **Sign-in gate.** If the instance setting "require sign-in to browse" is
    on, and the pathname is not exactly one of `/login`, `/setup`,
-   `/sign-up`, `/enroll`, `/recover` (no trailing slash, no other paths), and
-   the clip head is empty: look up the session. Without a session, or when
+   `/sign-up`, `/enroll`, `/recover`, `/desktop/authorize` (no trailing slash),
+   and the clip head is empty, the user needs a session. Without one, or when
    the session user's status is not `active`, answer
    `302 Found` with `Location: /login` (no return-path parameter). This is
    why a shared permalink to a public or unlisted clip still renders, with
@@ -125,8 +125,10 @@ Steps, in order:
    (`/recovery-key` is not on the list, so anonymous visitors there are
    redirected too.)
 4. Headers: `Content-Type: text/html; charset=utf-8`, `Cache-Control: no-cache`.
-   The `/api` default of `private, no-store` and `Vary: Cookie` is not
-   applied. On `HEAD` the response ends here, with no body and no
+   The confirmation page and active desktop sessions use
+   `Cache-Control: private, no-store`. The shell checks the session cookie
+   to select its policy even when browsing is public. On `HEAD` the
+   response ends here, with no body and no
    `Content-Length`.
 5. Build the body from the in-memory `index.html`:
    1. **Nonce.** Replace every occurrence of `__ALLOY_CSP_NONCE__` with the
@@ -360,7 +362,19 @@ static files, media, `/health`, errors and 404s:
   padding), and the shell injects the same value (section 4). Every other
   response (API, media, static files, errors) carries the same policy
   without the `'nonce-NONCE'` source, since nothing there can use one. `img-src https:` allows OAuth avatars and SteamGridDB
-  artwork; media stays same-origin because storage is filesystem-only.
+  artwork.
+
+  The shell has two narrowly scoped exceptions for desktop integration.
+
+  - The browser confirmation document at `/desktop/authorize` uses
+    `frame-ancestors 'none'` and `X-Frame-Options: DENY`. Its `form-action`
+    also allows `http://127.0.0.1:*/callback` for the server redirect.
+    The sign-in redirects use `Referrer-Policy: no-referrer`.
+  - For an active desktop session, the host serves local media at
+    `http://127.0.0.1:*`. The shell adds `/thumbnail/` and `/media/` to
+    `img-src`, `/media/` to `media-src`, and `/media/` and `/export/` to
+    `connect-src` at that address. The host checks a per-origin token.
+    Ordinary browser sessions retain the default policy.
 
 ## 8. `HEAD`
 

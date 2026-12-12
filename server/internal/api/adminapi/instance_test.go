@@ -19,11 +19,16 @@ func TestGetInstance(t *testing.T) {
 		t.Errorf("Vary %q, want none", vary)
 	}
 	var body struct {
+		Product                   string
+		Features                  struct{ DesktopSignIn bool }
 		Version                   string              `json:"version"`
 		UploadLimits              config.UploadLimits `json:"uploadLimits"`
 		GameIdentificationEnabled *bool               `json:"gameIdentificationEnabled"`
 	}
 	res.JSON(t, &body)
+	if body.Product != "alloy" || !body.Features.DesktopSignIn {
+		t.Errorf("desktop discovery: %s", res.Body)
+	}
 	if body.Version != testVersion || body.UploadLimits != f.config.UploadLimits() {
 		t.Errorf("body %+v", body)
 	}

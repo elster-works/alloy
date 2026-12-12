@@ -116,6 +116,8 @@ type DisableMeResponse struct {
 type AuthSessionSummary struct {
 	ID         string     `json:"id"`
 	Current    bool       `json:"current"`
+	ClientKind string     `json:"clientKind"`
+	DeviceName *string    `json:"deviceName"`
 	Browser    *string    `json:"browser"`
 	OS         *string    `json:"os"`
 	IPAddress  *string    `json:"ipAddress"`
@@ -137,6 +139,8 @@ func SessionSummaries(sessions []auth.Session, currentID string) []AuthSessionSu
 		out[i] = AuthSessionSummary{
 			ID:         row.ID,
 			Current:    row.ID == currentID,
+			ClientKind: row.ClientKind,
+			DeviceName: row.DeviceName,
 			Browser:    browser,
 			OS:         os,
 			IPAddress:  row.IPAddress,

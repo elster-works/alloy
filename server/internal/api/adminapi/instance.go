@@ -8,8 +8,14 @@ import (
 	"github.com/zekurio/alloy/server/internal/httpx"
 )
 
+type instanceFeatures struct {
+	DesktopSignIn bool `json:"desktopSignIn"`
+}
+
 // instanceInfo is the InstanceInfo schema.
 type instanceInfo struct {
+	Product                   string              `json:"product"`
+	Features                  instanceFeatures    `json:"features"`
 	Version                   string              `json:"version"`
 	UploadLimits              config.UploadLimits `json:"uploadLimits"`
 	GameIdentificationEnabled bool                `json:"gameIdentificationEnabled"`
@@ -20,6 +26,8 @@ type instanceInfo struct {
 func (a *API) getInstance(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Cache-Control", "private, no-store")
 	return httpx.OK(w, instanceInfo{
+		Product:                   "alloy",
+		Features:                  instanceFeatures{DesktopSignIn: true},
 		Version:                   a.deps.Version,
 		UploadLimits:              a.deps.Config.UploadLimits(),
 		GameIdentificationEnabled: a.deps.Config.GameIdentification().Active(),
