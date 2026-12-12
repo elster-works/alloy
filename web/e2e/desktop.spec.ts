@@ -6,7 +6,7 @@ import { join } from "node:path"
 
 import { expect, test as base, type Page } from "@playwright/test"
 
-import type { DesktopSession } from "../src/api/schema.gen"
+import type { ClipPage, DesktopSession } from "../src/api/schema.gen"
 
 const test = base.extend<{ loopback: string; desktop: Page; slots: string }>({
   slots: "window-controls recording settings library library-search reconnect",
@@ -291,6 +291,13 @@ test("desktop library and search take over independently and release back to the
   await search.click()
   await page.keyboard.type("private-query")
   await expect(search).toBeFocused()
+  // Opening the tray settings over a library must preserve both mounts.
+  expect(await requestSettings(page)).toBe(true)
+  await expect(slot(page, "settings")).toBeAttached()
+  await page.keyboard.press("Escape")
+  await expect(page).toHaveURL(/\/library$/)
+  await expect(search).toBeVisible()
+  await expect(library).toBeVisible()
   await search.evaluate((host) => host.removeAttribute("data-alloy-mounted"))
   await expect(webSearch).toBeVisible()
   await page.keyboard.press("Control+k")
@@ -299,20 +306,52 @@ test("desktop library and search take over independently and release back to the
   await library.evaluate((host) => host.removeAttribute("data-alloy-mounted"))
   await expect(webGrid).toBeVisible()
   await expect(page.getByRole("main")).toHaveCount(1)
-  await webGrid.click()
-  await expect(page.getByRole("textbox", { name: "Title" })).toBeVisible()
+  expect(leaked).toEqual([])
+})
+
+test("a link in the desktop library opens the web editor and returns to fresh slots", async ({
+  desktop: page,
+}) => {
+  const library = slot(page, "library")
+  const search = slot(page, "library-search")
+  const response = await page.request.get("/api/v1/users/alice/clips?limit=1")
+  await expect(response).toBeOK()
+  const { items }: ClipPage = await response.json()
+  const clip = items[0]
+  if (!clip) throw new Error("Missing library fixture")
+  await library.evaluate((host, item) => {
+    const link = document.createElement("a")
+    link.href = "/library/clips/" + item.id
+    link.textContent = item.title
+    link.style.cssText = "display: block; height: 100%"
+    host.attachShadow({ mode: "closed" }).append(link)
+    host.setAttribute("data-alloy-mounted", "")
+  }, clip)
+  await expect(library).toBeVisible()
+  await page.getByRole("link", { name: "Skip to content" }).press("Enter")
+  await expect(library).toBeFocused()
+  await library.click()
+  await expect(page.getByRole("textbox", { name: "Title" })).toHaveValue(
+    clip.title,
+  )
   await expect(library).toHaveCount(0)
   await expect(search).toHaveCount(0)
-  await page.getByRole("link", { name: "Back to library" }).click()
-  await expect(library).toBeAttached()
-  await expect(search).toBeAttached()
-  await expect(webGrid).toBeVisible()
-  expect(leaked).toEqual([])
+  const back = clip.mediaKind === "image" ? "Back to library" : "Cancel"
+  await page.getByRole("link", { name: back, exact: true }).click()
+  await expect(page).toHaveURL(/\/library$/)
+  await expect(library).toBeEmpty()
+  await expect(search).toBeEmpty()
+  await expect(
+    page.getByRole("button", { name: "Edit Victory screen" }),
+  ).toBeVisible()
 })
 
 test("an immediate desktop mount skips the web grid request until released", async ({
   desktop: page,
 }) => {
+  // Only count requests from the new document, after the initial grid loaded.
+  const webGrid = page.getByRole("button", { name: "Edit Victory screen" })
+  await expect(webGrid).toBeVisible()
   await page.addInitScript(() => {
     const observer = new MutationObserver(() => {
       const host = document.querySelector('[data-alloy-slot="library"]')
@@ -337,9 +376,7 @@ test("an immediate desktop mount skips the web grid request until released", asy
   const request = page.waitForRequest(clips)
   await library.evaluate((host) => host.removeAttribute("data-alloy-mounted"))
   await request
-  await expect(
-    page.getByRole("button", { name: "Edit Victory screen" }),
-  ).toBeVisible()
+  await expect(webGrid).toBeVisible()
   expect(queries).toHaveLength(1)
 })
 
