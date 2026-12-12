@@ -1,0 +1,202 @@
+import type { Page } from "@playwright/test"
+
+// Emulate the preload only. Both the UI and the API run their production code.
+export async function installBridge(page: Page, loopback: string) {
+  await page.addInitScript((origin) => {
+    const sound = { enabled: true, volume: 80, path: "" }
+    const status = {
+      backend: "ready",
+      replayActive: true,
+      activeGame: "Avalanche",
+      availableGpus: [],
+      availableCodecs: ["h264"],
+      availableAudioDevices: [
+        { id: "mic", kind: "input", label: "Microphone" },
+      ],
+      availableAudioApplications: [],
+    }
+    let settings = {
+      enabled: true,
+      captureMode: "game",
+      selectedDisplayId: "",
+      allowedGames: [],
+      deniedGames: [],
+      audioMode: "devices",
+      audioDevices: [],
+      audioApplications: [],
+      encoder: "hardware",
+      gpu: "auto",
+      codec: "h264",
+      qualityProfile: "standard",
+      resolution: "1080p",
+      fps: 60,
+      bitrate: "15",
+      customQuality: { resolution: "source", fps: 30, bitrate: "auto" },
+      replayBufferSeconds: 30,
+      bufferStorage: "memory",
+      outputFolder: "/home/alice/Videos/Alloy",
+      hotkeys: { clip: "F8", screenshot: "F9" },
+      notificationSounds: { replayBufferStarted: sound, clipSaved: sound },
+      extraSetting: "retained",
+    }
+    const url = (kind: string, id: string) =>
+      origin + "/" + kind + "/" + id + "?token=local-only"
+    const capture = (id: string, title: string) => ({
+      id,
+      title,
+      kind: id.includes("still") ? "screenshot" : "replay",
+      fileName: title,
+      mediaUrl: url("media", id),
+      thumbnailUrl: url("thumbnail", id),
+      gameName: "Avalanche",
+      sizeBytes: 24000,
+      durationMs: id.includes("still") ? null : 3000,
+      createdAt: new Date().toISOString(),
+      trimStartMs: id === "desktop_replay" ? 500 : null,
+      trimEndMs: id === "desktop_replay" ? 2500 : null,
+      description: null,
+      tags: null,
+    })
+    let items = [
+      capture("desktop_still", "At the summit"),
+      capture("desktop_replay", "Downhill run"),
+    ]
+    const listeners = new Set<(event: unknown) => void>()
+    function emit(event: unknown) {
+      for (const listener of listeners) listener(event)
+    }
+    function mark(key: string, value = "true") {
+      document.documentElement.dataset[key] = value
+    }
+    window.addEventListener("alloy:test-capture", () => {
+      items.unshift(capture("latest_still", "New capture"))
+      emit({ type: "capture-ready", status })
+    })
+    const recording = {
+      onEvent(listener: (event: unknown) => void) {
+        listeners.add(listener)
+        return () => listeners.delete(listener)
+      },
+      async listDisplays() {
+        return [
+          {
+            id: "display1",
+            name: "Monitor 1",
+            width: 1920,
+            height: 1080,
+            primary: true,
+          },
+        ]
+      },
+      async listGameProcesses() {
+        return [
+          { id: "av", name: "Avalanche", executable: "av.exe", processId: 7 },
+        ]
+      },
+      async getSettings() {
+        return structuredClone(settings)
+      },
+      async setSettings(next: typeof settings) {
+        settings = next
+        mark("saved", JSON.stringify(settings))
+        emit({ type: "settings", settings })
+        return settings
+      },
+      async getStatus() {
+        return status
+      },
+      async getShortcuts() {
+        return { supported: false, shortcuts: [] }
+      },
+      async getStorageInfo() {
+        return {
+          outputFolder: settings.outputFolder,
+          availableBytes: 1000000000,
+          clipsBytes: 48000,
+        }
+      },
+      async selectOutputFolder() {
+        settings = { ...settings, outputFolder: "/home/alice/Captures" }
+        emit({ type: "settings", settings })
+        return settings.outputFolder
+      },
+      async listNotificationSounds() {
+        return []
+      },
+      async getLibrary() {
+        return {
+          items: structuredClone(items),
+          outputFolder: settings.outputFolder,
+        }
+      },
+      async revealLibraryCapture(id: string) {
+        mark("revealed", id)
+      },
+      async deleteLibraryCapture(id: string) {
+        items = items.filter((entry) => entry.id !== id)
+      },
+      async updateLibraryCapture(patch: { id: string; title: string }) {
+        items = items.map((item) =>
+          item.id === patch.id ? { ...item, title: patch.title } : item,
+        )
+        return { id: patch.id }
+      },
+      async importLibraryFile() {
+        return {
+          id: "stage",
+          title: "New screenshot",
+          fileName: "new.png",
+          sizeBytes: 500,
+        }
+      },
+      async discardStagedLibraryImport(id: string) {
+        mark("discarded", id)
+      },
+      async commitStagedLibraryImport(patch: { title: string }) {
+        items.push(capture("imported_still", patch.title))
+        return { id: "imported_still" }
+      },
+      async exportLibraryCapture(request: unknown) {
+        mark("exported", JSON.stringify(request))
+        return {
+          id: "exported_clip",
+          mediaUrl: url("export", "exported_clip"),
+          contentType: "video/mp4",
+          fileName: "test.mp4",
+        }
+      },
+      async releaseLibraryExport(id: string) {
+        mark("released", id)
+      },
+      async downloadClip(job: { title: string; clipId: string }) {
+        mark("download", job.clipId)
+        const result = { ...job, status: "completed" }
+        items.push(capture("download_still", job.title))
+        emit({ type: "library-download", download: result })
+        return result
+      },
+    }
+    Object.defineProperty(window, "alloyDesktop", {
+      value: {
+        recording,
+        async openConnect() {
+          mark("connected")
+        },
+        async minimizeWindow() {
+          mark("minimized")
+        },
+        async toggleMaximizeWindow() {
+          mark("maximized")
+        },
+        async closeWindow() {
+          mark("hidden")
+        },
+        onOpenSettings(listener: () => void) {
+          window.addEventListener("alloy:open-settings", listener)
+          return () =>
+            window.removeEventListener("alloy:open-settings", listener)
+        },
+      },
+    })
+  }, loopback)
+}
