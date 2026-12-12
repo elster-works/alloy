@@ -1,5 +1,6 @@
 import { t } from "@/i18n"
 import { type ClipRow, getUserClipsPage } from "@/lib/clip-queries"
+import { hasDesktopSlot } from "@/lib/desktop"
 import { libraryGroupKey, parseLibrarySearch } from "@/lib/library-search"
 import { parseSearch } from "@/lib/route-search"
 import { currentUser } from "@/lib/session"
@@ -11,9 +12,7 @@ export interface LibraryGroupView {
   totalCount: number
 }
 
-export function buildLibraryGroups(
-  uploaded: Pick<ClipRow, "game" | "gameRef">[],
-): LibraryGroupView[] {
+export function buildLibraryGroups(uploaded: ClipRow[]): LibraryGroupView[] {
   const map = new Map<string, LibraryGroupView>()
   for (const row of uploaded) {
     const key = libraryGroupKey(row)
@@ -47,7 +46,7 @@ export function buildLibraryGroups(
  */
 export function preloadLibraryPage(locationSearch: string): void {
   const username = currentUser()?.username
-  if (!username) return
+  if (!username || hasDesktopSlot("library")) return
   const sort = parseLibrarySearch(parseSearch(locationSearch)).sort
   getUserClipsPage(username, sort, null).catch(() => {
     // The page reads it again and shows the failure.

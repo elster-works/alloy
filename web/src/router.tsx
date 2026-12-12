@@ -24,7 +24,6 @@ import {
 } from "@/lib/auth-guards"
 import { getClip } from "@/lib/clip-queries"
 import { requireDesktopSignIn } from "@/lib/desktop-authorize"
-import { desktopLibrary } from "@/lib/desktop/active"
 import { getGamesList } from "@/lib/game-queries"
 import { settingsHistory } from "@/lib/settings-location"
 import { getUserProfile, getUserProfileViewer } from "@/lib/user-queries"
@@ -132,15 +131,6 @@ const routes = defineRoutes([
             preload: ({ params }) => preloadClip(params.clipId),
           },
         ],
-      },
-      {
-        path: "/captures",
-        info: {
-          guard: allGuards(requireSignedIn, () =>
-            desktopLibrary() ? null : "/library",
-          ),
-        },
-        component: page(() => import("./routes/(app)/_app.captures")),
       },
       {
         // `/settings` too: the splat may be empty.

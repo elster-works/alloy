@@ -197,18 +197,44 @@ The separate `alloy-desktop` client loads this same web build. It opens
 and installs the resulting HttpOnly session cookie in its own window.
 Leave the code exchange and token storage to the native host.
 
-The selected server's top-level window can expose `window.alloyDesktop`.
-Check for the methods a feature needs in [src/lib/desktop](src/lib/desktop).
-The Desktop group opens Capture at `/settings/desktop`. Quality, Audio and App
-use `/settings/desktop/{quality,audio,app}`. The local capture library lives at
-`/captures`. Both require an active account. Keep local searches, file paths
-and token-bearing loopback URLs out of navigation and server requests.
-Opening a capture in the upload editor reads only the selected media from
-the host. Posting or creating a link starts the normal upload.
+The desktop app ships its own controls and library. Its isolated preload
+sets `data-alloy-desktop` on the top-level `<html>` before the web app starts.
+The value is a space-separated list of the slots the app supplies. The web
+app [reads it once](src/lib/desktop.ts) and ignores unknown names. These
+hints affect presentation only. The session and existing API authorization
+rules determine which data the user can access.
 
-[The desktop browser tests](e2e/desktop.spec.ts) use a simulated preload
-and a loopback media listener. They exercise the real server, approval
-form, session management and editor without requiring a native installation.
+| Slot              | Where the web app supplies an empty `<div data-alloy-slot="…">` |
+| ----------------- | --------------------------------------------------------------- |
+| `window-controls` | Right edge of the header or sign-in title bar                   |
+| `reconnect`       | Sign-in page when the desktop needs a new session               |
+| `recording`       | Sidebar immediately above the account menu                      |
+| `settings`        | Desktop panel in the settings dialog at `/settings/desktop`     |
+| `library`         | Main content of `/library`                                      |
+| `library-search`  | Header search on `/library`                                     |
+
+The last four slots require an active account. A desktop app may mount
+into a closed shadow root, use the page's CSS variables and read the
+language from `html.lang`. Follow hosts as they enter and leave the DOM
+during navigation. For each of the two library slots, set
+`data-alloy-mounted` on its host once ready. The web app then replaces
+the corresponding web UI. Removing the attribute restores the fallback.
+The two slots work independently.
+
+The desktop can dispatch a cancelable `alloy:open-settings` event on
+`window`. The app cancels it when it handles navigation to the Desktop
+panel, preserving the page underneath. A direct link works too. Remote
+clips still open at `/library/clips/{clipId}` in the web editor.
+
+Keep native IPC, local paths, local queries and token-bearing media URLs
+private to the desktop app. Never use page events or attributes to authorize
+a native operation. Fetch the signed-in user's remote library through the
+[versioned HTTP API](../api/README.md) using `listUserClips`. Joining it to
+local files belongs in the desktop app.
+
+[The desktop browser tests](e2e/desktop.spec.ts) exercise approval,
+revocation, slot lifecycles and loopback media with the production web
+build and a real Go server. They require no native installation.
 
 ## Talking to the API
 

@@ -6,7 +6,6 @@ interface NavFlags {
   isHome: boolean
   isGames: boolean
   isLibrary: boolean
-  isLocal: boolean
 }
 
 /**
@@ -26,9 +25,7 @@ export function useNavFlags(): Accessor<NavFlags> {
           pathname === "/settings" ||
           pathname.startsWith("/settings/"),
         isGames: pathname === "/games" || pathname.startsWith("/games/"),
-        isLibrary:
-          pathname === "/library" || pathname.startsWith("/library/clips/"),
-        isLocal: /^\/captures\/?$/i.test(pathname),
+        isLibrary: pathname === "/library" || pathname.startsWith("/library/"),
       }
     },
     {
@@ -36,8 +33,7 @@ export function useNavFlags(): Accessor<NavFlags> {
         a.isScreenshots === b.isScreenshots &&
         a.isHome === b.isHome &&
         a.isGames === b.isGames &&
-        a.isLibrary === b.isLibrary &&
-        a.isLocal === b.isLocal,
+        a.isLibrary === b.isLibrary,
     },
   )
 }

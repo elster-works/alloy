@@ -4,7 +4,7 @@ import { api } from "@/api/client"
 import type { AuthUser, Session } from "@/api/schema.gen"
 
 import { clientLogger } from "./client-log"
-import { desktopBridge } from "./desktop/bridge"
+import { desktopWindow } from "./desktop"
 
 export type { Session }
 
@@ -83,7 +83,7 @@ let loadWarningLogged = false
 
 /** The server's answer, or undefined when it couldn't be asked. */
 async function readSession(): Promise<Session | null | undefined> {
-  if (!hasSessionCookie() && !desktopBridge()) return null
+  if (!hasSessionCookie() && !desktopWindow) return null
   try {
     return await api.getSession()
   } catch (cause) {

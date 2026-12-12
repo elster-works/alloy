@@ -27,8 +27,6 @@ export type VideoMouseEvent = MouseEvent & {
 }
 
 export type SharedPlayerProps = {
-  /** Exclude ambient cookies when playing local desktop media. */
-  anonymousMedia?: boolean
   class?: string
   maxDisplayHeight?: string
   /** Stable duration of the player's zero-based timeline, in seconds. */

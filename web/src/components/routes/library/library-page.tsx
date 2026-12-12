@@ -42,9 +42,7 @@ import {
 } from "./library-selection"
 import { LibraryVisibilityFilter } from "./library-visibility-filter"
 
-export const LIBRARY_SORT_OPTIONS: ReadonlyArray<
-  SortDropdownOption<LibrarySort>
-> = [
+const LIBRARY_SORT_OPTIONS: ReadonlyArray<SortDropdownOption<LibrarySort>> = [
   { key: "recent", label: t("Newest") },
   { key: "oldest", label: t("Oldest") },
 ]
@@ -158,7 +156,7 @@ export function LibraryPage(props: { search: LibrarySearch }) {
 
 const ALL_GAMES = "__all"
 
-export function LibraryToolbar(props: {
+function LibraryToolbar(props: {
   groups: LibraryGroupView[]
   groupKey: string | null
   onGroupChange: (groupKey: string | null) => void

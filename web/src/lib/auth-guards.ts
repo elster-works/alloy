@@ -3,7 +3,7 @@ import type { SearchParams } from "@solidjs/router"
 import type { PublicAuthConfig } from "@/api/schema.gen"
 
 import { canSignUp } from "./auth-access"
-import { desktopBridge } from "./desktop/bridge"
+import { desktopWindow } from "./desktop"
 import { sanitizeLoginRedirect } from "./login-redirect"
 import type { Session } from "./session"
 
@@ -104,10 +104,10 @@ const CLIP_PERMALINK = /^\/games\/[^/]+\/clips\/[^/]+\/?$/
  * reachable, as on the server: the API decides whether its clip is public.
  */
 export const browseGate: RouteGuard = ({ config, session, pathname }) => {
-  if (desktopBridge())
-    return session?.user.status === "active" ? null : "/login"
-  if (!config.requireAuthToBrowse) return null
   if (session?.user.status === "active") return null
+  // An expired device session always returns to desktop sign-in.
+  if (desktopWindow) return "/login"
+  if (!config.requireAuthToBrowse) return null
   return CLIP_PERMALINK.test(pathname) ? null : "/login"
 }
 
@@ -117,9 +117,7 @@ export const browseGate: RouteGuard = ({ config, session, pathname }) => {
  * user confirms on this page. The page itself checks with the server that
  * the link exists.
  */
-export const redirectSignedInUnlessLinking: RouteGuard = (context) =>
-  desktopBridge() && context.session?.user.status !== "active"
-    ? null
-    : context.query.link === "true"
-      ? null
-      : redirectSignedIn(context)
+export const redirectSignedInUnlessLinking: RouteGuard = (context) => {
+  if (desktopWindow && context.session?.user.status !== "active") return null
+  return context.query.link === "true" ? null : redirectSignedIn(context)
+}

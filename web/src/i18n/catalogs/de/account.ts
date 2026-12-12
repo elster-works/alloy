@@ -24,7 +24,6 @@ export const ACCOUNT_MESSAGES = {
   "Avatar imported from {provider}": "Avatar von {provider} importiert",
   "Back to sign in": "Zurück zur Anmeldung",
   Banner: "Banner",
-  "Choose a server": "Server auswählen",
   "Connect Alloy Desktop": "Alloy Desktop verbinden",
   Connected: "Verbunden",
   "Connected as {label}": "Verbunden als {label}",
@@ -167,8 +166,6 @@ export const ACCOUNT_MESSAGES = {
   "Search people": "Nutzer suchen",
   "Search people...": "Nutzer suchen...",
   "Search users": "Nutzer suchen",
-  "Select a server in the desktop app, then sign in using your browser.":
-    "Wähle in der Desktop-App einen Server aus und melde dich dann in deinem Browser an.",
   Sessions: "Sitzungen",
   "Set up your profile": "Richte dein Profil ein",
   "Show profile": "Profil anzeigen",
@@ -178,7 +175,6 @@ export const ACCOUNT_MESSAGES = {
   "Sign in": "Anmelden",
   "Sign in again before linking this account.":
     "Melde dich erneut an, bevor du dieses Konto verknüpfst.",
-  "Sign in to Alloy Desktop": "Bei Alloy Desktop anmelden",
   "Sign in to Alloy Desktop on this computer as {username}?":
     "Auf diesem Computer als {username} bei Alloy Desktop anmelden?",
   "Sign in without a password using your device or hardware key.":

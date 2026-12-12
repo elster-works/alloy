@@ -7,51 +7,33 @@ import { join } from "node:path"
 import { expect, test as base, type Page } from "@playwright/test"
 
 import type { DesktopSession } from "../src/api/schema.gen"
-import type { RecordingStatus } from "../src/lib/desktop/recording"
-import { installBridge } from "./desktop-bridge"
 
-const test = base.extend<{ loopback: string; desktop: Page }>({
+const test = base.extend<{ loopback: string; desktop: Page; slots: string }>({
+  slots: "window-controls recording settings library library-search reconnect",
   loopback: async ({ baseURL }, use) => {
     const dir = process.env.ALLOY_E2E_INPUTS
-    if (!dir || !baseURL)
-      throw new Error("Run pnpm test:e2e at the repository root")
+    if (!dir || !baseURL) throw new Error("Missing browser fixtures")
     const shot = readFileSync(join(dir, "shot.png"))
-    const clip = readFileSync(join(dir, "video.mp4"))
     const listener = createServer((req, res) => {
       const url = new URL(req.url ?? "/", "http://127.0.0.1")
       if (url.pathname === "/callback") {
         res.end("Return to Alloy Desktop")
         return
       }
-      // Require CORS for local content, even on image and video elements.
-      // Same host, different ports: an accidental cookie would reach us.
       if (
         req.headers.cookie ||
         req.headers.origin !== new URL(baseURL).origin ||
+        url.pathname !== "/thumbnail/test" ||
         url.searchParams.get("token") !== "local-only"
       ) {
         res.writeHead(403).end()
         return
       }
-      const video =
-        !url.pathname.startsWith("/thumbnail/") &&
-        !url.pathname.includes("still")
-      const body = video ? clip : shot
-      const start = Number(
-        /^bytes=(\d+)-/.exec(req.headers.range ?? "")?.[1] ?? 0,
-      )
-      if (req.headers.range)
-        res.setHeader(
-          "Content-Range",
-          "bytes " + start + "-" + (body.length - 1) + "/" + body.length,
-        )
-      res.writeHead(req.headers.range ? 206 : 200, {
-        "Content-Type": video ? "video/mp4" : "image/png",
+      res.writeHead(200, {
+        "Content-Type": "image/png",
         "Access-Control-Allow-Origin": req.headers.origin,
-        "Content-Length": body.length - start,
-        "Accept-Ranges": "bytes",
       })
-      res.end(body.subarray(start))
+      res.end(shot)
     })
     listener.listen(0, "127.0.0.1")
     await once(listener, "listening")
@@ -65,7 +47,10 @@ const test = base.extend<{ loopback: string; desktop: Page }>({
       listener.closeAllConnections()
     }
   },
-  desktop: async ({ browser, page, request, baseURL, loopback }, use) => {
+  desktop: async (
+    { browser, page, request, baseURL, loopback, slots },
+    use,
+  ) => {
     if (!baseURL) throw new Error("Missing server")
     const instance = await request.get("/api/v1/instance")
     expect(await instance.json()).toMatchObject({
@@ -110,10 +95,10 @@ const test = base.extend<{ loopback: string; desktop: Page }>({
           httpOnly: true,
         },
       ])
-      await installBridge(desktop, loopback)
+      await optIntoSlots(desktop, slots)
       await desktop.goto("/library")
       await expect(
-        desktop.getByRole("link", { name: "Local captures" }),
+        desktop.getByRole("link", { name: "Library", exact: true }),
       ).toBeVisible()
 
       await use(desktop)
@@ -123,6 +108,22 @@ const test = base.extend<{ loopback: string; desktop: Page }>({
     }
   },
 })
+
+function optIntoSlots(page: Page, slots: string) {
+  // As in the isolated preload, write only the opt-in marker before
+  // web boot. The desktop does not expose any functions to the page.
+  return page.addInitScript((names) => {
+    if (window !== window.top) return
+    const mark = () => {
+      if (!document.documentElement) return
+      document.documentElement.setAttribute("data-alloy-desktop", names)
+      observer.disconnect()
+    }
+    const observer = new MutationObserver(mark)
+    observer.observe(document, { childList: true })
+    mark()
+  }, slots)
+}
 
 async function signIn(page: Page) {
   const value = process.env.ALLOY_E2E_SESSION
@@ -184,430 +185,229 @@ test("desktop signs in through a browser and the device can be revoked independe
   await page.getByRole("button", { name: "Sign out", exact: true }).click()
   await expect(device).toHaveCount(0)
   await desktop.reload()
-  await expect(
-    desktop.getByRole("button", { name: "Choose a server" }),
-  ).toBeVisible()
-  await desktop.getByRole("button", { name: "Choose a server" }).click()
-  await expect(desktop.locator("html")).toHaveAttribute(
-    "data-connected",
-    "true",
-  )
-  await expect(
-    desktop.getByRole("link", { name: "Local captures" }),
-  ).toHaveCount(0)
+  await expect(desktop).toHaveURL(/\/login$/)
+  await expect(slot(desktop, "reconnect")).toBeAttached()
+  await expect(slot(desktop, "window-controls")).toBeAttached()
+  await expect(slot(desktop, "library")).toHaveCount(0)
+  await expect(slot(desktop, "recording")).toHaveCount(0)
+  await expect(slot(desktop, "settings")).toHaveCount(0)
   await page.goto("/library")
   await expect(
     page.getByRole("button", { name: "Upload", exact: true }),
   ).toBeVisible()
 })
 
-test("the sidebar shows the live recording target and opens Capture settings", async ({
+function slot(page: Page, name: string) {
+  return page.locator(`[data-alloy-slot="${name}"]`)
+}
+
+function requestSettings(page: Page) {
+  return page.evaluate(
+    () =>
+      !window.dispatchEvent(
+        new Event("alloy:open-settings", { cancelable: true }),
+      ),
+  )
+}
+
+test("the desktop supplies the sidebar and settings inside the web shell", async ({
   desktop: page,
 }) => {
   await page.setViewportSize({ width: 800, height: 600 })
-  const sidebar = page.getByRole("complementary")
-  const activity = sidebar.getByRole("button", { name: /^Recording settings/ })
-  await expect(activity).toBeInViewport({ ratio: 1 })
-  await expect(activity).toHaveText("Avalanche")
-  await expect(activity).toHaveAccessibleName(/Recording · Avalanche/)
-  const icon = activity.locator("img")
-  await expect(icon).toHaveJSProperty("naturalWidth", 32)
   await expect(
-    page.getByRole("button", { name: /^Recording settings/ }),
-  ).toHaveCount(1)
-  const update = (changes: Partial<RecordingStatus>) =>
-    page.evaluate((detail) => {
-      window.dispatchEvent(new CustomEvent("alloy:test-status", { detail }))
-    }, changes)
-  const display = {
-    id: "display1",
-    name: "Monitor 1",
-    primary: true,
-    width: 1920,
-    height: 1080,
-  }
-  await update({ activeDisplay: display })
-  await expect(activity).toHaveText("Avalanche")
-  await expect(activity).toHaveAccessibleName(
-    /Recording · Avalanche · Monitor 1/,
-  )
-  await expect(icon).toHaveJSProperty("naturalWidth", 32)
+    page.getByRole("banner").locator('[data-alloy-slot="window-controls"]'),
+  ).toBeAttached()
+  const activity = slot(page, "recording")
+  await expect(activity).toBeEmpty()
+  await activity.evaluate((host) => {
+    const button = document.createElement("button")
+    button.textContent = "Avalanche"
+    button.style.width = "100%"
+    button.onclick = () => {
+      window.dispatchEvent(
+        new Event("alloy:open-settings", { cancelable: true }),
+      )
+    }
+    host.attachShadow({ mode: "closed" }).append(button)
+  })
+  const bounds = await activity.boundingBox()
+  const account = await page
+    .getByRole("button", { name: /alice/ })
+    .boundingBox()
+  if (!bounds || !account) throw new Error("Missing sidebar")
+  expect(bounds.y + bounds.height).toBeLessThanOrEqual(account.y)
   await activity.click()
   await expect(page).toHaveURL(/\/settings\/desktop$/)
-  await expect(
-    page.getByText("Recording · Avalanche · Monitor 1"),
-  ).toBeVisible()
-  await expect(
-    page.getByRole("switch", { name: "Replay buffer", exact: true }),
-  ).toBeVisible()
+  const panel = page.getByRole("dialog").locator('[data-alloy-slot="settings"]')
+  await expect(panel).toBeEmpty()
   await page.getByRole("button", { name: "Close settings" }).click()
-  await expect(page.getByRole("dialog")).toBeHidden()
+  await expect(page).toHaveURL(/\/library$/)
+  await expect(panel).toHaveCount(0)
+  expect(await requestSettings(page)).toBe(true)
+  await expect(panel).toBeAttached()
 
-  const longGame = "Avalanche Championship International Edition"
-  await update({
-    activeGame: longGame,
-    activeGameDetail: null,
-    activeDisplay: null,
-  })
-  await expect(icon).toHaveCount(0)
-  await expect(activity).toHaveAccessibleName(new RegExp(longGame))
-  await expect(activity).toHaveAttribute("title", new RegExp(longGame))
-  await update({
-    activeGame: "Local game",
-    activeGameDetail: { name: "Local game", iconUrl: "/private/game.png" },
-  })
-  await expect(activity).toHaveText("Local game")
-  await expect(icon).toHaveCount(0)
-  await update({
-    activeGame: null,
-    activeGameDetail: null,
-    activeDisplay: display,
-  })
-  await expect(activity.getByText("Monitor 1")).toBeVisible()
-  await update({ replayActive: false, activeDisplay: null })
-  await expect(activity).toHaveText("Waiting for game")
-  await update({ backend: "error" })
-  await expect(activity).toHaveText("Recorder unavailable")
-})
-
-test("desktop window controls, tray and recorder preferences", async ({
-  desktop: page,
-}) => {
-  const button = (name: string) =>
-    page.getByRole("button", { name, exact: true })
-  const html = page.locator("html")
-  await button("Minimize window").click()
-  await expect(html).toHaveAttribute("data-minimized", "true")
-  await page.evaluate(() =>
-    window.dispatchEvent(new Event("alloy:open-settings")),
-  )
-  await expect(page).toHaveURL(/\/settings\/desktop$/)
-  const enabled = page.getByRole("switch", {
-    name: "Replay buffer",
-    exact: true,
-  })
-  await expect(enabled).toBeChecked()
-  await button("Restart recorder").click()
-  await page
-    .getByRole("alertdialog")
-    .getByRole("button", { name: "Cancel" })
-    .click()
-  await expect(page.getByRole("alertdialog")).toBeHidden()
-  await expect(html).not.toHaveAttribute("data-restarted")
-  await button("Restart recorder").click()
-  await page
-    .getByRole("alertdialog")
-    .getByRole("button", { name: "Restart recorder" })
-    .click()
-  await expect(html).toHaveAttribute("data-restarted", "true")
-  await enabled.click()
-  await button("Choose app").click()
-  await button("Include").click()
-  await expect(page.getByText("Included", { exact: true })).toBeVisible()
-  await button("Save replay").click()
-  await page.keyboard.press("Control+Shift+F7")
-  await button("Choose folder").click()
-  await button("Save changes").click()
-  await expect(html).toHaveAttribute("data-saved", /"enabled":false/)
-  const search = page.getByLabel("Search settings")
-  await search.fill("fps")
-  await expect(button("Audio")).toHaveCount(0)
-  await page.getByRole("button", { name: "Quality Frame rate" }).click()
-  await expect(page).toHaveURL(/\/settings\/desktop\/quality$/)
-  await search.clear()
-  const high = page.getByRole("radio", { name: "High" })
-  await expect(page.getByRole("radio", { name: "Standard" })).toBeChecked()
-  await page.getByText("High", { exact: true }).click()
-  await expect(high).toBeChecked()
-  const resolution = page.getByRole("combobox", { name: "Resolution" })
-  await expect(resolution).toHaveText("1440p")
-  await resolution.click()
-  await page.getByRole("option", { name: "1080p", exact: true }).click()
-  await expect(page.getByRole("radio", { name: "Custom" })).toBeChecked()
-  await button("Cancel").click()
-  await expect(page.getByRole("radio", { name: "Standard" })).toBeChecked()
-  await page.getByText("High", { exact: true }).click()
-  const length = page.getByRole("slider", { name: "Replay length" })
-  await length.press("ArrowRight")
-  await expect(page.getByText("0:45", { exact: true })).toBeVisible()
-  await button("Save changes").click()
-  await expect(html).toHaveAttribute("data-saved", /"qualityProfile":"high"/)
-  await button("Audio").click()
-  await page.getByRole("switch", { name: "Microphone" }).click()
-  await page.getByRole("combobox", { name: "Clip saved · Sound file" }).click()
-  await page.getByRole("option", { name: "Bell" }).click()
-  await button("Save changes").click()
-  await expect(html).toHaveAttribute("data-saved", /"path":"Bell.wav"/)
-  await button("Preview Clip saved").click()
-  await expect(html).toHaveAttribute("data-previewed", "clipSaved")
-  await expect(html).toHaveAttribute("data-saved", /"extraSetting":"retained"/)
-  expect(
-    JSON.parse((await html.getAttribute("data-saved")) ?? "null"),
-  ).toMatchObject({
-    allowedGames: [{ name: "Avalanche", executable: "av.exe" }],
-    qualityProfile: "high",
-    resolution: "1440p",
-    bitrate: "30",
-    hotkeys: { clip: "Ctrl+Shift+F7", screenshot: "F9" },
-    replayBufferSeconds: 45,
-    audioDevices: [
-      { id: "output", enabled: true },
-      { id: "mic", enabled: true },
-    ],
-  })
-  await expect(html).toHaveAttribute(
-    "data-saved",
-    /"outputFolder":"\/home\/alice\/Captures"/,
-  )
-  await button("App").click()
-  await page.getByRole("switch", { name: "Start Alloy when I sign in" }).click()
-  await expect(html).toHaveAttribute("data-autostart", "true")
-  await button("Open logs").click()
-  await expect(html).toHaveAttribute("data-logs", "true")
-  await button("Switch server").click()
-  await expect(html).toHaveAttribute("data-connected", "true")
-  await button("Close settings").click()
-  await expect(
-    page.getByRole("button", { name: /^Recording settings/ }),
-  ).toHaveText("Capture off")
-})
-
-test("desktop settings fit the minimum window with German labels", async ({
-  desktop: page,
-}) => {
-  await page.setViewportSize({ width: 800, height: 600 })
-  await page.evaluate(() => localStorage.setItem("alloy.locale", "de"))
   await page.goto("/settings/desktop")
-  const button = (name: string) =>
-    page.getByRole("button", { name, exact: true })
-  await expect(button("Ordner auswählen")).toBeInViewport({ ratio: 1 })
-  await button("Qualität").click()
-  const standard = page.getByRole("radio", { name: "Standard" })
-  await expect(standard).toBeChecked()
-  await expect(
-    page.getByRole("combobox", { name: "Pufferspeicher" }),
-  ).toBeInViewport({ ratio: 1 })
-  await standard.press("ArrowRight")
-  await expect(page.getByRole("radio", { name: "Hoch" })).toBeChecked()
-  await button("Abbrechen").click()
-  await button("Audio").click()
-  await expect(
-    page.getByRole("switch", { name: "Clip gespeichert" }),
-  ).toBeInViewport({ ratio: 1 })
-  await button("App").click()
-  await expect(button("Protokolle öffnen")).toBeInViewport({ ratio: 1 })
+  await expect(panel).toBeAttached()
+  await page.getByRole("button", { name: "Profile", exact: true }).click()
+  await expect(panel).toHaveCount(0)
+  await page.getByRole("button", { name: "Desktop", exact: true }).click()
+  await expect(panel).toBeAttached()
 })
 
-test("desktop local captures stay local until posted and can be downloaded again", async ({
+test("desktop library and search take over independently and release back to the web", async ({
   desktop: page,
-  page: viewer,
-  baseURL,
 }) => {
-  const button = (name: string) =>
-    page.getByRole("button", { name, exact: true })
-  const html = page.locator("html")
-  const leaks: string[] = []
+  const library = slot(page, "library")
+  const search = slot(page, "library-search")
+  const webGrid = page.getByRole("button", { name: "Edit Victory screen" })
+  const webSearch = page.getByRole("combobox", { name: "Search", exact: true })
+  await expect(webGrid).toBeVisible()
+  await expect(webSearch).toBeVisible()
+  await expect(library).toBeHidden()
+  await expect(search).toBeHidden()
+  await library.evaluate((host) => {
+    const entry = document.createElement("button")
+    entry.textContent = "Private capture"
+    host.attachShadow({ mode: "closed" }).append(entry)
+    host.setAttribute("data-alloy-mounted", "")
+  })
+  await expect(library).toBeVisible()
+  await expect(webGrid).toHaveCount(0)
+  await expect(webSearch).toBeVisible()
+  await expect(page.getByRole("main")).toHaveCount(1)
+  await search.evaluate((host) => {
+    const input = document.createElement("input")
+    input.type = "search"
+    input.style.width = "100%"
+    host.attachShadow({ mode: "closed" }).append(input)
+    host.setAttribute("data-alloy-mounted", "")
+  })
+  await expect(search).toBeVisible()
+  await expect(webSearch).toHaveCount(0)
+  const leaked: string[] = []
   page.on("request", (request) => {
-    if (!request.url().startsWith(baseURL + "/")) return
-    const sent = request.url() + (request.postData() ?? "")
-    if (
-      /local-only|summit|desktop_still|desktop_replay|Avalanche|home.alice/i.test(
-        sent,
-      )
-    )
-      leaks.push(request.url())
+    if (request.url().includes("private-query")) leaked.push(request.url())
   })
-  await page.getByRole("link", { name: "Local captures" }).click()
-  const preview = button("Preview At the summit")
-  await expect(preview).toBeVisible()
-  await expect(
-    page.getByRole("img", { name: "At the summit" }),
-  ).toHaveJSProperty("naturalWidth", 96)
-  await expect(
-    page.getByRole("link", { name: "Library", exact: true }),
-  ).not.toHaveAttribute("data-active")
-  const search = page.getByPlaceholder("Search local captures")
-  await search.fill("summit")
-  await expect(button("Preview Downhill run")).toHaveCount(0)
-  await expect(preview).toBeVisible()
-  expect(page.url()).not.toContain("summit")
-  await search.clear()
-  await page.evaluate(() =>
-    window.dispatchEvent(new Event("alloy:test-capture")),
-  )
-  await expect(button("Preview New capture")).toBeVisible()
-  await preview.click()
-  const dialog = page.getByRole("dialog")
-  await dialog.getByRole("button", { name: "Show in folder" }).click()
-  await expect(html).toHaveAttribute("data-revealed", "desktop_still")
-  await button("Rename").click()
-  await dialog.getByRole("textbox", { name: "Title" }).fill("Sunrise")
-  await button("Save").click()
-  await expect(dialog.getByText("Sunrise")).toBeVisible()
-  await button("Move to trash").click()
-  await page
-    .getByRole("alertdialog")
-    .getByRole("button", { name: "Move to trash" })
-    .click()
-  await expect(dialog).toHaveCount(0)
-  await expect(button("Preview Sunrise")).toHaveCount(0)
-  await button("Import").click()
-  await dialog.getByRole("button", { name: "Cancel" }).click()
-  await expect(html).toHaveAttribute("data-discarded", "stage")
-  await expect(dialog).toHaveCount(0)
-  await button("Import").click()
-  await dialog.getByRole("button", { name: "Import", exact: true }).click()
-  await expect(button("Preview New screenshot")).toBeVisible()
-  await button("Preview Downhill run").click()
-  await expect(dialog.locator("video")).toHaveJSProperty("videoWidth", 256)
-  await button("Edit for upload").click()
-  await expect(html).toHaveAttribute("data-released", "exported_clip")
-  await expect(page.getByRole("textbox", { name: "Title" })).toHaveValue(
-    "Downhill run",
-  )
-  expect(
-    JSON.parse((await html.getAttribute("data-exported")) ?? "null"),
-  ).toEqual({
-    id: "desktop_replay",
-    segments: [{ startMs: 500, endMs: 2500 }],
-    allowServerTrim: false,
-  })
-  await button("Cancel").click()
-  await button("Preview New screenshot").click()
-  await button("Edit for upload").click()
-  await expect(page.getByRole("textbox", { name: "Title" })).toHaveValue(
-    "New screenshot",
-  )
-  expect(leaks).toEqual([])
-
-  // Publish through the normal editor. The native host gets an ID to
-  // download from the selected server, never a renderer-supplied URL.
-  await button("Post").click()
-  const posted = viewer.getByRole("link", {
-    name: "Open screenshot: New screenshot",
-  })
-  await expect(async () => {
-    await viewer.goto("/screenshots")
-    await expect(posted).toBeVisible({ timeout: 1000 })
-  }).toPass({ timeout: 15000 })
-  const href = await posted.getAttribute("href")
-  if (!href) throw new Error("Missing screenshot URL")
-  await page.goto(href)
-  await button("Clip actions").click()
-  await page.getByRole("menuitem", { name: "Save to local captures" }).click()
-  const id = href.split("/").at(-1)
-  await expect(html).toHaveAttribute("data-download", String(id))
-  await expect(page.getByText("Saved to local captures")).toBeVisible()
-  const download = await page.request.get(
-    "/api/v1/clips/" + id + "/media/download",
-  )
-  expect(download.status()).toBe(200)
-  expect(download.headers()["content-type"]).toBe("image/png")
-  expect(download.headers().etag).toMatch(/^"src-[a-zA-Z0-9]+"$/)
-  expect((await download.body()).length).toBeGreaterThan(0)
+  await search.click()
+  await page.keyboard.type("private-query")
+  await expect(search).toBeFocused()
+  await search.evaluate((host) => host.removeAttribute("data-alloy-mounted"))
+  await expect(webSearch).toBeVisible()
+  await page.keyboard.press("Control+k")
+  await expect(webSearch).toBeFocused()
+  await expect(webSearch).toHaveValue("")
+  await library.evaluate((host) => host.removeAttribute("data-alloy-mounted"))
+  await expect(webGrid).toBeVisible()
+  await expect(page.getByRole("main")).toHaveCount(1)
+  await webGrid.click()
+  await expect(page.getByRole("textbox", { name: "Title" })).toBeVisible()
+  await expect(library).toHaveCount(0)
+  await expect(search).toHaveCount(0)
+  await page.getByRole("link", { name: "Back to library" }).click()
+  await expect(library).toBeAttached()
+  await expect(search).toBeAttached()
+  await expect(webGrid).toBeVisible()
+  expect(leaked).toEqual([])
 })
 
-test("desktop releases a pending export when the preview closes", async ({
+test("an immediate desktop mount skips the web grid request until released", async ({
   desktop: page,
 }) => {
-  await page.getByRole("link", { name: "Local captures" }).click()
-  await page.getByRole("button", { name: "Preview Downhill run" }).click()
-  await page.evaluate(() => {
-    const recording = window.alloyDesktop?.recording
-    if (!recording) throw new Error("Missing recorder")
-    const render = recording.exportLibraryCapture.bind(recording)
-    recording.exportLibraryCapture = async (request) => {
-      await new Promise<void>((ready) => {
-        window.addEventListener("alloy:test-rendered", () => ready(), {
-          once: true,
-        })
-      })
-      return render(request)
-    }
-  })
-  await page.getByRole("button", { name: "Edit for upload" }).click()
-  await expect(page.getByRole("button", { name: "Preparing…" })).toBeVisible()
-  await page.getByRole("button", { name: "Close", exact: true }).click()
-  await expect(page.getByRole("dialog")).toHaveCount(0)
-  await page.evaluate(() =>
-    window.dispatchEvent(new Event("alloy:test-rendered")),
-  )
-  await expect(page.locator("html")).toHaveAttribute(
-    "data-released",
-    "exported_clip",
-  )
-  await expect(page.getByRole("textbox", { name: "Title" })).toHaveCount(0)
-})
-
-test("desktop with only a library reader hides other controls and rejects non-local media", async ({
-  desktop,
-}) => {
-  const page = await desktop.context().newPage()
   await page.addInitScript(() => {
-    Object.defineProperty(window, "alloyDesktop", {
-      value: {
-        recording: {
-          async getLibrary() {
-            return {
-              outputFolder: "Videos",
-              items: [
-                {
-                  id: "offline_still",
-                  kind: "screenshot",
-                  title: "Unavailable",
-                  createdAt: new Date().toISOString(),
-                  sizeBytes: 512,
-                  thumbnailUrl: "/not-a-thumbnail",
-                  mediaUrl:
-                    "https://example.invalid/media/offline_still?token=local-only",
-                },
-              ],
-            }
-          },
-        },
-      },
+    const observer = new MutationObserver(() => {
+      const host = document.querySelector('[data-alloy-slot="library"]')
+      if (!host) return
+      observer.disconnect()
+      host.attachShadow({ mode: "closed" }).append("Library")
+      host.setAttribute("data-alloy-mounted", "")
     })
+    observer.observe(document, { childList: true, subtree: true })
   })
-  const unexpected: string[] = []
-  page.on("request", (req) => {
-    if (/example[.]invalid|not-a-thumbnail/.test(req.url()))
-      unexpected.push(req.url())
+  const clips = /\/api\/v1\/users\/alice\/clips\?/
+  const queries: string[] = []
+  page.on("request", (request) => {
+    if (clips.test(request.url())) queries.push(request.url())
   })
-  await page.goto("/captures")
-  await page.getByRole("button", { name: "Preview Unavailable" }).click()
-  await expect(page.getByText("Preview unavailable")).toBeVisible()
-  for (const name of [
-    "Import",
-    "Edit for upload",
-    "Recording settings",
-    "Move to trash",
-    "Hide window",
-  ]) {
-    await expect(page.getByRole("button", { name })).toHaveCount(0)
-  }
-  expect(unexpected).toEqual([])
+  await page.reload()
+  const library = slot(page, "library")
+  await expect(library).toBeVisible()
+  await expect(page.getByRole("main")).toHaveCount(1)
+  expect(queries).toHaveLength(0)
+
+  const request = page.waitForRequest(clips)
+  await library.evaluate((host) => host.removeAttribute("data-alloy-mounted"))
+  await request
+  await expect(
+    page.getByRole("button", { name: "Edit Victory screen" }),
+  ).toBeVisible()
+  expect(queries).toHaveLength(1)
 })
 
-test("a regular browser cannot open desktop settings or local captures", async ({
+test("an active desktop session can render a loopback thumbnail in a closed shadow root", async ({
+  desktop: page,
+  loopback,
+}) => {
+  const url = loopback + "/thumbnail/test?token=local-only"
+  const width = await slot(page, "library").evaluate(async (host, src) => {
+    const image = new Image()
+    image.crossOrigin = "anonymous"
+    image.src = src
+    host.attachShadow({ mode: "closed" }).append(image)
+    host.setAttribute("data-alloy-mounted", "")
+    await image.decode()
+    return image.naturalWidth
+  }, url)
+  expect(width).toBeGreaterThan(0)
+  expect(await page.evaluate(() => document.cookie)).not.toContain(
+    "alloy_session=",
+  )
+  expect(await page.evaluate(() => "alloyDesktop" in window)).toBe(false)
+})
+
+test("a slot marker cannot grant a browser session desktop media access", async ({
   page,
 }) => {
   await signIn(page)
-  await page.goto("/captures")
-  await expect(page).toHaveURL(/\/library$/)
-  await expect(page.getByRole("link", { name: "Local captures" })).toHaveCount(
-    0,
-  )
+  await optIntoSlots(page, "library")
+  const response = await page.goto("/library")
+  await expect(slot(page, "library")).toBeAttached()
+  const policy = response?.headers()["content-security-policy"]
+  expect(policy).toContain("media-src 'self'")
+  expect(policy).not.toContain("http://127.0.0.1:")
+})
+
+test.describe("a desktop with only recording status", () => {
+  test.use({ slots: "recording future-slot" })
+
+  test("keeps normal web navigation and ignores unknown slots", async ({
+    desktop: page,
+  }) => {
+    await expect(slot(page, "recording")).toBeAttached()
+    await expect(page.locator("[data-alloy-slot]")).toHaveCount(1)
+    await expect(
+      page.getByRole("button", { name: "Edit Victory screen" }),
+    ).toBeVisible()
+    expect(await requestSettings(page)).toBe(false)
+    await page.goto("/settings/desktop")
+    await expect(page.getByRole("dialog")).toBeVisible()
+    await expect(slot(page, "settings")).toHaveCount(0)
+  })
+})
+
+test("regular browsers keep their library and never offer desktop slots", async ({
+  page,
+}) => {
+  await signIn(page)
+  await page.goto("/library")
   await expect(
-    page.getByRole("button", { name: /^Recording settings/ }),
-  ).toHaveCount(0)
+    page.getByRole("button", { name: "Edit Victory screen" }),
+  ).toBeVisible()
+  await expect(page.locator("[data-alloy-slot]")).toHaveCount(0)
+  expect(await requestSettings(page)).toBe(false)
   await page.goto("/settings/desktop")
   await expect(page.getByRole("dialog")).toBeVisible()
-  await expect(page.getByText("Replay buffer", { exact: true })).toHaveCount(0)
-  await page.goto("/settings/desktop/quality")
-  await expect(page.getByRole("dialog")).toBeVisible()
-  await expect(page.getByRole("radio", { name: "High" })).toHaveCount(0)
   await expect(
-    page.getByRole("button", { name: "Capture", exact: true }),
+    page.getByRole("button", { name: "Desktop", exact: true }),
   ).toHaveCount(0)
-  await expect(page.getByRole("button", { name: "Hide window" })).toHaveCount(0)
+  await expect(page.locator("[data-alloy-slot]")).toHaveCount(0)
 })

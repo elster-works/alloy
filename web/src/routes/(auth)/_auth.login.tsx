@@ -3,7 +3,6 @@ import { createEffect, createMemo, createSignal, Show } from "solid-js"
 
 import { api } from "@/api/client"
 import type { PublicOidcConfig } from "@/api/schema.gen"
-import { DesktopReconnect } from "@/components/desktop/reconnect"
 import { LoginPageInner } from "@/components/routes/login/login-page-inner"
 import {
   OAuthLinkPage,
@@ -11,7 +10,7 @@ import {
 } from "@/components/routes/login/oauth-link-page"
 import { clientLogger } from "@/lib/client-log"
 import { OAUTH_LINK_QUERY_KEY } from "@/lib/contracts"
-import { desktopBridge } from "@/lib/desktop/bridge"
+import { hasDesktopSlot } from "@/lib/desktop"
 import { sanitizeLoginRedirect } from "@/lib/login-redirect"
 import { publicConfig } from "@/lib/public-config"
 import { searchFlag, useRouteSearch } from "@/lib/route-search"
@@ -59,9 +58,7 @@ async function loadPendingLink(
  * on to the redirect target.
  */
 export default function LoginPage() {
-  const host = desktopBridge()
-  if (typeof host?.openConnect === "function")
-    return <DesktopReconnect host={host} />
+  if (hasDesktopSlot("reconnect")) return <div data-alloy-slot="reconnect" />
   const search = useRouteSearch(parseLoginSearch)
   const navigate = useNavigate()
   const [checks, setChecks] = createSignal(0)

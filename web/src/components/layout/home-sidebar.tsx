@@ -1,10 +1,9 @@
 import type { JSX } from "@solidjs/web"
 import { Show } from "solid-js"
 
-import { RecordingActivity } from "@/components/desktop/recording-activity"
 import { t } from "@/i18n"
-import { activeDesktop, desktopLibrary } from "@/lib/desktop/active"
-import { currentSession } from "@/lib/session"
+import { hasDesktopSlot } from "@/lib/desktop"
+import { currentSession, currentUser } from "@/lib/session"
 import {
   AppSidebar,
   AppSidebarGroup,
@@ -19,7 +18,6 @@ import {
   GamepadIcon,
   ImageIcon,
   LayersIcon,
-  MonitorIcon,
 } from "@/ui/icons"
 
 import { useNavFlags } from "./use-nav-flags"
@@ -64,20 +62,15 @@ export function HomeSidebar() {
           >
             <LayersIcon />
           </SidebarNavItem>
-          <Show when={desktopLibrary()}>
-            <SidebarNavItem
-              active={flags().isLocal}
-              label={t("Local captures")}
-              href="/captures"
-            >
-              <MonitorIcon />
-            </SidebarNavItem>
-          </Show>
         </AppSidebarNav>
       </Show>
       <AppSidebarGroup class="mt-auto">
-        <Show when={activeDesktop()?.recording} keyed>
-          {(recording) => <RecordingActivity recording={recording} />}
+        <Show
+          when={
+            hasDesktopSlot("recording") && currentUser()?.status === "active"
+          }
+        >
+          <div data-alloy-slot="recording" class="min-w-0" />
         </Show>
         <SidebarUserMenu />
       </AppSidebarGroup>

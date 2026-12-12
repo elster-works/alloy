@@ -22,8 +22,6 @@ const HOVER_PREVIEW_DELAY_MS = 250
 interface ClipCardThumbProps {
   /** Fills the frame's letterbox bands with a blurred copy of the still. */
   fillBands?: boolean
-  /** Exclude ambient cookies when the media lives on the desktop host. */
-  anonymousMedia?: boolean
   title: string
   thumbnail: string | undefined
   /** `srcset` for `thumbnail`. */
@@ -82,7 +80,6 @@ export function ClipCardThumb(props: ClipCardThumbProps) {
     if (preloadedThumbnail === src) return
     preloadedThumbnail = src
     const preload = new Image()
-    if (props.anonymousMedia) preload.crossOrigin = "anonymous"
     preload.decoding = "async"
     preload.src = src
   }
@@ -227,7 +224,6 @@ export function ClipCardThumb(props: ClipCardThumbProps) {
       <Show when={props.fillBands && thumbnailLoaded() && activeThumbnail()}>
         {(src) => (
           <img
-            crossorigin={props.anonymousMedia ? "anonymous" : undefined}
             src={src()}
             alt=""
             aria-hidden="true"
@@ -240,7 +236,6 @@ export function ClipCardThumb(props: ClipCardThumbProps) {
         {(src) => (
           <img
             ref={image.ref}
-            crossorigin={props.anonymousMedia ? "anonymous" : undefined}
             src={src()}
             srcset={props.thumbnailSrcSet}
             sizes={props.thumbnailSizes}
@@ -267,7 +262,6 @@ export function ClipCardThumb(props: ClipCardThumbProps) {
 
       <Show when={canPreview() && previewMounted()}>
         <video
-          crossorigin={props.anonymousMedia ? "anonymous" : undefined}
           ref={(el) => {
             video = el
             // The attribute alone sets `defaultMuted`; autoplay policies look
