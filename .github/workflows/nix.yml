@@ -3,7 +3,7 @@ name: nix
 # Runs only when packaging-relevant inputs change. `nix/server-package.nix`
 # builds the server from `server/**` and `api/**`, `nix/web-package.nix` the
 # web app from `web/**` and the root `public/` directory, and
-# `nix/ml-package.nix` the classifier from `machine-learning/runtime/**`. The
+# `nix/ml-package.nix` the classifier from `machine-learning/**`. The
 # builds in the checks workflow do not run the Nix derivations, so those
 # inputs are listed here.
 on:
@@ -14,7 +14,7 @@ on:
       - "api/**"
       - "web/**"
       - "public/**"
-      - "machine-learning/runtime/**"
+      - "machine-learning/**"
       - "flake.nix"
       - "flake.lock"
       - "package.json"

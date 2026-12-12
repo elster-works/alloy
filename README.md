@@ -110,7 +110,7 @@ still need to provide PostgreSQL and the environment above. See
 The upload dialog can suggest the game from frames of the file. This is off
 until the server has the URL of an `alloy-ml` classifier, a separate service
 described in
-[`machine-learning/runtime/README.md`](machine-learning/runtime/README.md).
+[`machine-learning/README.md`](machine-learning/README.md).
 `ALLOY_ML_URL` points the server at it; an admin can also enter the URL under
 **Settings → Administration**. The model is chosen there as a Hugging Face
 repository. The default is `zekurio/alloy-game-classifier-v1`, and the
