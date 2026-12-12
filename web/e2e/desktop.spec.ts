@@ -7,6 +7,7 @@ import { join } from "node:path"
 import { expect, test as base, type Page } from "@playwright/test"
 
 import type { DesktopSession } from "../src/api/schema.gen"
+import type { RecordingStatus } from "../src/lib/desktop/recording"
 import { installBridge } from "./desktop-bridge"
 
 const test = base.extend<{ loopback: string; desktop: Page }>({
@@ -200,6 +201,51 @@ test("desktop signs in through a browser and the device can be revoked independe
   ).toBeVisible()
 })
 
+test("the sidebar shows the live recording target and opens Capture settings", async ({
+  desktop: page,
+}) => {
+  await page.setViewportSize({ width: 800, height: 600 })
+  const sidebar = page.getByRole("complementary")
+  const activity = sidebar.getByRole("button", { name: /^Recording settings/ })
+  await expect(activity).toBeInViewport({ ratio: 1 })
+  await expect(activity.getByText("Recording", { exact: true })).toBeVisible()
+  await expect(activity.getByText("Avalanche")).toBeVisible()
+  await expect(
+    page.getByRole("button", { name: /^Recording settings/ }),
+  ).toHaveCount(1)
+  await activity.click()
+  await expect(page).toHaveURL(/\/settings\/desktop$/)
+  await expect(
+    page.getByRole("switch", { name: "Replay buffer", exact: true }),
+  ).toBeVisible()
+  await page.getByRole("button", { name: "Close settings" }).click()
+  await expect(page.getByRole("dialog")).toBeHidden()
+
+  const update = (changes: Partial<RecordingStatus>) =>
+    page.evaluate((detail) => {
+      window.dispatchEvent(new CustomEvent("alloy:test-status", { detail }))
+    }, changes)
+  const longGame = "Avalanche Championship International Edition"
+  await update({ activeGame: longGame })
+  await expect(activity).toHaveAccessibleName(new RegExp(longGame))
+  await expect(activity).toHaveAttribute("title", new RegExp(longGame))
+  await update({
+    activeGame: null,
+    activeDisplay: {
+      id: "display1",
+      name: "Monitor 1",
+      primary: true,
+      width: 1920,
+      height: 1080,
+    },
+  })
+  await expect(activity.getByText("Monitor 1")).toBeVisible()
+  await update({ replayActive: false })
+  await expect(activity).toHaveText("Recorder idle")
+  await update({ backend: "error" })
+  await expect(activity).toHaveText("Recorder unavailable")
+})
+
 test("desktop window controls, tray and recorder preferences", async ({
   desktop: page,
 }) => {
@@ -208,7 +254,6 @@ test("desktop window controls, tray and recorder preferences", async ({
   const html = page.locator("html")
   await button("Minimize window").click()
   await expect(html).toHaveAttribute("data-minimized", "true")
-  await expect(button("Recording settings, Recording")).toBeVisible()
   await page.evaluate(() =>
     window.dispatchEvent(new Event("alloy:open-settings")),
   )
@@ -525,6 +570,9 @@ test("a regular browser cannot open desktop settings or local captures", async (
   await expect(page.getByRole("link", { name: "Local captures" })).toHaveCount(
     0,
   )
+  await expect(
+    page.getByRole("button", { name: /^Recording settings/ }),
+  ).toHaveCount(0)
   await page.goto("/settings/desktop")
   await expect(page.getByRole("dialog")).toBeVisible()
   await expect(page.getByText("Replay buffer", { exact: true })).toHaveCount(0)

@@ -1,8 +1,9 @@
 import type { JSX } from "@solidjs/web"
 import { Show } from "solid-js"
 
+import { RecordingActivity } from "@/components/desktop/recording-activity"
 import { t } from "@/i18n"
-import { desktopLibrary } from "@/lib/desktop/active"
+import { activeDesktop, desktopLibrary } from "@/lib/desktop/active"
 import { currentSession } from "@/lib/session"
 import {
   AppSidebar,
@@ -75,6 +76,9 @@ export function HomeSidebar() {
         </AppSidebarNav>
       </Show>
       <AppSidebarGroup class="mt-auto">
+        <Show when={activeDesktop()?.recording} keyed>
+          {(recording) => <RecordingActivity recording={recording} />}
+        </Show>
         <SidebarUserMenu />
       </AppSidebarGroup>
     </AppSidebar>

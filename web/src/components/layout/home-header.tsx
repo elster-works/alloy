@@ -3,13 +3,11 @@ import type { JSX } from "@solidjs/web"
 import { createEffect, createSignal, onSettled, Show } from "solid-js"
 
 import { localQuery, setLocalQuery } from "@/components/desktop/local-search"
-import { RecordingActivity } from "@/components/desktop/recording-activity"
 import { WindowControls } from "@/components/desktop/window-controls"
 import { useAppSearchStore } from "@/components/search/app-search"
 import { SearchResultsPopover } from "@/components/search/search-results-popover"
 import { UploadCenter } from "@/components/upload/upload-center"
 import { t } from "@/i18n"
-import { activeDesktop } from "@/lib/desktop/active"
 import { desktopWindow } from "@/lib/desktop/bridge"
 import { AlloyLogo } from "@/ui/components/alloy-logo"
 import {
@@ -110,9 +108,6 @@ export function HomeHeader(props: { uploads?: boolean }) {
         </Show>
       </AppHeaderSearch>
       <AppHeaderActions class={["h-full gap-2", { "md:pr-0": !!host }]}>
-        <Show when={activeDesktop()?.recording} keyed>
-          {(recording) => <RecordingActivity recording={recording} />}
-        </Show>
         <Show when={props.uploads}>
           <div class="hidden items-center md:flex">
             <UploadCenter />

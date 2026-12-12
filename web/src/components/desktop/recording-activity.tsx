@@ -1,11 +1,12 @@
 import { useNavigate } from "@solidjs/router"
-import { createSignal, onSettled } from "solid-js"
+import { createSignal, onSettled, Show } from "solid-js"
 
 import { t } from "@/i18n"
 import { desktopLibrary, desktopSettings } from "@/lib/desktop/active"
 import type { DesktopRecording } from "@/lib/desktop/bridge"
 import type { RecordingStatus } from "@/lib/desktop/recording"
 import { useOpenSettings } from "@/lib/use-open-settings"
+import { AppSidebarItem, AppSidebarItemIcon } from "@/ui/components/app-sidebar"
 import { toast } from "@/ui/lib/toast"
 
 export function recorderLabel(status: RecordingStatus | null): string {
@@ -13,7 +14,7 @@ export function recorderLabel(status: RecordingStatus | null): string {
   return status.replayActive ? t("Recording") : t("Recorder idle")
 }
 
-/** The header, settings and tray all belong to the same server window. */
+/** Listen once per desktop window, including on hosts with only a local library. */
 export function RecordingActivity(props: { recording: DesktopRecording }) {
   const openSettings = useOpenSettings("desktop")
   const preferences = desktopSettings()
@@ -67,25 +68,47 @@ export function RecordingActivity(props: { recording: DesktopRecording }) {
     }
   })
   if (!preferences) return null
+  const target = () => {
+    const current = status()
+    if (current?.backend !== "ready" || !current.replayActive) return null
+    return current.activeGame?.trim() || current.activeDisplay?.name.trim()
+  }
+  const label = () =>
+    [recorderLabel(status()), target()].filter(Boolean).join(" · ")
   return (
-    <button
-      type="button"
-      class="text-foreground-muted hover:bg-surface-raised hover:text-foreground focus-visible:ring-ring flex h-9 items-center gap-2 rounded-lg px-2.5 text-sm font-medium whitespace-nowrap focus-visible:ring-2"
-      title={t("Recording settings")}
-      aria-label={t("Recording settings") + ", " + recorderLabel(status())}
+    <AppSidebarItem
+      class="h-12 px-2"
+      aria-haspopup="dialog"
+      title={t("Recording settings") + ", " + label()}
       onClick={openSettings}
     >
-      <span
-        class={[
-          "size-2 rounded-full",
-          status()?.backend !== "ready"
-            ? "bg-warning"
-            : status()?.replayActive
-              ? "bg-live"
-              : "bg-foreground-faint",
-        ]}
-      />
-      <span class="max-lg:sr-only">{recorderLabel(status())}</span>
-    </button>
+      <AppSidebarItemIcon class="size-8">
+        <span
+          class={[
+            "size-2 rounded-full",
+            status()?.backend !== "ready"
+              ? "bg-warning"
+              : status()?.replayActive
+                ? "bg-live ring-live-soft ring-4"
+                : "bg-foreground-faint",
+          ]}
+        />
+      </AppSidebarItemIcon>
+      <span class="flex min-w-0 flex-1 flex-col">
+        <span class="text-foreground text-sm leading-5 font-medium">
+          {recorderLabel(status())}
+        </span>
+        <Show when={target()}>
+          {(name) => (
+            <span
+              class="text-foreground-dim truncate text-xs leading-4"
+              dir="auto"
+            >
+              {name()}
+            </span>
+          )}
+        </Show>
+      </span>
+    </AppSidebarItem>
   )
 }

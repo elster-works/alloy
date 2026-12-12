@@ -4,7 +4,7 @@ import type { Page } from "@playwright/test"
 export async function installBridge(page: Page, loopback: string) {
   await page.addInitScript((origin) => {
     const sound = { enabled: true, volume: 80, path: "" }
-    const status = {
+    let status = {
       backend: "ready",
       replayActive: true,
       activeGame: "Avalanche",
@@ -77,6 +77,11 @@ export async function installBridge(page: Page, loopback: string) {
     function mark(key: string, value = "true") {
       document.documentElement.dataset[key] = value
     }
+    window.addEventListener("alloy:test-status", (event) => {
+      if (!(event instanceof CustomEvent)) return
+      status = { ...status, ...event.detail }
+      emit({ type: "status", status })
+    })
     window.addEventListener("alloy:test-capture", () => {
       items.unshift(capture("latest_still", "New capture"))
       emit({ type: "capture-ready", status })
