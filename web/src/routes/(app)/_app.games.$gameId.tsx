@@ -6,7 +6,7 @@ import { RouteNotFoundState } from "@/components/feedback/route-state"
 import { GameDetailPageInner } from "@/components/routes/game-detail/game-detail-page-inner"
 import { LoadErrorState } from "@/components/routes/load-error"
 import { t } from "@/i18n"
-import { APP_BANNER_HEIGHT_CLASS } from "@/lib/banner-layout"
+import { GAME_BANNER_HEIGHT_CLASS } from "@/lib/banner-layout"
 import { gameClipsSort, parseGameSearch } from "@/lib/game-search"
 import { isHttpNotFound } from "@/lib/http-not-found"
 import { useRouteSearch } from "@/lib/route-search"
@@ -81,7 +81,7 @@ function GameLoading() {
     <AppMain class="!px-0 !pt-0">
       <div
         class={cn(
-          APP_BANNER_HEIGHT_CLASS,
+          GAME_BANNER_HEIGHT_CLASS,
           "flex w-full items-center justify-center",
         )}
       >
