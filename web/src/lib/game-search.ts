@@ -1,16 +1,12 @@
-import type { MediaFilter, Operations } from "@/api/schema.gen"
+import type { FeedSort, MediaFilter } from "@/api/schema.gen"
 
 import { DEFAULT_CLIP_SORT, parseClipSort } from "./clip-sort"
 import { MEDIA_FILTERS } from "./contracts"
 import { searchString } from "./route-search"
 
-export type ClipFeedSort = NonNullable<
-  NonNullable<Operations["listFeed"]["query"]>["sort"]
->
-
 export type GameSearch = {
   media?: MediaFilter
-  sort?: ClipFeedSort
+  sort?: FeedSort
   /** Narrow the game's feed to a single creator (user id). */
   creator?: string
 }
@@ -32,6 +28,6 @@ export function parseGameSearch(search: GameSearchInput): GameSearch {
   return parsed
 }
 
-export function gameClipsSort(search: GameSearch): ClipFeedSort {
+export function gameClipsSort(search: GameSearch): FeedSort {
   return search.sort ?? DEFAULT_CLIP_SORT
 }

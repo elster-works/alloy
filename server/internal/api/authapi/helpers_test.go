@@ -635,7 +635,7 @@ func (f *fixture) enableOIDC(idp *fakeIdP) {
 func (f *fixture) oauthStart(idp *fakeIdP, browser *testutil.Client, op, path string, body any) string {
 	f.t.Helper()
 	res := spectest.Check(f.t, browser.Do("POST", path, body).Expect(f.t, 200), op)
-	expectCookie(f.t, res, auth.OAuthStateCookie, "/api", 600, true)
+	expectCookie(f.t, res, auth.OAuthStateCookie, oidc.CallbackPath, 600, true)
 	var out struct {
 		URL string `json:"url"`
 	}
@@ -645,12 +645,10 @@ func (f *fixture) oauthStart(idp *fakeIdP, browser *testutil.Client, op, path st
 
 // callback sends browser back from the provider and returns the redirect
 // target.
-func callback(t *testing.T, browser *testutil.Client, path string, query url.Values) (*testutil.Response, *url.URL) {
+func callback(t *testing.T, browser *testutil.Client, query url.Values) (*testutil.Response, *url.URL) {
 	t.Helper()
-	res := browser.Get(path + "?" + query.Encode())
-	if path != oidc.CallbackPath {
-		spectest.Check(t, res, "handleOAuthCallback")
-	}
+	res := browser.Get(oidc.CallbackPath + "?" + query.Encode())
+	spectest.Check(t, res, "handleOAuthCallback")
 	res.Expect(t, http.StatusFound)
 	loc, err := url.Parse(res.Header.Get("Location"))
 	if err != nil {
@@ -658,8 +656,6 @@ func callback(t *testing.T, browser *testutil.Client, path string, query url.Val
 	}
 	return res, loc
 }
-
-const v1Callback = "/api/v1/auth/oauth/callback/oidc"
 
 func codeQuery(state string) url.Values {
 	return url.Values{"code": {idpCode}, "state": {state}}

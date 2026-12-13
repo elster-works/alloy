@@ -2,7 +2,6 @@ package clips
 
 import (
 	"context"
-	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -164,11 +163,10 @@ func (s Sort) OrderBy() string {
 
 // ListCursor is the position after the last row of a keyset page.
 type ListCursor struct {
-	Sort         Sort
-	ListedAt     time.Time
-	ID           string
-	ViewCount    int64 // Only for view-count orders.
-	legacyOffset *int
+	Sort      Sort
+	ListedAt  time.Time
+	ID        string
+	ViewCount int64 // Only for view-count orders.
 }
 
 type listCursorPayload struct {
@@ -190,13 +188,6 @@ func ParseListCursor(raw string, sort Sort) (*ListCursor, error) {
 	fields, err := cursor.Decode(raw)
 	if err != nil {
 		return nil, err
-	}
-	if _, legacy := fields["offset"]; sort.profile() && legacy && len(fields) == 1 {
-		offset, err := fields.Offset()
-		if err != nil {
-			return nil, err
-		}
-		return &ListCursor{Sort: sort, legacyOffset: &offset}, nil
 	}
 	if err := fields.IntEquals("v", 1); err != nil {
 		return nil, err
@@ -229,11 +220,12 @@ func ParseListCursor(raw string, sort Sort) (*ListCursor, error) {
 // Encode returns the opaque cursor.
 func (c *ListCursor) Encode() string {
 	payload := listCursorPayload{V: 1, Sort: c.Sort, ID: c.ID}
+	// Preserve the full database sort key even though public dates use milliseconds.
+	stamp := c.ListedAt.UTC().Format(time.RFC3339Nano)
 	if c.Sort.profile() {
-		// created_at retains PostgreSQL microseconds, unlike the public JSON dates.
-		payload.ListedAt = c.ListedAt.UTC().Format(time.RFC3339Nano)
+		payload.ListedAt = stamp
 	} else {
-		payload.PublishedAt = httpx.Time(c.ListedAt).String()
+		payload.PublishedAt = stamp
 	}
 	if c.Sort.byViews() {
 		viewCount := c.ViewCount
@@ -245,10 +237,6 @@ func (c *ListCursor) Encode() string {
 // apply resumes after the exact sort tuple, even if its row has gone.
 func (c *ListCursor) apply(q *Query) {
 	if c == nil {
-		return
-	}
-	if c.legacyOffset != nil {
-		q.Offset = *c.legacyOffset
 		return
 	}
 	w := &q.Where
@@ -317,185 +305,6 @@ func (s *Store) ListPage(ctx context.Context, where Where, sort Sort, rawCursor 
 	if len(rows) > limit {
 		rows = rows[:limit]
 		next = cursorAfter(&rows[len(rows)-1], sort)
-	}
-	return httpx.NewPage(rows, next), nil
-}
-
-// RecommendedCursor is the position after the last row of a recommended
-// page. AsOf is frozen by the first page and reused by every later one, so
-// clips published or views recorded after it do not reshuffle the list.
-type RecommendedCursor struct {
-	Score       float64
-	PublishedAt time.Time
-	ID          string
-	AsOf        time.Time
-}
-
-type recommendedCursorPayload struct {
-	Score       float64 `json:"score"`
-	PublishedAt string  `json:"publishedAt"`
-	ID          string  `json:"id"`
-	AsOf        string  `json:"asOf"`
-}
-
-// ParseRecommendedCursor decodes a recommended-feed cursor; "" is the first
-// page (nil, nil).
-func ParseRecommendedCursor(raw string) (*RecommendedCursor, error) {
-	if raw == "" {
-		return nil, nil
-	}
-	fields, err := cursor.Decode(raw)
-	if err != nil {
-		return nil, err
-	}
-	var out RecommendedCursor
-	if out.Score, err = fields.Float("score"); err != nil {
-		return nil, err
-	}
-	if out.PublishedAt, err = fields.Time("publishedAt"); err != nil {
-		return nil, err
-	}
-	if out.ID, err = fields.String("id"); err != nil || !httpx.IsUUID(out.ID) {
-		return nil, httpx.InvalidCursor()
-	}
-	if out.AsOf, err = fields.Time("asOf"); err != nil {
-		return nil, err
-	}
-	return &out, nil
-}
-
-// Encode returns the opaque cursor.
-func (c *RecommendedCursor) Encode() string {
-	return cursor.Encode(recommendedCursorPayload{
-		Score:       c.Score,
-		PublishedAt: httpx.Time(c.PublishedAt).String(),
-		ID:          c.ID,
-		AsOf:        httpx.Time(c.AsOf).String(),
-	})
-}
-
-// scoreTolerance is the absolute tolerance for resuming at a score: the
-// score is recomputed on every page and floating point need not reproduce
-// the cursor's value bit for bit.
-const scoreTolerance = "0.000000000001"
-
-// ListRecommended runs the per-viewer recommended feed over where (the
-// caller's filters, e.g. PublicListing plus a game). The rank is a hot score,
-// views decayed by age since publishing measured at the frozen asOf,
-// boosted by the viewer's affinity to the author and the game:
-//
-//	(1 + viewCount) / (hoursSincePublished + 2)^1.5
-//	  * (1 + min(2, ln(1 + authorViews)) + 0.5 * min(2, ln(1 + gameViews)))
-//
-// authorViews and gameViews count the viewer's qualified views recorded at
-// or before asOf on publicly listed video clips by other authors. Clips
-// without a game get no game boost: the history's null-game bucket never
-// equals a null game_id. Signed out (viewerID ""), both counts are zero.
-// now is used as asOf on the first page.
-func (s *Store) ListRecommended(ctx context.Context, where Where, viewerID, rawCursor string, limit int, now time.Time) (httpx.Page[Clip], error) {
-	after, err := ParseRecommendedCursor(rawCursor)
-	if err != nil {
-		return httpx.Page[Clip]{}, err
-	}
-	asOf := now
-	if after != nil {
-		asOf = after.AsOf
-	}
-	// Millisecond precision, like the cursor that carries it forward.
-	asOf = asOf.UTC().Truncate(time.Millisecond)
-
-	w := where.Clone()
-	var viewer any
-	if viewerID != "" {
-		viewer = viewerID
-	}
-	viewerArg := w.Arg(viewer)
-	asOfArg := w.Arg(asOf)
-
-	// Qualified views are unique per viewer and clip (a signed-in view's key
-	// is "user:<id>" and (clip_id, viewer_key) is the key of clip_view), so
-	// the history reads preferences straight from clip_view through its
-	// (user_id, clip_id) index, with no separate preference store to
-	// maintain, and may look its clips up by id: probing clip's key for each
-	// viewed clip beats hashing every visible clip, which a join planned for
-	// an unknown viewer did. Each boost is computed once per author or game
-	// rather than once per candidate clip.
-	var history Where
-	PublicListing(&history, MediaVideo)
-	with := `viewer_history as (
-		select c.author_id, c.game_id
-		from clip c
-		join "user" u on u.id = c.author_id
-		where c.id = any(array(
-			select v.clip_id from clip_view v
-			where v.user_id = ` + viewerArg + `::uuid and v.created_at <= ` + asOfArg + `::timestamptz
-		  ))
-		  and c.author_id <> ` + viewerArg + `::uuid and ` + history.SQL() + `
-	),
-	author_boost as (
-		select author_id, least(2.0::float8, ln(1.0::float8 + count(*)::float8)) as boost
-		from viewer_history group by author_id
-	),
-	game_boost as (
-		select game_id, least(2.0::float8, ln(1.0::float8 + count(*)::float8)) as boost
-		from viewer_history group by game_id
-	)`
-	// Everything is cast to float8: with bare literals Postgres evaluates
-	// power() and ln() in numeric for every candidate row, which made this
-	// query about twenty times slower. A clip with no history for its
-	// author or game gets ln(1 + 0) = 0, which is what the coalesce supplies.
-	score := `((1.0::float8 + c.view_count)
-		/ power(extract(epoch from (` + asOfArg + `::timestamptz - c.published_at))::float8 / 3600.0::float8 + 2.0::float8, 1.5::float8)
-		* (1.0::float8 + coalesce(ab.boost, 0.0::float8) + 0.5::float8 * coalesce(gb.boost, 0.0::float8)))`
-
-	w.And("c.published_at <= " + asOfArg + "::timestamptz")
-	if after != nil {
-		scoreArg := w.Arg(after.Score)
-		published := w.Arg(after.PublishedAt)
-		w.And(score + " < " + scoreArg +
-			" or (abs(" + score + " - " + scoreArg + ") < " + scoreTolerance +
-			" and (c.published_at < " + published +
-			" or (c.published_at = " + published + " and c.id > " + w.Arg(after.ID) + "::uuid)))")
-	}
-	// Every visible clip is a candidate and is scored, so the ranking runs
-	// over narrow rows (id, score, publish stamp) and only the page's rows
-	// are then built. The game join stays so the caller's conditions may
-	// refer to g; Postgres drops it when they do not. The page re-sorts on
-	// the same keys, so its order is the ranking's.
-	q := Query{
-		With: with + `,
-	ranked as (
-		select c.id, c.published_at, ` + score + ` as score
-		from clip c
-		join "user" u on u.id = c.author_id
-		left join game g on g.id = c.game_id
-		left join author_boost ab on ab.author_id = c.author_id
-		left join game_boost gb on gb.game_id = c.game_id
-		where ` + w.SQL() + `
-		order by score desc, c.published_at desc, c.id
-		limit ` + strconv.Itoa(limit+1) + `
-	)`,
-		Joins:   "join ranked rk on rk.id = c.id",
-		Score:   "rk.score",
-		OrderBy: "rk.score desc, rk.published_at desc, c.id",
-	}
-	q.Where.args = w.args
-
-	rows, scores, err := s.ListScored(ctx, &q)
-	if err != nil {
-		return httpx.Page[Clip]{}, err
-	}
-	next := ""
-	if len(rows) > limit {
-		rows = rows[:limit]
-		tail := &rows[limit-1]
-		publishedAt := time.Time(tail.CreatedAt)
-		if tail.PublishedAt != nil {
-			publishedAt = time.Time(*tail.PublishedAt)
-		}
-		next = (&RecommendedCursor{
-			Score: scores[limit-1], PublishedAt: publishedAt, ID: tail.ID, AsOf: asOf,
-		}).Encode()
 	}
 	return httpx.NewPage(rows, next), nil
 }

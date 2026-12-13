@@ -139,10 +139,7 @@ func (c *Client) validateIDToken(ctx context.Context, meta *metadata, raw, nonce
 		return nil, err
 	}
 	claims := t.claims
-	required := []string{"aud", "exp", "iat", "iss", "sub"}
-	if nonce != "" {
-		required = append(required, "nonce")
-	}
+	required := []string{"aud", "exp", "iat", "iss", "sub", "nonce"}
 	for _, name := range required {
 		if _, ok := claims[name]; !ok {
 			return nil, failf(stage, msgInvalid, "ID token %q claim missing", name)
@@ -173,8 +170,7 @@ func (c *Client) validateIDToken(ctx context.Context, meta *metadata, raw, nonce
 			return nil, failf(stage, msgInvalid, `ID token "auth_time" is not a non-negative number`)
 		}
 	}
-	got, present := claims["nonce"]
-	if nonce == "" && present || nonce != "" && got != nonce {
+	if nonce == "" || claims["nonce"] != nonce {
 		return nil, failf(stage, msgClaim, "unexpected ID token nonce")
 	}
 	if err := c.verifySignature(ctx, stage, meta, t); err != nil {

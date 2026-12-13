@@ -1,15 +1,10 @@
-import type { Operations } from "@/api/schema.gen"
+import type { TagClipSort } from "@/api/schema.gen"
 
-import { searchEnum, searchString } from "./route-search"
-
-const SORT_KEYS = ["top", "recent"] as const
-
-type ClipListSort = NonNullable<
-  NonNullable<Operations["listTagClips"]["query"]>["sort"]
->
+import { parseClipSort } from "./clip-sort"
+import { searchString } from "./route-search"
 
 export type TagSearch = {
-  sort?: ClipListSort
+  sort?: TagClipSort
   /** Game surrogate id to narrow the tag results to a single game. */
   game?: string
 }
@@ -20,7 +15,7 @@ interface TagSearchInput {
 }
 
 export function parseTagSearch(search: TagSearchInput): TagSearch {
-  const sort = searchEnum(search.sort, SORT_KEYS)
+  const sort = parseClipSort(search.sort)
   const game = searchString(search.game)
   const parsed: TagSearch = {}
   if (sort) parsed.sort = sort
@@ -30,9 +25,9 @@ export function parseTagSearch(search: TagSearchInput): TagSearch {
 
 /** Resolve the effective filters, applying the page defaults. */
 export function tagFilters(search: TagSearch): {
-  sort: ClipListSort
+  sort: TagClipSort
   gameId?: string
 } {
-  const sort: ClipListSort = search.sort ?? "top"
+  const sort: TagClipSort = search.sort ?? "top"
   return search.game ? { sort, gameId: search.game } : { sort }
 }

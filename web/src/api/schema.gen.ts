@@ -520,7 +520,7 @@ export type MediaFilter = "all" | "video" | "image"
 /**
  * Order of the home feed.
  */
-export type FeedSort = "recent" | "top" | "recommended"
+export type FeedSort = "recent" | "top"
 
 /**
  * Order of a tag's clips.
@@ -1961,7 +1961,6 @@ export interface Operations {
       sort?: FeedSort
       gameId?: string
       authorId?: string
-      excludeClipId?: string
       limit?: number
       cursor?: string
     }

@@ -6,7 +6,10 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +17,25 @@ import (
 	"github.com/zekurio/alloy/server/internal/storage"
 	"github.com/zekurio/alloy/server/internal/testutil"
 )
+
+func TestHeadUsesOnlyMetadata(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "video.mp4"), []byte("data"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := storage.NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	obj, err := openMedia(httptest.NewRequest(http.MethodHead, "/", nil), store, "video.mp4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeMedia(obj)
+	if obj.File != nil || obj.Size != 4 {
+		t.Fatalf("HEAD opened media or lost metadata: %+v", obj)
+	}
+}
 
 func TestParseRange(t *testing.T) {
 	cases := []struct {
@@ -48,56 +70,6 @@ func TestParseRange(t *testing.T) {
 		if kind != c.kind || (kind == rangeSatisfiable && (start != c.start || end != c.end)) {
 			t.Errorf("parseRange(%q, %d) = %d, %d, %d; want %d, %d, %d", c.header, c.size, start, end, kind, c.start, c.end, c.kind)
 		}
-	}
-}
-
-// Every legacy alias answers exactly like its v1 operation.
-func TestLegacyAliases(t *testing.T) {
-	f := newFixture(t, true)
-	c := f.clip(clipRow{Thumb: true})
-	f.put(f.storage.Clips, c.SourceKey, []byte("source"))
-	f.put(f.storage.Thumbnails, c.ThumbKey, []byte("jpeg"))
-	f.put(f.storage.Clips, f.rendition(c.ID, "720p", true), []byte("rendition"))
-	const userID = "0b8f8f4e-3a52-4f43-9d7c-6d2a5d1e4f10"
-	userKey, _ := storage.VersionedAssetKey(userID, storage.AssetAvatar, "0123456789abcdef0123456789abcdef")
-	gameKey, _ := storage.VersionedAssetKey(userID, storage.AssetLogo, "0123456789abcdef0123456789abcdef")
-	f.put(f.storage.Assets, userKey, []byte("avatar"))
-	f.put(f.storage.Assets, gameKey, []byte("logo"))
-	permalink := url.QueryEscape("/games/x/clips/" + c.ID)
-
-	aliases := []struct{ legacy, v1, op string }{
-		{"/api/assets/users/" + userKey, "/api/v1/assets/users/" + userKey, "getUserAsset"},
-		{"/api/assets/games/" + gameKey, "/api/v1/assets/games/" + gameKey, "getGameAsset"},
-		{"/api/clips/" + c.ID + "/thumbnail", "/api/v1/clips/" + c.ID + "/media/thumbnail", "getClipThumbnail"},
-		{"/api/clips/" + c.ID + "/source/file", "/api/v1/clips/" + c.ID + "/media/source", "getClipSource"},
-		{"/api/clips/" + c.ID + "/rendition/720p/file.mp4", "/api/v1/clips/" + c.ID + "/media/renditions/720p", "getClipRendition"},
-		{"/api/oembed?url=" + permalink, "/api/v1/oembed?url=" + permalink, "getOEmbed"},
-	}
-	for _, a := range aliases {
-		legacy := expect(t, f.anon.Get(a.legacy), 200, a.op)
-		v1 := f.anon.Get(a.v1).Expect(t, 200)
-		if string(legacy.Body) != string(v1.Body) {
-			t.Errorf("%s: body %q, v1 %q", a.legacy, legacy.Body, v1.Body)
-		}
-		for _, name := range []string{"Content-Type", "Content-Length", "Cache-Control", "ETag", "Last-Modified", "Accept-Ranges"} {
-			if legacy.Header.Get(name) != v1.Header.Get(name) {
-				t.Errorf("%s: %s %q, v1 %q", a.legacy, name, legacy.Header.Get(name), v1.Header.Get(name))
-			}
-		}
-		if a.op != "getOEmbed" {
-			expect(t, f.anon.Do("HEAD", a.legacy, nil), 200, a.op)
-			expect(t, f.anon.Get(a.legacy, "If-None-Match", v1.Header.Get("ETag")), 304, a.op)
-		}
-	}
-	expect(t, f.anon.Get("/api/clips/"+c.ID+"/source/file", "Range", "bytes=0-1"), 206, "getClipSource")
-	expect(t, f.anon.Get("/api/clips/"+c.ID+"/rendition/720p/file.mp4", "Range", "bytes=50-"), 416, "getClipRendition")
-	expect(t, f.anon.Get("/api/clips/bad/thumbnail"), 400, "getClipThumbnail")
-	expect(t, f.anon.Get("/api/clips/"+c.ID+"/rendition/1080p/file.mp4"), 404, "getClipRendition")
-	expect(t, f.anon.Get("/api/assets/users/"+gameKey), 404, "getUserAsset")
-	expect(t, f.anon.Get("/api/oembed?url=https://evil.example/"), 400, "getOEmbed")
-	// Read-only: other methods are not served.
-	if res := f.anon.Do("POST", "/api/clips/"+c.ID+"/source/file", nil); res.StatusCode != http.StatusMethodNotAllowed {
-		t.Errorf("POST alias: %d", res.StatusCode)
 	}
 }
 

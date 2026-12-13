@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/zekurio/alloy/server/internal/clips"
+	"github.com/zekurio/alloy/server/internal/db"
 	"github.com/zekurio/alloy/server/internal/logx"
 	"github.com/zekurio/alloy/server/internal/storage"
 	"github.com/zekurio/alloy/server/internal/testutil"
@@ -115,4 +116,28 @@ func clipExists(t *testing.T, pool *pgxpool.Pool, id string) bool {
 		t.Fatal(err)
 	}
 	return ok
+}
+
+func TestUploadTicketRequiresClip(t *testing.T) {
+	pool := testutil.DB(t)
+	ctx := t.Context()
+	user := testutil.CreateUser(t, pool, testutil.UserOptions{})
+	var id string
+	if err := pool.QueryRow(ctx, `insert into clip (author_id,title) values ($1,'upload') returning id`, user.ID).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	const insert = `insert into upload_ticket (owner_id,target_id,storage_key,content_type,expected_bytes,expires_at)
+ values ($1,$2,'uploads/file.mp4','video/mp4',1,now())`
+	if _, err := pool.Exec(ctx, insert, user.ID, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "delete from clip where id=$1", id); err != nil {
+		t.Fatal(err)
+	}
+	if ticket, err := SelectVideoTicket(ctx, pool, id, user.ID); err != nil || ticket != nil {
+		t.Fatalf("ticket after clip deletion: %v, %v", ticket, err)
+	}
+	if _, err := pool.Exec(ctx, insert, user.ID, id); db.ErrorCode(err) != "23503" {
+		t.Fatalf("expected foreign key violation, got %v", err)
+	}
 }

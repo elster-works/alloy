@@ -72,13 +72,8 @@ env_args=(
   "ALLOY_STORAGE_FS_CLIPS_PATH=$storage/clips"
   "ALLOY_STORAGE_FS_THUMBNAILS_PATH=$storage/thumbnails"
   "ALLOY_STORAGE_FS_ASSETS_PATH=$storage/assets"
-  "ALLOY_STEAMGRIDDB_API_KEY=bench"
-  # Search asks SteamGridDB for games. Send that call to a closed local port
-  # so it fails at once: the benchmark then measures the server, not a round
-  # trip to a real service that answers 401.
-  "HTTPS_PROXY=http://127.0.0.1:9"
-  "HTTP_PROXY=http://127.0.0.1:9"
-  "NO_PROXY=localhost,127.0.0.1"
+  "ALLOY_ENV=development"
+  "ALLOY_STEAMGRIDDB_API_KEY="
   "ALLOY_REQUIRE_AUTH_TO_BROWSE=false"
   "LOG_FORMAT=json"
 )

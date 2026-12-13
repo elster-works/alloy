@@ -1,7 +1,7 @@
 import type { JSX } from "@solidjs/web"
 import { createSignal, Show } from "solid-js"
 
-import { api } from "@/api/client"
+import { api, apiUrl } from "@/api/client"
 import type {
   AdminConfig,
   AdminOidcConfig,
@@ -26,13 +26,6 @@ import {
   ToggleRow,
   TokenAuthMethodRow,
 } from "./admin-oidc-fields"
-
-/**
- * The redirect URI path identity providers register. The server keeps
- * answering it unversioned, so it must not change;
- * `AdminConfig.authBaseURL` documents it.
- */
-const OIDC_CALLBACK_PATH = "/api/auth/oauth2/callback/oidc"
 
 /** Text fields hold only a saved value; empty shows the default instead. */
 const TEXT_FIELDS = [
@@ -418,10 +411,10 @@ function FieldRow(props: {
 }
 
 function callbackURL(authBaseURL: string): string {
-  const base = authBaseURL.endsWith("/")
-    ? authBaseURL.slice(0, -1)
-    : authBaseURL
-  return `${base}${OIDC_CALLBACK_PATH}`
+  return new URL(
+    apiUrl("handleOAuthCallback", { path: { provider: "oidc" } }),
+    authBaseURL,
+  ).href
 }
 
 function secretAvailable(

@@ -5,9 +5,8 @@ info:
   version: 1.0.0
   description: |
     The Alloy HTTP API, version 1: the contract between the Go server and
-    every client. Conventions (errors, lists, auth, cookies, caching,
-    unversioned aliases) are in `api/README.md`; how the server serves the web
-    app outside `/api` is in `api/web-serving.md`.
+    every client. See `api/README.md` for conventions and `api/web-serving.md`
+    for how the server serves the web app outside `/api`.
 
 servers:
   - url: /api/v1
@@ -293,7 +292,8 @@ paths:
         `me` or `search` in any case (400 `invalid_username` with the reason).
         Availability is not checked until verify.
 
-        The options use attestation `none`, resident key required, user
+        The supported credential algorithms are EdDSA (Ed25519), ES256 (P-256)
+        and RS256. The options use attestation `none`, resident key required, user
         verification required, RP name `alloy`. The RP ID and expected origin
         come from the request's `Origin` header when it is in TRUSTED_ORIGINS,
         else from PUBLIC_SERVER_URL; the RP ID is PUBLIC_SERVER_URL's hostname
@@ -877,16 +877,15 @@ paths:
         Absent, null or empty means PUBLIC_SERVER_URL.
 
         The authorization request carries the admin-configured extra auth
-        params, `redirect_uri` = `<PUBLIC_SERVER_URL>/api/auth/oauth2/callback/oidc`
-        (the unversioned path identity providers have registered), the configured
-        scopes, a random `state`, and with PKCE on, an S256 `code_challenge`.
+        params, `redirect_uri` = `<PUBLIC_SERVER_URL>/api/v1/auth/oauth/callback/oidc`,
+        the configured scopes, a random `state` and an OIDC `nonce`. With PKCE
+        enabled it also includes an S256 `code_challenge`.
         The state, a browser nonce, the code verifier and the callback URL are
         stored as a single-use challenge for 10 minutes.
 
         Cookies: sets `alloy_oauth_state_oidc` (HttpOnly, Lax, Max-Age 600,
-        Path `/api`, so it reaches both the v1 callback and its unversioned
-        alias) to the browser nonce. The callback refuses a state whose nonce
-        this browser does not hold.
+        Path `/api/v1/auth/oauth/callback/oidc`) to the browser nonce.
+        The callback refuses a state whose nonce this browser does not hold.
 
         Fails with 400 `oauth_disabled` ("OAuth provider is not enabled.")
         unless OIDC is enabled and has a client secret, and with 400
@@ -936,11 +935,8 @@ paths:
         Where the identity provider sends the browser back. Always answers
         `302 Found`; errors travel in the `Location` URL, never as an error body.
 
-        Unversioned alias: `GET /api/auth/oauth2/callback/oidc` (read-only)
-        runs this operation with `provider` = `oidc`. Unlike the other
-        unversioned aliases it is still the `redirect_uri` the server sends,
-        because identity providers have it registered. `provider` is always
-        `oidc` today. The state cookie has Path `/api`, so it reaches both.
+        Register `<PUBLIC_SERVER_URL>/api/v1/auth/oauth/callback/oidc` with the provider.
+        The state cookie is scoped to this path.
 
         Steps:
         1. Read the `alloy_oauth_state_oidc` cookie and clear it right away.
@@ -950,7 +946,7 @@ paths:
         3. Require the cookie's nonce to equal the stored one ("OAuth sign-in
            did not start in this browser."), exchange the code at the token
            endpoint (with the PKCE verifier; the token request's redirect URI is
-           the registered unversioned one with this request's query string), and
+           the same registered URI used in the authorization request), and
            read the profile (UID, username, avatar, quota, role claims; userinfo
            endpoint when configured).
         4. Decide, by the mode the flow started in:
@@ -1390,32 +1386,32 @@ paths:
       summary: Permanently delete the signed-in account
       description: |
         Deletes the caller's account and everything it owns. Accepts the
-        session of a disabled account too (`requireAnySession`), so a deletion
-        interrupted by a crash can be retried after the account was already
-        disabled by the first attempt.
+        session of a disabled account too. After a restart the server resumes
+        pending deletions automatically. Ordinary suspension or self-disable
+        never requests deletion.
 
         The request runs to completion before answering, which can take a
         while for an account with many clips:
 
         1. The account is disabled first (status `disabled`, `disabledAt` kept
-           if already set). Sessions are kept for now so the call can be
-           retried. If the account is an active admin and no other admin keeps
-           a usable sign-in method, this fails with `last_admin_sign_in` and nothing
-           changes.
+           if already set). The same transaction records the deletion request
+           and revokes every web and device session. If the account is an
+           active admin and no other admin keeps a usable sign-in method,
+           this fails with `last_admin_sign_in` and nothing changes.
         2. Every clip the user authored is deleted one at a time, each the same
            way a single clip delete is (running media jobs and uploads are
            stopped, storage deletions are queued, and a `remove` queue event is
            published on the author's event stream).
         3. In one transaction, avatar and banner objects are queued for
            deletion, the user's view records are anonymised (kept, detached
-           from the user), and the user row is deleted. Sessions, passkeys,
-           linked accounts, the recovery key and themes go with it.
+           from the user), and the user row is deleted. Passkeys, linked
+           accounts, the recovery key and themes go with it.
 
-        Concurrent delete calls for the same account share one run and one
-        result. While a deletion runs, `POST /me/reactivate` fails with
-        `account_deletion_in_progress`. On success the session cookies
-        (`alloy_session`, `alloy_is_authenticated`) and the account
-        reactivation cookie are cleared.
+        Concurrent calls authenticated before revocation share one run and
+        one result. Once revocation commits, requests using those sessions
+        receive `401`. A concurrent reactivation cannot undo a pending deletion.
+        On success the server clears the session cookies (`alloy_session`,
+        `alloy_is_authenticated`) and the account reactivation cookie.
       x-rate-limit: "30 per minute per IP (shared auth bucket; see updateMe)"
       security:
         - sessionCookie: []
@@ -2003,9 +1999,8 @@ paths:
         Side effects: stores a single-use OAuth state challenge (10 minutes,
         tied to the caller's account) and sets the `alloy_oauth_state_oidc`
         cookie (HttpOnly, SameSite=Lax, Secure when the instance uses secure
-        cookies, Path `/api` so it reaches both the v1 callback and its
-        unversioned alias, Max-Age 600) carrying a browser nonce the callback
-        checks. PKCE (S256) is used when the provider is configured for it.
+        cookies, Path `/api/v1/auth/oauth/callback/oidc`, Max-Age 600) carrying
+        a browser nonce the callback checks. PKCE (S256) is used when the provider is configured for it.
 
         `callbackURL` is resolved against the public server URL, its fragment
         is dropped, and its origin must be the public server URL's origin or
@@ -2176,9 +2171,9 @@ paths:
 
         Fails with `account_banned` when an administrator suspended the
         account (only an administrator can reactivate it), and with
-        `account_deletion_in_progress` while a `deleteMe` run for the account
-        is in progress. Starting a deletion waits for running reactivations to
-        finish first.
+        `account_deletion_in_progress` if an authenticated request races
+        with deletion. Once deletion revokes the session, further requests
+        receive `401`. Deletion waits for running reactivations to finish.
 
         This is for a session that is still signed in to a disabled account.
         Reactivating during sign-in, with the short-lived reactivation cookie
@@ -3593,7 +3588,7 @@ paths:
 
         Versioning: clients append `?v=<Clip.sourceVersion>`. The server ignores
         `v`; it only makes the URL change whenever a trim or remux swaps the
-        bytes. Versioned and unversioned URLs get the same headers.
+        bytes. Adding this parameter does not affect response headers.
 
         Caching: `Cache-Control: public, no-cache, must-revalidate` for
         `public` clips, `private, no-cache, must-revalidate` otherwise.
@@ -3619,10 +3614,6 @@ paths:
 
         `If-Modified-Since` is not evaluated. `HEAD` returns the same status
         and headers without a body.
-
-        Unversioned alias: `GET|HEAD /api/clips/{clipId}/source/file`
-        (read-only) answers exactly like this operation, for URLs stored or
-        embedded outside the server. New responses never emit it.
       security:
         - {}
         - sessionCookie: []
@@ -3669,7 +3660,7 @@ paths:
         Browse-gated: while "require sign-in to browse" is on, a request without
         an active session gets `401` before the clip is looked up.
 
-        No version parameter. The web app requests this URL unversioned.
+        The web app omits the `v` cache parameter for this URL.
 
         Caching: always `Cache-Control: private, no-cache, must-revalidate`.
         `ETag: "orig-<16-hex version of the source storage key>"`, plus
@@ -3784,11 +3775,6 @@ paths:
         `ETag: "rnd-<ClipRendition.version>"`, plus `Last-Modified`.
         Conditional requests, `Range` and `HEAD` work as described on
         `getClipSource`.
-
-        Unversioned alias:
-        `GET|HEAD /api/clips/{clipId}/rendition/{name}/file.mp4` (read-only)
-        answers exactly like this operation, for URLs stored or embedded
-        outside the server. New responses never emit it.
       security:
         - {}
         - sessionCookie: []
@@ -3863,10 +3849,6 @@ paths:
         Clip access is checked before the conditional check. There is no
         `Range` support, no `Accept-Ranges` and no `Last-Modified`. `HEAD`
         returns headers without a body.
-
-        Unversioned alias: `GET|HEAD /api/clips/{clipId}/thumbnail`
-        (read-only) answers exactly like this operation, for URLs stored or
-        embedded outside the server. New responses never emit it.
       security:
         - {}
         - sessionCookie: []
@@ -4018,12 +4000,6 @@ paths:
         `Last-Modified`. A matching `If-None-Match` (weak comparison, `*`
         matches) answers `304`. No `Range` support. `HEAD` returns headers
         without a body.
-
-        Unversioned alias: `GET|HEAD /api/assets/users/{key}` (read-only)
-        answers exactly like this operation, for URLs stored or embedded
-        outside the server. New responses never emit it. Stored
-        `/api/assets/...` URLs are rewritten to v1 by a database migration, so
-        JSON always carries v1 URLs.
       security: []
       parameters:
         - $ref: "#/components/parameters/MediaUserAssetKey"
@@ -4058,12 +4034,6 @@ paths:
 
         Public, never browse-gated. Headers, caching and conditional handling
         are the same as for `getUserAsset`.
-
-        Unversioned alias: `GET|HEAD /api/assets/games/{key}` (read-only)
-        answers exactly like this operation, for URLs stored or embedded
-        outside the server. New responses never emit it. Stored
-        `/api/assets/...` URLs are rewritten to v1 by a database migration, so
-        JSON always carries v1 URLs.
       security: []
       parameters:
         - $ref: "#/components/parameters/MediaGameAssetKey"
@@ -4108,10 +4078,6 @@ paths:
         Public and never browse-gated.
 
         Caching: `Cache-Control: public, max-age=300`.
-
-        Unversioned alias: `GET /api/oembed` (read-only) answers exactly like
-        this operation, for URLs stored or embedded outside the server. New
-        responses never emit it.
       security: []
       parameters:
         - name: url
@@ -4177,45 +4143,19 @@ paths:
           placeholder id `00000000-0000-4000-8000-000000000000` selects clips
           with no game. `authorId` further narrows to one author and is only
           honoured with `filter=game`.
-        - `excludeClipId` drops one clip (used for "more like this" under a
-          clip page) with any filter.
 
         **Sort modes and ordering** (all tie-breaks are part of the contract;
         cursors rely on them):
         - `recent` (default): `publishedAt` desc, then `id` asc.
         - `top`: `viewCount` desc, then `publishedAt` desc, then `id` asc.
           All-time view count, no time window.
-        - `recommended`: per-viewer ranking, `score` desc, then `publishedAt`
-          desc, then `id` asc. The score is a "hot" score multiplied by an
-          affinity boost:
-
-          `score = (1 + viewCount) / (hoursSincePublished + 2)^1.5
-                   * (1 + min(2, ln(1 + authorViews))
-                        + 0.5 * min(2, ln(1 + gameViews)))`
-
-          where `hoursSincePublished` is measured against the page's frozen
-          `asOf` time, `authorViews` is how many distinct clips by that author
-          the viewer has a qualified view on, and `gameViews` the same per
-          game (clips without a game get no game boost). The viewer's history
-          only counts views recorded at or before `asOf`, on publicly listed
-          **video** clips (regardless of `media`) by authors other than the
-          viewer. The viewer's own clips are not excluded from results.
-          Signed out (or no history), both view counts are 0 and the ranking
-          falls back to the plain hot score: view count decayed by age.
-          Only clips published at or before `asOf` are listed.
-          The result depends on the session cookie and on time; it is never
-          cacheable across viewers.
+          View counts are live. A clip that gains views between requests
+          can move across a page boundary.
 
         **Cursor.** Opaque. Today it is base64url JSON:
         - `recent` / `top`: keyset `{v:1, sort, publishedAt, id}` plus
           `viewCount` for `top`. A cursor minted for one sort is rejected
           (`invalid_cursor`) by the other.
-        - `recommended`: `{score, publishedAt, id, asOf}`. `asOf` is fixed
-          by the first page and reused by every later page, so clips
-          published or views recorded after the first page do not reshuffle
-          the list. Live `viewCount` still feeds the score, so a clip can
-          occasionally move across a page boundary. Scores are compared with
-          an absolute tolerance of 1e-12 when resuming.
         `nextCursor` is `null` on the last page.
       security:
         - {}
@@ -4239,10 +4179,6 @@ paths:
         - name: authorId
           in: query
           description: Restrict to one author. Only applied with `filter=game`.
-          schema: { type: string, format: uuid }
-        - name: excludeClipId
-          in: query
-          description: Clip id to leave out of the page.
           schema: { type: string, format: uuid }
         - name: limit
           in: query
@@ -4541,8 +4477,7 @@ paths:
         10 minutes per query; errors are not cached. All SteamGridDB calls
         share a process-wide window of 4 concurrent requests with a queue of
         256; a full queue or a 20 s wait for a slot fails as `503`.
-        The SteamGridDB API key is required at startup, so a missing key
-        cannot occur at request time; a rejected key surfaces as `503`.
+        Without a configured key, autocomplete returns an empty list and local games remain searchable. A rejected key returns `503 upstream_unavailable`.
 
         Upstream failures: `502 upstream_error` when SteamGridDB answered with
         something unusable (a 4xx other than 401/403/404, an error envelope,
@@ -4672,7 +4607,7 @@ paths:
         2. a single SteamGridDB autocomplete result with the same exact name
            (or an indexed game among several such results) →
            `steamgriddb-exact-name` (or `indexed-*`);
-        3. a confident local match on the normalised name (NFKC, ™®© removed,
+        3. a confident local match on the normalised name (™®© removed before NFKC,
            runs of non-letters/digits collapsed to a space, lowercased) →
            `indexed-normalized-name`;
         4. a single SteamGridDB result with the same normalised name →
@@ -5011,8 +4946,7 @@ paths:
         page resumes after the last row's sort keys, so adding or deleting
         earlier uploads does not shift the next page. Changes to a clip's
         own sort keys can still move it between pages. A cursor for a
-        different sort returns `400 invalid_cursor`. Older offset cursors
-        are still accepted. `nextCursor` is `null` on the last page.
+        different sort returns `400 invalid_cursor`. `nextCursor` is `null` on the last page.
       security:
         - {}
         - sessionCookie: []
@@ -5285,19 +5219,20 @@ paths:
 
         1. The account is disabled first (same last-admin rule as
            `updateAdminUser`: `400 last_admin_sign_in` if this is the last
-           active admin with a usable sign-in method). Sessions are not
-           deleted at this step.
+           active admin with a usable sign-in method). The same transaction
+           revokes every web and device session and records the deletion
+           request so a restart resumes it, separately from ordinary suspension.
         2. Every clip the user authored is deleted one by one, with its
            media, renditions, thumbnails and upload tickets.
         3. In a final transaction (retried up to 4 times on a Postgres
            deadlock) the user row is deleted; their avatar and banner files
            are queued for storage deletion; their clip views are kept but
-           anonymised (detached from the user). Sessions, passkeys, linked
+           anonymised (detached from the user). Passkeys, linked
            accounts, theme and social rows go with it via the database's
            cascading foreign keys.
 
         Concurrent delete requests for the same user share one deletion and
-        one result. While it runs, `updateAdminUser` with `status: active`
+        one result. While deletion is pending, `updateAdminUser` with `status: active`
         for that user is refused.
 
         Not idempotent: deleting an unknown or already deleted user is
@@ -6323,8 +6258,8 @@ webhooks:
         the clip's first completed encode while it is public, or its author
         making a ready clip public. Only when the clip is `ready`, `public`,
         has its committed link-preview (`og`) rendition, its author is not
-        disabled and has clip announcements enabled. Each webhook receives a
-        given clip at most once from automatic publication: flipping a clip
+        disabled and has clip announcements enabled. Automatic publication
+        queues each clip once per webhook: flipping a clip
         private and public again does not re-announce it. A webhook added
         later receives no backfill. An admin re-announce (clips domain)
         queues a new delivery with a new delivery id.
@@ -6332,8 +6267,8 @@ webhooks:
         **Delivery.** Queued deliveries are sent one at a time,
         process-wide, ordered by next attempt time then creation time. The
         payload is rebuilt at send time; if the clip is no longer
-        announceable (deleted, not public, not ready, author disabled, no
-        `og` rendition), the delivery is dropped without sending.
+        announceable (deleted, not public, not ready, author disabled, author
+        opted out of announcements, missing `og` rendition), the delivery is dropped without sending.
         `timestamp` is when the delivery was queued and stays the same
         across retries.
 
@@ -7874,7 +7809,7 @@ components:
 
     FeedSort:
       type: string
-      enum: [recent, top, recommended]
+      enum: [recent, top]
       description: Order of the home feed.
 
     TagClipSort:
@@ -9513,8 +9448,7 @@ components:
           description: |
             The server's public origin (`PUBLIC_SERVER_URL`). Clients build
             the OIDC redirect URI to register at the identity provider from
-            it: `{authBaseURL}/api/auth/oauth2/callback/oidc` (the unversioned
-            alias path).
+            it: `{authBaseURL}/api/v1/auth/oauth/callback/oidc`.
 
     AdminConfigDefaults:
       type: object

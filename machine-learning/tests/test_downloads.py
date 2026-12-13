@@ -82,7 +82,7 @@ def predict(client: TestClient, name: str | None = None) -> Any:
     return client.post(
         "/predict",
         data=data,
-        files={"image": ("frame.png", RED_PNG, "image/png")},
+        files={"images": ("frame.png", RED_PNG, "image/png")},
     )
 
 
@@ -282,8 +282,9 @@ def test_missing_repository_is_404(cache_root: Path, hub: FakeHub) -> None:
         assert result.status_code == 404
         assert result.json() == {"detail": failed["error"]}
 
-    # A failed download leaves nothing behind.
-    assert list((cache_root / "game-classification" / "_hf").iterdir()) == []
+    # Lock files persist, but no partial model can be served.
+    assert staging_dirs(cache_root) == []
+    assert not repo_dir(cache_root, name).exists()
     assert hub.calls == [(name, "model_config.json")]
 
 
@@ -379,7 +380,6 @@ def test_failed_download_is_held_for_60_seconds_then_retried(
         # Inside the hold nothing is tried again, whoever asks.
         hub.error = None
         clock.now += 59.0
-        assert not app.state.cache.idle()
         result = predict(client, REPO_MODEL)
         assert result.status_code == 503
         assert result.json() == {"detail": message}
@@ -389,7 +389,6 @@ def test_failed_download_is_held_for_60_seconds_then_retried(
 
         # After it, the next call starts a new download.
         clock.now += 1.0
-        assert app.state.cache.idle()
         retried = predict(client, REPO_MODEL)
         assert retried.status_code == 503
         assert "is downloading" in retried.json()["detail"]
@@ -436,7 +435,6 @@ def test_concurrent_requests_share_one_download(cache_root: Path, hub: FakeHub) 
                     [RED_PNG],
                     top_k=5,
                     min_score=0.0,
-                    return_embedding=False,
                 )
                 for _ in range(8)
             ]
@@ -483,14 +481,12 @@ def test_cancelling_the_request_that_started_a_download_does_not_stop_it(
                 await starter
 
             # The download is still running and still completes.
-            assert not cache.idle()
             assert (await cache.prepare(REPO_MODEL)).state == "downloading"
             assert len(staging_dirs(cache_root)) == 1
             hub.gate.set()
             while (await cache.prepare(REPO_MODEL)).state == "downloading":
                 await asyncio.sleep(0.01)
             assert (await cache.prepare(REPO_MODEL)).state == "cached"
-            assert cache.idle()
         finally:
             await cache.stop()
 
@@ -516,7 +512,6 @@ def test_timed_out_request_does_not_stop_the_download(
                             [RED_PNG],
                             top_k=5,
                             min_score=0.0,
-                            return_embedding=False,
                         )
                     await asyncio.sleep(3600)
 
@@ -528,7 +523,6 @@ def test_timed_out_request_does_not_stop_the_download(
                 [RED_PNG],
                 top_k=1,
                 min_score=0.0,
-                return_embedding=False,
             )
             assert result["predictions"][0]["slug"] == "counter-strike-2"
         finally:
@@ -596,6 +590,22 @@ def test_download_thread_that_outlives_a_stop_removes_what_it_wrote(
     asyncio.run(asyncio.wait_for(scenario(), timeout=20))
     assert staging_dirs(cache_root) == []
     assert not repo_dir(cache_root).exists()
+
+
+def test_workers_share_download_and_preserve_live_staging(cache_root: Path, hub: FakeHub) -> None:
+    hub.gate.clear()
+    with TestClient(create_app(make_settings(cache_root))) as first:
+        assert prepare(first, REPO_MODEL)["state"] == "downloading"
+        assert hub.blocked.wait(5)
+        active = staging_dirs(cache_root)
+        with TestClient(create_app(make_settings(cache_root))) as second:
+            assert prepare(second, REPO_MODEL)["state"] == "downloading"
+            assert staging_dirs(cache_root) == active
+            hub.gate.set()
+            wait_for_state(first, REPO_MODEL, "cached")
+            wait_for_state(second, REPO_MODEL, "cached")
+    assert hub.downloads_of("model.onnx") == 1
+    assert staging_dirs(cache_root) == []
 
 
 def test_startup_removes_staging_left_by_a_killed_process(cache_root: Path) -> None:

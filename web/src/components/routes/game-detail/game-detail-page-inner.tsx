@@ -1,7 +1,7 @@
 import { useNavigate } from "@solidjs/router"
 import { createMemo, Loading, Show } from "solid-js"
 
-import type { MediaFilter } from "@/api/schema.gen"
+import type { FeedSort, MediaFilter } from "@/api/schema.gen"
 import {
   FilterChipRail,
   type FilterChipOption,
@@ -13,7 +13,7 @@ import { t } from "@/i18n"
 import { CLIP_SORT_OPTIONS } from "@/lib/clip-sort"
 import { feedFilterId } from "@/lib/feed-queries"
 import { getGame, getGameCreators } from "@/lib/game-queries"
-import { parseGameSearch, type ClipFeedSort } from "@/lib/game-search"
+import { parseGameSearch } from "@/lib/game-search"
 import { useRouteSearch } from "@/lib/route-search"
 import { currentUser } from "@/lib/session"
 import { userChipData } from "@/lib/user-display"
@@ -32,7 +32,7 @@ const ALL_CREATORS = "__all"
 
 type GameDetailPageInnerProps = {
   gameId: string
-  sort: ClipFeedSort
+  sort: FeedSort
   creator: string | null
 }
 
@@ -138,7 +138,7 @@ export function GameDetailPageInner(props: GameDetailPageInnerProps) {
  */
 function GameCreatorChips(props: {
   gameId: string
-  sort: ClipFeedSort
+  sort: FeedSort
   creator: string | null
   media: MediaFilter
 }) {

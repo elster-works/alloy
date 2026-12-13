@@ -39,7 +39,8 @@ python313Packages.buildPythonApplication {
     [
       fastapi
       huggingface-hub
-      httpx
+      gunicorn
+      uvicorn-worker
       numpy
       onnxruntime
       pillow
@@ -52,11 +53,16 @@ python313Packages.buildPythonApplication {
 
   # The tests build their own small ONNX bundle and need no network.
   nativeCheckInputs = with python313Packages; [
+    httpx
     onnx
     pytestCheckHook
   ];
 
-  pythonImportsCheck = [ "alloy_ml.main" ];
+  pythonImportsCheck = [
+    "alloy_ml.main"
+    "alloy_ml.__main__"
+    "uvicorn_worker"
+  ];
 
   postInstall = ''
     install -Dm644 ${../LICENSE} "$out/share/doc/alloy-ml/LICENSE"

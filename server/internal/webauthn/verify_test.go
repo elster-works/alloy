@@ -3,7 +3,6 @@ package webauthn
 import (
 	"bytes"
 	"crypto/ecdsa"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/asn1"
@@ -81,29 +80,6 @@ func TestRegisterAndAuthenticateEveryAlgorithm(t *testing.T) {
 	}
 }
 
-// Stored credentials of every algorithm a passkey may have been registered
-// with sign in, including ones a new registration no longer accepts.
-func TestAuthenticateStoredAlgorithms(t *testing.T) {
-	for _, alg := range []int{AlgES256, AlgES384, AlgES512, AlgEdDSA, AlgRS256, AlgRS384, AlgRS512, AlgRS1, AlgPS256, AlgPS384, AlgPS512} {
-		a := newAuthenticator(t, alg)
-		a.counter = 1
-		cred := Credential{ID: encodeBase64URL(a.credID), PublicKey: a.storedKey()}
-		if _, err := VerifyAuthentication(a.assert(t, assertion{challenge: testChallenge, ctx: testCtx}), testChallenge, testCtx, cred); err != nil {
-			t.Fatalf("alg %d: %v", alg, err)
-		}
-		_, err := VerifyAuthentication(a.assert(t, assertion{challenge: testChallenge, ctx: testCtx, tamper: flipLastByte}), testChallenge, testCtx, cred)
-		if alg == AlgES256 || alg == AlgES384 || alg == AlgES512 {
-			// Flipping the last byte of an ASN.1 signature may break the
-			// encoding instead of the signature; either way it must fail.
-			if err == nil {
-				t.Fatalf("alg %d: tampered signature verified", alg)
-			}
-			continue
-		}
-		expectVerificationError(t, err, "Passkey sign-in failed.")
-	}
-}
-
 func flipLastByte(sig []byte) []byte {
 	out := bytes.Clone(sig)
 	out[len(out)-1] ^= 1
@@ -175,11 +151,11 @@ func TestRegistrationRejections(t *testing.T) {
 			return a.register(t, registration{challenge: testChallenge, ctx: testCtx, authData: data})
 		}, "Credential ID ran past"},
 		{"unsupported algorithm", func(t *testing.T, a *softAuthenticator) *RegistrationResponse {
-			b := newAuthenticator(t, AlgES384)
-			return b.register(t, registration{challenge: testChallenge, ctx: testCtx})
+			a.coseOverride = cb(tmap{coseKeyKty, coseKtyEC2, coseKeyAlg, -35})
+			return a.register(t, registration{challenge: testChallenge, ctx: testCtx})
 		}, "Unexpected public key alg -35"},
 		{"ML-DSA algorithm", func(t *testing.T, a *softAuthenticator) *RegistrationResponse {
-			a.coseOverride = cb(tmap{coseKeyKty, coseKtyAKP, coseKeyAlg, AlgMLDSA44, coseKeyCrv, make([]byte, 32)})
+			a.coseOverride = cb(tmap{coseKeyKty, 7, coseKeyAlg, -48, coseKeyCrv, make([]byte, 32)})
 			return a.register(t, registration{challenge: testChallenge, ctx: testCtx})
 		}, "Unexpected public key alg -48"},
 		{"alg not a number", func(t *testing.T, a *softAuthenticator) *RegistrationResponse {
@@ -195,13 +171,12 @@ func TestRegistrationRejections(t *testing.T) {
 		}, "Leftover bytes"},
 		{"non-canonical CBOR length in the key", func(t *testing.T, a *softAuthenticator) *RegistrationResponse {
 			// x as a byte string with a 16-bit length header (0x59 0x00 0x20):
-			// tiny-cbor decodes it but re-encodes it one byte shorter, so the
-			// pointer lands one byte early.
+			// A 32-byte coordinate needs only an 8-bit length.
 			pub := a.signer.Public().(*ecdsa.PublicKey)
 			a.coseOverride = append(cb(tmap{coseKeyKty, coseKtyEC2, coseKeyAlg, AlgES256, coseKeyCrv, coseCrvP256, coseKeyY, pub.Y.FillBytes(make([]byte, 32))})[:0:0],
 				append([]byte{0xa5, 0x01, 0x02, 0x03, 0x26, 0x20, 0x01, 0x21, 0x59, 0x00, 0x20}, append(pub.X.FillBytes(make([]byte, 32)), append([]byte{0x22, 0x58, 0x20}, pub.Y.FillBytes(make([]byte, 32))...)...)...)...)
 			return a.register(t, registration{challenge: testChallenge, ctx: testCtx})
-		}, "Leftover bytes"},
+		}, "not valid CBOR"},
 		{"duplicate map key in the key", func(t *testing.T, a *softAuthenticator) *RegistrationResponse {
 			a.coseOverride = cb(tmap{coseKeyKty, coseKtyOKP, coseKeyKty, coseKtyOKP})
 			return a.register(t, registration{challenge: testChallenge, ctx: testCtx})
@@ -239,7 +214,7 @@ func TestRegistrationRejections(t *testing.T) {
 	}
 }
 
-func TestRegistrationAcceptsLegacyQuirks(t *testing.T) {
+func TestRegistrationOptions(t *testing.T) {
 	t.Run("token binding statuses", func(t *testing.T) {
 		for _, status := range []string{"present", "supported", "not-supported"} {
 			a := newAuthenticator(t, AlgES256)
@@ -250,11 +225,6 @@ func TestRegistrationAcceptsLegacyQuirks(t *testing.T) {
 	t.Run("falsy token binding is ignored", func(t *testing.T) {
 		a := newAuthenticator(t, AlgES256)
 		mustVerifyRegistration(t, a.register(t, registration{challenge: testChallenge, ctx: testCtx, client: clientDataFields{"tokenBinding": ""}}))
-	})
-	t.Run("none with a statement that is not a map", func(t *testing.T) {
-		// `attStmt.size > 0` is false for an array.
-		a := newAuthenticator(t, AlgES256)
-		mustVerifyRegistration(t, a.register(t, registration{challenge: testChallenge, ctx: testCtx, attStmt: []any{1}}))
 	})
 	t.Run("padded base64url", func(t *testing.T) {
 		a := newAuthenticator(t, AlgES256)
@@ -296,22 +266,7 @@ func TestRegistrationAcceptsLegacyQuirks(t *testing.T) {
 			t.Fatalf("transports should be nil")
 		}
 	})
-	t.Run("Firefox 117 EdDSA key", func(t *testing.T) {
-		// Registers (registration only checks alg) with the patched
-		// header stored, but can never sign in: kty is text.
-		a := newAuthenticator(t, AlgEdDSA)
-		pub := []byte(a.signer.Public().(ed25519.PublicKey))
-		a.coseOverride = append(bytes.Clone(firefoxBadEdDSAKey), cb(-2)...)
-		a.coseOverride = append(a.coseOverride, cb(pub)...)
-		reg := mustVerifyRegistration(t, a.register(t, registration{challenge: testChallenge, ctx: testCtx}))
-		if reg.PublicKey[0] != 0xa4 {
-			t.Fatalf("stored key header %#x, want 0xa4", reg.PublicKey[0])
-		}
-		a.counter = 1
-		cred := Credential{ID: reg.CredentialID, PublicKey: encodeBase64URL(reg.PublicKey)}
-		_, err := VerifyAuthentication(a.assert(t, assertion{challenge: testChallenge, ctx: testCtx}), testChallenge, testCtx, cred)
-		expectVerificationError(t, err, "kty is not supported")
-	})
+
 }
 
 func TestPackedFullAndU2FAttestation(t *testing.T) {
@@ -475,13 +430,13 @@ func TestAuthenticationRejections(t *testing.T) {
 		}, "Passkey sign-in failed."},
 		{"signature not ASN.1", 0, func(t *testing.T, a *softAuthenticator) *AuthenticationResponse {
 			return a.assert(t, assertion{challenge: testChallenge, ctx: testCtx, tamper: func([]byte) []byte { return make([]byte, 64) }})
-		}, "not a valid ASN.1 ECDSA signature"},
+		}, "Passkey sign-in failed."},
 		{"signature component too long", 0, func(t *testing.T, a *softAuthenticator) *AuthenticationResponse {
 			return a.assert(t, assertion{challenge: testChallenge, ctx: testCtx, tamper: func([]byte) []byte {
 				out, _ := asn1.Marshal(struct{ R, S *big.Int }{new(big.Int).Lsh(big.NewInt(1), 300), big.NewInt(1)})
 				return out
 			}})
-		}, "Invalid signature component length"},
+		}, "Passkey sign-in failed."},
 		{"attested data that does not parse", 0, func(t *testing.T, a *softAuthenticator) *AuthenticationResponse {
 			data := a.authData(testCtx.RPID, false, nil)
 			data[32] |= flagAttestedData
@@ -537,7 +492,7 @@ func TestAuthenticationCounterRules(t *testing.T) {
 	}
 }
 
-func TestAuthenticationAcceptsLegacyQuirks(t *testing.T) {
+func TestAuthenticationOptions(t *testing.T) {
 	run := func(t *testing.T, s assertion, mutate func(*softAuthenticator)) {
 		t.Helper()
 		a := newAuthenticator(t, AlgES256)
@@ -560,29 +515,6 @@ func TestAuthenticationAcceptsLegacyQuirks(t *testing.T) {
 	t.Run("extension data", func(t *testing.T) {
 		run(t, assertion{ext: cb(tmap{"appid", true})}, nil)
 	})
-	t.Run("trailing bytes after the ASN.1 signature", func(t *testing.T) {
-		run(t, assertion{tamper: func(sig []byte) []byte { return append(bytes.Clone(sig), 0, 1) }}, nil)
-	})
-}
-
-func TestNormalizeComponent(t *testing.T) {
-	cases := []struct {
-		in   []byte
-		want []byte
-		ok   bool
-	}{
-		{[]byte{1, 2}, []byte{1, 2}, true},                                     // short: padded by SetBytes
-		{bytes.Repeat([]byte{0x80}, 32), bytes.Repeat([]byte{0x80}, 32), true}, // "negative", taken as unsigned
-		{append([]byte{0}, bytes.Repeat([]byte{0x80}, 32)...), bytes.Repeat([]byte{0x80}, 32), true},
-		{append([]byte{0}, bytes.Repeat([]byte{0x7f}, 32)...), nil, false}, // padding not needed
-		{append([]byte{1}, bytes.Repeat([]byte{0x80}, 32)...), nil, false},
-	}
-	for _, tc := range cases {
-		got, err := normalizeComponent(asn1.RawValue{Class: asn1.ClassUniversal, Tag: asn1.TagInteger, Bytes: tc.in}, 32)
-		if (err == nil) != tc.ok || !bytes.Equal(got, tc.want) {
-			t.Fatalf("%x: got %x, %v", tc.in, got, err)
-		}
-	}
 }
 
 func TestVerificationErrorIs(t *testing.T) {

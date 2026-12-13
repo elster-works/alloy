@@ -287,15 +287,6 @@ func (r *rowReader) boolOf(v []byte) bool {
 
 func (r *rowReader) bool() bool { return r.boolOf(r.notNull(pgtype.BoolOID)) }
 
-func (r *rowReader) float8() float64 {
-	v := r.notNull(pgtype.Float8OID)
-	if len(v) != 8 {
-		r.failf("float8 of %d bytes", len(v))
-		return 0
-	}
-	return math.Float64frombits(binary.BigEndian.Uint64(v))
-}
-
 // Seconds from the Unix epoch to PostgreSQL's, 2000-01-01.
 const pgEpochUnix = 946684800
 

@@ -83,7 +83,7 @@ HTTP handler packages (`internal/api/*`):
 - `internal/api/meapi` — the account half of the `me` tag: profile, themes,
   storage, self-disable and reactivation, deletion and profile assets.
 - `internal/api/mediaapi` — the `media` tag: clip bytes, user and game image
-  assets, the oEmbed document and legacy unversioned aliases.
+  assets and the oEmbed document.
 - `internal/api/securityapi` — the signed-in user's sessions, passkeys,
   recovery key and linked OIDC accounts.
 - `internal/api/uploadsapi` — the clip upload lifecycle: create, parts,
@@ -158,13 +158,18 @@ nix develop -c bash -c 'cd server && go run ./cmd/alloy'
 ```
 
 The server reads its environment once at startup and fails at boot on an
-invalid value. Two variables are required: `DATABASE_URL`, a `postgres://` or
-`postgresql://` URL, and `ALLOY_STEAMGRIDDB_API_KEY`. The dev shell exports
-`DATABASE_URL` and the three storage paths; the rest, including the
-SteamGridDB key, comes from `.env`, which `nix develop` creates from
-`.env.example` if needed. Outside production, unset variables are also filled
-from the nearest `.env` walking up from the working directory, stopping at the
-repository root. See `ENVIRONMENT.md` for every variable.
+invalid value. Set `DATABASE_URL` to a Postgres URL. The binary defaults to
+production and requires a public HTTPS origin in `PUBLIC_SERVER_URL`.
+The dev shell and `pnpm dev:server` set `ALLOY_ENV=development` to load
+unset variables from the nearest `.env`. The shell also provides Postgres
+and storage paths. A SteamGridDB key enables the external catalogue.
+
+Run one server per database and give it three distinct, dedicated local
+storage directories. Before migration or recovery, Alloy takes a Postgres
+session advisory lock and exclusive filesystem locks on all three directories.
+Use a direct or session-pooled database connection and a filesystem supporting
+`flock`. Budget one database connection beyond the pool. If the lock session
+disconnects, the server stops. See `ENVIRONMENT.md` for every variable.
 
 ## Testing
 
@@ -182,14 +187,12 @@ own package's routes and drive it over HTTP with `testutil.Serve`.
 
 ## Migrations
 
-Migrations are hand-written SQL in `migrations/`, listed in
-`migrations/meta/_journal.json`, embedded in the binary and applied at
-startup. Add a file `NNNN_descriptive_name.sql` with the next number,
-separating statements with `--> statement-breakpoint` as the existing files
-do, and a journal entry with the next `idx`, the file name without `.sql` as
-`tag`, and a `when` of the current Unix time in milliseconds (later than
-every existing entry). Never edit a merged migration; add a new one.
+The binary embeds `migrations/NNNN_descriptive_name.sql` files. Start with
+`0001_baseline.sql` and add the next consecutive number for each change.
+Use ordinary transactional PostgreSQL statements. The server applies all
+pending files in one transaction at startup and records their names and
+SHA-256 hashes in `public.alloy_migration`. A changed, missing or newer
+migration stops startup. Never edit a merged migration.
 
-The applied migrations are recorded in `drizzle.__drizzle_migrations`, the
-table the Node server used up to 0.1.8, so a database from that server
-continues with the migrations it has not seen.
+The baseline starts at Alloy 1.0. Pre-1.0 databases are refused before any
+schema changes. Use a fresh database and empty storage directories.

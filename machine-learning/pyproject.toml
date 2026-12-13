@@ -9,6 +9,8 @@ description = "ONNX Runtime inference microservice for Alloy game classification
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
 dependencies = [
+  "gunicorn>=23",
+  "uvicorn-worker>=0.3",
   "fastapi>=0.115.0",
   "huggingface-hub>=0.26.0",
   "numpy>=1.26.0",
@@ -25,7 +27,7 @@ dependencies = [
 dev = ["httpx>=0.28.0", "onnx>=1.17.0", "pytest>=8.3.0"]
 
 [project.scripts]
-alloy-ml = "alloy_ml.main:run"
+alloy-ml = "alloy_ml.__main__:run"
 
 [tool.hatch.build.targets.wheel]
 packages = ["alloy_ml"]

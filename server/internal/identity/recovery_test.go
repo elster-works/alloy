@@ -8,20 +8,20 @@ import (
 	"github.com/zekurio/alloy/server/internal/testutil"
 )
 
-// A recovery key as existing rows hold it: the unpadded base64url SHA-256 of
+// A recovery key is stored as the unpadded base64url SHA-256 of
 // the normalized key, and a typed form that must match that hash.
 const (
-	legacyNormalizedKey = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
-	legacyStoredHash    = "KPDYUzxwC1WSbq75Jir5CY1yy-BJN2O0R1vxHNXBrKw"
-	legacyTypedKey      = " o123-4567 89ab-cdef-ghjk-mnpq-rstv-wxyz "
+	normalizedKey = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+	storedHash    = "KPDYUzxwC1WSbq75Jir5CY1yy-BJN2O0R1vxHNXBrKw"
+	typedKey      = " o123-4567 89ab-cdef-ghjk-mnpq-rstv-wxyz "
 )
 
-func TestRecoveryKeyLegacyHash(t *testing.T) {
-	if got := recoveryKeyMatches(legacyTypedKey, legacyStoredHash); got != legacyStoredHash {
-		t.Fatalf("legacy typed key: got %q, want %q", got, legacyStoredHash)
+func TestRecoveryKeyHash(t *testing.T) {
+	if got := recoveryKeyMatches(typedKey, storedHash); got != storedHash {
+		t.Fatalf("typed key: got %q, want %q", got, storedHash)
 	}
-	if got := recoveryKeyMatches(legacyNormalizedKey, legacyStoredHash); got != legacyStoredHash {
-		t.Fatalf("legacy key: got %q", got)
+	if got := recoveryKeyMatches(normalizedKey, storedHash); got != storedHash {
+		t.Fatalf("key: got %q", got)
 	}
 	for _, wrong := range []string{
 		"0123456789ABCDEFGHJKMNPQRSTVWXYY", // another key
@@ -30,31 +30,31 @@ func TestRecoveryKeyLegacyHash(t *testing.T) {
 		"0123456789ABCDEFGHJKMNPQRSTVWXYU", // U is not in the alphabet
 		"",
 	} {
-		if got := recoveryKeyMatches(wrong, legacyStoredHash); got != "" {
+		if got := recoveryKeyMatches(wrong, storedHash); got != "" {
 			t.Errorf("recoveryKeyMatches(%q) matched", wrong)
 		}
 	}
-	if got := recoveryKeyMatches(legacyNormalizedKey, ""); got != "" {
+	if got := recoveryKeyMatches(normalizedKey, ""); got != "" {
 		t.Error("matched without a stored hash")
 	}
 }
 
 func TestNormalizeRecoveryKey(t *testing.T) {
 	cases := map[string]string{
-		legacyTypedKey: legacyNormalizedKey,
-		"0123-4567-89AB-CDEF-GHJK-MNPQ-RSTV-WXYZ": legacyNormalizedKey,
-		"0123456789abcdefghjkmnpqrstvwxyz":        legacyNormalizedKey,
-		"O123456789ABCDEFGHJKMNPQRSTVWXYZ":        legacyNormalizedKey,
-		"0i23456789ABCDEFGHJKMNPQRSTVWXYZ":        "01" + legacyNormalizedKey[2:],
-		"0l23456789ABCDEFGHJKMNPQRSTVWXYZ":        "01" + legacyNormalizedKey[2:],
-		"0123456789ABCDEFGHJKMNPQRSTVWXYZ\u3000":  legacyNormalizedKey,
+		typedKey: normalizedKey,
+		"0123-4567-89AB-CDEF-GHJK-MNPQ-RSTV-WXYZ": normalizedKey,
+		"0123456789abcdefghjkmnpqrstvwxyz":        normalizedKey,
+		"O123456789ABCDEFGHJKMNPQRSTVWXYZ":        normalizedKey,
+		"0i23456789ABCDEFGHJKMNPQRSTVWXYZ":        "01" + normalizedKey[2:],
+		"0l23456789ABCDEFGHJKMNPQRSTVWXYZ":        "01" + normalizedKey[2:],
+		"0123456789ABCDEFGHJKMNPQRSTVWXYZ\u3000":  normalizedKey,
 		"0123456789ABCDEFGHJKMNPQRSTVWXßZ":        "", // ß upper-cases to SS: 33 characters
 		"0123456789ABCDEFGHJKMNPQRSTVWXß":         "0123456789ABCDEFGHJKMNPQRSTVWXSS",
 		"0123456789ABCDEFGHJKMNPQRSTVWXY_":        "",
 		"0123456789ABCDEFGHJKMNPQRSTVWXYZ0123":    "",
 		"\x00123456789ABCDEFGHJKMNPQRSTVWXYZ":     "",
-		"0123456789ABCDEFGHJKMNPQRSTVWXYZ\u0085":  "", // NEL is not JavaScript whitespace
-		"0123456789ABCDEFGHJKMNPQRSTVWXYZ\t\n-- ": legacyNormalizedKey,
+		"0123456789ABCDEFGHJKMNPQRSTVWXYZ\u0085":  normalizedKey,
+		"0123456789ABCDEFGHJKMNPQRSTVWXYZ\t\n-- ": normalizedKey,
 	}
 	for in, want := range cases {
 		if got := normalizeRecoveryKey(in); got != want {
@@ -84,7 +84,7 @@ func TestRecoveryRoundTrip(t *testing.T) {
 	}
 
 	// A wrong key, a wrong username and a missing account answer alike.
-	_, err = f.svc.StartRecovery(f.ctx, "recoverer", legacyNormalizedKey)
+	_, err = f.svc.StartRecovery(f.ctx, "recoverer", normalizedKey)
 	expectCode(t, "wrong key", err, "bad_request")
 	_, err = f.svc.StartRecovery(f.ctx, "nobody", key.RecoveryKey)
 	expectCode(t, "unknown user", err, "bad_request")

@@ -78,7 +78,7 @@ func NormalizePasskeyName(name *string) (*string, error) {
 	if name == nil {
 		return nil, nil
 	}
-	trimmed := httpx.JSTrim(*name)
+	trimmed := strings.TrimSpace(*name)
 	if httpx.JSLength(trimmed) > PasskeyNameMaxLength {
 		return nil, httpx.ValidationFailed("request body", httpx.Issue{
 			Path:    "name",

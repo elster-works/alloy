@@ -12,11 +12,9 @@ From `server/`:
 nix develop -c go run ./bench seed --database-url "$DATABASE_URL" --name alloy_bench_seed --storage ../data/bench/storage
 ```
 
-Recreates `alloy_bench_seed`, applies migrations 0000-0003, inserts deterministic
+Recreates `alloy_bench_seed`, applies the embedded migrations, inserts deterministic
 rows, and generates real MP4/JPEG/WebP media plus `seed.json` and
-`sessions.json`. `data/bench/` is git-ignored. The seed is a database as
-release 0.1.8 left it; the server under test applies the later migrations to
-its clone when it starts.
+`sessions.json`. `data/bench/` is git-ignored.
 
 ## Run
 

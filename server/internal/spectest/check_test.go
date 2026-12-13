@@ -245,20 +245,10 @@ func TestRouteCoverage(t *testing.T) {
 	if p := s.RoutesNotInSpec(routes); len(p) > 0 {
 		t.Errorf("RoutesNotInSpec: %v", p)
 	}
-	if p := s.Uncovered(routes, "deleteThing"); len(p) > 0 {
-		t.Errorf("Uncovered with pending: %v", p)
-	}
-
 	p := s.Uncovered(routes)
 	if len(p) != 1 || !strings.Contains(p[0], "deleteThing: DELETE /api/v1/things/{thingId} is not registered") {
 		t.Errorf("Uncovered: %v", p)
 	}
-	p = s.Uncovered(routes, "getThing", "deleteThing", "ghost")
-	if len(p) != 2 || !strings.Contains(p[0], "getThing: listed as pending but registered") ||
-		!strings.Contains(p[1], "ghost: listed as pending but not in the spec") {
-		t.Errorf("Uncovered stale pending: %v", p)
-	}
-
 	bad := []httpx.Route{
 		route("getThing", "GET", "/things/{id}"),
 		route("createThing", "PUT", "/things"),

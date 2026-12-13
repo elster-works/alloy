@@ -177,19 +177,27 @@ func TestEffectiveLadder(t *testing.T) {
 	}
 }
 
-func TestEncodeFingerprintMatchesLegacyJSON(t *testing.T) {
+func TestEncodeFingerprint(t *testing.T) {
+	s := DefaultSettings()
+	facts := FingerprintFacts{Height: 720, SourceFPS: 30}
+	original := EncodeFingerprint(s, facts)
 	start, end := int64(1000), int64(5000)
-	got := EncodeFingerprint(DefaultSettings(), FingerprintFacts{Height: 720, SourceFPS: 30, TrimStartMs: &start, TrimEndMs: &end})
-	want := `{"q":22,"a":128,"cut":[1000,5000],"steps":[` +
-		`{"n":"720p","h":720,"fps":30,"cap":false,"mr":5000,"c":"h264","og":true},` +
-		`{"n":"480p","h":480,"fps":30,"cap":false,"mr":2500,"c":"h264","og":false}]}`
-	if got != want {
-		t.Errorf("\n got %s\nwant %s", got, want)
+	facts.TrimStartMs, facts.TrimEndMs = &start, &end
+	if original == EncodeFingerprint(s, facts) {
+		t.Error("trim missed")
 	}
-	got = EncodeFingerprint(DefaultSettings(), FingerprintFacts{Height: 240})
-	if want := `{"q":22,"a":128,"cut":null,"steps":[]}`; got != want {
-		t.Errorf("empty ladder: %s", got)
+	facts = FingerprintFacts{Height: 720, SourceFPS: 30}
+	s.Quality++
+	if original == EncodeFingerprint(s, facts) {
+		t.Error("quality change missed")
 	}
+	s.Quality--
+	if original == EncodeFingerprint(s, FingerprintFacts{Height: 240}) {
+		t.Error("ladder change missed")
+	}
+}
+
+func TestPersistedSourceFPS(t *testing.T) {
 	if PersistedSourceFPS(nil) != 0 {
 		t.Error("nil fps")
 	}

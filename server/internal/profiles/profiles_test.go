@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -90,7 +89,6 @@ func TestStatementsPerRead(t *testing.T) {
 		}
 	}
 
-	now := time.Now()
 	cases := []struct {
 		name string
 		want int64
@@ -98,10 +96,6 @@ func TestStatementsPerRead(t *testing.T) {
 	}{
 		{"feed recent", 1, func() (int, error) {
 			p, err := svc.Feed(ctx, FeedOptions{Media: "video", Sort: "recent", Limit: 2})
-			return len(p.Items), err
-		}},
-		{"feed recommended", 1, func() (int, error) {
-			p, err := svc.Feed(ctx, FeedOptions{Media: "video", Sort: SortRecommended, Limit: 2, ViewerID: viewer.ID, Now: now})
 			return len(p.Items), err
 		}},
 		{"feed chips", 1, func() (int, error) {

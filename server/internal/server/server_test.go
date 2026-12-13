@@ -18,10 +18,6 @@ import (
 	"github.com/zekurio/alloy/server/internal/testutil"
 )
 
-// pendingOperations are spec operations the server does not route yet. The
-// list may only shrink: spectest fails when an entry is in fact registered.
-var pendingOperations = []string{}
-
 func newApp(t *testing.T) *server.App {
 	t.Helper()
 	return newAppWith(t, nil)
@@ -50,7 +46,7 @@ func TestRoutesMatchSpec(t *testing.T) {
 	app := newApp(t)
 	routes := app.Router.Routes()
 	spectest.AssertRoutesInSpec(t, routes)
-	spectest.AssertSpecCovered(t, routes, pendingOperations...)
+	spectest.AssertSpecCovered(t, routes)
 }
 
 func TestServesThroughFullStack(t *testing.T) {
@@ -58,6 +54,12 @@ func TestServesThroughFullStack(t *testing.T) {
 	client := testutil.Serve(t, app.Handler())
 
 	client.Get("/health").Expect(t, 200)
+	for _, path := range []string{
+		"/api/auth/oauth2/callback/oidc", "/api/oembed", "/api/assets/users/a", "/api/assets/games/a",
+		"/api/clips/id/thumbnail", "/api/clips/id/source/file", "/api/clips/id/rendition/720p/file.mp4",
+	} {
+		client.Get(path).Expect(t, http.StatusNotFound)
+	}
 	client.Get("/.well-known/alloy").Expect(t, 200)
 	spectest.Check(t, client.Get("/api/v1/feed").Expect(t, 200), "listFeed")
 	spectest.Check(t, client.Get("/api/v1/instance/auth").Expect(t, 200), "getPublicAuthConfig")

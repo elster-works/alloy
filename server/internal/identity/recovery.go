@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/text/cases"
@@ -55,7 +56,7 @@ func normalizeRecoveryKey(value string) string {
 	b.Grow(32)
 	for _, r := range upper {
 		switch {
-		case r == '-' || isJSWhitespace(r):
+		case r == '-' || unicode.IsSpace(r):
 			continue
 		case r == 'I' || r == 'L':
 			r = '1'
@@ -182,7 +183,7 @@ func (s *Service) StartRecovery(ctx context.Context, username, recoveryKey strin
 		 from "user" u
 		 left join user_recovery_key k on k.user_id = u.id
 		 where lower(u.username) = $1
-		 limit 1`, strings.ToLower(httpx.JSTrim(username)),
+		 limit 1`, strings.ToLower(strings.TrimSpace(username)),
 	).Scan(targets...)
 	found := err == nil
 	if err != nil && !db.IsNoRows(err) {

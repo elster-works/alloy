@@ -1,10 +1,5 @@
-import type { MediaFilter } from "@/api/schema.gen"
-import {
-  getFeedChips,
-  getFeedPage,
-  type ClipFeedSort,
-  type FeedFilter,
-} from "@/lib/feed-queries"
+import type { FeedSort, MediaFilter } from "@/api/schema.gen"
+import { getFeedChips, getFeedPage, type FeedFilter } from "@/lib/feed-queries"
 import {
   homeFeedFilter,
   homeFeedSort,
@@ -18,7 +13,7 @@ export const FEED_PAGE_LIMIT = 20
 
 interface HomeFeed {
   filter: FeedFilter
-  sort: ClipFeedSort
+  sort: FeedSort
 }
 
 /** What the home feed (or `/screenshots`) lists for a search. */

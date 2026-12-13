@@ -2,6 +2,7 @@ package webauthn
 
 import (
 	"bytes"
+	"crypto/ecdsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
@@ -31,15 +32,11 @@ type attestationInput struct {
 func verifyAttestation(format string, in attestationInput) (bool, error) {
 	switch format {
 	case "none":
-		// `attStmt.size > 0`: only a non-empty map fails, and a missing or
-		// null statement throws on the property read.
-		switch in.stmt.kind {
-		case cborNull, cborUndefined:
+		if in.stmt.kind != cborMap {
 			return false, verificationErrorf("None attestation had no attestation statement")
-		case cborMap:
-			if in.stmt.mapLen() > 0 {
-				return false, verificationErrorf("None attestation had unexpected attestation statement")
-			}
+		}
+		if in.stmt.mapLen() != 0 {
+			return false, verificationErrorf("None attestation had unexpected attestation statement")
 		}
 		return true, nil
 	case "packed":
@@ -67,13 +64,13 @@ func verifyPacked(in attestationInput) (bool, error) {
 	}
 	x5c, _ := attStmt(in.stmt, "x5c")
 	alg, _ := attStmt(in.stmt, "alg")
-	if !sig.truthy() {
+	if sig.kind == cborMissing {
 		return false, verificationErrorf("No attestation signature provided in attestation statement (Packed)")
 	}
-	if !alg.truthy() {
+	if alg.kind == cborMissing {
 		return false, verificationErrorf("Attestation statement did not contain alg (Packed)")
 	}
-	if !inEnum(alg, coseAlgs) {
+	if alg.kind != cborNumber || certificateAlgorithms[alg.num] == x509.UnknownSignatureAlgorithm {
 		return false, verificationErrorf("Attestation statement contained invalid alg (Packed)")
 	}
 	if sig.kind != cborBytes {
@@ -81,13 +78,9 @@ func verifyPacked(in attestationInput) (bool, error) {
 	}
 	signed := concat(in.authData, in.clientDataHash)
 
-	if !x5c.truthy() {
+	if x5c.kind == cborMissing {
 		// Self attestation: signed with the credential key itself.
-		key, _, err := decodeCBORFirst(in.parsed.publicKey)
-		if err != nil {
-			return false, verificationErrorf("Credential public key was not valid CBOR")
-		}
-		return verifyCOSESignature(key, sig.raw, signed, alg)
+		return alg.num == int64(in.parsed.key.alg) && in.parsed.key.verify(sig.raw, signed), nil
 	}
 
 	leaf, err := leafCertificate(x5c)
@@ -137,26 +130,17 @@ func verifyPacked(in attestationInput) (bool, error) {
 	}
 	// No metadata statements and no trust anchors for "packed", so there is
 	// no path to validate.
-	return verifyCertSignature(leaf, sig.raw, signed, alg)
+	return leaf.CheckSignature(certificateAlgorithms[alg.num], signed, sig.raw) == nil, nil
 }
 
 func verifyFIDOU2F(in attestationInput) (bool, error) {
-	key, _, err := decodeCBORFirst(in.parsed.publicKey)
+	pub, ok := in.parsed.key.pub.(*ecdsa.PublicKey)
+	if !ok {
+		return false, verificationErrorf("FIDO U2F requires an ES256 credential")
+	}
+	publicKey, err := pub.Bytes()
 	if err != nil {
-		return false, verificationErrorf("Credential public key was not valid CBOR")
-	}
-	x, _ := key.getInt(coseKeyX)
-	y, _ := key.getInt(coseKeyY)
-	if !x.truthy() {
-		return false, verificationErrorf("COSE public key was missing x")
-	}
-	if x.kind != cborBytes || (y.truthy() && y.kind != cborBytes) {
-		return false, verificationErrorf("COSE public key coordinates were not byte strings")
-	}
-	publicKey := []byte{0x04}
-	publicKey = append(publicKey, x.raw...)
-	if y.truthy() {
-		publicKey = append(publicKey, y.raw...)
+		return false, verificationErrorf("Invalid FIDO U2F public key")
 	}
 	signed := concat([]byte{0x00}, in.parsed.rpIDHash, in.clientDataHash, in.parsed.credentialID, publicKey)
 
@@ -165,10 +149,10 @@ func verifyFIDOU2F(in attestationInput) (bool, error) {
 		return false, err
 	}
 	x5c, _ := attStmt(in.stmt, "x5c")
-	if !x5c.truthy() {
+	if x5c.kind == cborMissing {
 		return false, verificationErrorf("No attestation certificate provided in attestation statement (FIDOU2F)")
 	}
-	if !sig.truthy() {
+	if sig.kind == cborMissing {
 		return false, verificationErrorf("No attestation signature provided in attestation statement (FIDOU2F)")
 	}
 	if sig.kind != cborBytes {
@@ -183,7 +167,7 @@ func verifyFIDOU2F(in attestationInput) (bool, error) {
 		return false, err
 	}
 	// No trust anchors for "fido-u2f": path validation was skipped.
-	return verifyCertSignature(leaf, sig.raw, signed, cborValue{kind: cborNumber, num: AlgES256})
+	return leaf.CheckSignature(x509.ECDSAWithSHA256, signed, sig.raw) == nil, nil
 }
 
 func leafCertificate(x5c cborValue) (*x509.Certificate, error) {
@@ -197,8 +181,7 @@ func leafCertificate(x5c cborValue) (*x509.Certificate, error) {
 	return cert, nil
 }
 
-// subjectAttributes reads C, O, OU and CN the way SimpleWebAuthn's
-// getCertificateInfo does: the first attribute of each RDN, later RDNs
+// subjectAttributes reads C, O, OU and CN from the first attribute of each RDN, later RDNs
 // overwriting earlier ones.
 func subjectAttributes(raw []byte) (map[string]string, error) {
 	var rdns pkix.RDNSequence

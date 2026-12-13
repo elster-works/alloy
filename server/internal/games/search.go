@@ -34,7 +34,7 @@ type CatalogSearchResult struct {
 // re-ranked by the local score. A blank query returns nothing without a
 // call.
 func (s *Service) SearchSteamGridDB(ctx context.Context, query string) ([]SearchResult, error) {
-	trimmed := httpx.JSTrim(query)
+	trimmed := strings.TrimSpace(query)
 	if trimmed == "" {
 		return nil, nil
 	}
@@ -229,9 +229,9 @@ func searchResultScore(result SearchResult, normalizedQuery string) int {
 func normalizeSearchText(value string) string {
 	var b strings.Builder
 	pendingSpace := false
-	for _, r := range norm.NFKD.String(value) {
+	for _, r := range norm.NFKD.String(stripMarks.Replace(value)) {
 		switch {
-		case r >= 0x300 && r <= 0x36f, r == '™', r == '®', r == '©':
+		case r >= 0x300 && r <= 0x36f:
 			continue
 		case r < unicode.MaxASCII && (unicode.IsLetter(r) || unicode.IsDigit(r)):
 			if pendingSpace && b.Len() > 0 {

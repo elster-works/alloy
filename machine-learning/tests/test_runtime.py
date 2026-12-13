@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import math
 import threading
 import time
 from pathlib import Path
@@ -58,7 +57,7 @@ def test_predict_single_image_and_letterbox(tmp_path: Path) -> None:
     with TestClient(app) as client:
         res = client.post(
             "/predict",
-            files={"image": ("frame.png", red_png, "image/png")},
+            files={"images": ("frame.png", red_png, "image/png")},
         )
         assert res.status_code == 200
         result = res.json()["game-classification"]
@@ -85,7 +84,7 @@ def test_predict_single_image_and_letterbox(tmp_path: Path) -> None:
         res_lb = client.post(
             "/predict",
             data={"entries": entries},
-            files={"image": ("wide.jpg", green_jpeg, "image/jpeg")},
+            files={"images": ("wide.jpg", green_jpeg, "image/jpeg")},
         )
         assert res_lb.status_code == 200
         lb_result = res_lb.json()["game-classification"]
@@ -142,7 +141,7 @@ def test_predict_missing_plain_model_returns_404(tmp_path: Path) -> None:
     with TestClient(app) as client:
         res = client.post(
             "/predict",
-            files={"image": ("f.png", valid_png, "image/png")},
+            files={"images": ("f.png", valid_png, "image/png")},
         )
         assert res.status_code == 404
 
@@ -158,7 +157,7 @@ def test_predict_ood_detection(tmp_path: Path) -> None:
     with TestClient(app) as client:
         res = client.post(
             "/predict",
-            files={"image": ("gray.png", gray, "image/png")},
+            files={"images": ("gray.png", gray, "image/png")},
         )
         assert res.status_code == 200
         result = res.json()["game-classification"]
@@ -166,39 +165,18 @@ def test_predict_ood_detection(tmp_path: Path) -> None:
         assert result["oodScore"] > -3.0
 
 
-def test_predict_return_embedding(tmp_path: Path) -> None:
-    _write_test_model_bundle(tmp_path)
-    settings = make_settings(tmp_path)
-    app = create_app(settings)
-
-    red = _make_image_bytes((255, 0, 0), fmt="PNG")
-    green = _make_image_bytes((0, 255, 0), fmt="PNG")
-    entries = json.dumps(
-        {
-            "game-classification": {
-                "detection": {
-                    "options": {"returnEmbedding": True},
-                }
-            }
-        }
-    )
-
-    with TestClient(app) as client:
-        res = client.post(
-            "/predict",
-            data={"entries": entries},
-            files=[
-                ("images", ("f1.png", red, "image/png")),
-                ("images", ("f2.png", green, "image/png")),
-            ],
-        )
-        assert res.status_code == 200
-        result = res.json()["game-classification"]
-        assert "embedding" in result
-        embedding = result["embedding"]
-        assert len(embedding) == 4
-        norm = math.sqrt(sum(v * v for v in embedding))
-        assert math.isclose(norm, 1.0, rel_tol=1e-4)
+def test_failed_preload_keeps_service_available(tmp_path: Path) -> None:
+    model = _write_test_model_bundle(tmp_path)
+    (model / "model.onnx").write_bytes(b"corrupt")
+    settings = make_settings(tmp_path, machine_learning_preload_model="alloy-game-v1")
+    with TestClient(create_app(settings)) as client:
+        assert client.get("/ping").text == "pong"
+        assert client.get("/info").json()["loadedModels"] == []
+        frame = _make_image_bytes((255, 0, 0), fmt="PNG")
+        files = {"images": ("f.png", frame, "image/png")}
+        assert client.post("/predict", files=files).status_code == 500
+        _write_test_model_bundle(tmp_path)
+        assert client.post("/predict", files=files).status_code == 200
 
 
 def test_predict_rejects_invalid_inputs_and_offline_missing_model(
@@ -217,7 +195,7 @@ def test_predict_rejects_invalid_inputs_and_offline_missing_model(
         # Invalid image bytes -> 400
         bad = client.post(
             "/predict",
-            files={"image": ("broken.jpg", b"not-an-image", "image/jpeg")},
+            files={"images": ("broken.jpg", b"not-an-image", "image/jpeg")},
         )
         assert bad.status_code == 400
 
@@ -238,7 +216,7 @@ def test_predict_rejects_invalid_inputs_and_offline_missing_model(
         bad_entries = client.post(
             "/predict",
             data={"entries": "{not-json"},
-            files={"image": ("f.png", valid_png, "image/png")},
+            files={"images": ("f.png", valid_png, "image/png")},
         )
         assert bad_entries.status_code == 422
 
@@ -254,7 +232,7 @@ def test_predict_rejects_invalid_inputs_and_offline_missing_model(
                     }
                 )
             },
-            files={"image": ("f.png", valid_png, "image/png")},
+            files={"images": ("f.png", valid_png, "image/png")},
         )
         assert traversal.status_code == 400
 
@@ -270,7 +248,7 @@ def test_predict_rejects_invalid_inputs_and_offline_missing_model(
                     }
                 )
             },
-            files={"image": ("f.png", valid_png, "image/png")},
+            files={"images": ("f.png", valid_png, "image/png")},
         )
         assert offline_missing.status_code == 503
 
@@ -288,7 +266,7 @@ def test_ttl_auto_unload_and_reload(tmp_path: Path) -> None:
     with TestClient(app) as client:
         first = client.post(
             "/predict",
-            files={"image": ("f.png", red, "image/png")},
+            files={"images": ("f.png", red, "image/png")},
         )
         assert first.status_code == 200
         assert client.get("/info").json()["loadedModels"] == ["alloy-game-v1"]
@@ -304,7 +282,7 @@ def test_ttl_auto_unload_and_reload(tmp_path: Path) -> None:
         # A subsequent request transparently reloads the model from cache.
         second = client.post(
             "/predict",
-            files={"image": ("f.png", red, "image/png")},
+            files={"images": ("f.png", red, "image/png")},
         )
         assert second.status_code == 200
         assert (
@@ -336,17 +314,17 @@ def test_cancelled_request_keeps_running_inference_alive(
         await cache.start()
         try:
             task = asyncio.create_task(
-                cache.predict("alloy-game-v1", [], top_k=1, min_score=0, return_embedding=False)
+                cache.predict("alloy-game-v1", [], top_k=1, min_score=0)
             )
             assert await asyncio.to_thread(started.wait, 5)
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await task
             await asyncio.sleep(0.15)
-            assert not cache.idle()
+            assert cache.loaded_models()
             finish.set()
             async with asyncio.timeout(3):
-                while not cache.idle():
+                while cache.loaded_models():
                     await asyncio.sleep(0.01)
         finally:
             finish.set()

@@ -89,17 +89,14 @@ class ModelCache:
         for name in list(self._entries):
             self._unload(name)
 
-    def idle(self) -> bool:
-        return not self._entries and not self._preload_tasks and not self._store.busy()
-
     async def preload(self, model_name: str) -> None:
         """Load a model into memory now, or once its download is done.
 
         A model that cannot be provided is logged, not raised: the service
         starts without it and `POST /models/prepare` reports why.
         """
-        ref = parse_model_name(model_name)
         try:
+            ref = parse_model_name(model_name)
             await self._load(ref)
         except ModelDownloadingError:
             logger.info("Model '%s' will be loaded when its download is done", ref.name)
@@ -109,8 +106,8 @@ class ModelCache:
             )
             self._preload_tasks.add(task)
             task.add_done_callback(self._preload_tasks.discard)
-        except (ModelNotFoundError, ModelUnavailableError) as exc:
-            logger.error("Cannot preload model '%s': %s", ref.name, exc)
+        except Exception:
+            logger.exception("Cannot preload model '%s'", model_name)
 
     async def prepare(self, model_name: str) -> ModelStatus:
         """Report a model's state, starting its download if it is missing.
@@ -141,7 +138,6 @@ class ModelCache:
         *,
         top_k: int,
         min_score: float,
-        return_embedding: bool,
     ) -> dict[str, Any]:
         """Load the model if needed and run batched inference on the worker threadpool.
 
@@ -157,7 +153,6 @@ class ModelCache:
                 model_name=ref.name,
                 top_k=top_k,
                 min_score=min_score,
-                return_embedding=return_embedding,
             ),
         )
         # Cancelling the HTTP handler cannot stop an inference thread.

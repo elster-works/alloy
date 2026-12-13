@@ -113,7 +113,7 @@ func TestPredict(t *testing.T) {
 	if gotLength <= 0 {
 		t.Errorf("Content-Length = %d, want the body's size", gotLength)
 	}
-	const wantEntries = `{"game-classification":{"detection":{"modelName":"alloy-game-v1","options":{"topK":5,"minScore":0.05,"returnEmbedding":false}}}}`
+	const wantEntries = `{"game-classification":{"detection":{"modelName":"alloy-game-v1","options":{"topK":5,"minScore":0.05}}}}`
 	if gotEntries != wantEntries {
 		t.Errorf("entries = %s\nwant      %s", gotEntries, wantEntries)
 	}

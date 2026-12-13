@@ -7,29 +7,28 @@ Postgres on top. Every variable is optional unless the table says otherwise.
 
 ## Deploy-time
 
-| Variable                                | Type                                 | Default                        | Required | Purpose                                                                                                 |
-| --------------------------------------- | ------------------------------------ | ------------------------------ | -------- | ------------------------------------------------------------------------------------------------------- |
-| `ALLOY_ENV`                             | `development` or `production`        | `NODE_ENV`, else `development` | No       | Selects production mode, which requires an HTTPS, non-loopback `PUBLIC_SERVER_URL`.                     |
-| `NODE_ENV`                              | `development` or `production`        | none                           | No       | Selects the mode only while `ALLOY_ENV` is unset; set `ALLOY_ENV` instead.                              |
-| `DATABASE_URL`                          | `postgres://` or `postgresql://` URL | none                           | Yes      | Postgres connection URL; migrations run against it at startup.                                          |
-| `PUBLIC_SERVER_URL`                     | URL                                  | `http://localhost:2552`        | No       | Externally reachable base URL, without query, fragment or trailing slash; its origin is always trusted. |
-| `PORT`                                  | integer, 1 to 65535                  | `2552`                         | No       | Port the server listens on.                                                                             |
-| `WEB_DIST_DIR`                          | path                                 | empty                          | No       | Built web app to serve; empty serves the API only.                                                      |
-| `TRUSTED_ORIGINS`                       | comma-separated origins              | empty                          | No       | Extra origins allowed to send state-changing requests.                                                  |
-| `ALLOY_TRUSTED_PROXIES`                 | comma-separated IPs or CIDRs         | empty                          | No       | Peers allowed to report the client address through `X-Forwarded-For`; unset trusts nobody.              |
-| `ALLOY_OAUTH_AVATAR_ALLOW_PRIVATE_URLS` | boolean                              | `false`                        | No       | Disables the SSRF guard that refuses provider avatar URLs on private or loopback addresses.             |
-| `ALLOY_STORAGE_FS_CLIPS_PATH`           | path                                 | `storage/clips`                | No       | Filesystem root for clip sources and renditions.                                                        |
-| `ALLOY_STORAGE_FS_THUMBNAILS_PATH`      | path                                 | `storage/thumbnails`           | No       | Filesystem root for thumbnails and posters.                                                             |
-| `ALLOY_STORAGE_FS_ASSETS_PATH`          | path                                 | `storage/assets`               | No       | Filesystem root for user and game artwork.                                                              |
-| `ALLOY_FFMPEG_PATH`                     | path                                 | empty                          | No       | Explicit ffmpeg binary; empty tries a jellyfin-ffmpeg install, then `ffmpeg` on `PATH`.                 |
-| `ALLOY_FFPROBE_PATH`                    | path                                 | empty                          | No       | Explicit ffprobe binary; empty uses the sibling of the resolved ffmpeg, then `ffprobe` on `PATH`.       |
-| `ALLOY_TRANSCODE_CONCURRENCY`           | integer, 1 to 16                     | `1`                            | No       | How many encodes the media queue may run at once.                                                       |
-| `ALLOY_TRANSCODE_THREADS`               | integer, 0 to 64                     | `0`                            | No       | Software encoder threads per ffmpeg run; `0` lets ffmpeg pick.                                          |
-| `ALLOY_STEAMGRIDDB_API_KEY`             | string                               | none                           | Yes      | SteamGridDB key for game search, artwork and canonical names.                                           |
-| `ALLOY_ML_TIMEOUT_MS`                   | integer, 1000 to 60000               | `10000`                        | No       | How long one classification request to `alloy-ml` may take, in milliseconds; read at startup only.      |
-| `ALLOY_SETUP_TOKEN`                     | string, at least 32 chars            | empty                          | No       | Fixed first-run setup token; empty generates one.                                                       |
-| `LOG_FORMAT`                            | string                               | empty                          | No       | `json` selects one JSON object per log line; any other value logs human-readable lines.                 |
-| `ALLOY_DB_POOL_MAX`                     | integer, 1 to 1000                   | `10`                           | No       | Caps the number of open Postgres connections.                                                           |
+| Variable                                | Type                                 | Default                 | Required | Purpose                                                                                            |
+| --------------------------------------- | ------------------------------------ | ----------------------- | -------- | -------------------------------------------------------------------------------------------------- |
+| `ALLOY_ENV`                             | `development` or `production`        | `production`            | No       | Selects production mode, which requires an HTTPS, non-loopback `PUBLIC_SERVER_URL`.                |
+| `DATABASE_URL`                          | `postgres://` or `postgresql://` URL | none                    | Yes      | Postgres connection URL; migrations run against it at startup.                                     |
+| `PUBLIC_SERVER_URL`                     | URL                                  | `http://localhost:2552` | No       | Public HTTP(S) origin. Required in production. No path, credentials, query or fragment.            |
+| `PORT`                                  | integer, 1 to 65535                  | `2552`                  | No       | Port the server listens on.                                                                        |
+| `WEB_DIST_DIR`                          | path                                 | empty                   | No       | Built web app to serve; empty serves the API only.                                                 |
+| `TRUSTED_ORIGINS`                       | comma-separated origins              | empty                   | No       | Extra origins allowed to send state-changing requests.                                             |
+| `ALLOY_TRUSTED_PROXIES`                 | comma-separated IPs or CIDRs         | empty                   | No       | Peers allowed to report the client address through `X-Forwarded-For`; unset trusts nobody.         |
+| `ALLOY_OAUTH_AVATAR_ALLOW_PRIVATE_URLS` | boolean                              | `false`                 | No       | Disables the SSRF guard that refuses provider avatar URLs on private or loopback addresses.        |
+| `ALLOY_STORAGE_FS_CLIPS_PATH`           | path                                 | `storage/clips`         | No       | Filesystem root for clip sources and renditions.                                                   |
+| `ALLOY_STORAGE_FS_THUMBNAILS_PATH`      | path                                 | `storage/thumbnails`    | No       | Filesystem root for thumbnails and posters.                                                        |
+| `ALLOY_STORAGE_FS_ASSETS_PATH`          | path                                 | `storage/assets`        | No       | Filesystem root for user and game artwork.                                                         |
+| `ALLOY_FFMPEG_PATH`                     | path                                 | empty                   | No       | Explicit ffmpeg binary; empty tries a jellyfin-ffmpeg install, then `ffmpeg` on `PATH`.            |
+| `ALLOY_FFPROBE_PATH`                    | path                                 | empty                   | No       | Explicit ffprobe binary; empty uses the sibling of the resolved ffmpeg, then `ffprobe` on `PATH`.  |
+| `ALLOY_TRANSCODE_CONCURRENCY`           | integer, 1 to 16                     | `1`                     | No       | How many encodes the media queue may run at once.                                                  |
+| `ALLOY_TRANSCODE_THREADS`               | integer, 0 to 64                     | `0`                     | No       | Software encoder threads per ffmpeg run; `0` lets ffmpeg pick.                                     |
+| `ALLOY_STEAMGRIDDB_API_KEY`             | string                               | none                    | No       | Optional SteamGridDB key for game search, artwork and canonical names.                             |
+| `ALLOY_ML_TIMEOUT_MS`                   | integer, 1000 to 60000               | `10000`                 | No       | How long one classification request to `alloy-ml` may take, in milliseconds; read at startup only. |
+| `ALLOY_SETUP_TOKEN`                     | string, at least 32 chars            | empty                   | No       | Fixed first-run setup token; empty generates one.                                                  |
+| `LOG_FORMAT`                            | string                               | empty                   | No       | `json` selects one JSON object per log line; any other value logs human-readable lines.            |
+| `ALLOY_DB_POOL_MAX`                     | integer, 1 to 1000                   | `10`                    | No       | Pool size. Allow one additional Postgres connection for the server lock.                           |
 
 ## Admin settings
 
@@ -127,24 +126,6 @@ These are read by tests, not by the running server.
 | ------------------------- | ---- | ------- | -------- | ---------------------------------------------------------------------------------- |
 | `ALLOY_TEST_DATABASE_URL` | URL  | none    | No       | Database for `testutil`; preferred over `DATABASE_URL`. Tests skip without either. |
 
-## Upgrading from the Node server
-
-Releases up to 0.1.8 ran a Node server. An environment written for it
-carries over, with these differences:
-
-- `ALLOY_MIGRATIONS_DIR` is ignored. The migrations are embedded in the
-  binary and applied at startup; remove the variable.
-- `ALLOY_ENV` selects the mode. `NODE_ENV` is still read, but only while
-  `ALLOY_ENV` is unset.
-- `ALLOY_DB_POOL_MAX`, `ALLOY_ML_URL`, `ALLOY_ML_TIMEOUT_MS` and
-  `ALLOY_ML_MODEL` are additions. All are optional, and game identification
-  stays off until `ALLOY_ML_URL` or the admin settings name a classifier.
-
-Every other variable keeps its name and meaning. The first start
-applies the migrations the database has not seen, and they are not
-reversible: back up the database first if going back must stay possible.
-`nix/README.md` covers the NixOS module's side of the upgrade.
-
 ## Backup and restore
 
 Keep the database and files together. The database holds accounts, access
@@ -157,7 +138,7 @@ and artwork live on disk. A database dump alone cannot recover them.
    and storage. Leave PostgreSQL running. Keep Alloy stopped until both the
    database dump and file copy or snapshot are complete.
 3. With PostgreSQL client tools configured for the Alloy database, take a
-   custom-format dump. Include every schema, including `drizzle`. For example,
+   custom-format dump. Include every schema. For example,
    with `PGHOST`, `PGUSER` and `PGDATABASE` set and a new private backup
    directory as the working directory, run `pg_dump -Fc -f alloy.dump`.
 4. Copy the full trees at `ALLOY_STORAGE_FS_CLIPS_PATH`,

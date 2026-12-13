@@ -28,10 +28,6 @@ func Open(ctx context.Context, databaseURL string, maxConns int) (*pgxpool.Pool,
 	config.ConnConfig.RuntimeParams["timezone"] = "UTC"
 	config.ConnConfig.ConnectTimeout = 10 * time.Second
 	config.MaxConns = int32(maxConns)
-	// Keep connections for the life of the process: the pool is small and
-	// reconnecting costs more than an idle backend.
-	config.MaxConnIdleTime = 0
-	config.MaxConnLifetime = 0
 
 	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {

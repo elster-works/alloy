@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/zekurio/alloy/server/internal/httpx"
@@ -160,7 +161,7 @@ func (raw rawThemeInput) validate(where string) (ThemeInput, error) {
 	v := httpx.NewValidator(where)
 	var out ThemeInput
 	if v.Check(raw.Name != nil, "name", "Required") {
-		out.Name = httpx.JSTrim(*raw.Name)
+		out.Name = strings.TrimSpace(*raw.Name)
 		n := httpx.JSLength(out.Name)
 		v.Check(n >= 1 && n <= ThemeNameMaxLength, "name",
 			fmt.Sprintf("Must be between 1 and %d characters", ThemeNameMaxLength))
@@ -187,7 +188,7 @@ func (raw rawThemeInput) validate(where string) (ThemeInput, error) {
 				seen[variant.ID] = true
 			}
 			if v.Check(rv.Name.Set, path+".name", "Required") && !rv.Name.Null {
-				name := httpx.JSTrim(rv.Name.Value)
+				name := strings.TrimSpace(rv.Name.Value)
 				n := httpx.JSLength(name)
 				v.Check(n >= 1 && n <= ThemeVariantNameMaxLength, path+".name",
 					fmt.Sprintf("Must be between 1 and %d characters", ThemeVariantNameMaxLength))

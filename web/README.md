@@ -182,7 +182,7 @@ isAdmin()
 ```
 
 A request that answers 401 while signed in rechecks the session
-(`onUnauthorized` → `@/lib/session-recheck`); once the server no longer
+(`onUnauthorized` → `@/lib/session`); once the server no longer
 knows it, the session is cleared and cached reads are revalidated. Sign-in
 helpers in `@/lib/auth-client` store the new session themselves; sign out
 with `completeSignOutFlow()` from `@/lib/auth-flow`.

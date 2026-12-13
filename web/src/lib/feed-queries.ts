@@ -6,6 +6,7 @@ import type {
   Clip,
   ClipPage,
   FeedChipList,
+  FeedSort,
   MediaFilter,
 } from "@/api/schema.gen"
 
@@ -13,7 +14,7 @@ import { clipListEdits } from "./clip-queries"
 import { createInfiniteList, type InfiniteList } from "./infinite-list"
 
 /**
- * The home and game feeds, the feed's game chips, and "more like this".
+ * The home and game feeds and their game chips.
  */
 
 /** Which clips a feed lists. */
@@ -22,17 +23,12 @@ export type FeedFilter = { media?: MediaFilter } & (
   | { kind: "game"; gameId: string; authorId?: string }
 )
 
-export type ClipListSort = "top" | "recent"
-export type ClipFeedSort = ClipListSort | "recommended"
-
 const feedKeys = {
   page: "feed/page",
   chips: "feed/chips",
-  recommended: "feed/recommended",
 } as const
 
 const DEFAULT_FEED_LIMIT = 20
-const RECOMMENDED_LIMIT = 12
 
 function filterKey(filter: FeedFilter): readonly string[] {
   const media = filter.media ?? "video"
@@ -56,7 +52,7 @@ export function feedFilterId(filter: FeedFilter): string {
 export const getFeedPage = query(
   (
     filter: FeedFilter,
-    sort: ClipFeedSort,
+    sort: FeedSort,
     cursor: string | null,
     limit: number = DEFAULT_FEED_LIMIT,
   ): Promise<ClipPage> =>
@@ -76,7 +72,7 @@ export const getFeedPage = query(
 
 interface FeedListInput {
   filter: FeedFilter
-  sort: ClipFeedSort
+  sort: FeedSort
   limit?: number
 }
 
@@ -104,24 +100,4 @@ export const getFeedChips = query(
   (media: MediaFilter = "video"): Promise<FeedChipList> =>
     api.listFeedChips({ query: { media } }),
   feedKeys.chips,
-)
-
-/**
- * Recommended videos to show beside a clip, excluding it. `viewerId` only
- * separates cache entries per viewer (recommendations depend on who asks).
- */
-export const getRecommendedClips = query(
-  (clipId: string, viewerId: string | null): Promise<ClipPage> => {
-    void viewerId
-    return api.listFeed({
-      query: {
-        filter: "all",
-        media: "video",
-        sort: "recommended",
-        excludeClipId: clipId,
-        limit: RECOMMENDED_LIMIT,
-      },
-    })
-  },
-  feedKeys.recommended,
 )

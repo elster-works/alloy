@@ -227,17 +227,20 @@ func TestEnvTrimsAndFallsBack(t *testing.T) {
 	}
 }
 
-func TestMediaSignatureMatchesLegacy(t *testing.T) {
-	// The values clips encoded by earlier releases already store.
-	if got := builtinValues().Transcoding.MediaSignature(); got != "b16c3a440cf44482260b826d" {
-		t.Fatalf("default signature = %s", got)
+func TestMediaSignature(t *testing.T) {
+	settings := builtinValues().Transcoding
+	signature := settings.MediaSignature()
+	copy := settings.Clone()
+	if signature != copy.MediaSignature() {
+		t.Fatal("same settings changed signature")
 	}
-	custom := Transcoding{
-		VideoCodec: CodecAV1, HardwareAcceleration: HWAccelVAAPI, VAAPIDevice: "/dev/dri/a&b<c>",
-		Quality: 30, AudioBitrateKbps: 96,
-		Tiers: []RenditionTier{{Height: 720, MaxFps: 30, MaxrateKbps: 3000, Codec: CodecHEVC, OG: ptr(false)}},
+	copy.Tiers[0].MaxrateKbps++
+	if signature == copy.MediaSignature() {
+		t.Fatal("tier change missed")
 	}
-	if got := custom.MediaSignature(); got != "918a1eb8a5b5cc22c5067994" {
-		t.Fatalf("custom signature = %s", got)
+	copy = settings.Clone()
+	copy.Quality++
+	if signature == copy.MediaSignature() {
+		t.Fatal("quality change missed")
 	}
 }

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"os"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -29,7 +28,6 @@ type readBench struct {
 	tag      string
 	username string
 	clipID   string
-	viewerID string
 }
 
 func openReadBench(b *testing.B) *readBench {
@@ -49,9 +47,7 @@ func openReadBench(b *testing.B) *readBench {
 	}
 	b.Cleanup(pool.Close)
 	rb := &readBench{pool: pool, store: NewStore(pool)}
-	// The most used tag, a prolific author, a ready public clip, and the
-	// viewer with the longest history: the same kind of inputs the HTTP
-	// benchmark rotates through.
+	// The most used tag, a prolific author, and a ready public clip.
 	err = pool.QueryRow(ctx, `select tag from clip_tag group by tag order by count(*) desc, tag limit 1`).Scan(&rb.tag)
 	if err == nil {
 		err = pool.QueryRow(ctx, `select u.username from clip c join "user" u on u.id = c.author_id
@@ -61,10 +57,6 @@ func openReadBench(b *testing.B) *readBench {
 	if err == nil {
 		err = pool.QueryRow(ctx, `select id::text from clip where status = 'ready' and privacy = 'public'
 			and media_kind = 'video' order by view_count desc, id limit 1`).Scan(&rb.clipID)
-	}
-	if err == nil {
-		err = pool.QueryRow(ctx, `select user_id::text from clip_view where user_id is not null
-			group by user_id order by count(*) desc, user_id limit 1`).Scan(&rb.viewerID)
 	}
 	if err != nil {
 		b.Fatal(err)
@@ -145,16 +137,6 @@ func BenchmarkReadFeed(b *testing.B) {
 			benchPage(b, func() (httpx.Page[Clip], error) { return rb.store.ListPage(ctx, w, sort, "", 24) })
 		})
 	}
-}
-
-func BenchmarkReadRecommended(b *testing.B) {
-	rb := openReadBench(b)
-	ctx := context.Background()
-	var w Where
-	PublicListing(&w, MediaVideo)
-	benchPage(b, func() (httpx.Page[Clip], error) {
-		return rb.store.ListRecommended(ctx, w, rb.viewerID, "", 24, time.Now())
-	})
 }
 
 func BenchmarkReadTag(b *testing.B) {

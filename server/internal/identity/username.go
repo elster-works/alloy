@@ -15,9 +15,7 @@ import (
 	"github.com/zekurio/alloy/server/internal/httpx"
 )
 
-// Username and display name limits. Lengths count UTF-16 code units, as
-// JavaScript's String.length does, so the names existing accounts hold stay
-// valid.
+// Username and display name limits count UTF-16 code units like the web client.
 const (
 	UsernameMinLength    = 1
 	UsernameMaxLength    = 24
@@ -30,19 +28,6 @@ const (
 // shadowed by the search route (lookups ignore case), and "me" is the self
 // alias.
 var reservedUsernames = map[string]bool{"me": true, "search": true}
-
-// isJSWhitespace is the set String.prototype.trim removes: WhiteSpace and
-// LineTerminator in ECMAScript. It differs from unicode.IsSpace (U+0085 is
-// not trimmed, U+FEFF is); the names accounts already hold were trimmed this
-// way. Trimming itself is httpx.JSTrim.
-func isJSWhitespace(r rune) bool {
-	switch r {
-	case '\t', '\n', '\v', '\f', '\r', ' ', 0x00a0, 0x1680, 0x2028, 0x2029,
-		0x202f, 0x205f, 0x3000, 0xfeff:
-		return true
-	}
-	return r >= 0x2000 && r <= 0x200a
-}
 
 // hasControl reports control characters (Cc) and anything that is not valid
 // UTF-8, which stands in for lone surrogates (Cs): a decoded JSON string
@@ -63,7 +48,7 @@ func hasControl(s string) bool {
 // characters, no slashes or control characters, not a path dot-segment and
 // not reserved. The error is a 400 invalid_username with the reason.
 func NormalizeUsername(input string) (string, error) {
-	username := httpx.JSTrim(input)
+	username := strings.TrimSpace(input)
 	if n := httpx.JSLength(username); n < UsernameMinLength || n > UsernameMaxLength {
 		return "", invalidUsername(fmt.Sprintf("Username must be between %d and %d characters.",
 			UsernameMinLength, UsernameMaxLength))
@@ -87,7 +72,7 @@ func NormalizeUsername(input string) (string, error) {
 // than storing a blank string readers would have to special-case. The error
 // is a 400 invalid_display_name.
 func NormalizeDisplayName(input string) (*string, error) {
-	name := httpx.JSTrim(input)
+	name := strings.TrimSpace(input)
 	if name == "" {
 		return nil, nil
 	}
@@ -279,7 +264,7 @@ func findUserIDByUsernameHint(ctx context.Context, q db.Querier, hint *string) (
 		return "", nil
 	}
 	var candidates []string
-	exact := strings.ToLower(httpx.JSTrim(*hint))
+	exact := strings.ToLower(strings.TrimSpace(*hint))
 	if exact != "" {
 		candidates = append(candidates, exact)
 	}

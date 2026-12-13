@@ -20,8 +20,6 @@ func decodeBase64URL(s string) ([]byte, bool) {
 	return out, err == nil
 }
 
-// isBase64URL is SimpleWebAuthn's isoBase64URL.isBase64URL: every '=' is
-// removed, then only the URL-safe alphabet may remain.
 func isBase64URL(s string) bool {
 	for i := 0; i < len(s); i++ {
 		c := s[i]
@@ -37,9 +35,8 @@ func isBase64URL(s string) bool {
 
 func encodeBase64URL(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 
-// clientData holds the clientDataJSON members the verifier reads. Each is
-// kept raw so the checks can follow JavaScript's typeof and truthiness on
-// JSON.parse output, which is how SimpleWebAuthn reads them.
+// clientData holds the clientDataJSON members the verifier reads. Keep the original
+// JSON types until each field is validated.
 type clientData struct {
 	typ          json.RawMessage
 	challenge    json.RawMessage
@@ -112,9 +109,9 @@ func jsonTruthy(raw json.RawMessage) bool {
 	return f != 0
 }
 
-// checkTokenBinding ports the tokenBinding checks. The two ceremonies accept
+// checkTokenBinding validates the optional token binding. The two ceremonies accept
 // different spellings of the third status ("not-supported" at registration,
-// "notSupported" at authentication), as SimpleWebAuthn does.
+// "notSupported" at authentication).
 func checkTokenBinding(raw json.RawMessage, statuses ...string) error {
 	if !jsonTruthy(raw) {
 		return nil

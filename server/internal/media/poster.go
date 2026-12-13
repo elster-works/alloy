@@ -142,7 +142,7 @@ func uniqueClampedTimes(times []float64, duration float64) []int64 {
 		if math.IsNaN(t) || math.IsInf(t, 0) {
 			continue
 		}
-		clamped := int64(jsRound(math.Min(math.Max(0, t), maxMs)))
+		clamped := int64(math.Round(math.Min(math.Max(0, t), maxMs)))
 		if !slices.Contains(out, clamped) {
 			out = append(out, clamped)
 		}

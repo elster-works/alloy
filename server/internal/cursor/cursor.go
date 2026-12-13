@@ -105,15 +105,6 @@ func (f Fields) number(name string) (float64, error) {
 	return n, nil
 }
 
-// Float reads a finite number.
-func (f Fields) Float(name string) (float64, error) {
-	n, err := f.number(name)
-	if err != nil || math.IsInf(n, 0) || math.IsNaN(n) {
-		return 0, httpx.InvalidCursor()
-	}
-	return n, nil
-}
-
 // maxSafeInteger is JavaScript's Number.MAX_SAFE_INTEGER: integers a client
 // may see stay within it.
 const maxSafeInteger = 1<<53 - 1

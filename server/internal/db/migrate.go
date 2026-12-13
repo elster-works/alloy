@@ -3,8 +3,6 @@ package db
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"io/fs"
 	"strings"
@@ -12,104 +10,73 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Releases up to 0.1.8 migrated with drizzle-orm, which records each applied
-// migration in drizzle.__drizzle_migrations as (sha256 of the file, the
-// journal's `when`) and applies every journal entry newer than the latest
-// recorded `when`. Migrate keeps that bookkeeping exactly, so an instance
-// upgraded from one of them resumes where it stopped.
-const (
-	migrationLock      = "select pg_advisory_lock(hashtext('alloy_migrations'))"
-	migrationUnlock    = "select pg_advisory_unlock(hashtext('alloy_migrations'))"
-	statementSeparator = "--> statement-breakpoint"
-)
-
-type journal struct {
-	Entries []struct {
-		Tag  string `json:"tag"`
-		When int64  `json:"when"`
-	} `json:"entries"`
-}
-
-// Migrate applies the pending migrations in files (see package migrations)
-// and returns the tags it applied. Concurrent callers serialize on an
-// advisory lock.
-func Migrate(ctx context.Context, databaseURL string, files fs.FS) ([]string, error) {
-	config, err := pgx.ParseConfig(databaseURL)
+// Migrate applies numbered SQL files in order, in one transaction. The
+// recorded history must be an exact prefix of the files in this build.
+func Migrate(ctx context.Context, conn *pgx.Conn, files fs.FS) ([]string, error) {
+	names, err := fs.Glob(files, "*.sql")
 	if err != nil {
-		return nil, fmt.Errorf("parse DATABASE_URL: %w", err)
+		return nil, err
 	}
-	config.RuntimeParams["timezone"] = "UTC"
-	conn, err := pgx.ConnectConfig(ctx, config)
-	if err != nil {
-		return nil, fmt.Errorf("connect for migrations: %w", err)
+	if len(names) == 0 {
+		return nil, fmt.Errorf("no SQL migrations found")
 	}
-	defer conn.Close(context.WithoutCancel(ctx))
-
-	if _, err := conn.Exec(ctx, migrationLock); err != nil {
-		return nil, fmt.Errorf("lock migrations: %w", err)
-	}
-	defer conn.Exec(context.WithoutCancel(ctx), migrationUnlock) //nolint:errcheck
-
-	return migrate(ctx, conn, files)
-}
-
-func migrate(ctx context.Context, conn *pgx.Conn, files fs.FS) ([]string, error) {
-	raw, err := fs.ReadFile(files, "meta/_journal.json")
-	if err != nil {
-		return nil, fmt.Errorf("read migration journal: %w", err)
-	}
-	var j journal
-	if err := json.Unmarshal(raw, &j); err != nil {
-		return nil, fmt.Errorf("parse migration journal: %w", err)
-	}
-
-	for _, statement := range []string{
-		`create schema if not exists drizzle`,
-		`create table if not exists drizzle.__drizzle_migrations (
-			id serial primary key,
-			hash text not null,
-			created_at bigint
-		)`,
-	} {
-		if _, err := conn.Exec(ctx, statement); err != nil {
-			return nil, fmt.Errorf("prepare migration table: %w", err)
-		}
-	}
-
-	var latest int64
-	err = conn.QueryRow(ctx,
-		`select created_at from drizzle.__drizzle_migrations order by created_at desc limit 1`,
-	).Scan(&latest)
-	if err != nil && !IsNoRows(err) {
-		return nil, fmt.Errorf("read applied migrations: %w", err)
-	}
-
 	var applied []string
 	err = pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
-		for _, entry := range j.Entries {
-			if entry.When <= latest {
+		if _, err := tx.Exec(ctx, `select pg_advisory_xact_lock(hashtext('alloy_migrations'))`); err != nil {
+			return fmt.Errorf("lock migrations: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `set local timezone = 'UTC'; set local search_path = public`); err != nil {
+			return err
+		}
+		var old bool
+		if err := tx.QueryRow(ctx, `select to_regclass('drizzle.__drizzle_migrations') is not null
+			or (to_regclass('public.clip') is not null and to_regclass('public.alloy_migration') is null)`).Scan(&old); err != nil {
+			return fmt.Errorf("check database version: %w", err)
+		}
+		if old {
+			return fmt.Errorf("pre-1.0 Alloy database detected: start with a fresh database and storage directories")
+		}
+		if _, err := tx.Exec(ctx, `create table if not exists public.alloy_migration (
+			name text primary key,
+			sha256 text not null,
+			applied_at timestamptz not null default now()
+		)`); err != nil {
+			return fmt.Errorf("prepare migrations: %w", err)
+		}
+		rows, err := tx.Query(ctx, "select name, sha256 from public.alloy_migration order by name")
+		if err != nil {
+			return err
+		}
+		type record struct{ Name, Hash string }
+		history, err := pgx.CollectRows(rows, pgx.RowToStructByPos[record])
+		if err != nil {
+			return err
+		}
+		if len(history) > len(names) {
+			return fmt.Errorf("database has newer migrations than this server")
+		}
+		for i, name := range names {
+			if !strings.HasPrefix(name, fmt.Sprintf("%04d_", i+1)) {
+				return fmt.Errorf("expected migration %04d, found %s", i+1, name)
+			}
+			sql, err := fs.ReadFile(files, name)
+			if err != nil {
+				return err
+			}
+			hash := fmt.Sprintf("%x", sha256.Sum256(sql))
+			if i < len(history) {
+				if history[i] != (record{name, hash}) {
+					return fmt.Errorf("applied migration %s differs from this build", history[i].Name)
+				}
 				continue
 			}
-			sql, err := fs.ReadFile(files, entry.Tag+".sql")
-			if err != nil {
-				return fmt.Errorf("read migration %s: %w", entry.Tag, err)
+			if _, err := tx.Exec(ctx, string(sql)); err != nil {
+				return fmt.Errorf("apply %s: %w", name, err)
 			}
-			for statement := range strings.SplitSeq(string(sql), statementSeparator) {
-				if strings.TrimSpace(statement) == "" {
-					continue
-				}
-				if _, err := tx.Exec(ctx, statement); err != nil {
-					return fmt.Errorf("apply migration %s: %w", entry.Tag, err)
-				}
+			if _, err := tx.Exec(ctx, "insert into public.alloy_migration (name, sha256) values ($1,$2)", name, hash); err != nil {
+				return fmt.Errorf("record %s: %w", name, err)
 			}
-			sum := sha256.Sum256(sql)
-			if _, err := tx.Exec(ctx,
-				`insert into drizzle.__drizzle_migrations (hash, created_at) values ($1, $2)`,
-				hex.EncodeToString(sum[:]), entry.When,
-			); err != nil {
-				return fmt.Errorf("record migration %s: %w", entry.Tag, err)
-			}
-			applied = append(applied, entry.Tag)
+			applied = append(applied, name)
 		}
 		return nil
 	})

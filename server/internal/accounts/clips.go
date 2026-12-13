@@ -10,7 +10,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/zekurio/alloy/server/internal/httpx"
 	"github.com/zekurio/alloy/server/internal/media"
 	"github.com/zekurio/alloy/server/internal/storage"
 )
@@ -123,7 +122,7 @@ func (s *Service) WriteClipsArchive(ctx context.Context, userID string, w io.Wri
 // a single "-", the clip id for an empty title, and the extension of the
 // source content type.
 func ArchiveEntryName(clipID, title, contentType string) string {
-	base := replaceUnsafeRuns(httpx.JSTrim(title))
+	base := replaceUnsafeRuns(strings.TrimSpace(title))
 	if base == "" {
 		base = clipID
 	}

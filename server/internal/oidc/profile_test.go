@@ -6,7 +6,7 @@ import (
 
 func TestProfileFromClaims(t *testing.T) {
 	s := Settings{UIDClaim: "sub", UsernameClaim: "preferred_username", AvatarClaim: "picture", QuotaClaim: "alloy_quota", RoleClaim: "alloy_role"}
-	p, err := ProfileFromClaims(map[string]any{"sub": "  ", "id": " 7 ", "preferred_username": "\u00a0bob\ufeff", "picture": "ftp://x/y.png"}, s)
+	p, err := ProfileFromClaims(map[string]any{"sub": "  ", "id": " 7 ", "preferred_username": "\u00a0bob\u0085", "picture": "ftp://x/y.png"}, s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,15 +94,16 @@ func TestHTTPURLClaim(t *testing.T) {
 }
 
 func TestChallengePayload(t *testing.T) {
-	p, err := ParseChallengePayload([]byte(`{"browserNonce":"b","callbackURL":"https://a/","codeVerifier":"v","mode":"link","userId":"u","extra":1}`))
+	p, err := ParseChallengePayload([]byte(`{"browserNonce":"b","callbackURL":"https://a/","codeVerifier":"v","mode":"link","userId":"u","nonce":"n"}`))
 	if err != nil || p.BrowserNonce != "b" || p.Mode != ModeLink || p.UserID != "u" || p.CodeVerifier != "v" {
 		t.Fatalf("payload = %+v, %v", p, err)
 	}
 	for _, raw := range []string{
 		`{"callbackURL":"x","mode":"sign-in"}`,
-		`{"browserNonce":"b","callbackURL":"x","mode":"other"}`,
-		`{"browserNonce":"b","callbackURL":"x","mode":"sign-in","userId":null}`,
-		`{"browserNonce":1,"callbackURL":"x","mode":"sign-in"}`,
+		`{"browserNonce":"b","callbackURL":"x","mode":"other","nonce":"n"}`,
+		`{"browserNonce":"b","callbackURL":"x","mode":"sign-in","nonce":""}`,
+		`{"browserNonce":"b","callbackURL":"x","mode":"sign-in"}`,
+		`{"nonce":"n","browserNonce":1,"callbackURL":"x","mode":"sign-in"}`,
 		`[]`,
 		`null`,
 	} {
@@ -152,7 +153,7 @@ func TestRedirectURLs(t *testing.T) {
 			t.Errorf("got %q, want %q", got, want)
 		}
 	}
-	if CallbackURL(public) != public+"/api/auth/oauth2/callback/oidc" {
+	if CallbackURL(public) != public+"/api/v1/auth/oauth/callback/oidc" {
 		t.Error("CallbackURL")
 	}
 }

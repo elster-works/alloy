@@ -20,8 +20,7 @@ import (
 
 // Env is the validated deploy-time configuration.
 type Env struct {
-	// Production is true when ALLOY_ENV (or the legacy NODE_ENV) is
-	// "production". It requires an https, non-loopback PublicServerURL.
+	// Production is the default. It requires an https, non-loopback PublicServerURL.
 	Production bool
 	// DatabaseURL is a postgres:// or postgresql:// connection URL.
 	DatabaseURL string
@@ -79,23 +78,15 @@ func (e *Env) Lookup(name string) (string, bool) {
 	return value, ok && value != ""
 }
 
-// Load parses the process environment. Outside production it first fills
+// Load parses the process environment. In explicit development mode it fills
 // unset variables from the nearest .env file.
 func Load() (*Env, error) {
-	if !isProduction(os.LookupEnv) {
+	if strings.TrimSpace(os.Getenv("ALLOY_ENV")) == "development" {
 		if err := loadDotenv(); err != nil {
 			return nil, err
 		}
 	}
 	return Parse(os.LookupEnv)
-}
-
-func isProduction(lookup func(string) (string, bool)) bool {
-	if value, ok := lookup("ALLOY_ENV"); ok && strings.TrimSpace(value) != "" {
-		return strings.TrimSpace(value) == "production"
-	}
-	value, _ := lookup("NODE_ENV")
-	return strings.TrimSpace(value) == "production"
 }
 
 // Parse validates an environment given as a lookup function and reports every
@@ -104,7 +95,7 @@ func Parse(lookup func(string) (string, bool)) (*Env, error) {
 	p := &parser{lookup: lookup}
 	e := &Env{lookup: lookup}
 
-	mode := p.text("ALLOY_ENV", p.text("NODE_ENV", "development"))
+	mode := p.text("ALLOY_ENV", "production")
 	switch mode {
 	case "development", "production":
 	default:
@@ -119,9 +110,9 @@ func Parse(lookup func(string) (string, bool)) (*Env, error) {
 		p.fail("DATABASE_URL", "expected a postgres:// or postgresql:// URL")
 	}
 
-	publicURL, err := normalizeURL(p.text("PUBLIC_SERVER_URL", "http://localhost:2552"), false)
+	publicURL, err := normalizeOrigin(p.text("PUBLIC_SERVER_URL", "http://localhost:2552"))
 	if err != nil {
-		p.fail("PUBLIC_SERVER_URL", "expected an absolute http(s) URL")
+		p.fail("PUBLIC_SERVER_URL", "expected an http(s) origin without credentials, path, query or fragment")
 	} else {
 		e.PublicServerURL = publicURL
 		u, _ := url.Parse(publicURL)
@@ -138,7 +129,7 @@ func Parse(lookup func(string) (string, bool)) (*Env, error) {
 
 	origins := map[string]bool{}
 	for _, entry := range splitList(p.text("TRUSTED_ORIGINS", "")) {
-		origin, err := normalizeURL(entry, true)
+		origin, err := normalizeOrigin(entry)
 		if err != nil {
 			p.fail("TRUSTED_ORIGINS", fmt.Sprintf("%q is not an origin", entry))
 			continue
@@ -148,10 +139,8 @@ func Parse(lookup func(string) (string, bool)) (*Env, error) {
 			e.TrustedOrigins = append(e.TrustedOrigins, origin)
 		}
 	}
-	if e.PublicServerURL != "" {
-		if origin, err := normalizeURL(e.PublicServerURL, true); err == nil && !origins[origin] {
-			e.TrustedOrigins = append(e.TrustedOrigins, origin)
-		}
+	if e.PublicServerURL != "" && !origins[e.PublicServerURL] {
+		e.TrustedOrigins = append(e.TrustedOrigins, e.PublicServerURL)
 	}
 
 	for _, entry := range splitList(p.text("ALLOY_TRUSTED_PROXIES", "")) {
@@ -176,12 +165,7 @@ func Parse(lookup func(string) (string, bool)) (*Env, error) {
 		Threads:     p.integer("ALLOY_TRANSCODE_THREADS", 0, 0, 64),
 	}
 
-	// Game search, artwork and canonical game names all come from
-	// SteamGridDB, so a server without a key would be missing core features.
 	e.SteamGridDBAPIKey = p.text("ALLOY_STEAMGRIDDB_API_KEY", "")
-	if e.SteamGridDBAPIKey == "" {
-		p.fail("ALLOY_STEAMGRIDDB_API_KEY", "is required")
-	}
 
 	e.MLTimeout = time.Duration(p.integer("ALLOY_ML_TIMEOUT_MS", 10_000, 1000, 60_000)) * time.Millisecond
 
@@ -278,27 +262,27 @@ func parsePrefix(entry string) (netip.Prefix, error) {
 	return netip.PrefixFrom(addr, addr.BitLen()), nil
 }
 
-// normalizeURL drops the query, fragment and trailing slash. With originOnly
-// it also drops the path, leaving scheme://host[:port].
-func normalizeURL(raw string, originOnly bool) (string, error) {
+func normalizeOrigin(raw string) (string, error) {
 	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
-		return "", errors.New("not an absolute http(s) URL")
+	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") ||
+		u.User != nil || (u.EscapedPath() != "" && u.EscapedPath() != "/") ||
+		strings.ContainsAny(raw, "?#") || strings.HasSuffix(u.Host, ":") {
+		return "", errors.New("invalid HTTP origin")
 	}
-	u.RawQuery, u.Fragment, u.User = "", "", nil
-	u.Scheme = strings.ToLower(u.Scheme)
-	u.Host = strings.ToLower(u.Host)
-	// A default port is not part of the serialized origin.
-	if (u.Scheme == "http" && u.Port() == "80") || (u.Scheme == "https" && u.Port() == "443") {
-		u.Host = u.Hostname()
-		if strings.Contains(u.Host, ":") {
-			u.Host = "[" + u.Host + "]"
+	host := strings.ToLower(u.Hostname())
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	if port := u.Port(); port != "" {
+		n, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || n == 0 {
+			return "", errors.New("invalid origin port")
+		}
+		if !(u.Scheme == "http" && n == 80 || u.Scheme == "https" && n == 443) {
+			host += ":" + strconv.Itoa(int(n))
 		}
 	}
-	if originOnly {
-		u.Path, u.RawPath = "", ""
-	}
-	return strings.TrimSuffix(u.String(), "/"), nil
+	return u.Scheme + "://" + host, nil
 }
 
 // IsLoopbackHostname reports whether a hostname only reaches this machine.

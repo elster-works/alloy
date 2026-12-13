@@ -127,15 +127,14 @@ Form fields:
         "modelName": "zekurio/alloy-game-classifier-v1",
         "options": {
           "topK": 5,
-          "minScore": 0.1,
-          "returnEmbedding": false
+          "minScore": 0.05
         }
       }
     }
   }
   ```
-  When omitted, defaults to `game-classification.detection` with `MACHINE_LEARNING_DEFAULT_MODEL`, `topK=5`, `minScore=0.05`, `returnEmbedding=false`.
-- `image` or `images`: 1 to 8 uploaded image files (JPEG, PNG, or WebP).
+  When omitted, defaults to `game-classification.detection` with `MACHINE_LEARNING_DEFAULT_MODEL`, `topK=5`, `minScore=0.05`.
+- `images`: 1 to 8 uploaded image files (JPEG, PNG, or WebP).
 
 Response `200 OK` JSON:
 
@@ -158,8 +157,6 @@ Response `200 OK` JSON:
   }
 }
 ```
-
-If `returnEmbedding: true`, includes `"embedding": [float, ...]` (mean-pooled L2-normalized embedding across frames).
 
 `modelName` in the response is the name the request asked for.
 

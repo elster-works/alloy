@@ -19,8 +19,7 @@ var (
 	ErrInvalidChallengePayload = errors.New("passkey challenge payload is invalid")
 )
 
-// VerificationError is a failed registration or authentication. Reason is
-// the message SimpleWebAuthn gives for the same failure.
+// VerificationError is a failed registration or authentication.
 type VerificationError struct {
 	Reason string
 }

@@ -45,11 +45,11 @@ func (a *API) serveImmutableAsset(w http.ResponseWriter, r *http.Request, roles 
 		}
 	}
 
-	obj, err := a.assetFiles.Open(key)
+	obj, err := openMedia(r, a.assetFiles, key)
 	if err != nil {
 		return assetMissing(err)
 	}
-	defer obj.File.Close()
+	defer closeMedia(obj)
 	header := w.Header()
 	setAssetHeaders(header, assetETag(key, obj.Info), obj.Info)
 	header["Content-Type"] = headerValue(obj.ContentType)

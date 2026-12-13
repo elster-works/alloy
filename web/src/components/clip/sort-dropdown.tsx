@@ -13,7 +13,6 @@ import {
   Clock3Icon,
   EyeIcon,
   HistoryIcon,
-  SparklesIcon,
   TrophyIcon,
 } from "@/ui/icons"
 import { cn } from "@/ui/lib/utils"
@@ -106,8 +105,6 @@ function defaultSortIcon(key: string | undefined) {
       return <HistoryIcon />
     case "top":
       return <TrophyIcon />
-    case "recommended":
-      return <SparklesIcon />
     case "views":
       return <EyeIcon />
     default:

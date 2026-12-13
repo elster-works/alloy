@@ -234,3 +234,43 @@ func TestAccountStates(t *testing.T) {
 		t.Fatalf("after admin reactivation: %+v", state)
 	}
 }
+
+func TestBeginDeletionRevokesSessionsAtomically(t *testing.T) {
+	f := newFixture(t)
+	user := f.user(testutil.UserOptions{})
+	other := f.user(testutil.UserOptions{})
+	testutil.SessionCookie(t, f.pool, user.ID)
+	testutil.SessionCookie(t, f.pool, other.ID)
+	if _, err := f.pool.Exec(f.ctx, `insert into auth_session (token_hash, user_id, client_kind, expires_at)
+  values ('device', $1, 'device', now() + interval '1 day')`, user.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Make revocation fail. Neither the disable nor the request may commit.
+	if _, err := f.pool.Exec(f.ctx, `create table retained_session (id uuid references auth_session);
+ insert into retained_session select id from auth_session where client_kind='device'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.BeginDeletion(f.ctx, user.ID, DisabledBySelf); err == nil {
+		t.Fatal("deletion committed despite session revocation failure")
+	}
+	check := func(pending bool, sessions int) {
+		t.Helper()
+		var ok bool
+		err := f.pool.QueryRow(f.ctx, `select (status='disabled')=$2 and (deletion_requested_at is not null)=$2
+  and (select count(*) from auth_session where user_id=$1)=$3
+  and (select count(*) from auth_session where user_id=$4)=1
+  from "user" where id=$1`, user.ID, pending, sessions, other.ID).Scan(&ok)
+		if err != nil || !ok {
+			t.Fatalf("want pending=%t with %d sessions and other user untouched: %v", pending, sessions, err)
+		}
+	}
+	check(false, 2)
+	if _, err := f.pool.Exec(f.ctx, "drop table retained_session"); err != nil {
+		t.Fatal(err)
+	}
+	if found, err := f.svc.BeginDeletion(f.ctx, user.ID, DisabledByAdministrator); err != nil || !found {
+		t.Fatalf("begin deletion: %v", err)
+	}
+	check(true, 0)
+}

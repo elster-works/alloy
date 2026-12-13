@@ -32,9 +32,8 @@ Leave unrelated working-tree changes alone.
 - `pnpm test:e2e` runs Playwright against the Go server and a test database.
   See `web/README.md` for Chromium setup. Validate affected workflows manually.
 - For schema changes, add `server/migrations/NNNN_descriptive_name.sql` with
-  the next number and its entry in `server/migrations/meta/_journal.json`, as
-  `server/README.md` describes. Never edit a migration after it merges; add a
-  new one instead.
+  the next number as described in `server/README.md`. Add a new migration
+  for every change. Never edit a merged migration.
 - For Nix changes, run `nix flake check`. Build `.#alloy` only when needed.
 
 ## Boundaries

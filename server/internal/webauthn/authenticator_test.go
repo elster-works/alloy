@@ -27,7 +27,7 @@ type tmap []any
 // rawCBOR is spliced into an encoding as is.
 type rawCBOR []byte
 
-// cb encodes test values as canonical CBOR, independently of encodeCBOR.
+// cb encodes test values as canonical CBOR.
 func cb(v any) []byte {
 	head := func(major byte, n uint64) []byte {
 		m := major << 5
@@ -98,13 +98,9 @@ func newAuthenticator(t testing.TB, alg int) *softAuthenticator {
 	switch alg {
 	case AlgES256:
 		signer, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	case AlgES384:
-		signer, err = ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
-	case AlgES512:
-		signer, err = ecdsa.GenerateKey(elliptic.P521(), rand.Reader)
 	case AlgEdDSA:
 		_, signer, err = ed25519.GenerateKey(rand.Reader)
-	case AlgRS256, AlgRS384, AlgRS512, AlgRS1, AlgPS256, AlgPS384, AlgPS512:
+	case AlgRS256:
 		signer, err = rsa.GenerateKey(rand.Reader, 2048)
 	default:
 		t.Fatalf("unsupported alg %d", alg)
@@ -129,7 +125,7 @@ func (a *softAuthenticator) coseKey() []byte {
 	}
 	switch pub := a.signer.Public().(type) {
 	case *ecdsa.PublicKey:
-		crv := map[string]int{"P-256": coseCrvP256, "P-384": coseCrvP384, "P-521": coseCrvP521}[pub.Curve.Params().Name]
+		crv := coseCrvP256
 		size := (pub.Curve.Params().BitSize + 7) / 8
 		return cb(tmap{coseKeyKty, coseKtyEC2, coseKeyAlg, a.alg, coseKeyCrv, crv,
 			coseKeyX, pub.X.FillBytes(make([]byte, size)), coseKeyY, pub.Y.FillBytes(make([]byte, size))})
@@ -152,16 +148,8 @@ func signWith(signer crypto.Signer, alg int, data []byte) []byte {
 	if key, ok := signer.(ed25519.PrivateKey); ok {
 		return ed25519.Sign(key, data)
 	}
-	h, err := coseHash(cborValue{kind: cborNumber, num: float64(alg)})
-	if err != nil {
-		panic(err)
-	}
-	sum := digest(h, data)
-	var opts crypto.SignerOpts = h
-	if alg == AlgPS256 || alg == AlgPS384 || alg == AlgPS512 {
-		opts = &rsa.PSSOptions{SaltLength: h.Size(), Hash: h}
-	}
-	sig, err := signer.Sign(rand.Reader, sum, opts)
+	sum := sha256.Sum256(data)
+	sig, err := signer.Sign(rand.Reader, sum[:], crypto.SHA256)
 	if err != nil {
 		panic(err)
 	}

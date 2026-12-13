@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/zekurio/alloy/server/internal/auth"
 	"github.com/zekurio/alloy/server/internal/httpx"
@@ -67,7 +68,7 @@ func (a *API) startOAuth(w http.ResponseWriter, r *http.Request, mode oidc.Mode,
 	}
 	requested := ""
 	if body.CallbackURL != nil {
-		requested = httpx.JSTrim(*body.CallbackURL)
+		requested = strings.TrimSpace(*body.CallbackURL)
 	}
 	callbackURL, err := oidc.NormalizeCallbackURL(requested, a.publicServerURL, a.trustedOrigins)
 	if err != nil {
@@ -122,18 +123,6 @@ func (a *API) handleOAuthCallback(w http.ResponseWriter, r *http.Request) error 
 	if r.PathValue("provider") != oidc.ProviderID {
 		return httpx.NotFound()
 	}
-	return a.oauthCallback(w, r)
-}
-
-// legacyOAuthCallback serves GET /api/auth/oauth2/callback/oidc, the
-// redirect URI identity providers have registered.
-func (a *API) legacyOAuthCallback(w http.ResponseWriter, r *http.Request) error {
-	return a.oauthCallback(w, r)
-}
-
-// oauthCallback always redirects; failures travel in the oauth_error
-// parameter of the target.
-func (a *API) oauthCallback(w http.ResponseWriter, r *http.Request) error {
 	// A bare 302: the spec declares no body, and every target is absolute.
 	redirect := func(to string) error {
 		w.Header().Set("Location", to)

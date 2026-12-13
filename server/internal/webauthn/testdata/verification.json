@@ -2,7 +2,6 @@
   {
     "name": "es256 none",
     "kind": "registration",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -20,7 +19,7 @@
       },
       "type": "public-key"
     },
-    "legacy": {
+    "want": {
       "ok": true,
       "credentialId": "kCCnzbYil8KQdAEIMqcTZw",
       "publicKey": "pQECAyYgASFYIKMMtVUq5XOFRH7llfSKtOyc8aGse_5pO7MsNtgMx3kiIlgg-gcFUcpw-0H0bMCJIm9Ti1n7JA38FLNQlYSFiy6jjMg",
@@ -35,7 +34,6 @@
   {
     "name": "es256 packed self",
     "kind": "registration",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -49,7 +47,7 @@
       },
       "type": "public-key"
     },
-    "legacy": {
+    "want": {
       "ok": true,
       "credentialId": "kCCnzbYil8KQdAEIMqcTZw",
       "publicKey": "pQECAyYgASFYIKMMtVUq5XOFRH7llfSKtOyc8aGse_5pO7MsNtgMx3kiIlgg-gcFUcpw-0H0bMCJIm9Ti1n7JA38FLNQlYSFiy6jjMg",
@@ -63,7 +61,6 @@
   {
     "name": "es256 assertion",
     "kind": "authentication",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -84,7 +81,7 @@
       "publicKey": "pQECAyYgASFYIKMMtVUq5XOFRH7llfSKtOyc8aGse_5pO7MsNtgMx3kiIlgg-gcFUcpw-0H0bMCJIm9Ti1n7JA38FLNQlYSFiy6jjMg",
       "counter": 2
     },
-    "legacy": {
+    "want": {
       "ok": true,
       "newCounter": 3
     }
@@ -92,7 +89,6 @@
   {
     "name": "es256 assertion bad signature",
     "kind": "authentication",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -113,15 +109,13 @@
       "publicKey": "pQECAyYgASFYIKMMtVUq5XOFRH7llfSKtOyc8aGse_5pO7MsNtgMx3kiIlgg-gcFUcpw-0H0bMCJIm9Ti1n7JA38FLNQlYSFiy6jjMg",
       "counter": 0
     },
-    "legacy": {
-      "ok": false,
-      "error": "Passkey sign-in failed."
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "eddsa none",
     "kind": "registration",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -139,7 +133,7 @@
       },
       "type": "public-key"
     },
-    "legacy": {
+    "want": {
       "ok": true,
       "credentialId": "vzDkKJKwjY3LGFqqcu7RKg",
       "publicKey": "pAEBAycgBiFYIKZC36SnEw7NOgQ5qPApQUVQ6d9DzLL1ktL4V8pvXhkA",
@@ -154,7 +148,6 @@
   {
     "name": "eddsa packed self",
     "kind": "registration",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -168,7 +161,7 @@
       },
       "type": "public-key"
     },
-    "legacy": {
+    "want": {
       "ok": true,
       "credentialId": "vzDkKJKwjY3LGFqqcu7RKg",
       "publicKey": "pAEBAycgBiFYIKZC36SnEw7NOgQ5qPApQUVQ6d9DzLL1ktL4V8pvXhkA",
@@ -182,7 +175,6 @@
   {
     "name": "eddsa assertion",
     "kind": "authentication",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -203,7 +195,7 @@
       "publicKey": "pAEBAycgBiFYIKZC36SnEw7NOgQ5qPApQUVQ6d9DzLL1ktL4V8pvXhkA",
       "counter": 2
     },
-    "legacy": {
+    "want": {
       "ok": true,
       "newCounter": 3
     }
@@ -211,7 +203,6 @@
   {
     "name": "eddsa assertion bad signature",
     "kind": "authentication",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -232,15 +223,13 @@
       "publicKey": "pAEBAycgBiFYIKZC36SnEw7NOgQ5qPApQUVQ6d9DzLL1ktL4V8pvXhkA",
       "counter": 0
     },
-    "legacy": {
-      "ok": false,
-      "error": "Passkey sign-in failed."
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "rs256 none",
     "kind": "registration",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -258,7 +247,7 @@
       },
       "type": "public-key"
     },
-    "legacy": {
+    "want": {
       "ok": true,
       "credentialId": "jS3rxyEjfwixHiLACPpwZg",
       "publicKey": "pAEDAzkBACBZAQCgu4arhP_jpH38pqJz-_55iiJ0vq2ETkLfA0zbkyPfX_G9nu4A-FrvfHpy8_SMMh68Rina41KJvqbgH7WP6Q6OnS3mKtyrNOtHFf2S5LjBPhFhAAQSY9-qU6DIAN5ZNkdCCEfW6EGq6YlGacxnplC294RfTAb93vKI5c0CNQsRZFJabB1whtzeji4lFanu_HS0XtsujXCwo4taT0_ncss0Yj-R-Ub7ug3kIN62osIIMjuM5yQnSKS0KjKb9_gCqm5xDM2dJJ3LKRacqKrW4hQBJzJ_3xhyYa6C9tsGRU7KFTcJEFpV102JS52dkdrzJ6N2MZPCEykBpTXfHt1LjaldIUMBAAE",
@@ -273,7 +262,6 @@
   {
     "name": "rs256 packed self",
     "kind": "registration",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -287,7 +275,7 @@
       },
       "type": "public-key"
     },
-    "legacy": {
+    "want": {
       "ok": true,
       "credentialId": "jS3rxyEjfwixHiLACPpwZg",
       "publicKey": "pAEDAzkBACBZAQCgu4arhP_jpH38pqJz-_55iiJ0vq2ETkLfA0zbkyPfX_G9nu4A-FrvfHpy8_SMMh68Rina41KJvqbgH7WP6Q6OnS3mKtyrNOtHFf2S5LjBPhFhAAQSY9-qU6DIAN5ZNkdCCEfW6EGq6YlGacxnplC294RfTAb93vKI5c0CNQsRZFJabB1whtzeji4lFanu_HS0XtsujXCwo4taT0_ncss0Yj-R-Ub7ug3kIN62osIIMjuM5yQnSKS0KjKb9_gCqm5xDM2dJJ3LKRacqKrW4hQBJzJ_3xhyYa6C9tsGRU7KFTcJEFpV102JS52dkdrzJ6N2MZPCEykBpTXfHt1LjaldIUMBAAE",
@@ -301,7 +289,6 @@
   {
     "name": "rs256 assertion",
     "kind": "authentication",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -322,7 +309,7 @@
       "publicKey": "pAEDAzkBACBZAQCgu4arhP_jpH38pqJz-_55iiJ0vq2ETkLfA0zbkyPfX_G9nu4A-FrvfHpy8_SMMh68Rina41KJvqbgH7WP6Q6OnS3mKtyrNOtHFf2S5LjBPhFhAAQSY9-qU6DIAN5ZNkdCCEfW6EGq6YlGacxnplC294RfTAb93vKI5c0CNQsRZFJabB1whtzeji4lFanu_HS0XtsujXCwo4taT0_ncss0Yj-R-Ub7ug3kIN62osIIMjuM5yQnSKS0KjKb9_gCqm5xDM2dJJ3LKRacqKrW4hQBJzJ_3xhyYa6C9tsGRU7KFTcJEFpV102JS52dkdrzJ6N2MZPCEykBpTXfHt1LjaldIUMBAAE",
       "counter": 2
     },
-    "legacy": {
+    "want": {
       "ok": true,
       "newCounter": 3
     }
@@ -330,7 +317,6 @@
   {
     "name": "rs256 assertion bad signature",
     "kind": "authentication",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -351,15 +337,13 @@
       "publicKey": "pAEDAzkBACBZAQCgu4arhP_jpH38pqJz-_55iiJ0vq2ETkLfA0zbkyPfX_G9nu4A-FrvfHpy8_SMMh68Rina41KJvqbgH7WP6Q6OnS3mKtyrNOtHFf2S5LjBPhFhAAQSY9-qU6DIAN5ZNkdCCEfW6EGq6YlGacxnplC294RfTAb93vKI5c0CNQsRZFJabB1whtzeji4lFanu_HS0XtsujXCwo4taT0_ncss0Yj-R-Ub7ug3kIN62osIIMjuM5yQnSKS0KjKb9_gCqm5xDM2dJJ3LKRacqKrW4hQBJzJ_3xhyYa6C9tsGRU7KFTcJEFpV102JS52dkdrzJ6N2MZPCEykBpTXfHt1LjaldIUMBAAE",
       "counter": 0
     },
-    "legacy": {
-      "ok": false,
-      "error": "Passkey sign-in failed."
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "stored alg -35",
     "kind": "authentication",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -380,15 +364,13 @@
       "publicKey": "pQECAzgiIAIhWDBd5ckQ6cxyWyzrxdxkDG0IN_VHgMnu6SNOdimmjm3zI77TgfrSKG52DZfz9I8rl70iWDC40mk5taVLghgf4I5DTdwrjzwJqsogysuQEtY8rk_1ve8U1mi9ZIDbH6mlzbPqCYA",
       "counter": 0
     },
-    "legacy": {
-      "ok": true,
-      "newCounter": 1
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "registration alg -35",
     "kind": "registration",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -402,15 +384,13 @@
       },
       "type": "public-key"
     },
-    "legacy": {
-      "ok": false,
-      "error": "Unexpected public key alg \"-35\", expected one of \"-48, -8, -7, -257\""
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "stored alg -36",
     "kind": "authentication",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -431,15 +411,13 @@
       "publicKey": "pQECAzgjIAMhWEIArS9Fbs5ztC-o7Tl6K0QISck15wPD6GZtTpYhTvQ-102JY1TqnACDrfyl8OxlclJMBSbQu8Z_GzY8CrbMWsi3OVoiWEIAku3ee_UV3r-K8P6arG50oEkthZwuzt1TJF9vOp6cxKwRR_XtebBIUybRCDVbvxYbn7_U_1hGCKg2pqrk7q7JYr4",
       "counter": 0
     },
-    "legacy": {
-      "ok": true,
-      "newCounter": 1
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "registration alg -36",
     "kind": "registration",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -453,15 +431,13 @@
       },
       "type": "public-key"
     },
-    "legacy": {
-      "ok": false,
-      "error": "Unexpected public key alg \"-36\", expected one of \"-48, -8, -7, -257\""
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "stored alg -37",
     "kind": "authentication",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -482,15 +458,13 @@
       "publicKey": "pAEDAzgkIFkBAJ6lwAjxvTs6RYMarjKrf1JDbbED2KABD_WuTlway0Hnngeh1m_mww1I4-NvX4QucZCffMm7J9HTUId9HDXpnlVWRskkrC_hkxUl38dtumHNSABLjYf0MPdHmA37g_KqOIwb2CgQsSdITWTYvkqTGwJZfrTXsBxQvn2ISWZJTT-t6xbBUwblgtK6M8QSbLD5---t4FtwIOWuQ-IK80rvJyFKk-z3rafA4c_h0JlIAX_4ATQEP9r9HXf7-hDctaza6FjEGadbVkveKZ2k5IwHddykePDrAyeyBTsw6OiMtXvmNSZ5f0z0JoyOPjhXCwgBTOqaKUJDsh6x9TsBacIH6FshQwEAAQ",
       "counter": 0
     },
-    "legacy": {
-      "ok": true,
-      "newCounter": 1
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "registration alg -37",
     "kind": "registration",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -504,15 +478,13 @@
       },
       "type": "public-key"
     },
-    "legacy": {
-      "ok": false,
-      "error": "Unexpected public key alg \"-37\", expected one of \"-48, -8, -7, -257\""
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "stored alg -65535",
     "kind": "authentication",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -533,15 +505,13 @@
       "publicKey": "pAEDAzn__iBZAQDjEwot65cFdWHg-1DsEYRQeXKU2z5WaCYlsDZt2K0WciXVs04KqGPgekOmlhVl_u4zmfEDdtt9wbmM0COvveLCTrmQYgoXxktpS9wiYNJ6lZ76Lo7a8X5aNa5wSgVmqnkN9em_7lFH81wVdnewUZjdGq61zNYCJloFfUZYKNtXeCZcHQigtuPkMCMI4OG115YT3BJRWKvEmT2UinT5-b2eyHLNLvkPhNmD-NrIXSmHp5NXBXZ7CiMZzcC34AcZf_Mle6-nQ3ZWKqvbWeGQewtLRiZR1hsfNr528jZnhFWC-eC99isZq6nAJ-lEhMNPadjhPq5IZPLXlHXPbmLbdW7pIUMBAAE",
       "counter": 0
     },
-    "legacy": {
-      "ok": true,
-      "newCounter": 1
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "registration alg -65535",
     "kind": "registration",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -555,15 +525,13 @@
       },
       "type": "public-key"
     },
-    "legacy": {
-      "ok": false,
-      "error": "Unexpected public key alg \"-65535\", expected one of \"-48, -8, -7, -257\""
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "stored alg -259",
     "kind": "authentication",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -584,15 +552,13 @@
       "publicKey": "pAEDAzkBAiBZAQC5aB-a0ervIpU2HsVyekNS4rKGnuRhRTbh8adrdExLLsU09vq3tFY44S3yk1Zxe9H99O9em_A3BYJLBXzP46thQ_KxMVxIpmw_jun1iFNsXqx_AGXNqqAiK4q5oHULZXVnXHxS3KvnquQSQbH2YzGMpJbSuqAxzREDx72k6TBqpvLWNllH00GD0Gkv47_475ZMdbQpcK5KxCWAkK_9NsYqIKHAgcEPWA9WkkHGIEp5aNf78AcK7jPrtt8gut3f4g2IZnT2slJNZEmHiiVoJL2B6GSop8_Im6gYXe3YO8uy2-GISTB6RMlgWKX58ocIOzT4jAAPudmnxfPownrf_1obIUMBAAE",
       "counter": 0
     },
-    "legacy": {
-      "ok": true,
-      "newCounter": 1
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "registration alg -259",
     "kind": "registration",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -606,15 +572,13 @@
       },
       "type": "public-key"
     },
-    "legacy": {
-      "ok": false,
-      "error": "Unexpected public key alg \"-259\", expected one of \"-48, -8, -7, -257\""
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "single device",
     "kind": "registration",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -628,7 +592,7 @@
       },
       "type": "public-key"
     },
-    "legacy": {
+    "want": {
       "ok": true,
       "credentialId": "5cwjPo-ezlF1b9bhHWcLOQ",
       "publicKey": "pQECAyYgASFYIKhRLvvu7ili450Hk_u-BFH0JOP1Uni1usczM5iExfX9IlggseS1EoxdnwVmyeUKJL7KqfLElW9re1PKDaqCt9vYAfo",
@@ -642,7 +606,6 @@
   {
     "name": "backed up single device",
     "kind": "registration",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -656,15 +619,13 @@
       },
       "type": "public-key"
     },
-    "legacy": {
-      "ok": false,
-      "error": "Single-device credential indicated that it was backed up, which should be impossible."
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "no user verification",
     "kind": "registration",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -678,15 +639,13 @@
       },
       "type": "public-key"
     },
-    "legacy": {
-      "ok": false,
-      "error": "User verification was required, but user could not be verified"
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "token binding not-supported",
     "kind": "registration",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -700,7 +659,7 @@
       },
       "type": "public-key"
     },
-    "legacy": {
+    "want": {
       "ok": true,
       "credentialId": "5cwjPo-ezlF1b9bhHWcLOQ",
       "publicKey": "pQECAyYgASFYIKhRLvvu7ili450Hk_u-BFH0JOP1Uni1usczM5iExfX9IlggseS1EoxdnwVmyeUKJL7KqfLElW9re1PKDaqCt9vYAfo",
@@ -714,7 +673,6 @@
   {
     "name": "token binding notSupported",
     "kind": "registration",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -728,15 +686,13 @@
       },
       "type": "public-key"
     },
-    "legacy": {
-      "ok": false,
-      "error": "Unexpected tokenBinding.status value of \"notSupported\""
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "token binding string",
     "kind": "registration",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -750,15 +706,13 @@
       },
       "type": "public-key"
     },
-    "legacy": {
-      "ok": false,
-      "error": "Unexpected value for TokenBinding \"x\""
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "token binding array",
     "kind": "registration",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -772,15 +726,13 @@
       },
       "type": "public-key"
     },
-    "legacy": {
-      "ok": false,
-      "error": "Unexpected tokenBinding.status value of \"undefined\""
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "none with array statement",
     "kind": "registration",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -794,21 +746,13 @@
       },
       "type": "public-key"
     },
-    "legacy": {
-      "ok": true,
-      "credentialId": "5cwjPo-ezlF1b9bhHWcLOQ",
-      "publicKey": "pQECAyYgASFYIKhRLvvu7ili450Hk_u-BFH0JOP1Uni1usczM5iExfX9IlggseS1EoxdnwVmyeUKJL7KqfLElW9re1PKDaqCt9vYAfo",
-      "counter": 0,
-      "deviceType": "multiDevice",
-      "backedUp": true,
-      "aaguid": "adce0002-35bc-c60a-648b-0b25f1f05503",
-      "fmt": "none"
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "none with statement",
     "kind": "registration",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -822,15 +766,13 @@
       },
       "type": "public-key"
     },
-    "legacy": {
-      "ok": false,
-      "error": "None attestation had unexpected attestation statement"
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "leftover bytes",
     "kind": "registration",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -844,15 +786,13 @@
       },
       "type": "public-key"
     },
-    "legacy": {
-      "ok": false,
-      "error": "Leftover bytes detected while parsing authenticator data"
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "extensions map",
     "kind": "registration",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -866,7 +806,7 @@
       },
       "type": "public-key"
     },
-    "legacy": {
+    "want": {
       "ok": true,
       "credentialId": "5cwjPo-ezlF1b9bhHWcLOQ",
       "publicKey": "pQECAyYgASFYIKhRLvvu7ili450Hk_u-BFH0JOP1Uni1usczM5iExfX9IlggseS1EoxdnwVmyeUKJL7KqfLElW9re1PKDaqCt9vYAfo",
@@ -880,7 +820,6 @@
   {
     "name": "extensions number",
     "kind": "registration",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -894,15 +833,13 @@
       },
       "type": "public-key"
     },
-    "legacy": {
-      "ok": false,
-      "error": "input is not iterable"
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "extensions array of arrays",
     "kind": "registration",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -916,21 +853,13 @@
       },
       "type": "public-key"
     },
-    "legacy": {
-      "ok": true,
-      "credentialId": "5cwjPo-ezlF1b9bhHWcLOQ",
-      "publicKey": "pQECAyYgASFYIKhRLvvu7ili450Hk_u-BFH0JOP1Uni1usczM5iExfX9IlggseS1EoxdnwVmyeUKJL7KqfLElW9re1PKDaqCt9vYAfo",
-      "counter": 0,
-      "deviceType": "multiDevice",
-      "backedUp": true,
-      "aaguid": "adce0002-35bc-c60a-648b-0b25f1f05503",
-      "fmt": "none"
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "extensions array of numbers",
     "kind": "registration",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -944,15 +873,13 @@
       },
       "type": "public-key"
     },
-    "legacy": {
-      "ok": false,
-      "error": ".for is not iterable"
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "extensions text",
     "kind": "registration",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -966,21 +893,13 @@
       },
       "type": "public-key"
     },
-    "legacy": {
-      "ok": true,
-      "credentialId": "5cwjPo-ezlF1b9bhHWcLOQ",
-      "publicKey": "pQECAyYgASFYIKhRLvvu7ili450Hk_u-BFH0JOP1Uni1usczM5iExfX9IlggseS1EoxdnwVmyeUKJL7KqfLElW9re1PKDaqCt9vYAfo",
-      "counter": 0,
-      "deviceType": "multiDevice",
-      "backedUp": true,
-      "aaguid": "adce0002-35bc-c60a-648b-0b25f1f05503",
-      "fmt": "none"
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "extensions float16 infinity",
     "kind": "registration",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -994,21 +913,13 @@
       },
       "type": "public-key"
     },
-    "legacy": {
-      "ok": true,
-      "credentialId": "5cwjPo-ezlF1b9bhHWcLOQ",
-      "publicKey": "pQECAyYgASFYIKhRLvvu7ili450Hk_u-BFH0JOP1Uni1usczM5iExfX9IlggseS1EoxdnwVmyeUKJL7KqfLElW9re1PKDaqCt9vYAfo",
-      "counter": 0,
-      "deviceType": "multiDevice",
-      "backedUp": true,
-      "aaguid": "adce0002-35bc-c60a-648b-0b25f1f05503",
-      "fmt": "none"
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "key ending in a half float",
     "kind": "registration",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -1022,21 +933,13 @@
       },
       "type": "public-key"
     },
-    "legacy": {
-      "ok": true,
-      "credentialId": "uEtlP-v0hzPfrozkPfJE7g",
-      "publicKey": "pgECAyYgASFYIMwN1oWulDOB-XKnv2Vb6DRMFC2AVZe9WsVDbCBsNc4WIlgg-OgRUIYHT4byE0kfQWkXi18vQ981gBQ-6YzEvDNBuHwj-n-AAAA",
-      "counter": 0,
-      "deviceType": "multiDevice",
-      "backedUp": true,
-      "aaguid": "adce0002-35bc-c60a-648b-0b25f1f05503",
-      "fmt": "none"
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "key with a non-minimal integer",
     "kind": "registration",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -1050,15 +953,13 @@
       },
       "type": "public-key"
     },
-    "legacy": {
-      "ok": false,
-      "error": "Leftover bytes detected while parsing authenticator data"
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "key with non-ASCII text",
     "kind": "registration",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -1072,10 +973,10 @@
       },
       "type": "public-key"
     },
-    "legacy": {
+    "want": {
       "ok": true,
       "credentialId": "uEtlP-v0hzPfrozkPfJE7g",
-      "publicKey": "pgECAyYgASFYIMwN1oWulDOB-XKnv2Vb6DRMFC2AVZe9WsVDbCBsNc4WIlgg-OgRUIYHT4byE0kfQWkXi18vQ981gBQ-6YzEvDNBuHwjYcOp",
+      "publicKey": "pgECAyYgASFYIMwN1oWulDOB-XKnv2Vb6DRMFC2AVZe9WsVDbCBsNc4WIlgg-OgRUIYHT4byE0kfQWkXi18vQ981gBQ-6YzEvDNBuHwjYsOp",
       "counter": 0,
       "deviceType": "multiDevice",
       "backedUp": true,
@@ -1086,7 +987,6 @@
   {
     "name": "key with invalid UTF-8 text",
     "kind": "registration",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -1100,21 +1000,13 @@
       },
       "type": "public-key"
     },
-    "legacy": {
-      "ok": true,
-      "credentialId": "uEtlP-v0hzPfrozkPfJE7g",
-      "publicKey": "pgECAyYgASFYIMwN1oWulDOB-XKnv2Vb6DRMFC2AVZe9WsVDbCBsNc4WIlgg-OgRUIYHT4byE0kfQWkXi18vQ981gBQ-6YzEvDNBuHwjZO-_vUHvv73vv70",
-      "counter": 0,
-      "deviceType": "multiDevice",
-      "backedUp": true,
-      "aaguid": "adce0002-35bc-c60a-648b-0b25f1f05503",
-      "fmt": "none"
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "key with text with a BOM",
     "kind": "registration",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -1128,15 +1020,20 @@
       },
       "type": "public-key"
     },
-    "legacy": {
-      "ok": false,
-      "error": "Leftover bytes detected while parsing authenticator data"
+    "want": {
+      "ok": true,
+      "credentialId": "uEtlP-v0hzPfrozkPfJE7g",
+      "publicKey": "pgECAyYgASFYIMwN1oWulDOB-XKnv2Vb6DRMFC2AVZe9WsVDbCBsNc4WIlgg-OgRUIYHT4byE0kfQWkXi18vQ981gBQ-6YzEvDNBuHwjZe-7v2hp",
+      "counter": 0,
+      "deviceType": "multiDevice",
+      "backedUp": true,
+      "aaguid": "adce0002-35bc-c60a-648b-0b25f1f05503",
+      "fmt": "none"
     }
   },
   {
     "name": "key with astral text",
     "kind": "registration",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -1150,10 +1047,10 @@
       },
       "type": "public-key"
     },
-    "legacy": {
+    "want": {
       "ok": true,
       "credentialId": "uEtlP-v0hzPfrozkPfJE7g",
-      "publicKey": "pgECAyYgASFYIMwN1oWulDOB-XKnv2Vb6DRMFC2AVZe9WsVDbCBsNc4WIlgg-OgRUIYHT4byE0kfQWkXi18vQ981gBQ-6YzEvDNBuHwjY_CfmIB4",
+      "publicKey": "pgECAyYgASFYIMwN1oWulDOB-XKnv2Vb6DRMFC2AVZe9WsVDbCBsNc4WIlgg-OgRUIYHT4byE0kfQWkXi18vQ981gBQ-6YzEvDNBuHwjZfCfmIB4",
       "counter": 0,
       "deviceType": "multiDevice",
       "backedUp": true,
@@ -1164,7 +1061,6 @@
   {
     "name": "key with a tag",
     "kind": "registration",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -1178,7 +1074,7 @@
       },
       "type": "public-key"
     },
-    "legacy": {
+    "want": {
       "ok": true,
       "credentialId": "uEtlP-v0hzPfrozkPfJE7g",
       "publicKey": "pgECAyYgASFYIMwN1oWulDOB-XKnv2Vb6DRMFC2AVZe9WsVDbCBsNc4WIlgg-OgRUIYHT4byE0kfQWkXi18vQ981gBQ-6YzEvDNBuHwjwQE",
@@ -1192,7 +1088,6 @@
   {
     "name": "firefox 117 eddsa key",
     "kind": "registration",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -1206,21 +1101,13 @@
       },
       "type": "public-key"
     },
-    "legacy": {
-      "ok": true,
-      "credentialId": "_E4drh9b2rmQqddfR5W1rQ",
-      "publicKey": "pAFjT0tQAycgZ0VkMjU1MTkhWCD6p70wcXRSirk1cCcDXLKICI3tNXFrlYVbgTZUGkJCGQ",
-      "counter": 0,
-      "deviceType": "multiDevice",
-      "backedUp": true,
-      "aaguid": "adce0002-35bc-c60a-648b-0b25f1f05503",
-      "fmt": "none"
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "packed alg as text",
     "kind": "registration",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -1234,21 +1121,13 @@
       },
       "type": "public-key"
     },
-    "legacy": {
-      "ok": true,
-      "credentialId": "b8Be8R7hI4eNklKq5yRkgg",
-      "publicKey": "pAEBAycgBiFYIKi3G1RuzueSwXkrU5bLoXO5W2kWuPG5SM8Ai3OwjOyS",
-      "counter": 0,
-      "deviceType": "multiDevice",
-      "backedUp": true,
-      "aaguid": "adce0002-35bc-c60a-648b-0b25f1f05503",
-      "fmt": "packed"
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "packed alg as text with ES256",
     "kind": "registration",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -1262,15 +1141,13 @@
       },
       "type": "public-key"
     },
-    "legacy": {
-      "ok": false,
-      "error": "End of input reached before message was fully decoded (inconsistent offset and length values)"
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "truncated authData byte string",
     "kind": "registration",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -1284,22 +1161,13 @@
       },
       "type": "public-key"
     },
-    "deviation": "truncated CBOR byte strings are refused",
-    "legacy": {
-      "ok": true,
-      "credentialId": "5cwjPo-ezlF1b9bhHWcLOQ",
-      "publicKey": "pQECAyYgASFYIKhRLvvu7ili450Hk_u-BFH0JOP1Uni1usczM5iExfX9IlggseS1EoxdnwVmyeUKJL7KqfLElW9re1PKDaqCt9vYAfo",
-      "counter": 0,
-      "deviceType": "multiDevice",
-      "backedUp": true,
-      "aaguid": "adce0002-35bc-c60a-648b-0b25f1f05503",
-      "fmt": "none"
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "attestationObject with a character outside the alphabet",
     "kind": "registration",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -1313,22 +1181,13 @@
       },
       "type": "public-key"
     },
-    "deviation": "base64url outside the alphabet is refused",
-    "legacy": {
-      "ok": true,
-      "credentialId": "5cwjPo-ezlF1b9bhHWcLOQ",
-      "publicKey": "pQECAyYgASFYIKhRLvvu7ili450Hk_u-BFH0JOP1Uni1usczM5iExfX9IlggseS1EoxdnwVmyeUKJL7KqfLElW9re1PKDaqCt9vYAfo",
-      "counter": 0,
-      "deviceType": "multiDevice",
-      "backedUp": true,
-      "aaguid": "adce0002-35bc-c60a-648b-0b25f1f05503",
-      "fmt": "none"
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "tpm attestation",
     "kind": "registration",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -1342,15 +1201,13 @@
       },
       "type": "public-key"
     },
-    "legacy": {
-      "ok": false,
-      "error": "Unexpected ver \"undefined\", expected \"2.0\" (TPM)"
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "counter both zero",
     "kind": "authentication",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -1371,7 +1228,7 @@
       "publicKey": "pQECAyYgASFYIEgwhHf0TiCQ-TkxRwQqE_BO7AyFbpjHcPCKgbvAXvmMIlgglPNEnN6JGTUc9syiwVkjdakxBXG6WAuDcPX82aIO_XY",
       "counter": 0
     },
-    "legacy": {
+    "want": {
       "ok": true,
       "newCounter": 0
     }
@@ -1379,7 +1236,6 @@
   {
     "name": "counter replayed",
     "kind": "authentication",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -1400,15 +1256,13 @@
       "publicKey": "pQECAyYgASFYIEgwhHf0TiCQ-TkxRwQqE_BO7AyFbpjHcPCKgbvAXvmMIlgglPNEnN6JGTUc9syiwVkjdakxBXG6WAuDcPX82aIO_XY",
       "counter": 5
     },
-    "legacy": {
-      "ok": false,
-      "error": "Response counter value 5 was lower than expected 5"
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "counter forward",
     "kind": "authentication",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -1429,7 +1283,7 @@
       "publicKey": "pQECAyYgASFYIEgwhHf0TiCQ-TkxRwQqE_BO7AyFbpjHcPCKgbvAXvmMIlgglPNEnN6JGTUc9syiwVkjdakxBXG6WAuDcPX82aIO_XY",
       "counter": 4
     },
-    "legacy": {
+    "want": {
       "ok": true,
       "newCounter": 5
     }
@@ -1437,7 +1291,6 @@
   {
     "name": "counter reset",
     "kind": "authentication",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -1458,15 +1311,13 @@
       "publicKey": "pQECAyYgASFYIEgwhHf0TiCQ-TkxRwQqE_BO7AyFbpjHcPCKgbvAXvmMIlgglPNEnN6JGTUc9syiwVkjdakxBXG6WAuDcPX82aIO_XY",
       "counter": 4
     },
-    "legacy": {
-      "ok": false,
-      "error": "Response counter value 0 was lower than expected 4"
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "cross origin without top origin",
     "kind": "authentication",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -1487,7 +1338,7 @@
       "publicKey": "pQECAyYgASFYIEgwhHf0TiCQ-TkxRwQqE_BO7AyFbpjHcPCKgbvAXvmMIlgglPNEnN6JGTUc9syiwVkjdakxBXG6WAuDcPX82aIO_XY",
       "counter": 0
     },
-    "legacy": {
+    "want": {
       "ok": true,
       "newCounter": 9
     }
@@ -1495,7 +1346,6 @@
   {
     "name": "cross origin with top origin",
     "kind": "authentication",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -1516,15 +1366,13 @@
       "publicKey": "pQECAyYgASFYIEgwhHf0TiCQ-TkxRwQqE_BO7AyFbpjHcPCKgbvAXvmMIlgglPNEnN6JGTUc9syiwVkjdakxBXG6WAuDcPX82aIO_XY",
       "counter": 0
     },
-    "legacy": {
-      "ok": false,
-      "error": "Detected cross-origin authentication response from top origin of \"https://t.example\", but a value for `expectedTopOrigin` was not specified when calling `verifyAuthenticationResponse()`"
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "top origin only",
     "kind": "authentication",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -1545,15 +1393,13 @@
       "publicKey": "pQECAyYgASFYIEgwhHf0TiCQ-TkxRwQqE_BO7AyFbpjHcPCKgbvAXvmMIlgglPNEnN6JGTUc9syiwVkjdakxBXG6WAuDcPX82aIO_XY",
       "counter": 0
     },
-    "legacy": {
-      "ok": false,
-      "error": "Unexpected top origin of \"https://t.example\" within a non-cross-origin authentication response. This error should be reported to the browser vendor as a WebAuthn specification violation with a link to https://w3c.github.io/webauthn/#dom-collectedclientdata-toporigin"
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "crossOrigin zero with top origin",
     "kind": "authentication",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -1574,15 +1420,13 @@
       "publicKey": "pQECAyYgASFYIEgwhHf0TiCQ-TkxRwQqE_BO7AyFbpjHcPCKgbvAXvmMIlgglPNEnN6JGTUc9syiwVkjdakxBXG6WAuDcPX82aIO_XY",
       "counter": 0
     },
-    "legacy": {
-      "ok": false,
-      "error": "Unexpected top origin of \"https://t.example\" within a non-cross-origin authentication response. This error should be reported to the browser vendor as a WebAuthn specification violation with a link to https://w3c.github.io/webauthn/#dom-collectedclientdata-toporigin"
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "token binding notSupported",
     "kind": "authentication",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -1603,7 +1447,7 @@
       "publicKey": "pQECAyYgASFYIEgwhHf0TiCQ-TkxRwQqE_BO7AyFbpjHcPCKgbvAXvmMIlgglPNEnN6JGTUc9syiwVkjdakxBXG6WAuDcPX82aIO_XY",
       "counter": 0
     },
-    "legacy": {
+    "want": {
       "ok": true,
       "newCounter": 9
     }
@@ -1611,7 +1455,6 @@
   {
     "name": "token binding not-supported",
     "kind": "authentication",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -1632,15 +1475,13 @@
       "publicKey": "pQECAyYgASFYIEgwhHf0TiCQ-TkxRwQqE_BO7AyFbpjHcPCKgbvAXvmMIlgglPNEnN6JGTUc9syiwVkjdakxBXG6WAuDcPX82aIO_XY",
       "counter": 0
     },
-    "legacy": {
-      "ok": false,
-      "error": "Unexpected tokenBinding status not-supported"
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "trailing bytes after signature",
     "kind": "authentication",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -1661,15 +1502,13 @@
       "publicKey": "pQECAyYgASFYIEgwhHf0TiCQ-TkxRwQqE_BO7AyFbpjHcPCKgbvAXvmMIlgglPNEnN6JGTUc9syiwVkjdakxBXG6WAuDcPX82aIO_XY",
       "counter": 0
     },
-    "legacy": {
-      "ok": true,
-      "newCounter": 9
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "assertion with extensions",
     "kind": "authentication",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -1690,7 +1529,7 @@
       "publicKey": "pQECAyYgASFYIEgwhHf0TiCQ-TkxRwQqE_BO7AyFbpjHcPCKgbvAXvmMIlgglPNEnN6JGTUc9syiwVkjdakxBXG6WAuDcPX82aIO_XY",
       "counter": 0
     },
-    "legacy": {
+    "want": {
       "ok": true,
       "newCounter": 9
     }
@@ -1698,7 +1537,6 @@
   {
     "name": "assertion user not verified",
     "kind": "authentication",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -1719,15 +1557,13 @@
       "publicKey": "pQECAyYgASFYIEgwhHf0TiCQ-TkxRwQqE_BO7AyFbpjHcPCKgbvAXvmMIlgglPNEnN6JGTUc9syiwVkjdakxBXG6WAuDcPX82aIO_XY",
       "counter": 0
     },
-    "legacy": {
-      "ok": false,
-      "error": "User verification required, but user could not be verified"
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "assertion user not present",
     "kind": "authentication",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -1748,15 +1584,13 @@
       "publicKey": "pQECAyYgASFYIEgwhHf0TiCQ-TkxRwQqE_BO7AyFbpjHcPCKgbvAXvmMIlgglPNEnN6JGTUc9syiwVkjdakxBXG6WAuDcPX82aIO_XY",
       "counter": 0
     },
-    "legacy": {
-      "ok": false,
-      "error": "User not present during authentication"
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "clientDataJSON with a byte order mark",
     "kind": "authentication",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -1777,7 +1611,7 @@
       "publicKey": "pQECAyYgASFYIEgwhHf0TiCQ-TkxRwQqE_BO7AyFbpjHcPCKgbvAXvmMIlgglPNEnN6JGTUc9syiwVkjdakxBXG6WAuDcPX82aIO_XY",
       "counter": 0
     },
-    "legacy": {
+    "want": {
       "ok": true,
       "newCounter": 9
     }
@@ -1785,7 +1619,6 @@
   {
     "name": "padded signature",
     "kind": "authentication",
-    "source": "go",
     "challenge": "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -1806,7 +1639,7 @@
       "publicKey": "pQECAyYgASFYIEgwhHf0TiCQ-TkxRwQqE_BO7AyFbpjHcPCKgbvAXvmMIlgglPNEnN6JGTUc9syiwVkjdakxBXG6WAuDcPX82aIO_XY",
       "counter": 0
     },
-    "legacy": {
+    "want": {
       "ok": true,
       "newCounter": 9
     }
@@ -1814,7 +1647,6 @@
   {
     "name": "es256 none",
     "kind": "registration",
-    "source": "node",
     "challenge": "Ex0o-dlDrbEXESO3u3oHfOiDbQVuEup4Nk0tsKwmje4",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -1831,7 +1663,7 @@
         ]
       }
     },
-    "legacy": {
+    "want": {
       "ok": true,
       "credentialId": "lopjYkYjSAi6O-UTvEEaADEeOZMybwLrEmQcTbRPW8Y",
       "publicKey": "pQECAyYgASFYIJBIfTu3CxLPTMeGBGmGdaJdo0VV5mdI6bgenjlmqLNnIlggjIWH7JG_KiBxwxPazSY-j-_w1TPfwAi3HWvAtzY2Oo0",
@@ -1846,7 +1678,6 @@
   {
     "name": "es256 packed self",
     "kind": "registration",
-    "source": "node",
     "challenge": "Ex0o-dlDrbEXESO3u3oHfOiDbQVuEup4Nk0tsKwmje4",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -1863,7 +1694,7 @@
         ]
       }
     },
-    "legacy": {
+    "want": {
       "ok": true,
       "credentialId": "lopjYkYjSAi6O-UTvEEaADEeOZMybwLrEmQcTbRPW8Y",
       "publicKey": "pQECAyYgASFYIJBIfTu3CxLPTMeGBGmGdaJdo0VV5mdI6bgenjlmqLNnIlggjIWH7JG_KiBxwxPazSY-j-_w1TPfwAi3HWvAtzY2Oo0",
@@ -1878,7 +1709,6 @@
   {
     "name": "es256 assertion",
     "kind": "authentication",
-    "source": "node",
     "challenge": "Ex0o-dlDrbEXESO3u3oHfOiDbQVuEup4Nk0tsKwmje4",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -1899,7 +1729,7 @@
       "publicKey": "pQECAyYgASFYIJBIfTu3CxLPTMeGBGmGdaJdo0VV5mdI6bgenjlmqLNnIlggjIWH7JG_KiBxwxPazSY-j-_w1TPfwAi3HWvAtzY2Oo0",
       "counter": 3
     },
-    "legacy": {
+    "want": {
       "ok": true,
       "newCounter": 4
     }
@@ -1907,7 +1737,6 @@
   {
     "name": "es256 assertion counter replay",
     "kind": "authentication",
-    "source": "node",
     "challenge": "Ex0o-dlDrbEXESO3u3oHfOiDbQVuEup4Nk0tsKwmje4",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -1928,15 +1757,13 @@
       "publicKey": "pQECAyYgASFYIJBIfTu3CxLPTMeGBGmGdaJdo0VV5mdI6bgenjlmqLNnIlggjIWH7JG_KiBxwxPazSY-j-_w1TPfwAi3HWvAtzY2Oo0",
       "counter": 3
     },
-    "legacy": {
-      "ok": false,
-      "error": "Response counter value 3 was lower than expected 3"
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "es256 assertion no uv",
     "kind": "authentication",
-    "source": "node",
     "challenge": "Ex0o-dlDrbEXESO3u3oHfOiDbQVuEup4Nk0tsKwmje4",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -1957,15 +1784,13 @@
       "publicKey": "pQECAyYgASFYIJBIfTu3CxLPTMeGBGmGdaJdo0VV5mdI6bgenjlmqLNnIlggjIWH7JG_KiBxwxPazSY-j-_w1TPfwAi3HWvAtzY2Oo0",
       "counter": 0
     },
-    "legacy": {
-      "ok": false,
-      "error": "User verification required, but user could not be verified"
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "es256 assertion single device",
     "kind": "authentication",
-    "source": "node",
     "challenge": "Ex0o-dlDrbEXESO3u3oHfOiDbQVuEup4Nk0tsKwmje4",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -1986,7 +1811,7 @@
       "publicKey": "pQECAyYgASFYIJBIfTu3CxLPTMeGBGmGdaJdo0VV5mdI6bgenjlmqLNnIlggjIWH7JG_KiBxwxPazSY-j-_w1TPfwAi3HWvAtzY2Oo0",
       "counter": 0
     },
-    "legacy": {
+    "want": {
       "ok": true,
       "newCounter": 0
     }
@@ -1994,7 +1819,6 @@
   {
     "name": "eddsa none",
     "kind": "registration",
-    "source": "node",
     "challenge": "Ex0o-dlDrbEXESO3u3oHfOiDbQVuEup4Nk0tsKwmje4",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -2011,7 +1835,7 @@
         ]
       }
     },
-    "legacy": {
+    "want": {
       "ok": true,
       "credentialId": "XS_1BnpW9HVcJ7OF4ELlGZEilmpMfKSMLw5AGROZ5K8",
       "publicKey": "pAEBAycgBiFYIHx3u2v7N71-iPROqCRoB3SToNezuTPYp8piNthxZnqn",
@@ -2026,7 +1850,6 @@
   {
     "name": "eddsa packed self",
     "kind": "registration",
-    "source": "node",
     "challenge": "Ex0o-dlDrbEXESO3u3oHfOiDbQVuEup4Nk0tsKwmje4",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -2043,7 +1866,7 @@
         ]
       }
     },
-    "legacy": {
+    "want": {
       "ok": true,
       "credentialId": "XS_1BnpW9HVcJ7OF4ELlGZEilmpMfKSMLw5AGROZ5K8",
       "publicKey": "pAEBAycgBiFYIHx3u2v7N71-iPROqCRoB3SToNezuTPYp8piNthxZnqn",
@@ -2058,7 +1881,6 @@
   {
     "name": "eddsa assertion",
     "kind": "authentication",
-    "source": "node",
     "challenge": "Ex0o-dlDrbEXESO3u3oHfOiDbQVuEup4Nk0tsKwmje4",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -2079,7 +1901,7 @@
       "publicKey": "pAEBAycgBiFYIHx3u2v7N71-iPROqCRoB3SToNezuTPYp8piNthxZnqn",
       "counter": 3
     },
-    "legacy": {
+    "want": {
       "ok": true,
       "newCounter": 4
     }
@@ -2087,7 +1909,6 @@
   {
     "name": "eddsa assertion counter replay",
     "kind": "authentication",
-    "source": "node",
     "challenge": "Ex0o-dlDrbEXESO3u3oHfOiDbQVuEup4Nk0tsKwmje4",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -2108,15 +1929,13 @@
       "publicKey": "pAEBAycgBiFYIHx3u2v7N71-iPROqCRoB3SToNezuTPYp8piNthxZnqn",
       "counter": 3
     },
-    "legacy": {
-      "ok": false,
-      "error": "Response counter value 3 was lower than expected 3"
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "eddsa assertion no uv",
     "kind": "authentication",
-    "source": "node",
     "challenge": "Ex0o-dlDrbEXESO3u3oHfOiDbQVuEup4Nk0tsKwmje4",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -2137,15 +1956,13 @@
       "publicKey": "pAEBAycgBiFYIHx3u2v7N71-iPROqCRoB3SToNezuTPYp8piNthxZnqn",
       "counter": 0
     },
-    "legacy": {
-      "ok": false,
-      "error": "User verification required, but user could not be verified"
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "eddsa assertion single device",
     "kind": "authentication",
-    "source": "node",
     "challenge": "Ex0o-dlDrbEXESO3u3oHfOiDbQVuEup4Nk0tsKwmje4",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -2166,7 +1983,7 @@
       "publicKey": "pAEBAycgBiFYIHx3u2v7N71-iPROqCRoB3SToNezuTPYp8piNthxZnqn",
       "counter": 0
     },
-    "legacy": {
+    "want": {
       "ok": true,
       "newCounter": 0
     }
@@ -2174,7 +1991,6 @@
   {
     "name": "rs256 none",
     "kind": "registration",
-    "source": "node",
     "challenge": "Ex0o-dlDrbEXESO3u3oHfOiDbQVuEup4Nk0tsKwmje4",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -2191,7 +2007,7 @@
         ]
       }
     },
-    "legacy": {
+    "want": {
       "ok": true,
       "credentialId": "uyd-w1D01Z_Ozpn7_nvtDbBrFjLDaBFBH3vaoq87Nzg",
       "publicKey": "pAEDAzkBACBZAQDg3dhILg8wDZbN1Z-JbBNRoUF0tqU7nc_AcXeJH_4yyc2bZc0RLvtjSiDkyx4j_qTLKftmyIIrrpDIGAxcHK2CZW9OBEMZWApMwnPpRC_mddWHqBEc92EirCNfCCEg6nQYLJG1cPnvmfNL_C13rFDr-olGRgQhOp3UnjihVVlJCI1BVa1bvE3rOtBF8pw1x8H6apLjroJhwU1P8jy4zU7u4i_bskuQcu4QIPlh6AcyYLXZINrZljcPrKhihalslS0Gly9nGC_FCdPfmugDHgUIQBfrbKGfpCay2pcdK3-cUGJP32JItVq9FWvSdIM2rTV83R1mkzPyzKGDgBHu3G4NIUMBAAE",
@@ -2206,7 +2022,6 @@
   {
     "name": "rs256 packed self",
     "kind": "registration",
-    "source": "node",
     "challenge": "Ex0o-dlDrbEXESO3u3oHfOiDbQVuEup4Nk0tsKwmje4",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -2223,7 +2038,7 @@
         ]
       }
     },
-    "legacy": {
+    "want": {
       "ok": true,
       "credentialId": "uyd-w1D01Z_Ozpn7_nvtDbBrFjLDaBFBH3vaoq87Nzg",
       "publicKey": "pAEDAzkBACBZAQDg3dhILg8wDZbN1Z-JbBNRoUF0tqU7nc_AcXeJH_4yyc2bZc0RLvtjSiDkyx4j_qTLKftmyIIrrpDIGAxcHK2CZW9OBEMZWApMwnPpRC_mddWHqBEc92EirCNfCCEg6nQYLJG1cPnvmfNL_C13rFDr-olGRgQhOp3UnjihVVlJCI1BVa1bvE3rOtBF8pw1x8H6apLjroJhwU1P8jy4zU7u4i_bskuQcu4QIPlh6AcyYLXZINrZljcPrKhihalslS0Gly9nGC_FCdPfmugDHgUIQBfrbKGfpCay2pcdK3-cUGJP32JItVq9FWvSdIM2rTV83R1mkzPyzKGDgBHu3G4NIUMBAAE",
@@ -2238,7 +2053,6 @@
   {
     "name": "rs256 assertion",
     "kind": "authentication",
-    "source": "node",
     "challenge": "Ex0o-dlDrbEXESO3u3oHfOiDbQVuEup4Nk0tsKwmje4",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -2259,7 +2073,7 @@
       "publicKey": "pAEDAzkBACBZAQDg3dhILg8wDZbN1Z-JbBNRoUF0tqU7nc_AcXeJH_4yyc2bZc0RLvtjSiDkyx4j_qTLKftmyIIrrpDIGAxcHK2CZW9OBEMZWApMwnPpRC_mddWHqBEc92EirCNfCCEg6nQYLJG1cPnvmfNL_C13rFDr-olGRgQhOp3UnjihVVlJCI1BVa1bvE3rOtBF8pw1x8H6apLjroJhwU1P8jy4zU7u4i_bskuQcu4QIPlh6AcyYLXZINrZljcPrKhihalslS0Gly9nGC_FCdPfmugDHgUIQBfrbKGfpCay2pcdK3-cUGJP32JItVq9FWvSdIM2rTV83R1mkzPyzKGDgBHu3G4NIUMBAAE",
       "counter": 3
     },
-    "legacy": {
+    "want": {
       "ok": true,
       "newCounter": 4
     }
@@ -2267,7 +2081,6 @@
   {
     "name": "rs256 assertion counter replay",
     "kind": "authentication",
-    "source": "node",
     "challenge": "Ex0o-dlDrbEXESO3u3oHfOiDbQVuEup4Nk0tsKwmje4",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -2288,15 +2101,13 @@
       "publicKey": "pAEDAzkBACBZAQDg3dhILg8wDZbN1Z-JbBNRoUF0tqU7nc_AcXeJH_4yyc2bZc0RLvtjSiDkyx4j_qTLKftmyIIrrpDIGAxcHK2CZW9OBEMZWApMwnPpRC_mddWHqBEc92EirCNfCCEg6nQYLJG1cPnvmfNL_C13rFDr-olGRgQhOp3UnjihVVlJCI1BVa1bvE3rOtBF8pw1x8H6apLjroJhwU1P8jy4zU7u4i_bskuQcu4QIPlh6AcyYLXZINrZljcPrKhihalslS0Gly9nGC_FCdPfmugDHgUIQBfrbKGfpCay2pcdK3-cUGJP32JItVq9FWvSdIM2rTV83R1mkzPyzKGDgBHu3G4NIUMBAAE",
       "counter": 3
     },
-    "legacy": {
-      "ok": false,
-      "error": "Response counter value 3 was lower than expected 3"
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "rs256 assertion no uv",
     "kind": "authentication",
-    "source": "node",
     "challenge": "Ex0o-dlDrbEXESO3u3oHfOiDbQVuEup4Nk0tsKwmje4",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -2317,15 +2128,13 @@
       "publicKey": "pAEDAzkBACBZAQDg3dhILg8wDZbN1Z-JbBNRoUF0tqU7nc_AcXeJH_4yyc2bZc0RLvtjSiDkyx4j_qTLKftmyIIrrpDIGAxcHK2CZW9OBEMZWApMwnPpRC_mddWHqBEc92EirCNfCCEg6nQYLJG1cPnvmfNL_C13rFDr-olGRgQhOp3UnjihVVlJCI1BVa1bvE3rOtBF8pw1x8H6apLjroJhwU1P8jy4zU7u4i_bskuQcu4QIPlh6AcyYLXZINrZljcPrKhihalslS0Gly9nGC_FCdPfmugDHgUIQBfrbKGfpCay2pcdK3-cUGJP32JItVq9FWvSdIM2rTV83R1mkzPyzKGDgBHu3G4NIUMBAAE",
       "counter": 0
     },
-    "legacy": {
-      "ok": false,
-      "error": "User verification required, but user could not be verified"
+    "want": {
+      "ok": false
     }
   },
   {
     "name": "rs256 assertion single device",
     "kind": "authentication",
-    "source": "node",
     "challenge": "Ex0o-dlDrbEXESO3u3oHfOiDbQVuEup4Nk0tsKwmje4",
     "origin": "https://alloy.example",
     "rpId": "alloy.example",
@@ -2346,7 +2155,7 @@
       "publicKey": "pAEDAzkBACBZAQDg3dhILg8wDZbN1Z-JbBNRoUF0tqU7nc_AcXeJH_4yyc2bZc0RLvtjSiDkyx4j_qTLKftmyIIrrpDIGAxcHK2CZW9OBEMZWApMwnPpRC_mddWHqBEc92EirCNfCCEg6nQYLJG1cPnvmfNL_C13rFDr-olGRgQhOp3UnjihVVlJCI1BVa1bvE3rOtBF8pw1x8H6apLjroJhwU1P8jy4zU7u4i_bskuQcu4QIPlh6AcyYLXZINrZljcPrKhihalslS0Gly9nGC_FCdPfmugDHgUIQBfrbKGfpCay2pcdK3-cUGJP32JItVq9FWvSdIM2rTV83R1mkzPyzKGDgBHu3G4NIUMBAAE",
       "counter": 0
     },
-    "legacy": {
+    "want": {
       "ok": true,
       "newCounter": 0
     }
