@@ -10,13 +10,13 @@ export function ClipGrid(props: ComponentProps<"div">) {
     <div
       data-slot="clip-grid"
       class={cn(
-        // Columns floor at 300px, four across a 1440px window, and stretch
+        // Columns floor at 360px, four across a 1920px window, and stretch
         // with `1fr` to fill the row, so there's no dead right gutter.
-        "grid grid-cols-1 gap-x-4 gap-y-7 md:[grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr))]",
+        "grid grid-cols-1 gap-x-4 gap-y-7 md:[grid-template-columns:repeat(auto-fill,minmax(min(360px,100%),1fr))]",
         // content-visibility inside a scroll container has known iOS WebKit
         // scroll-geometry bugs (wrong scrollHeight, unscrollable regions), so
         // the render-skipping optimization is desktop-only.
-        "md:[&>*]:[contain-intrinsic-size:260px] md:[&>*]:[content-visibility:auto]",
+        "md:[&>*]:[contain-intrinsic-size:300px] md:[&>*]:[content-visibility:auto]",
         props.class,
       )}
       {...rest}
