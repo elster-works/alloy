@@ -8,6 +8,37 @@ import (
 	"github.com/zekurio/alloy/server/internal/spectest"
 )
 
+func TestWellKnownDiscovery(t *testing.T) {
+	f := newFixture(t)
+
+	res := f.anon.Get("/.well-known/alloy").Expect(t, http.StatusOK)
+	if got := res.Header.Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control %q", got)
+	}
+	if got := res.Header.Get("Access-Control-Allow-Origin"); got != "*" {
+		t.Errorf("Access-Control-Allow-Origin %q", got)
+	}
+	if vary := res.Header.Values("Vary"); len(vary) != 0 {
+		t.Errorf("Vary %q, want none", vary)
+	}
+	var body struct {
+		Product    string `json:"product"`
+		Version    string `json:"version"`
+		APIVersion int    `json:"apiVersion"`
+		Endpoints  struct {
+			API string `json:"api"`
+			Web string `json:"web"`
+		} `json:"endpoints"`
+	}
+	res.JSON(t, &body)
+	if body.Product != "alloy" || body.Version != testVersion || body.APIVersion != 1 {
+		t.Errorf("well-known body: %+v", body)
+	}
+	if body.Endpoints.API != "https://alloy.example/api/v1" || body.Endpoints.Web != "https://alloy.example" {
+		t.Errorf("well-known endpoints: %+v", body.Endpoints)
+	}
+}
+
 func TestGetInstance(t *testing.T) {
 	f := newFixture(t)
 

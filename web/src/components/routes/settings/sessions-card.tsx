@@ -16,7 +16,7 @@ import { Badge } from "@/ui/components/badge"
 import { Button } from "@/ui/components/button"
 import { ConfirmActionDialog } from "@/ui/components/confirm-action-dialog"
 import { List, ListItem } from "@/ui/components/list"
-import { GlobeIcon, LogOutIcon, SmartphoneIcon } from "@/ui/icons"
+import { GlobeIcon, LogOutIcon, MonitorIcon, SmartphoneIcon } from "@/ui/icons"
 
 // The server moves a session's last-seen time at most hourly, so anything
 // more recent than that only says "within the last hour".
@@ -152,7 +152,7 @@ function SessionsList() {
           if (!open && !revokingOthers()) setRevokeOthersOpen(false)
         }}
         title={t("Sign out of all other sessions?")}
-        description={t("Every other browser will need to sign in again.")}
+        description={t("Every other device will need to sign in again.")}
         confirmLabel={t("Sign out others")}
         pendingLabel={t("Signing out…")}
         pending={revokingOthers()}
@@ -179,8 +179,15 @@ function SessionRow(props: {
   return (
     <ListItem>
       <span class="border-border inline-flex size-8 shrink-0 items-center justify-center rounded-md border">
-        <Show when={mobile()} fallback={<GlobeIcon class="size-4" />}>
-          <SmartphoneIcon class="size-4" />
+        <Show
+          when={props.session.clientKind === "device"}
+          fallback={
+            <Show when={mobile()} fallback={<GlobeIcon class="size-4" />}>
+              <SmartphoneIcon class="size-4" />
+            </Show>
+          }
+        >
+          <MonitorIcon class="size-4" />
         </Show>
       </span>
       <div class="min-w-0 flex-1">
@@ -221,6 +228,9 @@ function SessionRow(props: {
 }
 
 function sessionTitle(session: AuthSessionSummary): string {
+  if (session.clientKind === "device") {
+    return session.deviceName ?? t("Authorized device")
+  }
   if (session.browser && session.os) {
     return t("{browser} on {os}", { browser: session.browser, os: session.os })
   }

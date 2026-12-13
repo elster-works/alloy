@@ -10,6 +10,7 @@ import {
 } from "@/components/routes/login/oauth-link-page"
 import { clientLogger } from "@/lib/client-log"
 import { OAUTH_LINK_QUERY_KEY } from "@/lib/contracts"
+import { hasDesktopSlot } from "@/lib/desktop"
 import { sanitizeLoginRedirect } from "@/lib/login-redirect"
 import { publicConfig } from "@/lib/public-config"
 import { searchFlag, useRouteSearch } from "@/lib/route-search"
@@ -57,6 +58,7 @@ async function loadPendingLink(
  * on to the redirect target.
  */
 export default function LoginPage() {
+  if (hasDesktopSlot("reconnect")) return <div data-alloy-slot="reconnect" />
   const search = useRouteSearch(parseLoginSearch)
   const navigate = useNavigate()
   const [checks, setChecks] = createSignal(0)

@@ -33,9 +33,13 @@ type Deps struct {
 	Media    *media.Tools
 	Logger   *slog.Logger
 
-	// Version is the application version getInstance reports (the
-	// informational SemVer of the build).
+	// Version is the application version getInstance and /.well-known/alloy
+	// report (the informational SemVer of the build).
 	Version string
+
+	// PublicServerURL is env.PublicServerURL; /.well-known/alloy builds its
+	// absolute endpoints from its origin.
+	PublicServerURL string
 
 	// Classifier calls alloy-ml for getAdminGameIdentificationStatus, at the
 	// URL and for the model the config holds at that moment. Required.
@@ -96,6 +100,7 @@ func New(deps Deps) *API {
 // Register adds getInstance and the admin game, config, transcoding and
 // game identification operations.
 func (a *API) Register(r *httpx.Router) {
+	r.Mount("GET /.well-known/alloy", a.getWellKnown)
 	r.Handle("getInstance", http.MethodGet, "/instance", a.getInstance)
 
 	admin := httpx.Use(a.deps.Sessions.RequireAdmin())

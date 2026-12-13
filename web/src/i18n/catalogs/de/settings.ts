@@ -52,6 +52,7 @@ export const SETTINGS_MESSAGES = {
   "Dark variant": "Dunkle Variante",
   "Delete theme": "Theme löschen",
   "Delete theme?": "Theme löschen?",
+  Desktop: "Desktop",
   "Dim accent": "Gedämpfter Akzent",
   "Dim text": "Blasser Text",
   "Drop Alloy theme .json files here.":
@@ -97,6 +98,8 @@ export const SETTINGS_MESSAGES = {
     "Sendet deine öffentlichen Clips an Server-Webhooks.",
   Preferences: "Einstellungen",
   "Raised surface": "Erhöhte Fläche",
+  "Recording and app settings on this device.":
+    "Aufnahme- und App-Einstellungen auf diesem Gerät.",
   "Remove variant": "Variante entfernen",
   "Save changes": "Änderungen speichern",
   "Save theme": "Theme speichern",

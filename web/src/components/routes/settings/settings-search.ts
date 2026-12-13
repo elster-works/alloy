@@ -162,6 +162,17 @@ const CATEGORIES = [
     ],
   },
   {
+    id: "desktop",
+    group: "account",
+    label: message("Desktop"),
+    description: message("Recording and app settings on this device."),
+    options: [],
+    aliases: [
+      alias("capture", message("Desktop")),
+      alias("hotkeys", message("Desktop")),
+    ],
+  },
+  {
     id: "admin/branding",
     group: "admin",
     label: message("Branding"),

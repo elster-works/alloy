@@ -111,9 +111,9 @@ func (f *fakeInstance) PublicAuthConfig(context.Context) ([]byte, error) {
 	return []byte(f.config), nil
 }
 
-type fakeSessions struct{ user *auth.User }
+type fakeSessions struct{ data *auth.SessionData }
 
-func (f *fakeSessions) ActiveUser(*http.Request) (*auth.User, error) { return f.user, nil }
+func (f *fakeSessions) Get(*http.Request) (*auth.SessionData, error) { return f.data, nil }
 
 const visibleID = "11111111-1111-1111-1111-111111111111"
 
@@ -510,11 +510,13 @@ func TestShell(t *testing.T) {
 		t.Errorf("POST known API path: got %d %q", r.status, r.body)
 	}
 
-	// /health exactly, without a health route, is the plain 404.
-	req := httptest.NewRequest("GET", "/health", nil)
-	rec := httptest.NewRecorder()
-	if err := f.web.Serve(rec, req); err != nil || rec.Code != 404 || rec.Body.String() != "404 Not Found" {
-		t.Errorf("/health without route: %d %q", rec.Code, rec.Body.String())
+	// /health and /.well-known/alloy without mounted routes get the plain 404.
+	for _, path := range []string{"/health", "/.well-known/alloy"} {
+		req := httptest.NewRequest("GET", path, nil)
+		rec := httptest.NewRecorder()
+		if err := f.web.Serve(rec, req); err != nil || rec.Code != 404 || rec.Body.String() != "404 Not Found" {
+			t.Errorf("%s without route: %d %q", path, rec.Code, rec.Body.String())
+		}
 	}
 }
 
@@ -577,6 +579,8 @@ func TestSignInGate(t *testing.T) {
 		{"/enroll", 200},
 		{"/recover", 200},
 		{"/login/", 302},
+		{"/device/authorize", 200},
+		{"/device/authorize/", 302},
 		{"/recovery-key", 302},
 		{"/games/cs2/clips/" + visibleID, 200},
 		{"/games/cs2/clips/22222222-2222-2222-2222-222222222222", 302},
@@ -597,7 +601,7 @@ func TestSignInGate(t *testing.T) {
 	if r := f.do(t, "GET", "/assets/img.png"); r.status != 200 {
 		t.Errorf("gated asset: %d", r.status)
 	}
-	f.sessions.user = &auth.User{ID: "u", Status: "active"}
+	f.sessions.data = &auth.SessionData{User: auth.User{ID: "u", Status: "active"}}
 	if r := f.do(t, "GET", "/feed"); r.status != 200 {
 		t.Errorf("signed in: got %d", r.status)
 	}
@@ -743,6 +747,37 @@ func TestAcceptedEncodings(t *testing.T) {
 		br, gzip := acceptedEncodings(header)
 		if [2]bool{br, gzip} != want {
 			t.Errorf("acceptedEncodings(%q) = %v %v, want %v", header, br, gzip, want)
+		}
+	}
+}
+
+func TestDeviceContentPolicies(t *testing.T) {
+	f := newFixture(t)
+	for _, tc := range []struct {
+		path, kind, status string
+		consent, media     bool
+	}{
+		{"/device/authorize", "web", "active", true, false},
+		{"/device/authorize", "device", "active", true, false},
+		{"/login", "web", "active", false, false},
+		{"/library", "web", "active", false, false},
+		{"/library", "device", "disabled", false, false},
+		{"/", "device", "active", false, true},
+	} {
+		f.sessions.data = &auth.SessionData{User: auth.User{Status: tc.status}, Session: auth.Session{ClientKind: tc.kind}}
+		r := f.do(t, "GET", tc.path)
+		csp := r.header.Get("Content-Security-Policy")
+		if strings.Contains(csp, "http://127.0.0.1:*/callback") != tc.consent ||
+			strings.Contains(csp, "frame-ancestors 'none'") != tc.consent ||
+			strings.Contains(csp, "img-src 'self' http://127.0.0.1:*/thumbnail/ http://127.0.0.1:*/media/") != tc.media ||
+			strings.Contains(csp, "media-src 'self' http://127.0.0.1:*/media/") != tc.media ||
+			strings.Contains(csp, "http://127.0.0.1:*/export/") ||
+			!strings.Contains(csp, "connect-src 'self';") ||
+			!strings.Contains(csp, "script-src 'self' 'nonce-") {
+			t.Errorf("%+v: %s", tc, csp)
+		}
+		if (tc.consent || tc.media) && r.header.Get("Cache-Control") != "private, no-store" {
+			t.Errorf("device response is cacheable: %+v", tc)
 		}
 	}
 }

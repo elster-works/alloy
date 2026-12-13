@@ -348,6 +348,43 @@ export type UserThemeList = {
 }
 
 /**
+ * The client's literal IPv4 loopback callback with port 1024–65535 and no query, fragment or credentials.
+ */
+export type DeviceCallback = string
+
+/**
+ * Random state generated and checked by the client.
+ */
+export type DeviceState = string
+
+/**
+ * Unpadded base64url SHA-256 of the verifier (PKCE S256).
+ */
+export type DeviceChallenge = string
+
+export type AuthorizeDeviceRequest = {
+  redirect_uri: DeviceCallback
+  state: DeviceState
+  code_challenge: DeviceChallenge
+  code_challenge_method: "S256"
+  decision: "approve" | "deny"
+  userId: string
+  locale?: "en" | "de"
+}
+
+export type ExchangeDeviceCodeRequest = {
+  redirectUri: DeviceCallback
+  code: string
+  codeVerifier: string
+  deviceName?: string
+}
+
+export type DeviceSession = {
+  sessionToken: string
+  cookieExpiresAt: string
+}
+
+/**
  * One of the signed-in user's sessions, as listed in their settings. The
  * token hash, owner and raw User-Agent stay on the server; `browser` and
  * `os` are parsed from the stored User-Agent (first 512 characters) when
@@ -356,6 +393,8 @@ export type UserThemeList = {
 export type AuthSessionSummary = {
   id: string
   current: boolean
+  clientKind: "web" | "device"
+  deviceName: string | null
   browser: "Firefox" | "Chrome" | "Edge" | "Safari" | "Opera" | null
   os: "Windows" | "macOS" | "Linux" | "Android" | "iOS" | "ChromeOS" | null
   ipAddress: string | null
@@ -1444,6 +1483,26 @@ export interface Operations {
   signOut: {
     response: void
   }
+  /** Open device sign-in in the system browser — `GET /auth/device/authorize` */
+  startDeviceSignIn: {
+    query: {
+      redirect_uri: DeviceCallback
+      state: DeviceState
+      code_challenge: DeviceChallenge
+      code_challenge_method: "S256"
+    }
+    response: Response
+  }
+  /** Confirm device access in the signed-in browser — `POST /auth/device/authorize` */
+  authorizeDevice: {
+    body: RawBody
+    response: Response
+  }
+  /** Exchange a one-time device code for a separate session — `POST /auth/device/token` */
+  exchangeDeviceCode: {
+    body: ExchangeDeviceCodeRequest
+    response: DeviceSession
+  }
   /** Reactivate a self-disabled account and sign in — `POST /auth/reactivate` */
   reactivateAccount: {
     response: Session
@@ -2252,6 +2311,9 @@ export const OPERATIONS: Readonly<
 > = {
   getSession: ["GET", "/auth/session"],
   signOut: ["DELETE", "/auth/session"],
+  startDeviceSignIn: ["GET", "/auth/device/authorize"],
+  authorizeDevice: ["POST", "/auth/device/authorize"],
+  exchangeDeviceCode: ["POST", "/auth/device/token"],
   reactivateAccount: ["POST", "/auth/reactivate"],
   startPasskeySignUp: ["POST", "/auth/passkey/sign-up/options"],
   finishPasskeySignUp: ["POST", "/auth/passkey/sign-up/verify"],

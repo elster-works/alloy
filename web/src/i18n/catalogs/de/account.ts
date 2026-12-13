@@ -15,6 +15,8 @@ export const ACCOUNT_MESSAGES = {
   "Alloy recovery key": "Alloy-Wiederherstellungsschlüssel",
   "Already have an account?": "Hast du schon ein Konto?",
   "Auth attempt cancelled.": "Authentifizierungsversuch abgebrochen.",
+  "Authorize device": "Gerät autorisieren",
+  "Authorized device": "Autorisiertes Gerät",
   Avatar: "Profilbild",
   "Avatar imported from your sign-in provider":
     "Avatar von deinem Anmeldeanbieter importiert",
@@ -84,8 +86,8 @@ export const ACCOUNT_MESSAGES = {
   "Enter your recovery key": "Gib deinen Wiederherstellungsschlüssel ein",
   "Enter your username and recovery key. You'll create a new passkey and be signed in.":
     "Gib deinen Nutzernamen und deinen Wiederherstellungsschlüssel ein. Du erstellst einen neuen Passkey und wirst angemeldet.",
-  "Every other browser will need to sign in again.":
-    "Alle anderen Browser müssen sich erneut anmelden.",
+  "Every other device will need to sign in again.":
+    "Du musst dich auf allen anderen Geräten erneut anmelden.",
   "Get back into your account": "Zugang zu deinem Konto wiederherstellen",
   "Getting back in creates a new passkey. Open this page in a browser that supports them.":
     "Um wieder in dein Konto zu kommen, erstellst du einen neuen Passkey. Öffne diese Seite in einem Browser, der Passkeys unterstützt.",
@@ -121,6 +123,8 @@ export const ACCOUNT_MESSAGES = {
   "Not linked": "Nicht verknüpft",
   "Not now": "Nicht jetzt",
   "Not your account?": "Nicht dein Konto?",
+  "Only continue if you started this request on this device. You can sign it out later in your account settings.":
+    "Fahre nur fort, wenn du diese Anfrage auf diesem Gerät gestartet hast. Du kannst es später in deinen Kontoeinstellungen abmelden.",
   "Open account menu for {name}": "Kontomenü für {name} öffnen",
   "Open library": "Bibliothek öffnen",
   "Open the link in a browser that does.":
@@ -169,6 +173,8 @@ export const ACCOUNT_MESSAGES = {
   "Sign in": "Anmelden",
   "Sign in again before linking this account.":
     "Melde dich erneut an, bevor du dieses Konto verknüpfst.",
+  "Sign in to this device as {username}?":
+    "Auf diesem Gerät als {username} anmelden?",
   "Sign in without a password using your device or hardware key.":
     "Melde dich ohne Passwort mit deinem Gerät oder Hardware-Schlüssel an.",
   "Sign out": "Abmelden",
@@ -219,6 +225,8 @@ export const ACCOUNT_MESSAGES = {
     "Das entfernt dauerhaft jeden Clip, den du hochgeladen hast.",
   "This removes their sessions and clips. It can't be undone.":
     "Das entfernt ihre Sitzungen und Clips. Es kann nicht rückgängig gemacht werden.",
+  "This sign-in link is invalid. Start again from the app.":
+    "Dieser Anmeldelink ist ungültig. Starte die Anmeldung in der App erneut.",
   "This user doesn't exist.": "Diesen Nutzer gibt es nicht.",
   "To make a new one, go to Settings → Account → Recovery key.":
     "Einen neuen erstellst du unter Einstellungen → Konto → Wiederherstellungsschlüssel.",

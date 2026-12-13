@@ -31,6 +31,7 @@ import {
   type Locale,
 } from "@/i18n"
 import { isAdmin } from "@/lib/auth-access"
+import { hasDesktopSlot } from "@/lib/desktop"
 import { publicConfig } from "@/lib/public-config"
 import { currentUser } from "@/lib/session"
 import {
@@ -47,6 +48,7 @@ import {
   Gamepad2Icon,
   GaugeIcon,
   KeyRoundIcon,
+  MonitorIcon,
   PaintbrushIcon,
   PaletteIcon,
   Settings2Icon,
@@ -202,6 +204,10 @@ const CATEGORY_PANELS = {
   appearance: { icon: PaletteIcon, Panel: AppearancePanel },
   general: { icon: Settings2Icon, Panel: GeneralPanel },
   storage: { icon: DatabaseIcon, Panel: StoragePanel },
+  desktop: {
+    icon: MonitorIcon,
+    Panel: () => <div data-alloy-slot="settings" />,
+  },
   "admin/branding": { icon: PaintbrushIcon, Panel: AdminAppearancePanel },
   "admin/authentication": { icon: KeyRoundIcon, Panel: AdminAuthPanel },
   "admin/upload-limits": {
@@ -231,8 +237,10 @@ const ALL_CATEGORIES: SettingsCategory[] = settingsSearchCategories().map(
 export function useSettingsCategories(): Accessor<SettingsCategory[]> {
   return createMemo(() => {
     const admin = isAdmin()
-    return ALL_CATEGORIES.filter(
-      (category) => category.group !== "admin" || admin,
+    const desktop =
+      hasDesktopSlot("settings") && currentUser()?.status === "active"
+    return ALL_CATEGORIES.filter((category) =>
+      category.id === "desktop" ? desktop : category.group !== "admin" || admin,
     )
   })
 }

@@ -23,6 +23,16 @@
 @custom-variant data-vertical (&:where([data-orientation="vertical"]));
 @custom-variant dark (&:is(.dark *));
 
+/* The native window has no frame. Leave controls and modal overlays
+   clickable even when they cover a draggable part of the header. */
+body:not(:has([data-slot="dialog-backdrop"], [data-slot="drawer-backdrop"]))
+  .desktop-titlebar {
+  -webkit-app-region: drag;
+}
+.desktop-titlebar > * {
+  -webkit-app-region: no-drag;
+}
+
 /* Maps Alloy design tokens to Tailwind utilities so every component can   */
 /* use `bg-surface`, `text-foreground-muted`, `border-accent-border` etc.   */
 

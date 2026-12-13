@@ -23,6 +23,7 @@ import {
   requireSignUpOpen,
 } from "@/lib/auth-guards"
 import { getClip } from "@/lib/clip-queries"
+import { requireDeviceSignIn } from "@/lib/device-authorize"
 import { getGamesList } from "@/lib/game-queries"
 import { settingsHistory } from "@/lib/settings-location"
 import { getUserProfile, getUserProfileViewer } from "@/lib/user-queries"
@@ -188,6 +189,11 @@ const routes = defineRoutes([
         path: "/login",
         info: { guard: redirectSignedInUnlessLinking },
         component: page(() => import("./routes/(auth)/_auth.login")),
+      },
+      {
+        path: "/device/authorize",
+        info: { guard: requireDeviceSignIn },
+        component: page(() => import("./routes/(auth)/_auth.device.authorize")),
       },
       {
         path: "/sign-up",

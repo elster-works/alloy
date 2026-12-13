@@ -49,9 +49,8 @@ type Instance interface {
 
 // Sessions looks up the signed-in user; *auth.Sessions implements it.
 type Sessions interface {
-	// ActiveUser returns the signed-in user, or nil when signed out or the
-	// account is not active.
-	ActiveUser(r *http.Request) (*auth.User, error)
+	// Get returns the session and account, or nil when signed out.
+	Get(r *http.Request) (*auth.SessionData, error)
 }
 
 // Options configures New.
@@ -160,7 +159,7 @@ func (h *Web) Serve(w http.ResponseWriter, r *http.Request) error {
 		// An unknown API path never returns HTML.
 		return httpx.NotFound()
 	}
-	if path == "/health" {
+	if path == "/health" || path == "/.well-known/alloy" {
 		writeNotFound(w)
 		return nil
 	}
@@ -171,7 +170,7 @@ func (h *Web) Serve(w http.ResponseWriter, r *http.Request) error {
 // browse. Exact paths only.
 func publicPage(path string) bool {
 	switch path {
-	case "/login", "/setup", "/sign-up", "/enroll", "/recover":
+	case "/login", "/setup", "/sign-up", "/enroll", "/recover", "/device/authorize":
 		return true
 	}
 	return false
@@ -190,25 +189,34 @@ func (h *Web) serveShell(w http.ResponseWriter, r *http.Request) error {
 		return head
 	}
 
-	// A shared permalink to a visible clip still renders, with its preview
-	// tags, on a gated instance; every other page redirects.
-	if h.instance.RequireAuthToBrowse() && !publicPage(path) && len(clipHead()) == 0 {
-		user, err := h.sessions.ActiveUser(r)
-		if err != nil {
-			return err
-		}
-		if user == nil {
-			w.Header().Set("Location", "/login")
-			w.WriteHeader(http.StatusFound)
-			return nil
-		}
+	// The gate and the device-only media policy share a session lookup.
+	// Requests without a cookie still need no database round trip.
+	session, err := h.sessions.Get(r)
+	if err != nil {
+		return err
+	}
+	active := session != nil && session.User.Active()
+	if !active && h.instance.RequireAuthToBrowse() && !publicPage(path) && len(clipHead()) == 0 {
+		w.Header().Set("Location", "/login")
+		w.WriteHeader(http.StatusFound)
+		return nil
 	}
 
 	nonce := newNonce()
 	header := w.Header()
-	header.Set("Content-Security-Policy", cspPrefix+nonce+cspSuffix)
-	header["Content-Type"] = htmlContentType
+	suffix := cspSuffix
 	header["Cache-Control"] = noCache
+	switch {
+	case path == "/device/authorize":
+		suffix = consentCSPSuffix
+		header.Set("X-Frame-Options", "DENY")
+		header.Set("Cache-Control", "private, no-store")
+	case active && session.Session.ClientKind == "device":
+		suffix = deviceCSPSuffix
+		header.Set("Cache-Control", "private, no-store")
+	}
+	header.Set("Content-Security-Policy", cspPrefix+nonce+suffix)
+	header["Content-Type"] = htmlContentType
 	if r.Method == http.MethodHead {
 		w.WriteHeader(http.StatusOK)
 		return nil
@@ -265,6 +273,20 @@ var cspPrefix, cspSuffix = func() (string, string) {
 	i := strings.IndexByte(csp, 0)
 	return csp[:i], csp[i+1:]
 }()
+
+// Chromium applies form-action to redirects too. Only the confirmation
+// document needs to reach the native client's callback.
+var consentCSPSuffix = strings.NewReplacer(
+	"frame-ancestors 'self'", "frame-ancestors 'none'",
+	"form-action 'self'", "form-action 'self' http://127.0.0.1:*/callback",
+).Replace(cspSuffix)
+
+// The native host authorizes local image and video previews on a random
+// port. Page scripts can still only fetch from the server's own origin.
+var deviceCSPSuffix = strings.NewReplacer(
+	"img-src 'self'", "img-src 'self' http://127.0.0.1:*/thumbnail/ http://127.0.0.1:*/media/",
+	"media-src 'self'", "media-src 'self' http://127.0.0.1:*/media/",
+).Replace(cspSuffix)
 
 // writeNotFound is the plain-text 404 for paths outside /api.
 func writeNotFound(w http.ResponseWriter) {

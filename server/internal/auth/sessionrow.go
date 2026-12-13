@@ -14,7 +14,7 @@ import (
 // UserColumns) straight from the wire.
 //
 // The lookup runs on every authenticated request, and pgx plans a scan for
-// each of its 22 columns on every query (about 30 allocations and a few
+// each of its 24 columns on every query (about 30 allocations and a few
 // percent of the request's CPU). The columns' types and formats are fixed, so
 // this decodes them directly and produces the same values pgx would: strings
 // copied out, nullable columns as nil or a fresh pointer, timestamps from
@@ -40,6 +40,8 @@ var sessionRowLayout = [...]struct {
 	{pgtype.TimestamptzOID, pgtype.BinaryFormatCode}, // created_at
 	{pgtype.TimestamptzOID, pgtype.BinaryFormatCode}, // updated_at
 	{pgtype.TimestamptzOID, pgtype.BinaryFormatCode}, // last_seen_at
+	{pgtype.TextOID, pgtype.TextFormatCode},          // client_kind
+	{pgtype.TextOID, pgtype.TextFormatCode},          // device_name
 	// user
 	{pgtype.UUIDOID, pgtype.BinaryFormatCode},        // id
 	{pgtype.TextOID, pgtype.TextFormatCode},          // username
@@ -61,7 +63,7 @@ func (row sessionRow) targets() []any {
 	ss, u := &row.data.Session, &row.data.User
 	return []any{
 		&ss.ID, &ss.UserID, &ss.ExpiresAt, &ss.IPAddress, &ss.UserAgent,
-		&ss.CreatedAt, &ss.UpdatedAt, &ss.LastSeenAt,
+		&ss.CreatedAt, &ss.UpdatedAt, &ss.LastSeenAt, &ss.ClientKind, &ss.DeviceName,
 		&u.ID, &u.Username, &u.DisplayName, &u.Image, &u.Banner, &u.Role, &u.Status,
 		&u.DisabledAt, &u.AdminSuspendedAt, &u.StorageQuotaBytes, &u.ClipAnnouncementsEnabled,
 		&u.ThemePreferences, &u.CreatedAt, &u.UpdatedAt,
@@ -97,20 +99,22 @@ func (row sessionRow) decode(rows pgx.Rows) bool {
 		decodeTime(values[5], &ss.CreatedAt) &&
 		decodeTime(values[6], &ss.UpdatedAt) &&
 		decodeTime(values[7], &ss.LastSeenAt) &&
-		decodeUUID(values[8], &u.ID) &&
-		decodeText(values[9], &u.Username) &&
-		decodeNullText(values[10], &u.DisplayName) &&
-		decodeNullText(values[11], &u.Image) &&
-		decodeNullText(values[12], &u.Banner) &&
-		decodeText(values[13], &u.Role) &&
-		decodeText(values[14], &u.Status) &&
-		decodeNullTime(values[15], &u.DisabledAt) &&
-		decodeNullTime(values[16], &u.AdminSuspendedAt) &&
-		decodeNullInt8(values[17], &u.StorageQuotaBytes) &&
-		decodeBool(values[18], &u.ClipAnnouncementsEnabled) &&
-		decodeJSON(values[19], &u.ThemePreferences) &&
-		decodeTime(values[20], &u.CreatedAt) &&
-		decodeTime(values[21], &u.UpdatedAt)
+		decodeText(values[8], &ss.ClientKind) &&
+		decodeNullText(values[9], &ss.DeviceName) &&
+		decodeUUID(values[10], &u.ID) &&
+		decodeText(values[11], &u.Username) &&
+		decodeNullText(values[12], &u.DisplayName) &&
+		decodeNullText(values[13], &u.Image) &&
+		decodeNullText(values[14], &u.Banner) &&
+		decodeText(values[15], &u.Role) &&
+		decodeText(values[16], &u.Status) &&
+		decodeNullTime(values[17], &u.DisabledAt) &&
+		decodeNullTime(values[18], &u.AdminSuspendedAt) &&
+		decodeNullInt8(values[19], &u.StorageQuotaBytes) &&
+		decodeBool(values[20], &u.ClipAnnouncementsEnabled) &&
+		decodeJSON(values[21], &u.ThemePreferences) &&
+		decodeTime(values[22], &u.CreatedAt) &&
+		decodeTime(values[23], &u.UpdatedAt)
 	return ok
 }
 

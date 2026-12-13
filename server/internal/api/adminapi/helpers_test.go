@@ -106,15 +106,16 @@ func newFixture(t *testing.T) *fixture {
 
 	var adminAccess sync.Mutex
 	f.deps = adminapi.Deps{
-		Pool:       f.pool,
-		Config:     f.config,
-		Sessions:   testutil.Sessions(f.pool),
-		Games:      f.games,
-		Storage:    f.storage,
-		Media:      f.tools,
-		Classifier: ml.NewClient(ml.Options{}),
-		Logger:     logx.Discard(),
-		Version:    testVersion,
+		Pool:            f.pool,
+		Config:          f.config,
+		Sessions:        testutil.Sessions(f.pool),
+		Games:           f.games,
+		Storage:         f.storage,
+		Media:           f.tools,
+		Classifier:      ml.NewClient(ml.Options{}),
+		Logger:          logx.Discard(),
+		Version:         testVersion,
+		PublicServerURL: "https://alloy.example",
 		WithAdminAccess: func(ctx context.Context, fn func() error) error {
 			adminAccess.Lock()
 			defer adminAccess.Unlock()

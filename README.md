@@ -13,9 +13,11 @@ Alloy is early and under active development. Expect sharp edges.
 
 ### Desktop app
 
-The desktop recording client is a work in progress and lives in a separate
-repository (`alloy-desktop`). Until it is ready, upload clips and screenshots
-directly through the web app.
+The [desktop recording client](https://github.com/zekurio/alloy-desktop)
+is a work in progress. Approve access in your browser and revoke a device
+under **Settings → Account → Sessions**. The client loads the server's web
+app and adds its own recording controls and local captures to the Library.
+You can also upload clips and screenshots directly in a browser.
 
 ### Server
 

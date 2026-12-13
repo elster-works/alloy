@@ -31,7 +31,7 @@ func TestSessionRowMatchesScan(t *testing.T) {
 		('t2', 'ffffffff-abcd-4ef0-8123-0123456789ab', '9999-12-31 23:59:59.999999+00', '1970-01-01 00:00:00+00'),
 		('t3', '00000000-0000-0000-0000-000000000001', 'infinity', now()),
 		('t4', '00000000-0000-0000-0000-000000000001', '12000-01-01 00:00:00+00', now())`)
-	exec(`update auth_session set ip_address = '203.0.113.9', user_agent = '' where token_hash = 't2'`)
+	exec(`update auth_session set ip_address = '203.0.113.9', user_agent = '', client_kind = 'device', device_name = 'Office' where token_hash = 't2'`)
 
 	query := auth.SessionLookupSQL
 	for _, token := range []string{"t1", "t2", "t3", "t4"} {
