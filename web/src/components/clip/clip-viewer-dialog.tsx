@@ -418,6 +418,7 @@ function ClipViewerDialogBody(props: ClipViewerBodyProps & { row: ClipRow }) {
             row={props.row}
             onRequestDelete={deleteFlow.openDialog}
             deletePending={deleteFlow.pending()}
+            onNavigate={props.onNavigate}
             closeAction={
               <DialogClose
                 aria-label={t("Close")}

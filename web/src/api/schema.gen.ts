@@ -1961,6 +1961,7 @@ export interface Operations {
       sort?: FeedSort
       gameId?: string
       authorId?: string
+      excludeClipId?: string
       limit?: number
       cursor?: string
     }

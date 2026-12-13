@@ -58,6 +58,8 @@ export const MEDIA_MESSAGES = {
   "Couldn't load more clips": "Weitere Clips konnten nicht geladen werden",
   "Couldn't load more games": "Weitere Spiele konnten nicht geladen werden",
   "Couldn't load more posts": "Weitere Beiträge konnten nicht geladen werden",
+  "Couldn't load more screenshots":
+    "Weitere Screenshots konnten nicht geladen werden",
   "Couldn't load posts": "Beiträge konnten nicht geladen werden",
   "Couldn't load screenshot": "Screenshot konnte nicht geladen werden",
   "Couldn't load this game": "Dieses Spiel konnte nicht geladen werden",
@@ -126,7 +128,9 @@ export const MEDIA_MESSAGES = {
     "Link erstellt, aber er konnte nicht kopiert werden",
   "Media type": "Medientyp",
   "More clip options": "Weitere Clip-Optionen",
+  "More clips": "Weitere Clips",
   "More post options": "Weitere Post-Optionen",
+  "More screenshots": "Weitere Screenshots",
   "Move trim window": "Trimmfenster verschieben",
   Mute: "Stumm",
   "Network error while loading the video.":
@@ -148,6 +152,8 @@ export const MEDIA_MESSAGES = {
   "No games found": "Keine Spiele gefunden",
   "No games yet": "Noch keine Spiele",
   "No inline match": "Kein Inline-Match",
+  "No other clips yet": "Noch keine weiteren Clips",
+  "No other screenshots yet": "Noch keine weiteren Screenshots",
   "No posts yet": "Noch keine Beiträge",
   "No public clips yet": "Noch keine öffentlichen Clips",
   "No screenshots yet": "Noch keine Screenshots",
@@ -219,6 +225,9 @@ export const MEDIA_MESSAGES = {
   "Show one more": "Ein weiteres anzeigen",
   "Show the whole clip": "Ganzen Clip anzeigen",
   "Show {count} more": "{count} weitere anzeigen",
+  "Sign in to see more clips": "Melde dich an, um weitere Clips zu sehen",
+  "Sign in to see more screenshots":
+    "Melde dich an, um weitere Screenshots zu sehen",
   Source: "Quelle",
   Square: "Quadratisch",
   "Square app tile": "Quadratische App-Kachel",

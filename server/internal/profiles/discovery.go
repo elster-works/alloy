@@ -30,9 +30,10 @@ type FeedOptions struct {
 	// clips without a game.
 	GameID string
 	// AuthorID narrows to one author, with FeedFilterGame only.
-	AuthorID string
-	Cursor   string
-	Limit    int
+	AuthorID      string
+	ExcludeClipID string
+	Cursor        string
+	Limit         int
 }
 
 // Feed lists publicly listed clips for the home and game feeds. Every sort
@@ -40,6 +41,9 @@ type FeedOptions struct {
 func (s *Service) Feed(ctx context.Context, opts FeedOptions) (httpx.Page[clips.Clip], error) {
 	var w clips.Where
 	clips.PublicListing(&w, opts.Media)
+	if opts.ExcludeClipID != "" {
+		w.And("c.id <> " + w.Arg(opts.ExcludeClipID) + "::uuid")
+	}
 	if opts.Filter == FeedFilterGame {
 		if opts.GameID == games.UncategorisedID {
 			w.And("c.game_id is null")

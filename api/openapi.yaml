@@ -4143,6 +4143,8 @@ paths:
           placeholder id `00000000-0000-4000-8000-000000000000` selects clips
           with no game. `authorId` further narrows to one author and is only
           honoured with `filter=game`.
+        - `excludeClipId` drops one clip (used for "More clips" in the clip
+          viewer) with any filter.
 
         **Sort modes and ordering** (all tie-breaks are part of the contract;
         cursors rely on them):
@@ -4179,6 +4181,10 @@ paths:
         - name: authorId
           in: query
           description: Restrict to one author. Only applied with `filter=game`.
+          schema: { type: string, format: uuid }
+        - name: excludeClipId
+          in: query
+          description: Clip id to leave out of the page.
           schema: { type: string, format: uuid }
         - name: limit
           in: query

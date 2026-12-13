@@ -8,13 +8,14 @@ import type {
   FeedChipList,
   FeedSort,
   MediaFilter,
+  MediaKind,
 } from "@/api/schema.gen"
 
 import { clipListEdits } from "./clip-queries"
 import { createInfiniteList, type InfiniteList } from "./infinite-list"
 
 /**
- * The home and game feeds and their game chips.
+ * The home and game feeds, the feed's game chips, and "more clips" beside a clip.
  */
 
 /** Which clips a feed lists. */
@@ -26,9 +27,11 @@ export type FeedFilter = { media?: MediaFilter } & (
 const feedKeys = {
   page: "feed/page",
   chips: "feed/chips",
+  more: "feed/more",
 } as const
 
 const DEFAULT_FEED_LIMIT = 20
+const MORE_CLIPS_LIMIT = 12
 
 function filterKey(filter: FeedFilter): readonly string[] {
   const media = filter.media ?? "video"
@@ -100,4 +103,44 @@ export const getFeedChips = query(
   (media: MediaFilter = "video"): Promise<FeedChipList> =>
     api.listFeedChips({ query: { media } }),
   feedKeys.chips,
+)
+
+/**
+ * Recent clips to show beside a clip, excluding it. Prefers the same game when
+ * set, falling back to all recent clips if uncategorised or empty. `viewerId`
+ * separates cache entries per viewer (browse-gated instances return 401 when
+ * signed out).
+ */
+export const getMoreClips = query(
+  async (
+    clipId: string,
+    gameId: string | null,
+    media: MediaKind,
+    viewerId: string | null,
+  ): Promise<ClipPage> => {
+    void viewerId
+    if (gameId) {
+      const sameGame = await api.listFeed({
+        query: {
+          filter: "game",
+          gameId,
+          media,
+          sort: "recent",
+          excludeClipId: clipId,
+          limit: MORE_CLIPS_LIMIT,
+        },
+      })
+      if (sameGame.items.length > 0) return sameGame
+    }
+    return api.listFeed({
+      query: {
+        filter: "all",
+        media,
+        sort: "recent",
+        excludeClipId: clipId,
+        limit: MORE_CLIPS_LIMIT,
+      },
+    })
+  },
+  feedKeys.more,
 )

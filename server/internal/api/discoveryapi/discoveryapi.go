@@ -119,13 +119,14 @@ func (a *API) Register(r *httpx.Router) {
 func (a *API) listFeed(w http.ResponseWriter, r *http.Request) error {
 	q := httpx.NewQuery(r)
 	opts := profiles.FeedOptions{
-		Filter:   q.Enum("filter", profiles.FeedFilterAll, profiles.FeedFilterAll, profiles.FeedFilterGame),
-		Media:    mediaParam(q, clips.MediaVideo),
-		Sort:     q.Enum("sort", string(clips.SortRecent), string(clips.SortRecent), string(clips.SortTop)),
-		GameID:   uuidParam(q, "gameId"),
-		AuthorID: uuidParam(q, "authorId"),
-		Limit:    q.Limit(20, 50),
-		Cursor:   q.String("cursor", ""),
+		Filter:        q.Enum("filter", profiles.FeedFilterAll, profiles.FeedFilterAll, profiles.FeedFilterGame),
+		Media:         mediaParam(q, clips.MediaVideo),
+		Sort:          q.Enum("sort", string(clips.SortRecent), string(clips.SortRecent), string(clips.SortTop)),
+		GameID:        uuidParam(q, "gameId"),
+		AuthorID:      uuidParam(q, "authorId"),
+		ExcludeClipID: uuidParam(q, "excludeClipId"),
+		Limit:         q.Limit(20, 50),
+		Cursor:        q.String("cursor", ""),
 	}
 	if opts.Filter == profiles.FeedFilterGame && !q.Has("gameId") {
 		q.Validator().Add("gameId", "gameId is required when filter=game")
