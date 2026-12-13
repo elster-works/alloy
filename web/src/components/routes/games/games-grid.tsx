@@ -13,7 +13,7 @@ export function GamesGrid(props: GamesGridProps) {
         // The clip grid's columns, so game banners and clip thumbnails line
         // up the same way on every page.
         "grid gap-x-4 gap-y-7",
-        "[grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr))]",
+        "[grid-template-columns:repeat(auto-fill,minmax(min(360px,100%),1fr))]",
       )}
     >
       {props.children}
