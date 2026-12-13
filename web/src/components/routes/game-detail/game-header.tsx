@@ -3,7 +3,7 @@ import { createSignal, Show } from "solid-js"
 import type { GameListItem } from "@/api/schema.gen"
 import { GameLogo } from "@/components/game/game-logo"
 import { t, tp } from "@/i18n"
-import { APP_BANNER_HEIGHT_CLASS } from "@/lib/banner-layout"
+import { GAME_BANNER_HEIGHT_CLASS } from "@/lib/banner-layout"
 import { gameDisplayName } from "@/lib/game-display-name"
 import { formatCount } from "@/lib/number-format"
 import { MediaPlaceholder } from "@/ui/components/media-placeholder"
@@ -46,7 +46,7 @@ function GameHeroBanner(props: { game: GameListItem }) {
     <section
       class={cn(
         "bg-surface-raised relative w-full overflow-hidden",
-        APP_BANNER_HEIGHT_CLASS,
+        GAME_BANNER_HEIGHT_CLASS,
       )}
     >
       <MediaPlaceholder
