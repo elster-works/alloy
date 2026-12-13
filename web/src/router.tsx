@@ -23,7 +23,7 @@ import {
   requireSignUpOpen,
 } from "@/lib/auth-guards"
 import { getClip } from "@/lib/clip-queries"
-import { requireDesktopSignIn } from "@/lib/desktop-authorize"
+import { requireDeviceSignIn } from "@/lib/device-authorize"
 import { getGamesList } from "@/lib/game-queries"
 import { settingsHistory } from "@/lib/settings-location"
 import { getUserProfile, getUserProfileViewer } from "@/lib/user-queries"
@@ -191,11 +191,9 @@ const routes = defineRoutes([
         component: page(() => import("./routes/(auth)/_auth.login")),
       },
       {
-        path: "/desktop/authorize",
-        info: { guard: requireDesktopSignIn },
-        component: page(
-          () => import("./routes/(auth)/_auth.desktop.authorize"),
-        ),
+        path: "/device/authorize",
+        info: { guard: requireDeviceSignIn },
+        component: page(() => import("./routes/(auth)/_auth.device.authorize")),
       },
       {
         path: "/sign-up",

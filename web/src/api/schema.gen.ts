@@ -348,38 +348,38 @@ export type UserThemeList = {
 }
 
 /**
- * The host's literal IPv4 loopback callback with port 1024–65535 and no query, fragment or credentials.
+ * The client's literal IPv4 loopback callback with port 1024–65535 and no query, fragment or credentials.
  */
-export type DesktopCallback = string
+export type DeviceCallback = string
 
 /**
- * Random state generated and checked by the host.
+ * Random state generated and checked by the client.
  */
-export type DesktopState = string
+export type DeviceState = string
 
 /**
  * Unpadded base64url SHA-256 of the verifier (PKCE S256).
  */
-export type DesktopChallenge = string
+export type DeviceChallenge = string
 
-export type AuthorizeDesktopRequest = {
-  redirect_uri: DesktopCallback
-  state: DesktopState
-  code_challenge: DesktopChallenge
+export type AuthorizeDeviceRequest = {
+  redirect_uri: DeviceCallback
+  state: DeviceState
+  code_challenge: DeviceChallenge
   code_challenge_method: "S256"
   decision: "approve" | "deny"
   userId: string
   locale?: "en" | "de"
 }
 
-export type ExchangeDesktopCodeRequest = {
-  redirectUri: DesktopCallback
+export type ExchangeDeviceCodeRequest = {
+  redirectUri: DeviceCallback
   code: string
   codeVerifier: string
   deviceName?: string
 }
 
-export type DesktopSession = {
+export type DeviceSession = {
   sessionToken: string
   cookieExpiresAt: string
 }
@@ -393,7 +393,7 @@ export type DesktopSession = {
 export type AuthSessionSummary = {
   id: string
   current: boolean
-  clientKind: "web" | "desktop"
+  clientKind: "web" | "device"
   deviceName: string | null
   browser: "Firefox" | "Chrome" | "Edge" | "Safari" | "Opera" | null
   os: "Windows" | "macOS" | "Linux" | "Android" | "iOS" | "ChromeOS" | null
@@ -970,10 +970,6 @@ export type IdentifyGameResponse = {
  * Public, unauthenticated instance metadata.
  */
 export type InstanceInfo = {
-  product: "alloy"
-  features: {
-    desktopSignIn: boolean
-  }
   version: string
   uploadLimits: UploadLimits
   gameIdentificationEnabled: boolean
@@ -1487,25 +1483,25 @@ export interface Operations {
   signOut: {
     response: void
   }
-  /** Open desktop sign-in in the system browser — `GET /auth/desktop/authorize` */
-  startDesktopSignIn: {
+  /** Open device sign-in in the system browser — `GET /auth/device/authorize` */
+  startDeviceSignIn: {
     query: {
-      redirect_uri: DesktopCallback
-      state: DesktopState
-      code_challenge: DesktopChallenge
+      redirect_uri: DeviceCallback
+      state: DeviceState
+      code_challenge: DeviceChallenge
       code_challenge_method: "S256"
     }
     response: Response
   }
-  /** Confirm desktop access in the signed-in browser — `POST /auth/desktop/authorize` */
-  authorizeDesktop: {
+  /** Confirm device access in the signed-in browser — `POST /auth/device/authorize` */
+  authorizeDevice: {
     body: RawBody
     response: Response
   }
-  /** Exchange a one-time desktop code for a separate session — `POST /auth/desktop/token` */
-  exchangeDesktopCode: {
-    body: ExchangeDesktopCodeRequest
-    response: DesktopSession
+  /** Exchange a one-time device code for a separate session — `POST /auth/device/token` */
+  exchangeDeviceCode: {
+    body: ExchangeDeviceCodeRequest
+    response: DeviceSession
   }
   /** Reactivate a self-disabled account and sign in — `POST /auth/reactivate` */
   reactivateAccount: {
@@ -2315,9 +2311,9 @@ export const OPERATIONS: Readonly<
 > = {
   getSession: ["GET", "/auth/session"],
   signOut: ["DELETE", "/auth/session"],
-  startDesktopSignIn: ["GET", "/auth/desktop/authorize"],
-  authorizeDesktop: ["POST", "/auth/desktop/authorize"],
-  exchangeDesktopCode: ["POST", "/auth/desktop/token"],
+  startDeviceSignIn: ["GET", "/auth/device/authorize"],
+  authorizeDevice: ["POST", "/auth/device/authorize"],
+  exchangeDeviceCode: ["POST", "/auth/device/token"],
   reactivateAccount: ["POST", "/auth/reactivate"],
   startPasskeySignUp: ["POST", "/auth/passkey/sign-up/options"],
   finishPasskeySignUp: ["POST", "/auth/passkey/sign-up/verify"],

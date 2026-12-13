@@ -145,10 +145,10 @@ func (a *API) Register(r *httpx.Router) {
 	r.Handle("signOut", "DELETE", "/auth/session", a.signOut, httpx.Use(standard))
 	r.Handle("reactivateAccount", "POST", "/auth/reactivate", a.reactivateAccount, httpx.Use(standard))
 
-	r.Handle("startDesktopSignIn", "GET", "/auth/desktop/authorize", a.startDesktopSignIn)
-	r.Handle("authorizeDesktop", "POST", "/auth/desktop/authorize", a.authorizeDesktop,
+	r.Handle("startDeviceSignIn", "GET", "/auth/device/authorize", a.startDeviceSignIn)
+	r.Handle("authorizeDevice", "POST", "/auth/device/authorize", a.authorizeDevice,
 		httpx.Use(strict), httpx.MaxBody(4096))
-	r.Handle("exchangeDesktopCode", "POST", "/auth/desktop/token", a.exchangeDesktopCode,
+	r.Handle("exchangeDeviceCode", "POST", "/auth/device/token", a.exchangeDeviceCode,
 		httpx.Use(standard), httpx.MaxBody(4096))
 
 	r.Handle("startPasskeySignUp", "POST", "/auth/passkey/sign-up/options", a.startPasskeySignUp, httpx.Use(strict))

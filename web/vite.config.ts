@@ -119,10 +119,13 @@ export default defineConfig(({ mode }) => ({
     host: true,
     port: 5173,
     strictPort: true,
-    // The API server owns CORS; Vite serves the app and proxies /api.
+    // The API server owns CORS; Vite serves the app and proxies /api and discovery.
     cors: false,
     fs: { allow: [workspaceRoot] },
-    proxy: { "/api": apiProxy(mode) },
+    proxy: {
+      "/api": apiProxy(mode),
+      "/.well-known/alloy": apiProxy(mode),
+    },
   },
   preview: { host: true, port: 5173, strictPort: true },
   build: {

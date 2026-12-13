@@ -510,11 +510,13 @@ func TestShell(t *testing.T) {
 		t.Errorf("POST known API path: got %d %q", r.status, r.body)
 	}
 
-	// /health exactly, without a health route, is the plain 404.
-	req := httptest.NewRequest("GET", "/health", nil)
-	rec := httptest.NewRecorder()
-	if err := f.web.Serve(rec, req); err != nil || rec.Code != 404 || rec.Body.String() != "404 Not Found" {
-		t.Errorf("/health without route: %d %q", rec.Code, rec.Body.String())
+	// /health and /.well-known/alloy without mounted routes get the plain 404.
+	for _, path := range []string{"/health", "/.well-known/alloy"} {
+		req := httptest.NewRequest("GET", path, nil)
+		rec := httptest.NewRecorder()
+		if err := f.web.Serve(rec, req); err != nil || rec.Code != 404 || rec.Body.String() != "404 Not Found" {
+			t.Errorf("%s without route: %d %q", path, rec.Code, rec.Body.String())
+		}
 	}
 }
 
@@ -577,8 +579,8 @@ func TestSignInGate(t *testing.T) {
 		{"/enroll", 200},
 		{"/recover", 200},
 		{"/login/", 302},
-		{"/desktop/authorize", 200},
-		{"/desktop/authorize/", 302},
+		{"/device/authorize", 200},
+		{"/device/authorize/", 302},
 		{"/recovery-key", 302},
 		{"/games/cs2/clips/" + visibleID, 200},
 		{"/games/cs2/clips/22222222-2222-2222-2222-222222222222", 302},
@@ -749,18 +751,18 @@ func TestAcceptedEncodings(t *testing.T) {
 	}
 }
 
-func TestDesktopContentPolicies(t *testing.T) {
+func TestDeviceContentPolicies(t *testing.T) {
 	f := newFixture(t)
 	for _, tc := range []struct {
 		path, kind, status string
 		consent, media     bool
 	}{
-		{"/desktop/authorize", "web", "active", true, false},
-		{"/desktop/authorize", "desktop", "active", true, false},
+		{"/device/authorize", "web", "active", true, false},
+		{"/device/authorize", "device", "active", true, false},
 		{"/login", "web", "active", false, false},
 		{"/library", "web", "active", false, false},
-		{"/library", "desktop", "disabled", false, false},
-		{"/", "desktop", "active", false, true},
+		{"/library", "device", "disabled", false, false},
+		{"/", "device", "active", false, true},
 	} {
 		f.sessions.data = &auth.SessionData{User: auth.User{Status: tc.status}, Session: auth.Session{ClientKind: tc.kind}}
 		r := f.do(t, "GET", tc.path)
@@ -775,7 +777,7 @@ func TestDesktopContentPolicies(t *testing.T) {
 			t.Errorf("%+v: %s", tc, csp)
 		}
 		if (tc.consent || tc.media) && r.header.Get("Cache-Control") != "private, no-store" {
-			t.Errorf("desktop response is cacheable: %+v", tc)
+			t.Errorf("device response is cacheable: %+v", tc)
 		}
 	}
 }

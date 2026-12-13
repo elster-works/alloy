@@ -6,7 +6,7 @@ import { join } from "node:path"
 
 import { expect, test as base, type Page } from "@playwright/test"
 
-import type { ClipPage, DesktopSession } from "../src/api/schema.gen"
+import type { ClipPage, DeviceSession } from "../src/api/schema.gen"
 
 const test = base.extend<{ loopback: string; desktop: Page; slots: string }>({
   slots: "window-controls recording settings library library-search reconnect",
@@ -57,11 +57,18 @@ const test = base.extend<{ loopback: string; desktop: Page; slots: string }>({
     use,
   ) => {
     if (!baseURL) throw new Error("Missing server")
-    const instance = await request.get("/api/v1/instance")
-    expect(await instance.json()).toMatchObject({
+    const wellKnown = await request.get("/.well-known/alloy")
+    expect(wellKnown.status()).toBe(200)
+    const discovery: {
+      product: string
+      apiVersion: number
+      endpoints: { api: string; web: string }
+    } = await wellKnown.json()
+    expect(discovery).toMatchObject({
       product: "alloy",
-      features: { desktopSignIn: true },
+      apiVersion: 1,
     })
+    expect(discovery.endpoints.api).toBe(`${discovery.endpoints.web}/api/v1`)
     expect(
       await (await request.get("/api/v1/instance/auth")).json(),
     ).toMatchObject({ setupRequired: false })
@@ -69,7 +76,7 @@ const test = base.extend<{ loopback: string; desktop: Page; slots: string }>({
     await signIn(page)
     await page.goto(path)
     await expect(page.getByText(/as alice\?/)).toBeVisible()
-    await page.getByRole("button", { name: "Authorize desktop app" }).click()
+    await page.getByRole("button", { name: "Authorize device" }).click()
     await page.waitForURL(redirectUri + "?**")
     const callback = new URL(page.url()).searchParams
     expect(callback.get("state")).toBe(state)
@@ -80,12 +87,12 @@ const test = base.extend<{ loopback: string; desktop: Page; slots: string }>({
       redirectUri,
       deviceName: "Test laptop",
     }
-    const token = await request.post("/api/v1/auth/desktop/token", { data })
+    const token = await request.post("/api/v1/auth/device/token", { data })
     expect(token.status()).toBe(200)
     expect(token.headers()["set-cookie"]).toBeUndefined()
-    const credentials: DesktopSession = await token.json()
+    const credentials: DeviceSession = await token.json()
     expect(
-      (await request.post("/api/v1/auth/desktop/token", { data })).status(),
+      (await request.post("/api/v1/auth/device/token", { data })).status(),
     ).toBe(400)
 
     // A separate cookie store with only the native HttpOnly cookie.
@@ -153,14 +160,14 @@ function handoff(loopback: string) {
       .digest("base64url"),
   })
   return {
-    path: "/api/v1/auth/desktop/authorize?" + params,
+    path: "/api/v1/auth/device/authorize?" + params,
     redirectUri,
     state,
     codeVerifier,
   }
 }
 
-test("desktop consent survives login and Cancel only sends the denial and state", async ({
+test("device consent survives login and Cancel only sends the denial and state", async ({
   page,
   loopback,
 }) => {
@@ -170,7 +177,7 @@ test("desktop consent survives login and Cancel only sends the denial and state"
   await signIn(page)
   await page.reload()
   await expect(
-    page.getByRole("heading", { name: "Connect Alloy Desktop" }),
+    page.getByRole("heading", { name: "Authorize device" }),
   ).toBeVisible()
   await expect(page.getByText(/as alice\?/)).toBeVisible()
   await page.getByRole("button", { name: "Cancel" }).click()
@@ -184,7 +191,7 @@ test("desktop signs in through a browser and the device can be revoked independe
   desktop,
 }) => {
   await page.goto("/settings/account")
-  const device = page.getByText("Alloy Desktop on Test laptop")
+  const device = page.getByText("Test laptop", { exact: true })
   await expect(device).toBeVisible()
   await page.getByRole("button", { name: "Sign out this session" }).click()
   await page.getByRole("button", { name: "Sign out", exact: true }).click()

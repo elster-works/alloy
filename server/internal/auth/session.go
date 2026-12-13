@@ -259,18 +259,18 @@ func (s *Sessions) Create(ctx context.Context, r *http.Request, userID string) (
 	return s.create(ctx, r, userID, nil)
 }
 
-// DesktopGrant ties the exchange to the browser session that confirmed it.
+// DeviceGrant ties the exchange to the browser session that confirmed it.
 // Once issued, the two sessions have independent lifetimes.
-type DesktopGrant struct {
+type DeviceGrant struct {
 	BrowserSessionID string
 	DeviceName       string
 }
 
-func (s *Sessions) CreateDesktop(ctx context.Context, r *http.Request, userID string, grant DesktopGrant) (string, *SessionData, error) {
+func (s *Sessions) CreateDevice(ctx context.Context, r *http.Request, userID string, grant DeviceGrant) (string, *SessionData, error) {
 	return s.create(ctx, r, userID, &grant)
 }
 
-func (s *Sessions) create(ctx context.Context, r *http.Request, userID string, grant *DesktopGrant) (token string, data *SessionData, err error) {
+func (s *Sessions) create(ctx context.Context, r *http.Request, userID string, grant *DeviceGrant) (token string, data *SessionData, err error) {
 	token = RandomToken(32)
 	now := s.now()
 	userAgent := r.UserAgent()
@@ -302,7 +302,7 @@ func (s *Sessions) create(ctx context.Context, r *http.Request, userID string, g
 			if err != nil {
 				return err
 			}
-			kind, device = "desktop", grant.DeviceName
+			kind, device = "device", grant.DeviceName
 		}
 		return tx.QueryRow(ctx,
 			`insert into auth_session as s

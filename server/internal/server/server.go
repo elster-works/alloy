@@ -256,6 +256,7 @@ func (a *App) build(ctx context.Context) error {
 		Classifier:       classifier,
 		Logger:           a.scoped("admin"),
 		Version:          Version,
+		PublicServerURL:  e.PublicServerURL,
 		WithAdminAccess:  a.Identity.WithAdminAccess,
 		Lockout:          a.Identity.LockoutCheck(),
 		TranscodingHook:  mediaqueue.TranscodingHook,

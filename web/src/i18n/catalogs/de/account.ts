@@ -12,19 +12,17 @@ export const ACCOUNT_MESSAGES = {
   "Add or replace avatar": "Avatar hinzufügen oder ersetzen",
   "Add or replace banner": "Banner hinzufügen oder ersetzen",
   "Add passkey": "Passkey hinzufügen",
-  "Alloy Desktop": "Alloy Desktop",
-  "Alloy Desktop on {device}": "Alloy Desktop auf {device}",
   "Alloy recovery key": "Alloy-Wiederherstellungsschlüssel",
   "Already have an account?": "Hast du schon ein Konto?",
   "Auth attempt cancelled.": "Authentifizierungsversuch abgebrochen.",
-  "Authorize desktop app": "Desktop-App autorisieren",
+  "Authorize device": "Gerät autorisieren",
+  "Authorized device": "Autorisiertes Gerät",
   Avatar: "Profilbild",
   "Avatar imported from your sign-in provider":
     "Avatar von deinem Anmeldeanbieter importiert",
   "Avatar imported from {provider}": "Avatar von {provider} importiert",
   "Back to sign in": "Zurück zur Anmeldung",
   Banner: "Banner",
-  "Connect Alloy Desktop": "Alloy Desktop verbinden",
   Connected: "Verbunden",
   "Connected as {label}": "Verbunden als {label}",
   "Continue with a passkey": "Mit Passkey fortfahren",
@@ -125,8 +123,8 @@ export const ACCOUNT_MESSAGES = {
   "Not linked": "Nicht verknüpft",
   "Not now": "Nicht jetzt",
   "Not your account?": "Nicht dein Konto?",
-  "Only continue if you started this request in the desktop app. You can sign it out later in your account settings.":
-    "Fahre nur fort, wenn du diese Anfrage in der Desktop-App gestartet hast. Du kannst die App später in deinen Kontoeinstellungen abmelden.",
+  "Only continue if you started this request on this device. You can sign it out later in your account settings.":
+    "Fahre nur fort, wenn du diese Anfrage auf diesem Gerät gestartet hast. Du kannst es später in deinen Kontoeinstellungen abmelden.",
   "Open account menu for {name}": "Kontomenü für {name} öffnen",
   "Open library": "Bibliothek öffnen",
   "Open the link in a browser that does.":
@@ -175,8 +173,8 @@ export const ACCOUNT_MESSAGES = {
   "Sign in": "Anmelden",
   "Sign in again before linking this account.":
     "Melde dich erneut an, bevor du dieses Konto verknüpfst.",
-  "Sign in to Alloy Desktop on this computer as {username}?":
-    "Auf diesem Computer als {username} bei Alloy Desktop anmelden?",
+  "Sign in to this device as {username}?":
+    "Auf diesem Gerät als {username} anmelden?",
   "Sign in without a password using your device or hardware key.":
     "Melde dich ohne Passwort mit deinem Gerät oder Hardware-Schlüssel an.",
   "Sign out": "Abmelden",
@@ -227,8 +225,8 @@ export const ACCOUNT_MESSAGES = {
     "Das entfernt dauerhaft jeden Clip, den du hochgeladen hast.",
   "This removes their sessions and clips. It can't be undone.":
     "Das entfernt ihre Sitzungen und Clips. Es kann nicht rückgängig gemacht werden.",
-  "This sign-in link is invalid. Start again from Alloy Desktop.":
-    "Dieser Anmeldelink ist ungültig. Starte die Anmeldung in Alloy Desktop erneut.",
+  "This sign-in link is invalid. Start again from the app.":
+    "Dieser Anmeldelink ist ungültig. Starte die Anmeldung in der App erneut.",
   "This user doesn't exist.": "Diesen Nutzer gibt es nicht.",
   "To make a new one, go to Settings → Account → Recovery key.":
     "Einen neuen erstellst du unter Einstellungen → Konto → Wiederherstellungsschlüssel.",

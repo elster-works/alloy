@@ -25,7 +25,8 @@ Production requires an `https:` URL that is not a loopback host.
    outside production no web routes are registered. In development the Vite
    dev server serves the app and proxies `/api`.
 4. Matching order: the API routes (`/api/v1/...` and the unversioned
-   aliases listed in `api/README.md`) and `GET /health` first, then
+   aliases listed in `api/README.md`), `GET /health`, and
+   `GET /.well-known/alloy` first, then
    `/assets/*`, then the fixed static files, then a catch-all that serves
    the app shell. The web routes answer only `GET` and `HEAD`. Any other
    method on a non-API path gets the plain-text 404 (section 6).
@@ -109,14 +110,15 @@ section 2.
 Steps, in order:
 
 1. A pathname that starts with `/api/` never reaches this step: an unknown
-   API path gets the JSON error of section 6, never HTML, and `/health` is
-   the probe endpoint. `/api` without a trailing slash and `/health/` get
+   API path gets the JSON error of section 6, never HTML, `/health` is
+   the probe endpoint, and `/.well-known/alloy` is the discovery document.
+   `/api` without a trailing slash and `/health/` get
    the app shell.
 2. Compute the clip head (section 5). It is non-empty only for a clip
    permalink whose clip an anonymous visitor may see.
 3. **Sign-in gate.** If the instance setting "require sign-in to browse" is
    on, and the pathname is not exactly one of `/login`, `/setup`,
-   `/sign-up`, `/enroll`, `/recover`, `/desktop/authorize` (no trailing slash),
+   `/sign-up`, `/enroll`, `/recover`, `/device/authorize` (no trailing slash),
    and the clip head is empty, the user needs a session. Without one, or when
    the session user's status is not `active`, answer
    `302 Found` with `Location: /login` (no return-path parameter). This is
@@ -125,7 +127,7 @@ Steps, in order:
    (`/recovery-key` is not on the list, so anonymous visitors there are
    redirected too.)
 4. Headers: `Content-Type: text/html; charset=utf-8`, `Cache-Control: no-cache`.
-   The confirmation page and active desktop sessions use
+   The confirmation page and active device sessions use
    `Cache-Control: private, no-store`. The shell checks the session cookie
    to select its policy even when browsing is public. On `HEAD` the
    response ends here, with no body and no
@@ -364,15 +366,15 @@ static files, media, `/health`, errors and 404s:
   without the `'nonce-NONCE'` source, since nothing there can use one. `img-src https:` allows OAuth avatars and SteamGridDB
   artwork.
 
-  The shell has two narrowly scoped exceptions for desktop integration.
+  The shell has two narrowly scoped exceptions for native client integration.
 
-  - The browser confirmation document at `/desktop/authorize` uses
+  - The browser confirmation document at `/device/authorize` uses
     `frame-ancestors 'none'` and `X-Frame-Options: DENY`. Its `form-action`
     also allows `http://127.0.0.1:*/callback` for the server redirect.
     The sign-in redirects use `Referrer-Policy: no-referrer`.
-  - For an active desktop session, the shell permits image previews from
+  - For an active device session, the shell permits image previews from
     `/thumbnail/` and `/media/` and video previews from `/media/` on
-    `http://127.0.0.1:*`. The desktop host authorizes the preview requests.
+    `http://127.0.0.1:*`. The native host authorizes the preview requests.
     `connect-src` stays `'self'` for every session. Uploads and exports of
     local captures run in the native client. Ordinary browser sessions
     retain the default policy.

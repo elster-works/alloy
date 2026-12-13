@@ -1,6 +1,6 @@
 import type { SearchParams } from "@solidjs/router"
 
-import type { AuthorizeDesktopRequest } from "@/api/schema.gen"
+import type { AuthorizeDeviceRequest } from "@/api/schema.gen"
 
 import type { RouteGuard } from "./auth-guards"
 
@@ -8,14 +8,14 @@ import type { RouteGuard } from "./auth-guards"
 // has the form-action and frame-ancestors policies needed for consent.
 export const isConsentDocument =
   typeof window !== "undefined" &&
-  window.location.pathname === "/desktop/authorize"
+  window.location.pathname === "/device/authorize"
 
-// The host binds a random IPv4 loopback port. Match its literal callback,
+// The client binds a random IPv4 loopback port. Match its literal callback,
 // without URL normalization, credentials, query parameters or fragments.
 // The server repeats all checks on the form submission.
-export function parseDesktopRequest(
+export function parseDeviceRequest(
   query: SearchParams,
-): Omit<AuthorizeDesktopRequest, "userId" | "locale" | "decision"> | null {
+): Omit<AuthorizeDeviceRequest, "userId" | "locale" | "decision"> | null {
   const { redirect_uri, state, code_challenge, code_challenge_method } = query
   if (
     typeof redirect_uri !== "string" ||
@@ -34,10 +34,10 @@ export function parseDesktopRequest(
 }
 
 /** Preserve just the handoff through passkey, OIDC and account linking. */
-export const requireDesktopSignIn: RouteGuard = ({ session, query }) => {
+export const requireDeviceSignIn: RouteGuard = ({ session, query }) => {
   if (session) return null
-  const request = parseDesktopRequest(query)
+  const request = parseDeviceRequest(query)
   if (!request) return null
-  const target = "/desktop/authorize?" + new URLSearchParams(request)
+  const target = "/device/authorize?" + new URLSearchParams(request)
   return "/login?" + new URLSearchParams({ redirect: target })
 }

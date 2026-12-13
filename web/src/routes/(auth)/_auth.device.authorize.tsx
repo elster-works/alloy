@@ -2,13 +2,13 @@ import { onSettled, Show } from "solid-js"
 
 import { apiUrl } from "@/api/client"
 import { getRuntimeLocale, t } from "@/i18n"
-import { isConsentDocument, parseDesktopRequest } from "@/lib/desktop-authorize"
+import { isConsentDocument, parseDeviceRequest } from "@/lib/device-authorize"
 import { useRouteSearch } from "@/lib/route-search"
 import { currentUser } from "@/lib/session"
 import { Button } from "@/ui/components/button"
 
-export default function DesktopAuthorizePage() {
-  const request = useRouteSearch(parseDesktopRequest)
+export default function DeviceAuthorizePage() {
+  const request = useRouteSearch(parseDeviceRequest)
   // Signing in (including linking an account) can navigate here inside
   // a /login document. Reload only the sanitized handoff before showing it.
   if (!isConsentDocument && request()) {
@@ -16,7 +16,7 @@ export default function DesktopAuthorizePage() {
       const params = request()
       if (params)
         window.location.replace(
-          "/desktop/authorize?" + new URLSearchParams(params),
+          "/device/authorize?" + new URLSearchParams(params),
         )
     })
     return null
@@ -24,13 +24,13 @@ export default function DesktopAuthorizePage() {
   return (
     <>
       <h1 class="text-foreground mb-3 text-2xl font-semibold tracking-tight">
-        {t("Connect Alloy Desktop")}
+        {t("Authorize device")}
       </h1>
       <Show
         when={request()}
         fallback={
           <p role="alert" class="text-foreground-muted text-base">
-            {t("This sign-in link is invalid. Start again from Alloy Desktop.")}
+            {t("This sign-in link is invalid. Start again from the app.")}
           </p>
         }
       >
@@ -39,23 +39,20 @@ export default function DesktopAuthorizePage() {
             {(user) => (
               <>
                 <p class="text-foreground-muted mb-3 text-base">
-                  {t(
-                    "Sign in to Alloy Desktop on this computer as {username}?",
-                    {
-                      username: user().username,
-                    },
-                  )}
+                  {t("Sign in to this device as {username}?", {
+                    username: user().username,
+                  })}
                 </p>
                 <p class="text-foreground-muted mb-7 text-sm leading-relaxed">
                   {t(
-                    "Only continue if you started this request in the desktop app. You can sign it out later in your account settings.",
+                    "Only continue if you started this request on this device. You can sign it out later in your account settings.",
                   )}
                 </p>
                 {/* A real form navigation keeps the code out of the web app.
-                    The server redirects to the host's loopback listener. */}
+                    The server redirects to the client's loopback listener. */}
                 <form
                   method="post"
-                  action={apiUrl("authorizeDesktop")}
+                  action={apiUrl("authorizeDevice")}
                   class="flex flex-col gap-2"
                 >
                   <input
@@ -87,7 +84,7 @@ export default function DesktopAuthorizePage() {
                     size="lg"
                     disabled={user().status !== "active"}
                   >
-                    {t("Authorize desktop app")}
+                    {t("Authorize device")}
                   </Button>
                   <Button
                     type="submit"

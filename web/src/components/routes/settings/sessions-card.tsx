@@ -180,7 +180,7 @@ function SessionRow(props: {
     <ListItem>
       <span class="border-border inline-flex size-8 shrink-0 items-center justify-center rounded-md border">
         <Show
-          when={props.session.clientKind === "desktop"}
+          when={props.session.clientKind === "device"}
           fallback={
             <Show when={mobile()} fallback={<GlobeIcon class="size-4" />}>
               <SmartphoneIcon class="size-4" />
@@ -228,10 +228,8 @@ function SessionRow(props: {
 }
 
 function sessionTitle(session: AuthSessionSummary): string {
-  if (session.clientKind === "desktop") {
-    return session.deviceName
-      ? t("Alloy Desktop on {device}", { device: session.deviceName })
-      : t("Alloy Desktop")
+  if (session.clientKind === "device") {
+    return session.deviceName ?? t("Authorized device")
   }
   if (session.browser && session.os) {
     return t("{browser} on {os}", { browser: session.browser, os: session.os })

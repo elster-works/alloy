@@ -58,6 +58,7 @@ func TestServesThroughFullStack(t *testing.T) {
 	client := testutil.Serve(t, app.Handler())
 
 	client.Get("/health").Expect(t, 200)
+	client.Get("/.well-known/alloy").Expect(t, 200)
 	spectest.Check(t, client.Get("/api/v1/feed").Expect(t, 200), "listFeed")
 	spectest.Check(t, client.Get("/api/v1/instance/auth").Expect(t, 200), "getPublicAuthConfig")
 	spectest.Check(t, client.Get("/api/v1/games").Expect(t, 200), "listGames")

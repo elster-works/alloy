@@ -159,7 +159,7 @@ func (h *Web) Serve(w http.ResponseWriter, r *http.Request) error {
 		// An unknown API path never returns HTML.
 		return httpx.NotFound()
 	}
-	if path == "/health" {
+	if path == "/health" || path == "/.well-known/alloy" {
 		writeNotFound(w)
 		return nil
 	}
@@ -170,7 +170,7 @@ func (h *Web) Serve(w http.ResponseWriter, r *http.Request) error {
 // browse. Exact paths only.
 func publicPage(path string) bool {
 	switch path {
-	case "/login", "/setup", "/sign-up", "/enroll", "/recover", "/desktop/authorize":
+	case "/login", "/setup", "/sign-up", "/enroll", "/recover", "/device/authorize":
 		return true
 	}
 	return false
@@ -189,7 +189,7 @@ func (h *Web) serveShell(w http.ResponseWriter, r *http.Request) error {
 		return head
 	}
 
-	// The gate and the desktop-only media policy share a session lookup.
+	// The gate and the device-only media policy share a session lookup.
 	// Requests without a cookie still need no database round trip.
 	session, err := h.sessions.Get(r)
 	if err != nil {
@@ -207,12 +207,12 @@ func (h *Web) serveShell(w http.ResponseWriter, r *http.Request) error {
 	suffix := cspSuffix
 	header["Cache-Control"] = noCache
 	switch {
-	case path == "/desktop/authorize":
+	case path == "/device/authorize":
 		suffix = consentCSPSuffix
 		header.Set("X-Frame-Options", "DENY")
 		header.Set("Cache-Control", "private, no-store")
-	case active && session.Session.ClientKind == "desktop":
-		suffix = desktopCSPSuffix
+	case active && session.Session.ClientKind == "device":
+		suffix = deviceCSPSuffix
 		header.Set("Cache-Control", "private, no-store")
 	}
 	header.Set("Content-Security-Policy", cspPrefix+nonce+suffix)
@@ -275,15 +275,15 @@ var cspPrefix, cspSuffix = func() (string, string) {
 }()
 
 // Chromium applies form-action to redirects too. Only the confirmation
-// document needs to reach the desktop's callback.
+// document needs to reach the native client's callback.
 var consentCSPSuffix = strings.NewReplacer(
 	"frame-ancestors 'self'", "frame-ancestors 'none'",
 	"form-action 'self'", "form-action 'self' http://127.0.0.1:*/callback",
 ).Replace(cspSuffix)
 
-// The desktop host authorizes local image and video previews on a random
+// The native host authorizes local image and video previews on a random
 // port. Page scripts can still only fetch from the server's own origin.
-var desktopCSPSuffix = strings.NewReplacer(
+var deviceCSPSuffix = strings.NewReplacer(
 	"img-src 'self'", "img-src 'self' http://127.0.0.1:*/thumbnail/ http://127.0.0.1:*/media/",
 	"media-src 'self'", "media-src 'self' http://127.0.0.1:*/media/",
 ).Replace(cspSuffix)

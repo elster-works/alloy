@@ -17,13 +17,13 @@ import (
 )
 
 const (
-	desktopAuthorize = "/api/v1/auth/desktop/authorize"
-	desktopToken     = "/api/v1/auth/desktop/token"
-	desktopForm      = "application/x-www-form-urlencoded"
-	callbackURL      = "http://127.0.0.1:49153/callback"
+	deviceAuthorize = "/api/v1/auth/device/authorize"
+	deviceToken     = "/api/v1/auth/device/token"
+	deviceForm      = "application/x-www-form-urlencoded"
+	callbackURL     = "http://127.0.0.1:49153/callback"
 )
 
-func desktopRequest(verifier string) url.Values {
+func deviceRequest(verifier string) url.Values {
 	return url.Values{
 		"redirect_uri":          {callbackURL},
 		"code_challenge":        {auth.HashToken(verifier)},
@@ -32,16 +32,16 @@ func desktopRequest(verifier string) url.Values {
 	}
 }
 
-func desktopClient(f *fixture) *testutil.Client {
+func nativeClient(f *fixture) *testutil.Client {
 	c := *f.browser
 	c.Header = http.Header{"User-Agent": {"Alloy-Desktop/0.1.3 (linux; x86_64)"}}
 	return &c
 }
 
-func confirmDesktop(t *testing.T, browser *testutil.Client, params url.Values) string {
+func confirmDevice(t *testing.T, browser *testutil.Client, params url.Values) string {
 	t.Helper()
 	params.Set("decision", "approve")
-	res := spectest.Check(t, browser.Do("POST", desktopAuthorize, strings.NewReader(params.Encode()), "Content-Type", desktopForm).Expect(t, 302), "authorizeDesktop")
+	res := spectest.Check(t, browser.Do("POST", deviceAuthorize, strings.NewReader(params.Encode()), "Content-Type", deviceForm).Expect(t, 302), "authorizeDevice")
 	callback, err := res.Location()
 	if err != nil {
 		t.Fatal(err)
@@ -61,14 +61,14 @@ func confirmDesktop(t *testing.T, browser *testutil.Client, params url.Values) s
 	return values.Get("code")
 }
 
-func TestDesktopSignIn(t *testing.T) {
+func TestDeviceSignIn(t *testing.T) {
 	f := newFixture(t)
 	user := f.user(testutil.UserOptions{})
-	browser, native := f.signedIn(user.ID), desktopClient(f)
+	browser, native := f.signedIn(user.ID), nativeClient(f)
 	verifier := auth.RandomToken(32)
-	params := desktopRequest(verifier)
-	target := "/desktop/authorize?" + params.Encode()
-	start := f.call(browser, "startDesktopSignIn", "GET", desktopAuthorize+"?"+params.Encode(), nil).Expect(t, 302)
+	params := deviceRequest(verifier)
+	target := "/device/authorize?" + params.Encode()
+	start := f.call(browser, "startDeviceSignIn", "GET", deviceAuthorize+"?"+params.Encode(), nil).Expect(t, 302)
 	if got := start.Header.Get("Location"); got != target {
 		t.Fatalf("confirmation redirect: %s", got)
 	}
@@ -77,26 +77,26 @@ func TestDesktopSignIn(t *testing.T) {
 	}
 	params.Set("locale", "de")
 	params.Set("userId", user.ID)
-	code := confirmDesktop(t, browser, params)
+	code := confirmDevice(t, browser, params)
 	if f.count(`select count(*) from auth_challenge where user_id=$1 and identifier=$2 and challenge=$3
-		and expires_at > now() and expires_at <= now() + interval '2 minutes'`, user.ID, desktopCodeID(code, callbackURL), auth.HashToken(verifier)) != 1 {
+		and expires_at > now() and expires_at <= now() + interval '2 minutes'`, user.ID, deviceCodeID(code, callbackURL), auth.HashToken(verifier)) != 1 {
 		t.Fatal("expected a short-lived hashed challenge")
 	}
 
 	body := map[string]string{"code": code, "redirectUri": callbackURL, "codeVerifier": auth.RandomToken(32), "deviceName": "  My   PC\t🌻\u202e\x00  "}
-	native.Do("POST", desktopToken, body).Expect(t, 400)
+	native.Do("POST", deviceToken, body).Expect(t, 400)
 	body["codeVerifier"] = verifier
 	for _, callback := range []string{"", "http://127.0.0.1:49154/callback", callbackURL + "?x=1"} {
 		body["redirectUri"] = callback
-		native.Do("POST", desktopToken, body).Expect(t, 400)
+		native.Do("POST", deviceToken, body).Expect(t, 400)
 	}
 	delete(body, "redirectUri")
-	native.Do("POST", desktopToken, body).Expect(t, 400)
+	native.Do("POST", deviceToken, body).Expect(t, 400)
 	body["redirectUri"] = callbackURL
 	for _, header := range [][2]string{{"Origin", publicOrigin}, {"Sec-Fetch-Site", "same-origin"}, {"Cookie", "x=y"}} {
-		native.Do("POST", desktopToken, body, header[0], header[1]).Expect(t, 403)
+		native.Do("POST", deviceToken, body, header[0], header[1]).Expect(t, 403)
 	}
-	res := f.call(native, "exchangeDesktopCode", "POST", desktopToken, spectest.Request(t, "exchangeDesktopCode", body)).Expect(t, 200)
+	res := f.call(native, "exchangeDeviceCode", "POST", deviceToken, spectest.Request(t, "exchangeDeviceCode", body)).Expect(t, 200)
 	var credentials struct {
 		SessionToken    string
 		CookieExpiresAt time.Time
@@ -104,44 +104,44 @@ func TestDesktopSignIn(t *testing.T) {
 	res.JSON(t, &credentials)
 	if len(res.Cookies()) != 0 || res.Header.Get("Cache-Control") != "private, no-store" ||
 		len(credentials.SessionToken) != 43 || time.Until(credentials.CookieExpiresAt) < auth.SessionCookieMaxAge-time.Minute {
-		t.Fatal("invalid desktop session response")
+		t.Fatal("invalid device session response")
 	}
-	f.call(native, "exchangeDesktopCode", "POST", desktopToken, body).Expect(t, 400)
-	desktop := f.browser.As(&http.Cookie{Name: auth.SessionCookie, Value: credentials.SessionToken, Path: "/"})
+	f.call(native, "exchangeDeviceCode", "POST", deviceToken, body).Expect(t, 400)
+	device := f.browser.As(&http.Cookie{Name: auth.SessionCookie, Value: credentials.SessionToken, Path: "/"})
 	sessionPath := "/api/v1/auth/session"
 	var data struct {
 		User    struct{ ID string }
 		Session struct{ ID string }
 	}
-	f.call(desktop, "getSession", "GET", sessionPath, nil).Expect(t, 200).JSON(t, &data)
+	f.call(device, "getSession", "GET", sessionPath, nil).Expect(t, 200).JSON(t, &data)
 	if data.User.ID != user.ID || data.Session.ID == "" {
-		t.Fatal("session cookie did not authenticate the desktop")
+		t.Fatal("session cookie did not authenticate the device")
 	}
 	sessions, err := f.sessions.ListForUser(f.ctx, user.ID, data.Session.ID)
-	if err != nil || len(sessions) != 2 || sessions[0].ClientKind != "desktop" ||
+	if err != nil || len(sessions) != 2 || sessions[0].ClientKind != "device" ||
 		sessions[0].DeviceName == nil || *sessions[0].DeviceName != "My PC 🌻" || sessions[1].ClientKind != "web" {
 		t.Fatalf("session labels: %v %v", sessions, err)
 	}
 	browser.Do("DELETE", sessionPath, nil).Expect(t, 204)
-	if strings.TrimSpace(string(desktop.Get(sessionPath).Expect(t, 200).Body)) == "null" {
-		t.Fatal("browser sign-out also revoked the desktop")
+	if strings.TrimSpace(string(device.Get(sessionPath).Expect(t, 200).Body)) == "null" {
+		t.Fatal("browser sign-out also revoked the device")
 	}
 	if removed, err := f.sessions.DeleteForUser(f.ctx, user.ID, data.Session.ID); err != nil || !removed {
-		t.Fatalf("desktop revocation: %v, %v", removed, err)
+		t.Fatalf("device revocation: %v, %v", removed, err)
 	}
-	if got := strings.TrimSpace(string(desktop.Get(sessionPath).Expect(t, 200).Body)); got != "null" {
-		t.Fatal("revoked desktop session was still valid")
+	if got := strings.TrimSpace(string(device.Get(sessionPath).Expect(t, 200).Body)); got != "null" {
+		t.Fatal("revoked device session was still valid")
 	}
 }
 
-func TestDesktopDecline(t *testing.T) {
+func TestDeviceDecline(t *testing.T) {
 	f := newFixture(t)
 	user := f.user(testutil.UserOptions{})
 	browser := f.signedIn(user.ID)
-	params := desktopRequest(auth.RandomToken(32))
+	params := deviceRequest(auth.RandomToken(32))
 	params.Set("userId", user.ID)
 	submit := func() *testutil.Response {
-		return browser.Do("POST", desktopAuthorize, strings.NewReader(params.Encode()), "Content-Type", desktopForm)
+		return browser.Do("POST", deviceAuthorize, strings.NewReader(params.Encode()), "Content-Type", deviceForm)
 	}
 	submit().Expect(t, 400)
 	params.Set("decision", "unknown")
@@ -149,7 +149,7 @@ func TestDesktopDecline(t *testing.T) {
 	params["decision"] = []string{"approve", "deny"}
 	submit().Expect(t, 400)
 	params.Set("decision", "deny")
-	res := spectest.Check(t, submit().Expect(t, 302), "authorizeDesktop")
+	res := spectest.Check(t, submit().Expect(t, 302), "authorizeDevice")
 	if got := res.Header.Get("Location"); got != callbackURL+"?error=access_denied&state="+params.Get("state") {
 		t.Errorf("decline redirect: %s", got)
 	}
@@ -162,15 +162,15 @@ func TestDesktopDecline(t *testing.T) {
 	}
 }
 
-func TestDesktopRequiresActiveApproval(t *testing.T) {
+func TestDeviceRequiresActiveApproval(t *testing.T) {
 	f := newFixture(t)
 	user := f.user(testutil.UserOptions{})
 	browser := f.signedIn(user.ID)
-	params := desktopRequest(auth.RandomToken(32))
+	params := deviceRequest(auth.RandomToken(32))
 	confirm := func(c *testutil.Client) *testutil.Response {
-		return c.Do("POST", desktopAuthorize, strings.NewReader(params.Encode()), "Content-Type", desktopForm)
+		return c.Do("POST", deviceAuthorize, strings.NewReader(params.Encode()), "Content-Type", deviceForm)
 	}
-	target := "/desktop/authorize?" + params.Encode()
+	target := "/device/authorize?" + params.Encode()
 	params.Set("userId", user.ID)
 	params.Set("decision", "approve")
 	if confirm(f.browser).Expect(t, 302).Header.Get("Location") != target {
@@ -187,7 +187,7 @@ func TestDesktopRequiresActiveApproval(t *testing.T) {
 	if got := confirm(browser).Expect(t, 302).Header.Get("Location"); got != "/setup" {
 		t.Errorf("setup: %s", got)
 	}
-	if got := browser.Get(desktopAuthorize+"?"+params.Encode()).Expect(t, 302).Header.Get("Location"); got != "/setup" {
+	if got := browser.Get(deviceAuthorize+"?"+params.Encode()).Expect(t, 302).Header.Get("Location"); got != "/setup" {
 		t.Errorf("setup: %s", got)
 	}
 	if f.count("select count(*) from auth_challenge") != 0 {
@@ -195,16 +195,16 @@ func TestDesktopRequiresActiveApproval(t *testing.T) {
 	}
 }
 
-func TestDesktopExchangeRechecksGrant(t *testing.T) {
+func TestDeviceExchangeRechecksGrant(t *testing.T) {
 	f := newFixture(t)
-	native := desktopClient(f)
+	native := nativeClient(f)
 	for _, change := range []string{"expired", "revoked", "suspended", "disabled", "deleted"} {
 		user := f.user(testutil.UserOptions{})
 		browser := f.signedIn(user.ID)
 		verifier := auth.RandomToken(32)
-		params := desktopRequest(verifier)
+		params := deviceRequest(verifier)
 		params.Set("userId", user.ID)
-		code := confirmDesktop(t, browser, params)
+		code := confirmDevice(t, browser, params)
 		status := 403
 		switch change {
 		case "expired":
@@ -220,17 +220,17 @@ func TestDesktopExchangeRechecksGrant(t *testing.T) {
 			f.exec(`delete from "user" where id=$1`, user.ID)
 			status = 400
 		}
-		f.call(native, "exchangeDesktopCode", "POST", desktopToken, map[string]string{"code": code, "redirectUri": callbackURL, "codeVerifier": verifier}).Expect(t, status)
+		f.call(native, "exchangeDeviceCode", "POST", deviceToken, map[string]string{"code": code, "redirectUri": callbackURL, "codeVerifier": verifier}).Expect(t, status)
 	}
-	if f.count("select count(*) from auth_session where client_kind='desktop'") != 0 {
+	if f.count("select count(*) from auth_session where client_kind='device'") != 0 {
 		t.Fatal("signed in after invalidation")
 	}
 }
 
-func TestDesktopRequestValidation(t *testing.T) {
+func TestDeviceRequestValidation(t *testing.T) {
 	f := newFixture(t)
 	browser := f.signedIn(f.user(testutil.UserOptions{}).ID)
-	base := desktopRequest(auth.RandomToken(32))
+	base := deviceRequest(auth.RandomToken(32))
 	for _, invalid := range []string{
 		"https://127.0.0.1:49153/callback", "http://localhost:49153/callback",
 		"http://127.0.0.1:49153@other.test/callback", "http://other.test@127.0.0.1:49153/callback",
@@ -238,7 +238,7 @@ func TestDesktopRequestValidation(t *testing.T) {
 		"http://127.0.0.1:65536/callback", "http://127.0.0.1/callback",
 		callbackURL + "?state=other", callbackURL + "#fragment", callbackURL + "\r\n",
 	} {
-		if desktopCallback(invalid) {
+		if deviceCallback(invalid) {
 			t.Errorf("accepted callback %q", invalid)
 		}
 	}
@@ -251,75 +251,75 @@ func TestDesktopRequestValidation(t *testing.T) {
 		params.Encode(), base.Encode() + "&state=duplicate", base.Encode() + "&code_challenge=x",
 		base.Encode() + "&redirect_uri=" + url.QueryEscape(callbackURL), "bad=%", "state=short",
 	} {
-		spectest.Check(t, browser.Get(desktopAuthorize+"?"+raw).Expect(t, 400), "startDesktopSignIn")
-		spectest.Check(t, browser.Do("POST", desktopAuthorize, strings.NewReader(raw), "Content-Type", desktopForm).Expect(t, 400), "authorizeDesktop")
+		spectest.Check(t, browser.Get(deviceAuthorize+"?"+raw).Expect(t, 400), "startDeviceSignIn")
+		spectest.Check(t, browser.Do("POST", deviceAuthorize, strings.NewReader(raw), "Content-Type", deviceForm).Expect(t, 400), "authorizeDevice")
 	}
 	if f.count("select count(*) from auth_challenge") != 0 {
 		t.Fatal("invalid parameters issued a code")
 	}
 }
 
-func TestDesktopFormAndTokenValidation(t *testing.T) {
+func TestDeviceFormAndTokenValidation(t *testing.T) {
 	f := newFixture(t)
 	browser := f.signedIn(f.user(testutil.UserOptions{}).ID)
-	base := desktopRequest(auth.RandomToken(32))
-	browser.Do("POST", desktopAuthorize, strings.NewReader(base.Encode()), "Content-Type", desktopForm).Expect(t, 400)
-	browser.Do("POST", desktopAuthorize+"?"+base.Encode(), strings.NewReader(""), "Content-Type", desktopForm).Expect(t, 400)
-	browser.Do("POST", desktopAuthorize, base).Expect(t, 415)
-	browser.Do("POST", desktopAuthorize, strings.NewReader(base.Encode()+"&padding="+strings.Repeat("x", 4096)), "Content-Type", desktopForm).Expect(t, 413)
-	native := desktopClient(f)
+	base := deviceRequest(auth.RandomToken(32))
+	browser.Do("POST", deviceAuthorize, strings.NewReader(base.Encode()), "Content-Type", deviceForm).Expect(t, 400)
+	browser.Do("POST", deviceAuthorize+"?"+base.Encode(), strings.NewReader(""), "Content-Type", deviceForm).Expect(t, 400)
+	browser.Do("POST", deviceAuthorize, base).Expect(t, 415)
+	browser.Do("POST", deviceAuthorize, strings.NewReader(base.Encode()+"&padding="+strings.Repeat("x", 4096)), "Content-Type", deviceForm).Expect(t, 413)
+	native := nativeClient(f)
 	for _, raw := range []string{"{}", `{"code":"x","codeVerifier":"x"}`, `{"code":4}`} {
-		f.call(native, "exchangeDesktopCode", "POST", desktopToken, strings.NewReader(raw)).Expect(t, 400)
+		f.call(native, "exchangeDeviceCode", "POST", deviceToken, strings.NewReader(raw)).Expect(t, 400)
 	}
-	native.Do("POST", desktopToken, map[string]string{"code": strings.Repeat("x", 4096)}).Expect(t, 413)
+	native.Do("POST", deviceToken, map[string]string{"code": strings.Repeat("x", 4096)}).Expect(t, 413)
 	if f.count("select count(*) from auth_challenge") != 0 {
 		t.Fatal("bad request issued a code")
 	}
 }
 
-func TestDesktopSignInProtection(t *testing.T) {
+func TestDeviceSignInProtection(t *testing.T) {
 	f := newFixture(t)
 	site := testutil.Serve(t, httpx.CSRF([]string{publicOrigin}, f.handler))
 	user := f.user(testutil.UserOptions{})
 	browser := site.As(testutil.SessionCookie(t, f.pool, user.ID))
-	params := desktopRequest(auth.RandomToken(32))
+	params := deviceRequest(auth.RandomToken(32))
 	params.Set("userId", user.ID)
 	params.Set("decision", "approve")
 	for _, source := range []string{"cross-site", "same-site", ""} {
-		browser.Do("POST", desktopAuthorize, strings.NewReader(params.Encode()), "Content-Type", desktopForm, "Sec-Fetch-Site", source).Expect(t, 403)
+		browser.Do("POST", deviceAuthorize, strings.NewReader(params.Encode()), "Content-Type", deviceForm, "Sec-Fetch-Site", source).Expect(t, 403)
 	}
 	if f.count("select count(*) from auth_challenge") != 0 {
 		t.Fatal("cross-origin confirmation issued a code")
 	}
 	// A browser without Fetch Metadata can still submit a trusted Origin.
-	browser.Do("POST", desktopAuthorize, strings.NewReader(params.Encode()), "Content-Type", desktopForm, "Sec-Fetch-Site", "", "Origin", publicOrigin).Expect(t, 302)
+	browser.Do("POST", deviceAuthorize, strings.NewReader(params.Encode()), "Content-Type", deviceForm, "Sec-Fetch-Site", "", "Origin", publicOrigin).Expect(t, 302)
 	if f.count("select count(*) from auth_challenge") != 1 {
 		t.Fatal("trusted browser could not confirm the request")
 	}
 }
 
-func TestDesktopRateLimits(t *testing.T) {
+func TestDeviceRateLimits(t *testing.T) {
 	f := newFixture(t)
 	site := f.browser
 	for range 10 {
-		site.Do("POST", desktopAuthorize, nil).Expect(t, 415)
+		site.Do("POST", deviceAuthorize, nil).Expect(t, 415)
 	}
-	expectCode(t, site.Do("POST", desktopAuthorize, nil), 429, "rate_limited")
+	expectCode(t, site.Do("POST", deviceAuthorize, nil), 429, "rate_limited")
 	for range 30 {
-		site.Do("POST", desktopToken, nil).Expect(t, 403)
+		site.Do("POST", deviceToken, nil).Expect(t, 403)
 	}
-	expectCode(t, site.Do("POST", desktopToken, nil), 429, "rate_limited")
+	expectCode(t, site.Do("POST", deviceToken, nil), 429, "rate_limited")
 }
 
-func TestDesktopConcurrentExchange(t *testing.T) {
+func TestDeviceConcurrentExchange(t *testing.T) {
 	f := newFixture(t)
 	user := f.user(testutil.UserOptions{})
 	browser := f.signedIn(user.ID)
 	verifier := auth.RandomToken(32)
-	params := desktopRequest(verifier)
+	params := deviceRequest(verifier)
 	params.Set("userId", user.ID)
-	code := confirmDesktop(t, browser, params)
-	native := desktopClient(f)
+	code := confirmDevice(t, browser, params)
+	native := nativeClient(f)
 	body, err := json.Marshal(map[string]string{"code": code, "redirectUri": callbackURL, "codeVerifier": verifier})
 	if err != nil {
 		t.Fatal(err)
@@ -330,7 +330,7 @@ func TestDesktopConcurrentExchange(t *testing.T) {
 	for i := range statuses {
 		wg.Go(func() {
 			<-start
-			res, err := native.HTTP.Post(native.BaseURL+desktopToken, "application/json", bytes.NewReader(body))
+			res, err := native.HTTP.Post(native.BaseURL+deviceToken, "application/json", bytes.NewReader(body))
 			if err != nil {
 				t.Error(err)
 				return
@@ -342,7 +342,7 @@ func TestDesktopConcurrentExchange(t *testing.T) {
 	close(start)
 	wg.Wait()
 	a, b := statuses[0], statuses[1]
-	if min(a, b) != 200 || max(a, b) != 400 || f.count("select count(*) from auth_session where client_kind='desktop'") != 1 {
-		t.Errorf("concurrent responses %d and %d, want one desktop session", a, b)
+	if min(a, b) != 200 || max(a, b) != 400 || f.count("select count(*) from auth_session where client_kind='device'") != 1 {
+		t.Errorf("concurrent responses %d and %d, want one device session", a, b)
 	}
 }

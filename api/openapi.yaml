@@ -93,15 +93,15 @@ paths:
         "500":
           $ref: "#/components/responses/Internal"
 
-  /auth/desktop/authorize:
+  /auth/device/authorize:
     get:
-      operationId: startDesktopSignIn
+      operationId: startDeviceSignIn
       tags: [auth]
-      summary: Open desktop sign-in in the system browser
+      summary: Open device sign-in in the system browser
       description: |
-        The native host opens this URL with a fresh state, a PKCE S256
+        A native client opens this URL with a fresh state, a PKCE S256
         challenge and its loopback callback. Each parameter must occur once.
-        Redirects to the web confirmation page at `/desktop/authorize` with
+        Redirects to the web confirmation page at `/device/authorize` with
         the validated parameters, or to `/setup` before first-run setup.
         This step never issues a code or contacts the loopback listener.
       security: []
@@ -109,15 +109,15 @@ paths:
         - name: redirect_uri
           in: query
           required: true
-          schema: { $ref: "#/components/schemas/DesktopCallback" }
+          schema: { $ref: "#/components/schemas/DeviceCallback" }
         - name: state
           in: query
           required: true
-          schema: { $ref: "#/components/schemas/DesktopState" }
+          schema: { $ref: "#/components/schemas/DeviceState" }
         - name: code_challenge
           in: query
           required: true
-          schema: { $ref: "#/components/schemas/DesktopChallenge" }
+          schema: { $ref: "#/components/schemas/DeviceChallenge" }
         - name: code_challenge_method
           in: query
           required: true
@@ -131,16 +131,16 @@ paths:
               schema: { type: string }
         "400": { $ref: "#/components/responses/BadRequest" }
     post:
-      operationId: authorizeDesktop
+      operationId: authorizeDevice
       tags: [auth]
-      summary: Confirm desktop access in the signed-in browser
+      summary: Confirm device access in the signed-in browser
       description: |
         A browser form submission after explicit confirmation. Requires
         same-origin fetch metadata or a trusted Origin. Rechecks the loopback
         URI, state, challenge and S256 method. An active session is required
         to issue a code.
         If the session disappeared or the displayed account changed, returns
-        to confirmation. A disabled account cannot authorize the app.
+        to confirmation. A disabled account cannot authorize a device.
         Approval redirects to the callback with `code`, `state` and a `locale`
         hint. Declining redirects to the validated callback with only
         `error=access_denied` and the original `state`, issuing no code.
@@ -154,7 +154,7 @@ paths:
         required: true
         content:
           application/x-www-form-urlencoded:
-            schema: { $ref: "#/components/schemas/AuthorizeDesktopRequest" }
+            schema: { $ref: "#/components/schemas/AuthorizeDeviceRequest" }
       responses:
         "302":
           description: The local callback, web confirmation page or first-run setup.
@@ -169,19 +169,19 @@ paths:
         "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/Internal" }
 
-  /auth/desktop/token:
+  /auth/device/token:
     post:
-      operationId: exchangeDesktopCode
+      operationId: exchangeDeviceCode
       tags: [auth]
-      summary: Exchange a one-time desktop code for a separate session
+      summary: Exchange a one-time device code for a separate session
       description: |
-        The native host calls this without cookies, Origin or browser fetch
+        The native client calls this without cookies, Origin or browser fetch
         metadata. Browser requests are refused. A matching code, PKCE verifier
         and exact redirectUri can be used once. Invalid, expired and previously
         used codes return 400.
         Rechecks account and authorizing session before creating an
-        independently revocable desktop session. No Set-Cookie is sent.
-        The host installs the token as a host-only HttpOnly `alloy_session`
+        independently revocable device session. No Set-Cookie is sent.
+        The client installs the token as a host-only HttpOnly `alloy_session`
         cookie at / with SameSite=Lax, Secure on HTTPS and the supplied
         expiry. The token must never be given to the renderer.
       security: []
@@ -190,13 +190,13 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/ExchangeDesktopCodeRequest" }
+            schema: { $ref: "#/components/schemas/ExchangeDeviceCodeRequest" }
       responses:
         "200":
-          description: Desktop session credentials.
+          description: Device session credentials.
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/DesktopSession" }
+              schema: { $ref: "#/components/schemas/DeviceSession" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
@@ -5146,9 +5146,8 @@ paths:
         Public, unauthenticated metadata about this Alloy instance: the
         application version and the effective upload limits clients must
         respect before uploading (screenshot, avatar, banner and game asset
-        sizes). Contains no session-specific data. Desktop clients discover
-        sign-in through `product` and `features.desktopSignIn`. The server
-        version is informational.
+        sizes). Contains no session-specific data. The server version is
+        informational.
 
         Not gated by "require sign-in to browse": it answers anonymous callers
         while that setting is on.
@@ -7548,22 +7547,22 @@ components:
           items:
             $ref: "#/components/schemas/UserTheme"
 
-    DesktopCallback:
+    DeviceCallback:
       type: string
-      description: The host's literal IPv4 loopback callback with port 1024–65535 and no query, fragment or credentials.
+      description: The client's literal IPv4 loopback callback with port 1024–65535 and no query, fragment or credentials.
       pattern: "^http://127[.]0[.]0[.]1:[1-9][0-9]{3,4}/callback$"
 
-    DesktopState:
+    DeviceState:
       type: string
-      description: Random state generated and checked by the host.
+      description: Random state generated and checked by the client.
       pattern: "^[A-Za-z0-9_-]{1,128}$"
 
-    DesktopChallenge:
+    DeviceChallenge:
       type: string
       description: Unpadded base64url SHA-256 of the verifier (PKCE S256).
       pattern: "^[A-Za-z0-9_-]{43}$"
 
-    AuthorizeDesktopRequest:
+    AuthorizeDeviceRequest:
       type: object
       required:
         [
@@ -7575,9 +7574,9 @@ components:
           decision,
         ]
       properties:
-        redirect_uri: { $ref: "#/components/schemas/DesktopCallback" }
-        state: { $ref: "#/components/schemas/DesktopState" }
-        code_challenge: { $ref: "#/components/schemas/DesktopChallenge" }
+        redirect_uri: { $ref: "#/components/schemas/DeviceCallback" }
+        state: { $ref: "#/components/schemas/DeviceState" }
+        code_challenge: { $ref: "#/components/schemas/DeviceChallenge" }
         code_challenge_method: { type: string, const: S256 }
         decision: { type: string, enum: [approve, deny] }
         userId:
@@ -7588,12 +7587,12 @@ components:
           type: string
           enum: [en, de]
 
-    ExchangeDesktopCodeRequest:
+    ExchangeDeviceCodeRequest:
       type: object
       required: [code, codeVerifier, redirectUri]
       properties:
         redirectUri:
-          $ref: "#/components/schemas/DesktopCallback"
+          $ref: "#/components/schemas/DeviceCallback"
         code:
           type: string
           pattern: "^[A-Za-z0-9_-]{43}$"
@@ -7603,9 +7602,9 @@ components:
         deviceName:
           type: string
           maxLength: 256
-          description: Optional name of this computer for the session list.
+          description: Optional name of this device for the session list.
 
-    DesktopSession:
+    DeviceSession:
       type: object
       required: [sessionToken, cookieExpiresAt]
       properties:
@@ -7641,12 +7640,12 @@ components:
           description: Whether this is the session that made the request.
         clientKind:
           type: string
-          enum: [web, desktop]
+          enum: [web, device]
           description: How the session was issued, independent of its User-Agent.
         deviceName:
           type: [string, "null"]
           maxLength: 64
-          description: Host-reported computer name for desktop sessions when available.
+          description: Client-reported device name for device sessions when available.
         browser:
           type: [string, "null"]
           enum: [Firefox, Chrome, Edge, Safari, Opera, null]
@@ -8933,17 +8932,8 @@ components:
     InstanceInfo:
       type: object
       description: Public, unauthenticated instance metadata.
-      required:
-        [product, version, features, uploadLimits, gameIdentificationEnabled]
+      required: [version, uploadLimits, gameIdentificationEnabled]
       properties:
-        product: { type: string, const: alloy }
-        features:
-          type: object
-          required: [desktopSignIn]
-          properties:
-            desktopSignIn:
-              type: boolean
-              description: Supports browser approval for a separate desktop session.
         version:
           type: string
           description: Informational application SemVer, from the server's package version.
