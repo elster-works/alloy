@@ -24,8 +24,7 @@ Production requires an `https:` URL that is not a loopback host.
    `Web build not found at <dir>; run the web build or set WEB_DIST_DIR.`;
    outside production no web routes are registered. In development the Vite
    dev server serves the app and proxies `/api`.
-4. Matching order: the API routes (`/api/v1/...` and the unversioned
-   aliases listed in `api/README.md`), `GET /health`, and
+4. Matching order: the API routes (`/api/v1/...`), `GET /health`, and
    `GET /.well-known/alloy` first, then
    `/assets/*`, then the fixed static files, then a catch-all that serves
    the app shell. The web routes answer only `GET` and `HEAD`. Any other
@@ -238,8 +237,7 @@ No description tags are emitted for clips.
 - `{permalink}`: canonical share URL,
   `<origin>/games/{encodeURIComponent(game slug, or "uncategorised" when the clip has no game)}/clips/{encodeURIComponent(clipId)}`.
   It may differ from the requested URL (other slug, trailing slash).
-- `{oembedUrl}`: `<origin>/api/v1/oembed?url={permalink, form-urlencoded}`
-  (unversioned alias: `<origin>/api/oembed?url=…`). The encoding is
+- `{oembedUrl}`: `<origin>/api/v1/oembed?url={permalink, form-urlencoded}`. The encoding is
   `application/x-www-form-urlencoded` (`:` → `%3A`, `/` → `%2F`).
 - `{username}`: the author's username; `og:site_name` matches the oEmbed
   `provider_name`.
@@ -256,22 +254,18 @@ No description tags are emitted for clips.
   sRGB with Ottosson's matrices, sRGB transfer function, clamp to [0,1],
   round each channel to 0–255, then lower-case `#rrggbb`.
 - `{posterUrl}`: present when the clip has a thumbnail:
-  `<origin>/api/v1/clips/{clipId}/media/thumbnail?v={thumbVersion}`
-  (unversioned alias: `<origin>/api/clips/{clipId}/thumbnail?v=…`). The
+  `<origin>/api/v1/clips/{clipId}/media/thumbnail?v={thumbVersion}`. The
   full JPEG, without `w`.
 - **Video URL**, emitted only for `mediaKind: video`:
   1. If a rendition has the `og` flag:
-     `<origin>/api/v1/clips/{clipId}/media/renditions/{name}?v={renditionVersion}`
-     (unversioned alias:
-     `<origin>/api/clips/{clipId}/rendition/{name}/file.mp4?v=…`),
+     `<origin>/api/v1/clips/{clipId}/media/renditions/{name}?v={renditionVersion}`,
      with type `video/mp4` and the rendition's width and height.
   2. Otherwise the playback file, when its codec string is broadly
      decodable (first codec starts with `avc1.`, every other codec starts
      with `mp4a.40.`). The playback file is the trim cut if one exists,
      else the stored source, and the source qualifies only when its content
      type is `video/mp4` or `video/webm`. URL:
-     `<origin>/api/v1/clips/{clipId}/media/source?v={sourceVersion}`
-     (unversioned alias: `<origin>/api/clips/{clipId}/source/file?v=…`).
+     `<origin>/api/v1/clips/{clipId}/media/source?v={sourceVersion}`.
      Type is `video/mp4` for a cut, else the source content type. Width and
      height are the clip's.
   3. Otherwise there is no video: no `og:video*` tags, and `og:type` is
@@ -287,7 +281,7 @@ No description tags are emitted for clips.
 The thumbnail, source and rendition media routes, `GET` of a clip's JSON,
 `POST` of its view, and the oEmbed endpoint therefore stay reachable while
 "require sign-in to browse" is on. The handlers still apply clip privacy.
-None of them is browse-gated, on its v1 path or its unversioned alias.
+None of them is browse-gated.
 
 ## 6. 404 behaviour
 
@@ -385,20 +379,3 @@ Every `GET` route also answers `HEAD` with the same status and headers and no
 body: static files and build assets (with `Content-Length`), the app shell
 (no `Content-Length`; the sign-in redirect still applies), and the media
 routes. The server must not open the file for a `HEAD`.
-
-## 9. Unversioned aliases of the URLs written into HTML
-
-| Where                         | v1                                                       | Unversioned alias                                       |
-| ----------------------------- | -------------------------------------------------------- | ------------------------------------------------------- |
-| oEmbed discovery `<link>`     | `<origin>/api/v1/oembed?url=…`                           | `<origin>/api/oembed?url=…`                             |
-| `og:image`, `twitter:image`   | `<origin>/api/v1/clips/{id}/media/thumbnail?v=…`         | `<origin>/api/clips/{id}/thumbnail?v=…`                 |
-| `og:video*` (og rendition)    | `<origin>/api/v1/clips/{id}/media/renditions/{name}?v=…` | `<origin>/api/clips/{id}/rendition/{name}/file.mp4?v=…` |
-| `og:video*` (source fallback) | `<origin>/api/v1/clips/{id}/media/source?v=…`            | `<origin>/api/clips/{id}/source/file?v=…`               |
-
-The server writes only the v1 URLs into new HTML and webhook payloads. The
-aliases stay served, read-only ("Unversioned aliases" in `api/README.md`),
-because crawlers, chat apps and webhook receivers cached them.
-
-Page URLs are outside `/api` and have no alias: `og:url`
-(`/games/{slug}/clips/{id}`), the oEmbed `provider_url` (`/u/{username}`) and
-the sign-in redirect (`/login`).

@@ -206,7 +206,7 @@ func (a *API) startPasskeySignUp(w http.ResponseWriter, r *http.Request) error {
 	username := requiredTrimmed(v, "username", body.Username)
 	invite := ""
 	if body.Invite != nil {
-		invite = httpx.JSTrim(*body.Invite)
+		invite = strings.TrimSpace(*body.Invite)
 		v.Check(invite != "", "invite", "Must not be empty")
 	}
 	if err := v.Err(); err != nil {
@@ -247,10 +247,10 @@ func (a *API) finishPasskeySignUp(w http.ResponseWriter, r *http.Request) error 
 	}
 	// Only a sign-up challenge carries a username; enroll, recovery and
 	// adding a passkey carry a user id.
-	if !present(payload.Username) || present(payload.RecoveryHash) {
+	if !present(payload.Username) || payload.FirstAdmin == nil || payload.UserID != nil || payload.RecoveryHash != nil {
 		return httpx.BadRequest(msgInvalidSignUp).WithCode(codeInvalidRegistration)
 	}
-	firstAdmin := payload.FirstAdmin != nil && *payload.FirstAdmin
+	firstAdmin := *payload.FirstAdmin
 	if firstAdmin && !a.hasSetupAccess(r) {
 		return httpx.NewError(http.StatusForbidden, "forbidden", identity.SetupAccessRequired)
 	}
@@ -452,7 +452,7 @@ func (a *API) startAccountRecovery(w http.ResponseWriter, r *http.Request) error
 	if err := v.Err(); err != nil {
 		return err
 	}
-	username := httpx.JSTrim(*body.Username)
+	username := strings.TrimSpace(*body.Username)
 	// Five tries per username from one address, on top of the per-address
 	// limit, so guessing one account's key is slow even from few addresses.
 	if ok, retry := a.recoveryPerName.Allow(a.sessions.ClientIP(r) + "\x00" + strings.ToLower(username)); !ok {

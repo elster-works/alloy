@@ -22,7 +22,7 @@ type Registration struct {
 	// padding (user_passkey.credential_id). It comes from the authenticator
 	// data, not from the response's `id`.
 	CredentialID string
-	// PublicKey is the COSE public key, re-encoded (see cbor.go).
+	// PublicKey is the exact COSE key sent by the authenticator.
 	PublicKey []byte
 	Counter   uint32
 	// DeviceType is DeviceSingle or DeviceMulti, from the backup-eligible
@@ -56,9 +56,8 @@ type Authentication struct {
 }
 
 // VerifyRegistration verifies a registration response against the challenge
-// it was issued with and the origin and RP ID recorded in it. It ports
-// SimpleWebAuthn's verifyRegistrationResponse with user presence and user
-// verification required and algorithms limited to SupportedAlgorithms.
+// it was issued with and the origin and RP ID recorded in it. User presence and
+// verification are required. Only SupportedAlgorithms are accepted.
 // Failures are *VerificationError.
 func VerifyRegistration(resp *RegistrationResponse, challenge string, ctx Context) (*Registration, error) {
 	if len(resp.checked()) > 0 {
@@ -95,9 +94,8 @@ func VerifyRegistration(resp *RegistrationResponse, challenge string, ctx Contex
 	if !ok {
 		return nil, verificationErrorf("attestationObject was not base64url")
 	}
-	// Trailing bytes after the attestation object were ignored.
-	attestation, _, err := decodeCBORFirst(attestationRaw)
-	if err != nil || attestation.kind != cborMap {
+	attestation, used, err := decodeCBORFirst(attestationRaw)
+	if err != nil || used != len(attestationRaw) || attestation.kind != cborMap {
 		return nil, verificationErrorf("Attestation object was not a CBOR map")
 	}
 	fmtValue, _ := attestation.getText("fmt")
@@ -120,22 +118,8 @@ func VerifyRegistration(resp *RegistrationResponse, challenge string, ctx Contex
 	if !parsed.uv() {
 		return nil, verificationErrorf("User verification was required, but user could not be verified")
 	}
-	// A zero-length credential id passes, as it does in SimpleWebAuthn (an
-	// empty Uint8Array is truthy).
-	if !parsed.hasAttest {
+	if len(parsed.credentialID) == 0 {
 		return nil, verificationErrorf("No credential ID was provided by authenticator")
-	}
-
-	key, _, err := decodeCBORFirst(parsed.publicKey)
-	if err != nil {
-		return nil, verificationErrorf("Credential public key was not valid CBOR")
-	}
-	alg, err := coseKeyAlgorithm(key)
-	if err != nil {
-		return nil, err
-	}
-	if !isSupportedAlgorithm(alg) {
-		return nil, verificationErrorf("Unexpected public key alg %v", alg)
 	}
 
 	clientDataHash := sha256.Sum256(clientRaw)
@@ -172,9 +156,7 @@ func VerifyRegistration(resp *RegistrationResponse, challenge string, ctx Contex
 
 // VerifyAuthentication verifies an assertion against the challenge it was
 // issued with, the origin and RP ID recorded in it, and the stored credential
-// whose id matches resp.ID. It ports SimpleWebAuthn's
-// verifyAuthenticationResponse with user verification required. Failures
-// are *VerificationError.
+// whose id matches resp.ID. User verification is required.
 func VerifyAuthentication(resp *AuthenticationResponse, challenge string, ctx Context, cred Credential) (*Authentication, error) {
 	if len(resp.checked()) > 0 {
 		return nil, verificationErrorf("Authentication response was malformed")
@@ -258,22 +240,19 @@ func VerifyAuthentication(resp *AuthenticationResponse, challenge string, ctx Co
 	if err != nil {
 		return nil, err
 	}
-	key, _, err := decodeCBORFirst(publicKey)
-	if err != nil {
+	key, used, err := decodeCBORFirst(publicKey)
+	if err != nil || used != len(publicKey) {
 		return nil, verificationErrorf("Stored credential public key was not valid CBOR")
 	}
-	if _, err := coseKeyAlgorithm(key); err != nil {
+	credential, err := parseCredentialKey(key)
+	if err != nil {
 		return nil, err
 	}
 	deviceType, err := backupFlags(parsed)
 	if err != nil {
 		return nil, err
 	}
-	verified, err := verifyCOSESignature(key, signature, signed, cborValue{})
-	if err != nil {
-		return nil, err
-	}
-	if !verified {
+	if !credential.verify(signature, signed) {
 		return nil, verificationErrorf("Passkey sign-in failed.")
 	}
 	return &Authentication{

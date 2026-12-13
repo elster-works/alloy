@@ -52,7 +52,7 @@ type LibraryItem = Pick<
   "title" | "description" | "privacy" | "mediaKind" | "game" | "gameRef"
 >
 
-/** Group by name so a legacy upload and a linked game share one chip. */
+/** Group by name so an unlinked upload and a linked game share one chip. */
 export function libraryGroupKey(
   row: Pick<LibraryItem, "game" | "gameRef">,
 ): string {

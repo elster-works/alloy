@@ -73,8 +73,8 @@ var (
 )
 
 // decodeClip reads the current row of clipColumns, then mentionColumns
-// when withMentions, then the score when withScore.
-func decodeClip(r *rowReader, withMentions, withScore bool) (Clip, float64, error) {
+// when withMentions.
+func decodeClip(r *rowReader, withMentions bool) (Clip, error) {
 	c := Clip{
 		MediaKind:   r.text(),
 		ID:          r.uuid(),
@@ -134,15 +134,11 @@ func decodeClip(r *rowReader, withMentions, withScore bool) (Clip, float64, erro
 		mentions := r.mentions()
 		c.Mentions = &mentions
 	}
-	var score float64
-	if withScore {
-		score = r.float8()
-	}
 	if r.err == nil && r.i != len(r.vals) {
 		r.failf("row has %d columns, decoded %d", len(r.vals), r.i)
 	}
 	if r.err != nil {
-		return Clip{}, 0, r.err
+		return Clip{}, r.err
 	}
 
 	// The playback version derives from the storage key, so it changes
@@ -160,7 +156,7 @@ func decodeClip(r *rowReader, withMentions, withScore bool) (Clip, float64, erro
 		c.ThumbVersion = r.versionPtr(thumbKey)
 		c.ThumbBlurHash = blurhash.Normalize(thumbBlurHash)
 	}
-	return c, score, nil
+	return c, nil
 }
 
 // Load reads one clip with its mentions, without any access check: for
@@ -185,7 +181,7 @@ func Load(ctx context.Context, q db.Querier, clipID string) (*Clip, error) {
 	}
 	var r rowReader
 	r.reset(rows)
-	c, _, err := decodeClip(&r, true, false)
+	c, err := decodeClip(&r, true)
 	if err != nil {
 		return nil, fmt.Errorf("load clip %s: %w", clipID, err)
 	}
@@ -267,72 +263,23 @@ func (w Where) Clone() Where {
 	return Where{conds: append([]string(nil), w.conds...), args: append([]any(nil), w.args...)}
 }
 
-// Query is a clip listing: which clips, in what order, how many. The SQL is
-//
-//	[with <With>] select <clip columns> from clip c join "user" u ...
-//	left join game g ... <Joins> where <Where> order by <OrderBy>
-//	limit <Limit> offset <Offset>
+// Query is a clip listing: which clips, in what order, how many.
 type Query struct {
 	Where Where
-	// With holds common table expressions, without the "with" keyword.
-	With string
-	// Joins adds joins after the standard ones. They must not multiply rows.
-	Joins string
 	// OrderBy is the ORDER BY list, without the keywords. It must end in a
 	// unique tie-break (c.id) for keyset paging to be stable.
 	OrderBy string
 	// Limit caps the rows; 0 means no limit.
 	Limit int
-	// Offset skips rows.
-	Offset int
-	// Score is an optional expression of type double precision, selected
-	// per row and returned by ListScored, for keyset cursors on computed
-	// orders.
-	Score string
 }
 
-func (q *Query) sql(score bool) string {
+func (q *Query) sql() string {
 	var b strings.Builder
 	b.Grow(len(clipColumns) + 1024)
-	if q.With != "" {
-		b.WriteString("with ")
-		b.WriteString(q.With)
-		b.WriteByte('\n')
-	}
 	b.WriteString("select ")
 	b.WriteString(clipColumns)
-	if score {
-		// Selected verbatim, so an ORDER BY repeating the expression sorts
-		// on this output column instead of computing it twice.
-		b.WriteString(", ")
-		b.WriteString(q.Score)
-	}
 	b.WriteByte('\n')
-	if q.Offset > 0 && !score {
-		// Output expressions are computed for the rows OFFSET skips too, so
-		// a deep page would aggregate tags and renditions for every skipped
-		// clip. Page through ids first (ARRAY keeps the subquery's order),
-		// then build only the page's rows.
-		b.WriteString("from unnest(array(select c.id ")
-		q.writeFiltered(&b)
-		b.WriteString(")) with ordinality as page(id, ord)\n")
-		b.WriteString(`join clip c on c.id = page.id
-	join "user" u on u.id = c.author_id
-	left join game g on g.id = c.game_id
-order by page.ord`)
-		return b.String()
-	}
-	q.writeFiltered(&b)
-	return b.String()
-}
-
-// writeFiltered writes FROM through OFFSET.
-func (q *Query) writeFiltered(b *strings.Builder) {
 	b.WriteString(clipFrom)
-	if q.Joins != "" {
-		b.WriteByte('\n')
-		b.WriteString(q.Joins)
-	}
 	b.WriteString("\nwhere ")
 	b.WriteString(q.Where.SQL())
 	if q.OrderBy != "" {
@@ -343,33 +290,17 @@ func (q *Query) writeFiltered(b *strings.Builder) {
 		b.WriteString("\nlimit ")
 		b.WriteString(strconv.Itoa(q.Limit))
 	}
-	if q.Offset > 0 {
-		b.WriteString(" offset ")
-		b.WriteString(strconv.Itoa(q.Offset))
-	}
+	return b.String()
 }
 
 // List runs a listing and returns its clips (without mentions) in order.
 // The whole page is one statement.
 func (s *Store) List(ctx context.Context, q *Query) ([]Clip, error) {
-	out, _, err := s.list(ctx, q, false)
-	return out, err
-}
-
-// ListScored is List that also returns each row's Score expression.
-func (s *Store) ListScored(ctx context.Context, q *Query) ([]Clip, []float64, error) {
-	if q.Score == "" {
-		return nil, nil, fmt.Errorf("clips: ListScored without a Score expression")
-	}
-	return s.list(ctx, q, true)
-}
-
-func (s *Store) list(ctx context.Context, q *Query, score bool) ([]Clip, []float64, error) {
 	args := make([]any, 0, 1+len(q.Where.args))
 	args = append(append(args, binaryResults), q.Where.args...)
-	rows, err := s.q.Query(ctx, q.sql(score), args...)
+	rows, err := s.q.Query(ctx, q.sql(), args...)
 	if err != nil {
-		return nil, nil, fmt.Errorf("list clips: %w", err)
+		return nil, fmt.Errorf("list clips: %w", err)
 	}
 	defer rows.Close()
 	capacity := q.Limit
@@ -377,23 +308,19 @@ func (s *Store) list(ctx context.Context, q *Query, score bool) ([]Clip, []float
 		capacity = 16
 	}
 	out := make([]Clip, 0, capacity)
-	var scores []float64
 	r := rowReader{expect: capacity}
 	for rows.Next() {
 		r.reset(rows)
-		c, sc, err := decodeClip(&r, false, score)
+		c, err := decodeClip(&r, false)
 		if err != nil {
-			return nil, nil, fmt.Errorf("list clips: %w", err)
+			return nil, fmt.Errorf("list clips: %w", err)
 		}
 		out = append(out, c)
-		if score {
-			scores = append(scores, sc)
-		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, nil, fmt.Errorf("list clips: %w", err)
+		return nil, fmt.Errorf("list clips: %w", err)
 	}
-	return out, scores, nil
+	return out, nil
 }
 
 // ListByIDs returns the clips with these ids, in the order given, skipping

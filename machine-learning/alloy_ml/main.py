@@ -4,14 +4,11 @@ from __future__ import annotations
 
 import json
 import logging
-import os
-import socket
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-import uvicorn
 from fastapi import Body, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import PlainTextResponse
 from pydantic import ValidationError
@@ -57,14 +54,11 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-        await cache.start()
-        if runtime_settings.machine_learning_preload_model:
-            logger.info(
-                "Preloading model '%s'",
-                runtime_settings.machine_learning_preload_model,
-            )
-            await cache.preload(runtime_settings.machine_learning_preload_model)
         try:
+            await cache.start()
+            if model := runtime_settings.machine_learning_preload_model:
+                logger.info("Preloading model '%s'", model)
+                await cache.preload(model)
             yield
         finally:
             await cache.stop()
@@ -123,7 +117,6 @@ def create_app(
     @api.post("/predict")
     async def predict(
         entries: str | None = Form(default=None),
-        image: list[UploadFile] | None = File(default=None),
         images: list[UploadFile] | None = File(default=None),
     ) -> dict[str, Any]:
         model_name, options = _parse_entries(
@@ -131,13 +124,12 @@ def create_app(
             default_model=runtime_settings.machine_learning_default_model,
         )
 
-        uploads = [*(image or []), *(images or [])]
-        if not uploads:
+        if not images:
             raise HTTPException(
                 status_code=400,
-                detail="At least one image file is required in 'image' or 'images'.",
+                detail="At least one image file is required in 'images'.",
             )
-        if len(uploads) > MAX_FRAMES_PER_REQUEST:
+        if len(images) > MAX_FRAMES_PER_REQUEST:
             raise HTTPException(
                 status_code=400,
                 detail=f"At most {MAX_FRAMES_PER_REQUEST} image frames are allowed per request.",
@@ -145,7 +137,7 @@ def create_app(
 
         frames: list[bytes] = []
         try:
-            for upload in uploads:
+            for upload in images:
                 payload = await upload.read(MAX_FRAME_BYTES + 1)
                 if not payload:
                     raise HTTPException(
@@ -159,7 +151,7 @@ def create_app(
                     )
                 frames.append(payload)
         finally:
-            for upload in uploads:
+            for upload in images:
                 await upload.close()
 
         try:
@@ -168,7 +160,6 @@ def create_app(
                 frames,
                 top_k=options.topK,
                 min_score=options.minScore,
-                return_embedding=options.returnEmbedding,
             )
         except (InvalidImageError, InvalidModelNameError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -215,55 +206,3 @@ def _parse_entries(
 
     model_name = task.detection.modelName or default_model
     return model_name, task.detection.options
-
-
-app = create_app()
-
-
-def _configure_logging() -> None:
-    """Print alloy-ml's own log lines. uvicorn only sets up its own loggers,
-    and without a handler Python drops everything below WARNING."""
-    handler = logging.StreamHandler()
-    handler.setFormatter(logging.Formatter("%(levelname)s:     %(message)s"))
-    package_logger = logging.getLogger("alloy_ml")
-    package_logger.addHandler(handler)
-    package_logger.setLevel(logging.INFO)
-    package_logger.propagate = False
-
-
-class _ActivatedServer(uvicorn.Server):
-    """Leave the listener with systemd once all requests and models are idle."""
-
-    def __init__(self, api: FastAPI) -> None:
-        super().__init__(uvicorn.Config(api))
-        self.cache: ModelCache = api.state.cache
-        self.ttl = api.state.settings.machine_learning_model_ttl
-        self.last_active = time.monotonic()
-        self.requests = 0
-
-    async def on_tick(self, counter: int) -> bool:
-        if await super().on_tick(counter):
-            return True
-        if not self.ttl or counter % 10:
-            return False
-
-        state = self.server_state
-        now = time.monotonic()
-        # A short request may start and finish between ticks.
-        if state.connections or state.tasks or state.total_requests != self.requests:
-            self.requests = state.total_requests
-            self.last_active = now
-            return False
-        return now - self.last_active >= self.ttl and self.cache.idle()
-
-
-def run() -> None:
-    _configure_logging()
-    if os.getenv("LISTEN_PID") == str(os.getpid()) and os.getenv("LISTEN_FDS") == "1":
-        # systemd passes the first listening socket as descriptor 3.
-        with socket.socket(fileno=3) as listener:
-            _ActivatedServer(app).run(sockets=[listener])
-        return
-
-    settings = app.state.settings
-    uvicorn.run(app, host=settings.machine_learning_host, port=settings.machine_learning_port)

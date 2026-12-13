@@ -1,5 +1,6 @@
 import { createDeferred, Errored, Loading, Show, type Accessor } from "solid-js"
 
+import type { FeedSort } from "@/api/schema.gen"
 import { ClipCardList } from "@/components/clip/clip-card-list"
 import { ContentEmptyState } from "@/components/feedback/empty-state"
 import { ListFooter } from "@/components/feedback/list-footer"
@@ -9,7 +10,6 @@ import {
   createFeedList,
   feedFilterId,
   getFeedPage,
-  type ClipFeedSort,
   type FeedFilter,
 } from "@/lib/feed-queries"
 import { LoadingState } from "@/ui/components/loading-state"
@@ -19,7 +19,7 @@ import { FEED_PAGE_LIMIT } from "./home-feed"
 
 type FeedSectionProps = {
   filter: FeedFilter
-  sort: ClipFeedSort
+  sort: FeedSort
   viewerId: string | undefined
 }
 
@@ -42,7 +42,7 @@ function emptyTitle(filter: FeedFilter): string {
  */
 export function useIsFeedEmpty(
   filter: Accessor<FeedFilter>,
-  sort: Accessor<ClipFeedSort>,
+  sort: Accessor<FeedSort>,
 ): Accessor<boolean> {
   return createDeferred(
     async () => {

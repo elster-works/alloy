@@ -194,6 +194,14 @@ for (const { kind, file, title, feed } of [
       await expect(
         visitor.getByRole("img", { name: "Screenshot", exact: true }),
       ).toHaveJSProperty("naturalWidth", 96)
+      // Uncategorised screenshots fall back to all recent screenshots.
+      const more = visitor.getByRole("region", { name: "More screenshots" })
+      await expect(
+        more.getByRole("link", { name: "Open screenshot: Victory screen" }),
+      ).toBeVisible()
+      await expect(
+        more.getByRole("link", { name: `Open screenshot: ${title}` }),
+      ).toHaveCount(0)
     } else {
       const video = visitor.locator("video:visible")
       await expect(video).toHaveJSProperty("videoWidth", 256)
@@ -203,3 +211,25 @@ for (const { kind, file, title, feed } of [
     }
   })
 }
+
+test("show same-game clips in the viewer sidebar and navigate between them", async ({
+  visitor,
+}) => {
+  await visitor.goto("/screenshots")
+  await visitor
+    .getByRole("link", { name: "Open screenshot: Victory screen" })
+    .click()
+  const more = visitor.getByRole("region", { name: "More screenshots" })
+  const openingRound = more.getByRole("link", {
+    name: "Open screenshot: Opening round",
+  })
+  await expect(openingRound).toBeVisible()
+  await expect(
+    more.getByRole("link", { name: "Open screenshot: Victory screen" }),
+  ).toHaveCount(0)
+  await openingRound.click()
+  await expect(
+    more.getByRole("link", { name: "Open screenshot: Victory screen" }),
+  ).toBeVisible()
+  await expect(openingRound).toHaveCount(0)
+})

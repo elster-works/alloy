@@ -33,6 +33,24 @@ type rangedFile struct {
 	unavailable string
 }
 
+// A HEAD response uses the same range and cache logic without opening the file.
+func openMedia(r *http.Request, store *storage.Store, key string) (*storage.Object, error) {
+	if r.Method != http.MethodHead {
+		return store.Open(key)
+	}
+	info, err := store.Stat(key)
+	if err != nil {
+		return nil, err
+	}
+	return &storage.Object{Info: info}, nil
+}
+
+func closeMedia(obj *storage.Object) {
+	if obj.File != nil {
+		obj.File.Close()
+	}
+}
+
 // serveRanged answers GET or HEAD for a stored clip file, in the order the
 // spec gives: If-None-Match (weak, before the file is opened), then a single
 // Range honoured only under a matching If-Range, then the body.
@@ -50,11 +68,11 @@ func serveRanged(w http.ResponseWriter, r *http.Request, f rangedFile) error {
 		return nil
 	}
 
-	obj, err := f.store.Open(f.key)
+	obj, err := openMedia(r, f.store, f.key)
 	if err != nil {
 		return missing(r, f.key, f.unavailable, err)
 	}
-	defer obj.File.Close()
+	defer closeMedia(obj)
 
 	lastModified := httpDate(obj.ModTime)
 	header := w.Header()

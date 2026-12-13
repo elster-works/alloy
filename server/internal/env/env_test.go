@@ -9,8 +9,8 @@ import (
 func parseTest(t *testing.T, overrides map[string]string) (*Env, error) {
 	t.Helper()
 	vars := map[string]string{
-		"DATABASE_URL":              "postgres://localhost/unused",
-		"ALLOY_STEAMGRIDDB_API_KEY": "test-key",
+		"DATABASE_URL": "postgres://localhost/unused",
+		"ALLOY_ENV":    "development",
 	}
 	for name, value := range overrides {
 		vars[name] = value
@@ -59,5 +59,29 @@ func TestMLTimeoutInvalid(t *testing.T) {
 				t.Fatalf("error = %v, want %q", err, problem)
 			}
 		})
+	}
+}
+
+func TestProductionDefault(t *testing.T) {
+	e, err := Parse(func(key string) (string, bool) {
+		v, ok := map[string]string{"DATABASE_URL": "postgres://localhost/alloy", "PUBLIC_SERVER_URL": "https://EXAMPLE.org:443/"}[key]
+		return v, ok
+	})
+	if err != nil || !e.Production || e.PublicServerURL != "https://example.org" || e.SteamGridDBAPIKey != "" {
+		t.Fatalf("production defaults: %v, %v", e, err)
+	}
+}
+
+func TestOriginValidation(t *testing.T) {
+	for _, key := range []string{"PUBLIC_SERVER_URL", "TRUSTED_ORIGINS"} {
+		for _, value := range []string{"https://user@a", "https://a/path", "https://a?", "https://a#", "https://a:", "https://a:65536", "https://a/%2F", "https://:443", "ftp://a"} {
+			if _, err := parseTest(t, map[string]string{key: value}); err == nil {
+				t.Errorf("%s accepted %q", key, value)
+			}
+		}
+	}
+	e, err := parseTest(t, map[string]string{"PUBLIC_SERVER_URL": "http://[::1]:80/", "TRUSTED_ORIGINS": "http://[::1],https://B:8443/"})
+	if err != nil || strings.Join(e.TrustedOrigins, ",") != "http://[::1],https://b:8443" {
+		t.Fatalf("origins: %v, %v", e, err)
 	}
 }

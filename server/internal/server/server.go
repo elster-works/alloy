@@ -84,20 +84,32 @@ type App struct {
 	ClipOps  *clipops.Service
 	Profiles *profiles.Service
 
-	challengeExpiry *work.SerialWorker
-	sessionExpiry   *work.SerialWorker
+	challengeExpiry  *work.SerialWorker
+	sessionExpiry    *work.SerialWorker
+	accountDeletions *work.SerialWorker
 
 	// shutdown is closed when shutdown begins, so long-lived responses
 	// (event streams) end at once instead of holding the grace period.
 	shutdown     chan struct{}
 	shutdownOnce sync.Once
 	started      bool
+	owner        *ownership
 }
 
 // New connects to the database, applies migrations, and builds the app.
 // Nothing runs in the background until Start.
 func New(ctx context.Context, e *env.Env, log *slog.Logger) (*App, error) {
-	applied, err := db.Migrate(ctx, e.DatabaseURL, migrations.FS)
+	owner, err := acquire(ctx, e)
+	if err != nil {
+		return nil, err
+	}
+	ready := false
+	defer func() {
+		if !ready {
+			owner.close()
+		}
+	}()
+	applied, err := db.Migrate(ctx, owner.conn, migrations.FS)
 	if err != nil {
 		return nil, err
 	}
@@ -109,11 +121,12 @@ func New(ctx context.Context, e *env.Env, log *slog.Logger) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	app := &App{Env: e, Log: log, DB: pool, shutdown: make(chan struct{})}
+	app := &App{owner: owner, Env: e, Log: log, DB: pool, shutdown: make(chan struct{})}
 	if err := app.build(ctx); err != nil {
 		pool.Close()
 		return nil, err
 	}
+	ready = true
 	return app, nil
 }
 
@@ -231,6 +244,7 @@ func (a *App) build(ctx context.Context) error {
 		Avatars: oidc.NewAvatarFetcher(e.OAuthAvatarAllowPrivateURLs),
 		Log:     a.scoped("accounts"),
 	})
+	a.accountDeletions = a.Accounts.DeletionWorker()
 	a.Profiles = profiles.New(profiles.Options{
 		Pool:   pool,
 		Clips:  a.Clips,
@@ -246,7 +260,7 @@ func (a *App) build(ctx context.Context) error {
 	// One client for the process: the classifier's URL and model are admin
 	// settings each request reads for itself.
 	classifier := ml.NewClient(ml.Options{PredictTimeout: e.MLTimeout})
-	admin := adminapi.New(adminapi.Deps{
+	adminapi.New(adminapi.Deps{
 		Pool:             pool,
 		Config:           a.Config,
 		Sessions:         a.Sessions,
@@ -261,9 +275,7 @@ func (a *App) build(ctx context.Context) error {
 		Lockout:          a.Identity.LockoutCheck(),
 		TranscodingHook:  mediaqueue.TranscodingHook,
 		PublicAuthConfig: func() any { return a.Identity.PublicAuthConfig() },
-	})
-	admin.Register(a.Router)
-	admin.RegisterInstanceAuth(a.Router)
+	}).Register(a.Router)
 
 	webhooksapi.New(webhooksapi.Deps{Sessions: a.Sessions, Webhooks: a.Webhooks}).Register(a.Router)
 	discoveryapi.New(discoveryapi.Deps{
@@ -344,6 +356,10 @@ func (a *App) build(ctx context.Context) error {
 // Start runs the startup checks and the background workers. Call it before
 // serving requests.
 func (a *App) Start(ctx context.Context) error {
+	if err := a.owner.conn.Ping(ctx); err != nil {
+		return fmt.Errorf("check database ownership: %w", err)
+	}
+	a.owner.watch(10 * time.Second)
 	if err := a.Identity.CheckSignInConfig(ctx); err != nil {
 		return err
 	}
@@ -358,6 +374,7 @@ func (a *App) Start(ctx context.Context) error {
 	a.Webhooks.Start()
 	a.challengeExpiry.Start()
 	a.sessionExpiry.Start()
+	a.accountDeletions.Start()
 	a.Identity.AnnounceSetup()
 	return nil
 }
@@ -366,7 +383,8 @@ func (a *App) Start(ctx context.Context) error {
 func (a *App) Close() {
 	a.beginShutdown()
 	if a.started {
-		// The media queue goes first: stopping it waits for ffmpeg to exit
+		a.accountDeletions.Stop()
+		// Stopping the media queue waits for ffmpeg to exit
 		// and records which objects to delete, which the deletion worker
 		// and the database must still be there for.
 		a.Queue.Stop()
@@ -378,6 +396,7 @@ func (a *App) Close() {
 	}
 	a.Games.Close()
 	a.DB.Close()
+	a.owner.close()
 }
 
 func (a *App) beginShutdown() {
@@ -398,10 +417,14 @@ func (a *App) Handler() http.Handler {
 	return handler
 }
 
-// Run starts the workers and serves until ctx is cancelled, then shuts down
-// gracefully.
+// Run reserves the port before any worker can recover jobs or clean files.
 func (a *App) Run(ctx context.Context) error {
+	listener, err := net.Listen("tcp", ":"+strconv.Itoa(a.Env.Port))
+	if err != nil {
+		return fmt.Errorf("listen on port %d: %w", a.Env.Port, err)
+	}
 	if err := a.Start(ctx); err != nil {
+		listener.Close()
 		return err
 	}
 	log := a.scoped("server")
@@ -423,10 +446,6 @@ func (a *App) Run(ctx context.Context) error {
 	// channel instead.
 	server.RegisterOnShutdown(a.beginShutdown)
 
-	listener, err := net.Listen("tcp", ":"+strconv.Itoa(a.Env.Port))
-	if err != nil {
-		return fmt.Errorf("listen on port %d: %w", a.Env.Port, err)
-	}
 	log.Info("listening on " + listener.Addr().String())
 
 	serveErr := make(chan error, 1)
@@ -436,6 +455,10 @@ func (a *App) Run(ctx context.Context) error {
 	case err := <-serveErr:
 		return err
 	case <-ctx.Done():
+	case err = <-a.owner.lost:
+		a.beginShutdown()
+		server.Close()
+		return err
 	}
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownGrace)

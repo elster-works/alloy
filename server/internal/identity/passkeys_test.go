@@ -23,8 +23,7 @@ func TestPasskeyStore(t *testing.T) {
 	_, err = f.svc.AddPasskey(f.ctx, user.ID, credential(), ptr(strings.Repeat("n", 65)))
 	expectCode(t, "long name", err, "validation_failed")
 
-	// Stored in the form existing rows hold: base64url key, comma-joined
-	// transports.
+	// Store keys as base64url and transports as a comma-separated list.
 	var publicKey, transports string
 	f.pool.QueryRow(f.ctx, `select public_key, transports from user_passkey where id = $1`, created.ID).
 		Scan(&publicKey, &transports)
@@ -48,15 +47,15 @@ func TestPasskeyStore(t *testing.T) {
 		t.Fatalf("counter %d after use", stored.Counter)
 	}
 
-	// A row written by an earlier release reads back.
-	if _, err := f.pool.Exec(f.ctx,
-		`insert into user_passkey (user_id, credential_id, public_key, counter, device_type, backed_up, transports, aaguid)
-		 values ($1, 'legacy-cred', '_-8', 3, 'singleDevice', false, null, null)`, user.ID); err != nil {
+	// A credential can omit both optional metadata fields.
+	bare := credential()
+	bare.Transports, bare.AAGUID, bare.Counter = nil, "", 3
+	if _, err := f.svc.AddPasskey(f.ctx, user.ID, bare, nil); err != nil {
 		t.Fatal(err)
 	}
-	legacy, err := f.svc.FindPasskeyByCredentialID(f.ctx, "legacy-cred")
-	if err != nil || !bytes.Equal(legacy.PublicKey, []byte{0xff, 0xef}) || legacy.Transports != nil || legacy.Counter != 3 {
-		t.Fatalf("legacy row: %+v, %v", legacy, err)
+	found, err := f.svc.FindPasskeyByCredentialID(f.ctx, bare.CredentialID)
+	if err != nil || found == nil || !bytes.Equal(found.PublicKey, bare.PublicKey) || found.Transports != nil || found.Counter != 3 {
+		t.Fatalf("credential without metadata: %+v, %v", found, err)
 	}
 
 	renamed, err := f.svc.RenamePasskey(f.ctx, user.ID, created.ID, ptr("   "))

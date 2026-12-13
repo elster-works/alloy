@@ -60,9 +60,10 @@ func TestListFeed(t *testing.T) {
 	equalIDs(t, "uncategorised", get("?filter=game&gameId="+games.UncategorisedID), w.aNoGame)
 	equalIDs(t, "game+author", get("?filter=game&gameId="+strings.ToUpper(w.alpha)+"&authorId="+w.alice.ID), w.a1)
 	equalIDs(t, "author ignored without game filter", get("?authorId="+w.alice.ID), w.b1, w.a1, w.a2, w.aNoGame)
-	equalIDs(t, "exclude", get("?excludeClipId="+w.b1), w.a1, w.a2, w.aNoGame)
 	equalIDs(t, "images", get("?media=image"), w.aImage)
 	equalIDs(t, "all media", get("?media=all"), w.b1, w.a1, w.a2, w.aNoGame, w.aImage)
+	equalIDs(t, "exclude", get("?excludeClipId="+w.a1), w.b1, w.a2, w.aNoGame)
+	equalIDs(t, "game+exclude", get("?filter=game&gameId="+w.alpha+"&excludeClipId="+w.b1), w.a1)
 
 	// Keyset paging through the recent order.
 	first := spectest.Check(t, f.client.Get("/api/v1/feed?limit=2").Expect(t, 200), "listFeed")
@@ -78,22 +79,9 @@ func TestListFeed(t *testing.T) {
 	expectError(t, f.client.Get("/api/v1/feed?cursor=nope"), "listFeed", 400, "invalid_cursor")
 	expectError(t, f.client.Get("/api/v1/feed?filter=game"), "listFeed", 400, "validation_failed")
 	expectError(t, f.client.Get("/api/v1/feed?gameId=nope"), "listFeed", 400, "validation_failed")
+	expectError(t, f.client.Get("/api/v1/feed?excludeClipId=nope"), "listFeed", 400, "validation_failed")
 	expectError(t, f.client.Get("/api/v1/feed?limit=51"), "listFeed", 400, "validation_failed")
-	expectError(t, f.client.Get("/api/v1/feed?sort=hot"), "listFeed", 400, "validation_failed")
-
-	// Recommended, signed out: the plain hot score.
-	equalIDs(t, "recommended anonymous", get("?sort=recommended"), w.a2, w.a1, w.b1, w.aNoGame)
-	// Carol watched one of bob's alpha clips: bob and alpha get a boost.
-	if _, err := f.pool.Exec(context.Background(),
-		`insert into clip_view (clip_id, viewer_key, user_id, created_at)
-		 values ($1, 'user:' || $2::text, $2::uuid, now() - interval '1 minute')`, w.b1, w.carol.ID); err != nil {
-		t.Fatal(err)
-	}
-	carol := f.as(t, w.carol)
-	res := spectest.Check(t, carol.Get("/api/v1/feed?sort=recommended&limit=2").Expect(t, 200), "listFeed")
-	equalIDs(t, "recommended page 1", itemIDs(t, res), w.a2, w.b1)
-	res = spectest.Check(t, carol.Get("/api/v1/feed?sort=recommended&limit=2&cursor="+nextCursor(t, res)).Expect(t, 200), "listFeed")
-	equalIDs(t, "recommended page 2", itemIDs(t, res), w.a1, w.aNoGame)
+	expectError(t, f.client.Get("/api/v1/feed?sort=recommended"), "listFeed", 400, "validation_failed")
 }
 
 func TestListFeedChips(t *testing.T) {

@@ -567,11 +567,7 @@ func TestEndToEnd(t *testing.T) {
 		if clip.SourceSizeBytes == nil || int64(len(orig.Body)) != *clip.SourceSizeBytes {
 			t.Fatalf("original is %d bytes, sourceSizeBytes %v", len(orig.Body), clip.SourceSizeBytes)
 		}
-		// The legacy alias answers like the v1 route.
-		legacy := anon.Get("/api/clips/"+clip.ID+"/thumbnail").Expect(t, 200)
-		if !bytes.Equal(legacy.Body, thumb.Body) {
-			t.Fatalf("legacy thumbnail alias differs")
-		}
+		anon.Get("/api/clips/"+clip.ID+"/thumbnail").Expect(t, 404)
 	})
 
 	step("the clip is listed everywhere it belongs", func(t *testing.T) {

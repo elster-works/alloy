@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -19,6 +17,11 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/zekurio/alloy/server/internal/auth"
+	"github.com/zekurio/alloy/server/internal/db"
+	"github.com/zekurio/alloy/server/internal/storage"
+	"github.com/zekurio/alloy/server/migrations"
 )
 
 const (
@@ -34,19 +37,8 @@ const (
 )
 
 // seedBaseTime is fixed, not time.Now(): the same PRNG and the same base make
-// two seeds produce byte-identical rows. It is recent relative to the
-// migration journal printed by this checkout.
+// two seeds produce byte-identical rows.
 var seedBaseTime = time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
-
-type journalEntry struct {
-	Idx  int    `json:"idx"`
-	When int64  `json:"when"`
-	Tag  string `json:"tag"`
-}
-
-type journalFile struct {
-	Entries []journalEntry `json:"entries"`
-}
 
 type seedMeta struct {
 	ClipIDs     []string `json:"clip_ids"`
@@ -112,7 +104,7 @@ func runSeed(ctx context.Context, args []string) error {
 	}
 	defer conn.Close(context.Background())
 
-	if err := applyMigrations(ctx, conn); err != nil {
+	if _, err := db.Migrate(ctx, conn, migrations.FS); err != nil {
 		return err
 	}
 	media, err := buildMediaFiles(storageRoot)
@@ -169,73 +161,6 @@ func connectDatabase(ctx context.Context, adminURL, name string) (*pgx.Conn, err
 		return nil, fmt.Errorf("connect database %s: %w", name, err)
 	}
 	return conn, nil
-}
-
-func applyMigrations(ctx context.Context, conn *pgx.Conn) error {
-	dir, err := migrationsDir()
-	if err != nil {
-		return err
-	}
-	raw, err := os.ReadFile(filepath.Join(dir, "meta", "_journal.json"))
-	if err != nil {
-		return fmt.Errorf("read migration journal: %w", err)
-	}
-	var journal journalFile
-	if err := json.Unmarshal(raw, &journal); err != nil {
-		return fmt.Errorf("parse migration journal: %w", err)
-	}
-
-	tx, err := conn.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(context.Background()) //nolint:errcheck
-
-	if _, err := tx.Exec(ctx, "create schema if not exists drizzle"); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `create table drizzle.__drizzle_migrations (
-		id serial primary key,
-		hash text not null,
-		created_at bigint
-	)`); err != nil {
-		return err
-	}
-
-	applied := 0
-	for _, entry := range journal.Entries {
-		// The seed is a database as release 0.1.8 left it, at migration 0003
-		// with its asset URLs. Each run's server migrates its clone from
-		// there, as an upgraded instance does.
-		if entry.Idx > 3 {
-			continue
-		}
-		path := filepath.Join(dir, entry.Tag+".sql")
-		body, err := os.ReadFile(path)
-		if err != nil {
-			return fmt.Errorf("read migration %s: %w", entry.Tag, err)
-		}
-		for _, statement := range strings.Split(string(body), "--> statement-breakpoint") {
-			if strings.TrimSpace(statement) == "" {
-				continue
-			}
-			if _, err := tx.Exec(ctx, statement); err != nil {
-				return fmt.Errorf("apply migration %s: %w", entry.Tag, err)
-			}
-		}
-		sum := sha256.Sum256(body)
-		if _, err := tx.Exec(ctx,
-			"insert into drizzle.__drizzle_migrations (hash, created_at) values ($1, $2)",
-			hex.EncodeToString(sum[:]), entry.When,
-		); err != nil {
-			return fmt.Errorf("record migration %s: %w", entry.Tag, err)
-		}
-		applied++
-	}
-	if applied != 4 {
-		return fmt.Errorf("expected 4 migrations, applied %d", applied)
-	}
-	return tx.Commit(ctx)
 }
 
 type mediaFiles struct {
@@ -440,12 +365,12 @@ func insertSeedData(ctx context.Context, conn *pgx.Conn, storageRoot string, med
 			publishedAt = rec.PublishedAt
 			createdAt = rec.PublishedAt.Add(-time.Duration(1+r.Intn(48)) * time.Hour)
 			updatedAt = rec.PublishedAt.Add(time.Duration(r.Intn(8)) * time.Hour)
-			thumbKey = clipAssetDir(rec.ID) + "/thumb-" + clipStamp(rec.ID) + ".jpg"
+			thumbKey = storage.ClipAssetDir(rec.ID) + "/thumb-" + clipStamp(rec.ID) + ".jpg"
 			rec.ThumbKey = thumbKey.(string)
 			thumbHash = thumbnailHash
 			viewCount = r.Intn(25000)
 			if rec.MediaKind == "video" {
-				rec.SourceKey = clipAssetDir(rec.ID) + "/source-" + clipStamp(rec.ID)
+				rec.SourceKey = storage.ClipAssetDir(rec.ID) + "/source-" + clipStamp(rec.ID)
 				sourceKey = rec.SourceKey
 				sourceType = "video/mp4"
 				sourceVideo = "h264"
@@ -458,7 +383,7 @@ func insertSeedData(ctx context.Context, conn *pgx.Conn, storageRoot string, med
 				width = 320
 				height = 180
 			} else {
-				rec.SourceKey = clipAssetDir(rec.ID) + "/source-" + clipStamp(rec.ID)
+				rec.SourceKey = storage.ClipAssetDir(rec.ID) + "/source-" + clipStamp(rec.ID)
 				sourceKey = rec.SourceKey
 				sourceType = "image/jpeg"
 				sourceSize = media.jpegSize
@@ -479,7 +404,7 @@ func insertSeedData(ctx context.Context, conn *pgx.Conn, storageRoot string, med
 		clips = append(clips, rec)
 
 		if rec.MediaKind == "video" && rec.Ready {
-			dir := clipAssetDir(rec.ID)
+			dir := storage.ClipAssetDir(rec.ID)
 			stamp := clipStamp(rec.ID)
 			for _, tier := range []struct {
 				name   string
@@ -604,7 +529,7 @@ func insertSeedData(ctx context.Context, conn *pgx.Conn, storageRoot string, med
 		sessions.Tokens = append(sessions.Tokens, token)
 		sessions.Users = append(sessions.Users, users[i].Username)
 		sessionRows = append(sessionRows, []any{
-			randomUUID(r), hashToken(token), users[i].ID, seedBaseTime.AddDate(50, 0, 0),
+			randomUUID(r), auth.HashToken(token), users[i].ID, seedBaseTime.AddDate(50, 0, 0),
 			"127.0.0.1", "alloy-bench", seedBaseTime, seedBaseTime, seedBaseTime,
 		})
 	}

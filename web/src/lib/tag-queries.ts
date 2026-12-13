@@ -2,10 +2,9 @@ import { query } from "@solidjs/router"
 import type { Accessor } from "solid-js"
 
 import { api } from "@/api/client"
-import type { Clip, ClipPage, TagGames } from "@/api/schema.gen"
+import type { Clip, ClipPage, TagClipSort, TagGames } from "@/api/schema.gen"
 
 import { clipListEdits } from "./clip-queries"
-import type { ClipListSort } from "./feed-queries"
 import { createInfiniteList, type InfiniteList } from "./infinite-list"
 
 /**
@@ -13,7 +12,7 @@ import { createInfiniteList, type InfiniteList } from "./infinite-list"
  */
 
 export type TagClipsFilters = {
-  sort: ClipListSort
+  sort: TagClipSort
   gameId?: string
 }
 

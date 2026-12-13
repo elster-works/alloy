@@ -8,6 +8,7 @@
   # A built web app to serve by default (WEB_DIST_DIR), such as
   # web-package.nix; the flake passes it. Null serves the API only.
   webDist ? null,
+  machine-learning,
   version ? (builtins.fromJSON (builtins.readFile ../package.json)).version,
   vendorHash ? "sha256-WuzyOd6EzzOuPM57RxolEXryI91jAJ6g46qafQmIp5w=",
 }:
@@ -60,7 +61,7 @@ buildGoModule (finalAttrs: {
   '';
 
   passthru = {
-    inherit ffmpegPackage;
+    inherit ffmpegPackage machine-learning;
   };
 
   meta = {

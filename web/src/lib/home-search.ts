@@ -1,9 +1,10 @@
+import type { FeedSort } from "@/api/schema.gen"
+
 import { DEFAULT_CLIP_SORT, parseClipSort } from "./clip-sort"
-import type { ClipFeedSort } from "./game-search"
 import { searchString } from "./route-search"
 
 export type HomeSearch = {
-  sort?: ClipFeedSort
+  sort?: FeedSort
   game?: string
 }
 
@@ -29,6 +30,6 @@ export function homeFeedFilter(search: HomeSearch): HomeFeedFilter {
   return { kind: "all" }
 }
 
-export function homeFeedSort(search: HomeSearch): ClipFeedSort {
+export function homeFeedSort(search: HomeSearch): FeedSort {
   return search.sort ?? DEFAULT_CLIP_SORT
 }

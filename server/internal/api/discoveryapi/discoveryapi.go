@@ -34,9 +34,6 @@ type Deps struct {
 	// model the config holds at that moment.
 	Classifier *ml.Client
 	Logger     *slog.Logger
-	// Now is the clock that freezes a recommended feed's first page;
-	// time.Now when nil.
-	Now func() time.Time
 }
 
 // API is the discovery handler set.
@@ -47,7 +44,6 @@ type API struct {
 	profiles   *profiles.Service
 	classifier *ml.Client
 	log        *slog.Logger
-	now        func() time.Time
 
 	// Creating catalogue rows costs several SteamGridDB calls each and is
 	// the only way signed-in users grow the game table, so resolveGame and
@@ -68,9 +64,6 @@ func New(d Deps) *API {
 	if d.Logger == nil {
 		d.Logger = slog.Default()
 	}
-	if d.Now == nil {
-		d.Now = time.Now
-	}
 	return &API{
 		config:          d.Config,
 		sessions:        d.Sessions,
@@ -78,7 +71,6 @@ func New(d Deps) *API {
 		profiles:        d.Profiles,
 		classifier:      d.Classifier,
 		log:             d.Logger.With("scope", "discovery"),
-		now:             d.Now,
 		gameCreateLimit: httpx.NewRateLimiter(time.Minute, 30),
 		catalogLimit:    httpx.NewRateLimiter(time.Minute, 120),
 		identifyLimit:   httpx.NewRateLimiter(time.Minute, 20),
@@ -129,7 +121,7 @@ func (a *API) listFeed(w http.ResponseWriter, r *http.Request) error {
 	opts := profiles.FeedOptions{
 		Filter:        q.Enum("filter", profiles.FeedFilterAll, profiles.FeedFilterAll, profiles.FeedFilterGame),
 		Media:         mediaParam(q, clips.MediaVideo),
-		Sort:          q.Enum("sort", string(clips.SortRecent), string(clips.SortRecent), string(clips.SortTop), profiles.SortRecommended),
+		Sort:          q.Enum("sort", string(clips.SortRecent), string(clips.SortRecent), string(clips.SortTop)),
 		GameID:        uuidParam(q, "gameId"),
 		AuthorID:      uuidParam(q, "authorId"),
 		ExcludeClipID: uuidParam(q, "excludeClipId"),
@@ -141,16 +133,6 @@ func (a *API) listFeed(w http.ResponseWriter, r *http.Request) error {
 	}
 	if err := q.Err(); err != nil {
 		return err
-	}
-	if opts.Sort == profiles.SortRecommended {
-		// Only the recommended order reads the viewer; the others are the
-		// same for everyone.
-		viewerID, err := a.sessions.ViewerID(r)
-		if err != nil {
-			return err
-		}
-		opts.ViewerID = viewerID
-		opts.Now = a.now()
 	}
 	page, err := a.profiles.Feed(r.Context(), opts)
 	if err != nil {
@@ -374,7 +356,7 @@ func (a *API) lookupGames(w http.ResponseWriter, r *http.Request) error {
 				v.Add(path, "Expected string")
 				continue
 			}
-			name = httpx.JSTrim(name)
+			name = strings.TrimSpace(name)
 			if n := httpx.JSLength(name); n < 1 || n > 120 {
 				v.Add(path, "Must be 1 to 120 characters after trimming")
 				continue
@@ -569,7 +551,7 @@ func uuidParam(q *httpx.Query, name string) string {
 // trimmedParam reads a required text parameter, trimmed like JavaScript's
 // String.prototype.trim, 1 to max UTF-16 code units after trimming.
 func trimmedParam(q *httpx.Query, name string, max int) string {
-	value := httpx.JSTrim(q.String(name, ""))
+	value := strings.TrimSpace(q.String(name, ""))
 	switch n := httpx.JSLength(value); {
 	case !q.Has(name):
 		q.Validator().Add(name, "Required")

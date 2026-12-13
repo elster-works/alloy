@@ -40,7 +40,7 @@ func TestDecodePrimitives(t *testing.T) {
 		'0e19dadd-934b-44e2-b1ce-ce7374c5760e'::uuid, null::uuid,
 		(-2147483648)::int4, null::int4, 9007199254740991::int8, null::int8, true, false,
 		'1999-12-31 23:59:59.999999+00'::timestamptz, '2026-03-01 12:30:15.123456+00'::timestamptz,
-		'1970-01-01 00:00:00+00'::timestamptz, null::timestamptz, 0.1::float8`
+		'1970-01-01 00:00:00+00'::timestamptz, null::timestamptz`
 
 	var want struct {
 		s1, s2     string
@@ -54,11 +54,10 @@ func TestDecodePrimitives(t *testing.T) {
 		b1, b2     bool
 		t1, t2, t3 time.Time
 		t4         *time.Time
-		f          float64
 	}
 	if err := pool.QueryRow(ctx, strings.Replace(values, "'::uuid, null::uuid", "'::uuid::text, null::uuid::text", 1)).Scan(
 		&want.s1, &want.s2, &want.s3, &want.u1, &want.u2, &want.i1, &want.i2, &want.i3, &want.i4,
-		&want.b1, &want.b2, &want.t1, &want.t2, &want.t3, &want.t4, &want.f); err != nil {
+		&want.b1, &want.b2, &want.t1, &want.t2, &want.t3, &want.t4); err != nil {
 		t.Fatal(err)
 	}
 
@@ -102,9 +101,6 @@ func TestDecodePrimitives(t *testing.T) {
 	}
 	if got := r.timestamptzPtr(); got != nil {
 		t.Errorf("null timestamptz = %v", got)
-	}
-	if got := r.float8(); got != want.f {
-		t.Errorf("float8 = %v, want %v", got, want.f)
 	}
 	if r.err != nil {
 		t.Fatal(r.err)
@@ -163,7 +159,7 @@ func TestDecodeRejectsDrift(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r, done := queryRow(t, pool, tc.sql)
 			defer done()
-			_, _, err := decodeClip(r, false, false)
+			_, err := decodeClip(r, false)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("err = %v, want %q", err, tc.want)
 			}
@@ -175,7 +171,7 @@ func TestDecodeRejectsDrift(t *testing.T) {
 	id := insertClip(t, pool, seedClip{Author: author.ID, Title: "x"})
 	r, done := queryRow(t, pool, `select `+clipColumns+`, 1::int4 `+clipFrom+` where c.id = $1`, id)
 	defer done()
-	if _, _, err := decodeClip(r, false, false); err == nil || !strings.Contains(err.Error(), "decoded") {
+	if _, err := decodeClip(r, false); err == nil || !strings.Contains(err.Error(), "decoded") {
 		t.Fatalf("err = %v, want a column count error", err)
 	}
 }

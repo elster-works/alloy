@@ -1,7 +1,6 @@
 // Package mediaapi serves the operations tagged `media` in api/openapi.yaml:
 // clip bytes (playback source, original, waveform, renditions, thumbnail,
-// download), user and game image assets, and the oEmbed document, plus the
-// legacy unversioned aliases of those routes.
+// download), user and game image assets, and the oEmbed document.
 //
 // This is the server's byte path. Files go from an *os.File straight to the
 // response with httpx.Copy, which copies in pieces under a rolling write
@@ -60,7 +59,7 @@ func New(d Deps) *API {
 	}
 }
 
-// Register adds the v1 operations and the legacy read-only aliases. A GET
+// Register adds the v1 operations. A GET
 // pattern also answers HEAD.
 func (a *API) Register(r *httpx.Router) {
 	gate := httpx.Use(a.sessions.BrowseGate(a.config.RequireAuthToBrowse))
@@ -77,16 +76,6 @@ func (a *API) Register(r *httpx.Router) {
 	r.Handle("getUserAsset", "GET", "/assets/users/{key...}", a.getUserAsset)
 	r.Handle("getGameAsset", "GET", "/assets/games/{key...}", a.getGameAsset)
 	r.Handle("getOEmbed", "GET", "/oembed", a.getOEmbed)
-
-	// URLs stored or embedded outside the server (link-preview caches,
-	// webhook payloads) keep working. None of these operations is
-	// browse-gated, so the aliases need no middleware either.
-	r.Mount("GET /api/assets/users/{key...}", a.getUserAsset)
-	r.Mount("GET /api/assets/games/{key...}", a.getGameAsset)
-	r.Mount("GET /api/clips/{clipId}/thumbnail", a.getClipThumbnail)
-	r.Mount("GET /api/clips/{clipId}/source/file", a.getClipSource)
-	r.Mount("GET /api/clips/{clipId}/rendition/{name}/file.mp4", a.getClipRendition)
-	r.Mount("GET /api/oembed", a.getOEmbed)
 }
 
 // viewer is the request's signed-in account, nil when signed out. A disabled

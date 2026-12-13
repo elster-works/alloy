@@ -17,13 +17,12 @@ func isInvalid(err error) bool {
 
 func TestRoundTrip(t *testing.T) {
 	type payload struct {
-		V     int     `json:"v"`
-		ID    string  `json:"id"`
-		At    string  `json:"at"`
-		Score float64 `json:"score"`
-		N     int64   `json:"n"`
+		V  int    `json:"v"`
+		ID string `json:"id"`
+		At string `json:"at"`
+		N  int64  `json:"n"`
 	}
-	encoded := Encode(payload{V: 1, ID: "abc", At: "2026-01-02T03:04:05.678Z", Score: 0.1 + 0.2, N: 9007199254740991})
+	encoded := Encode(payload{V: 1, ID: "abc", At: "2026-01-02T03:04:05.678Z", N: 9007199254740991})
 	fields, err := Decode(encoded)
 	if err != nil {
 		t.Fatal(err)
@@ -36,9 +35,6 @@ func TestRoundTrip(t *testing.T) {
 	}
 	if at, err := fields.Time("at"); err != nil || !at.Equal(time.Date(2026, 1, 2, 3, 4, 5, 678e6, time.UTC)) {
 		t.Errorf("Time = %v, %v", at, err)
-	}
-	if f, err := fields.Float("score"); err != nil || f != 0.1+0.2 {
-		t.Errorf("Float = %v, %v", f, err)
 	}
 	if n, err := fields.NonNegativeInt("n"); err != nil || n != 9007199254740991 {
 		t.Errorf("NonNegativeInt = %v, %v", n, err)
@@ -81,7 +77,6 @@ func TestFieldReaders(t *testing.T) {
 	_, checks["unsafe integer"] = fields.NonNegativeInt("big")
 	_, checks["bad date"] = fields.Time("date")
 	_, checks["year 10000"] = fields.Time("year")
-	_, checks["string float"] = fields.Float("n")
 	checks["version mismatch"] = fields.IntEquals("num", 1)
 	checks["version as string"] = fields.IntEquals("n", 1)
 	for name, err := range checks {

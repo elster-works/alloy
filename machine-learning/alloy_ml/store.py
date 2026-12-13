@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import fcntl
+import hashlib
 import logging
 import os
 import shutil
@@ -81,13 +83,6 @@ class ModelStore:
         self._downloads: dict[str, _Download] = {}
         self._failures: dict[str, _Failure] = {}
 
-    def busy(self) -> bool:
-        """Keep downloads and their retry holds alive across requests."""
-        return bool(self._downloads) or any(
-            self._clock() - failure.at < RETRY_HOLD_S
-            for failure in self._failures.values()
-        )
-
     def model_dir(self, ref: ModelRef) -> Path:
         return self._root / ref.directory
 
@@ -134,9 +129,18 @@ class ModelStore:
 
     def remove_stale_staging(self) -> None:
         """Delete staging directories a killed process left behind."""
-        for stale in (self._root / REPOSITORY_FOLDER).glob(f"{STAGING_PREFIX}*"):
-            logger.info("Removing interrupted download %s", stale)
-            shutil.rmtree(stale, ignore_errors=True)
+        if self._offline:
+            return
+        parent = self._root / REPOSITORY_FOLDER
+        for stale in parent.glob(f"{STAGING_PREFIX}*"):
+            key = stale.name.removeprefix(STAGING_PREFIX).split("-", 1)[0]
+            with (parent / f".lock-{key}").open("a") as lock:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    continue
+                logger.info("Removing interrupted download %s", stale)
+                shutil.rmtree(stale, ignore_errors=True)
 
     async def stop(self) -> None:
         """Cancel every download and remove its staging directory."""
@@ -157,12 +161,25 @@ class ModelStore:
         loop = asyncio.get_running_loop()
         target = self.model_dir(ref)
         staging: Path | None = None
+        lock = None
         started = time.monotonic()
         logger.info("Downloading model '%s' to %s", ref.name, target)
         try:
             staging_parent = self._root / REPOSITORY_FOLDER
             staging_parent.mkdir(parents=True, exist_ok=True)
-            staging = Path(tempfile.mkdtemp(prefix=STAGING_PREFIX, dir=staging_parent))
+            # Gunicorn workers share the cache. Keep one stable lock inode per
+            # model, including while a worker is publishing or cleaning up.
+            key = hashlib.sha256(ref.name.encode()).hexdigest()
+            lock = (staging_parent / f".lock-{key}").open("a")
+            while True:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    await asyncio.sleep(0.1)
+            if _is_complete(target):
+                return
+            staging = Path(tempfile.mkdtemp(prefix=f"{STAGING_PREFIX}{key}-", dir=staging_parent))
 
             # A thread of our own, and a daemon: the interpreter does not wait
             # for it at exit, so a shutdown is not held up by a large file.
@@ -201,6 +218,8 @@ class ModelStore:
             self._downloads.pop(ref.name, None)
             if staging is not None:
                 shutil.rmtree(staging, ignore_errors=True)
+            if lock is not None:
+                lock.close()
 
     def _remember_failure(
         self,

@@ -26,10 +26,7 @@ let
       pathString = toString path;
       prefix = "${root}/";
     in
-    if lib.hasPrefix prefix pathString then
-      lib.removePrefix prefix pathString
-    else
-      null;
+    if lib.hasPrefix prefix pathString then lib.removePrefix prefix pathString else null;
   managedStateDirectory = systemdDirectoryName "/var/lib" cfg.stateDir;
   pathIsUnder =
     parent: child:
@@ -62,18 +59,14 @@ let
       "postgresql://${cfg.database.user}@${databaseConnectHost}:${toString cfg.database.port}/${cfg.database.name}";
   hasEnv = name: builtins.hasAttr name cfg.environment;
   effectivePublicServerUrl =
-    if hasEnv "PUBLIC_SERVER_URL" then
-      cfg.environment.PUBLIC_SERVER_URL
-    else
-      cfg.publicServerUrl;
+    if hasEnv "PUBLIC_SERVER_URL" then cfg.environment.PUBLIC_SERVER_URL else cfg.publicServerUrl;
   hasHttpsPublicServerUrl =
     effectivePublicServerUrl != null
-    && lib.hasPrefix "https://" (lib.toLower effectivePublicServerUrl);
+    && builtins.match "https://[^/?#@[:space:]]+/?" (lib.toLower effectivePublicServerUrl) != null;
   publicServerUrlForService =
     if effectivePublicServerUrl == null then "" else effectivePublicServerUrl;
   # Set at exec, after systemd applies environment and environmentFile, so
   # neither can lower production mode or replace the asserted HTTPS origin.
-  # ALLOY_ENV decides the mode; the server reads NODE_ENV only without it.
   serverStart = pkgs.writeShellScript "${name}-start" ''
     exec ${pkgs.coreutils}/bin/env \
       ALLOY_ENV=production \
@@ -92,13 +85,6 @@ let
     else
       ml.host;
   mlListensOnLoopback = lib.hasPrefix "127." ml.host || ml.host == "::1" || ml.host == "localhost";
-  # Keep explicit preload and custom bind settings on the standalone path.
-  mlOnDemand =
-    builtins.elem ml.host [ "127.0.0.1" "::1" ]
-    && !(ml.environment ? MACHINE_LEARNING_PRELOAD_MODEL)
-    && !(ml.environment ? MACHINE_LEARNING_HOST)
-    && !(ml.environment ? MACHINE_LEARNING_PORT);
-  mlDependency = if mlOnDemand then "${mlUnit}.socket" else "${mlUnit}.service";
   mlCacheDir = "/var/cache/${mlUnit}";
   hasAccelerationDevices = cfg.accelerationDevices != [ ];
   # Sandboxing the server runs under. Everything here also holds for the
@@ -147,22 +133,13 @@ let
   };
 in
 {
-  imports = [
-    (lib.mkRemovedOptionModule [ "services" name "implementation" ] ''
-      The Go server with the SolidJS web app is the only implementation, so
-      there is nothing left to choose. The "node" implementation (the
-      TypeScript server and the React web app) was removed; the Go server
-      continues from its database and storage.
-    '')
-  ];
-
   options.services.${name} = {
     enable = lib.mkEnableOption "Alloy";
 
     package = lib.mkOption {
       type = lib.types.package;
       default = packagesForSystem.alloy.override { ffmpegPackage = cfg.ffmpegPackage; };
-      defaultText = lib.literalExpression ''inputs.alloy.packages.''${pkgs.stdenv.hostPlatform.system}.alloy.override { ffmpegPackage = config.services.${name}.ffmpegPackage; }'';
+      defaultText = lib.literalExpression "inputs.alloy.packages.\${pkgs.stdenv.hostPlatform.system}.alloy.override { ffmpegPackage = config.services.${name}.ffmpegPackage; }";
       description = "Alloy package to run.";
     };
 
@@ -380,9 +357,9 @@ in
 
       package = lib.mkOption {
         type = lib.types.package;
-        default = packagesForSystem.alloy-ml;
-        defaultText = lib.literalExpression "inputs.alloy.packages.\${pkgs.stdenv.hostPlatform.system}.alloy-ml";
-        description = "alloy-ml package the local classifier runs.";
+        default = cfg.package.machine-learning;
+        defaultText = lib.literalExpression "config.services.${name}.package.machine-learning";
+        description = "Classifier paired with the server package. Override to run a custom build.";
       };
 
       host = lib.mkOption {
@@ -505,11 +482,6 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    warnings = lib.optional (hasEnv "ALLOY_MIGRATIONS_DIR") ''
-      services.${name}.environment.ALLOY_MIGRATIONS_DIR is no longer read:
-      the migrations are embedded in the server. Remove it.
-    '';
-
     assertions = [
       {
         assertion = pkgs.stdenv.hostPlatform.system == "x86_64-linux";
@@ -521,21 +493,11 @@ in
       }
       {
         assertion = hasHttpsPublicServerUrl;
-        message = "The effective services.${name} PUBLIC_SERVER_URL must use https:// in production.";
-      }
-      {
-        assertion = !hasEnv "NODE_ENV" || cfg.environment.NODE_ENV == "production";
-        message = "services.${name}.environment.NODE_ENV must be production.";
+        message = "The effective services.${name} PUBLIC_SERVER_URL must be an HTTPS origin in production.";
       }
       {
         assertion = !hasEnv "ALLOY_ENV" || cfg.environment.ALLOY_ENV == "production";
         message = "services.${name}.environment.ALLOY_ENV must be production.";
-      }
-      {
-        assertion =
-          cfg.environmentFile != null
-          || hasEnv "ALLOY_STEAMGRIDDB_API_KEY";
-        message = "Set ALLOY_STEAMGRIDDB_API_KEY through services.${name}.environmentFile or services.${name}.environment.";
       }
       {
         assertion =
@@ -580,97 +542,94 @@ in
       requires = lib.optional cfg.database.enable "postgresql.target";
       # Game suggestions are optional, so the classifier is wanted, never
       # required: the server starts and keeps running without it.
-      wants =
-        [ "network-online.target" ]
-        ++ lib.optional cfg.database.enable "postgresql.target"
-        ++ lib.optional ml.enable mlDependency;
-      after =
-        [ "network-online.target" ]
-        ++ lib.optional cfg.database.enable "postgresql.target"
-        ++ lib.optional ml.enable mlDependency;
+      wants = [
+        "network-online.target"
+      ]
+      ++ lib.optional cfg.database.enable "postgresql.target"
+      ++ lib.optional ml.enable "${mlUnit}.service";
+      after = [
+        "network-online.target"
+      ]
+      ++ lib.optional cfg.database.enable "postgresql.target"
+      ++ lib.optional ml.enable "${mlUnit}.service";
 
-      environment =
-        {
-          DATABASE_URL = databaseUrl;
-          PORT = toString cfg.port;
-          TRUSTED_ORIGINS = lib.concatStringsSep "," ([ publicServerUrlForService ] ++ cfg.trustedOrigins);
-          ALLOY_TRUSTED_PROXIES = lib.concatStringsSep "," cfg.trustedProxies;
-          ALLOY_STORAGE_FS_CLIPS_PATH = toString cfg.storage.fs.clipsPath;
-          ALLOY_STORAGE_FS_THUMBNAILS_PATH = toString cfg.storage.fs.thumbnailsPath;
-          ALLOY_STORAGE_FS_ASSETS_PATH = toString cfg.storage.fs.assetsPath;
-          PGHOST = cfg.database.host;
-          PGUSER = cfg.database.user;
-          PGDATABASE = cfg.database.name;
-        }
-        // lib.optionalAttrs (!isDatabaseUnixSocket) {
-          PGPORT = toString cfg.database.port;
-        }
-        // lib.optionalAttrs (ml.url != null) {
-          ALLOY_ML_URL = ml.url;
-        }
-        // lib.optionalAttrs (ml.model != null) {
-          ALLOY_ML_MODEL = ml.model;
-        }
-        // cfg.environment;
+      environment = {
+        DATABASE_URL = databaseUrl;
+        PORT = toString cfg.port;
+        TRUSTED_ORIGINS = lib.concatStringsSep "," ([ publicServerUrlForService ] ++ cfg.trustedOrigins);
+        ALLOY_TRUSTED_PROXIES = lib.concatStringsSep "," cfg.trustedProxies;
+        ALLOY_STORAGE_FS_CLIPS_PATH = toString cfg.storage.fs.clipsPath;
+        ALLOY_STORAGE_FS_THUMBNAILS_PATH = toString cfg.storage.fs.thumbnailsPath;
+        ALLOY_STORAGE_FS_ASSETS_PATH = toString cfg.storage.fs.assetsPath;
+        PGHOST = cfg.database.host;
+        PGUSER = cfg.database.user;
+        PGDATABASE = cfg.database.name;
+      }
+      // lib.optionalAttrs (!isDatabaseUnixSocket) {
+        PGPORT = toString cfg.database.port;
+      }
+      // lib.optionalAttrs (ml.url != null) {
+        ALLOY_ML_URL = ml.url;
+      }
+      // lib.optionalAttrs (ml.model != null) {
+        ALLOY_ML_MODEL = ml.model;
+      }
+      // cfg.environment;
 
-      serviceConfig =
-        {
-          ExecStart = serverStart;
-          User = cfg.user;
-          Group = cfg.group;
-          WorkingDirectory = cfg.stateDir;
-          Restart = "on-failure";
-          RestartSec = 5;
-          UMask = "0077";
+      serviceConfig = {
+        ExecStart = serverStart;
+        User = cfg.user;
+        Group = cfg.group;
+        WorkingDirectory = cfg.stateDir;
+        Restart = "on-failure";
+        RestartSec = 5;
+        UMask = "0077";
 
-          NoNewPrivileges = true;
-          # Hardware transcoding needs the real /dev for the allowed render
-          # nodes; without acceleration devices, keep /dev fully private.
-          PrivateDevices = !hasAccelerationDevices;
-          PrivateTmp = true;
-          ProtectSystem = "strict";
-          ProtectHome = true;
-          StateDirectory = lib.mkIf (managedStateDirectory != null) managedStateDirectory;
-          ReadWritePaths = serverExternalWritePaths;
-        }
-        // sandbox
-        // lib.optionalAttrs (cfg.tasksMax != null) {
-          TasksMax = cfg.tasksMax;
-        }
-        // lib.optionalAttrs (cfg.memoryHigh != null) {
-          MemoryHigh = cfg.memoryHigh;
-        }
-        // lib.optionalAttrs (cfg.memoryMax != null) {
-          MemoryMax = cfg.memoryMax;
-        }
-        // lib.optionalAttrs hasAccelerationDevices {
-          DevicePolicy = "closed";
-          DeviceAllow = map (device: "${device} rw") cfg.accelerationDevices;
-          SupplementaryGroups = [
-            "video"
-            "render"
-          ];
-        }
-        // lib.optionalAttrs (cfg.environmentFile != null) {
-          EnvironmentFile = cfg.environmentFile;
-        }
-        // lib.optionalAttrs (managedStateDirectory != null) {
-          StateDirectoryMode = "0750";
-        };
-    };
-
-    systemd.sockets.${mlUnit} = lib.mkIf (ml.enable && mlOnDemand) {
-      wantedBy = [ "sockets.target" ];
-      listenStreams = [ "${mlConnectHost}:${toString ml.port}" ];
+        NoNewPrivileges = true;
+        # Hardware transcoding needs the real /dev for the allowed render
+        # nodes; without acceleration devices, keep /dev fully private.
+        PrivateDevices = !hasAccelerationDevices;
+        PrivateTmp = true;
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        StateDirectory = lib.mkIf (managedStateDirectory != null) managedStateDirectory;
+        ReadWritePaths = serverExternalWritePaths;
+      }
+      // sandbox
+      // lib.optionalAttrs (cfg.tasksMax != null) {
+        TasksMax = cfg.tasksMax;
+      }
+      // lib.optionalAttrs (cfg.memoryHigh != null) {
+        MemoryHigh = cfg.memoryHigh;
+      }
+      // lib.optionalAttrs (cfg.memoryMax != null) {
+        MemoryMax = cfg.memoryMax;
+      }
+      // lib.optionalAttrs hasAccelerationDevices {
+        DevicePolicy = "closed";
+        DeviceAllow = map (device: "${device} rw") cfg.accelerationDevices;
+        SupplementaryGroups = [
+          "video"
+          "render"
+        ];
+      }
+      // lib.optionalAttrs (cfg.environmentFile != null) {
+        EnvironmentFile = cfg.environmentFile;
+      }
+      // lib.optionalAttrs (managedStateDirectory != null) {
+        StateDirectoryMode = "0750";
+      };
     };
 
     systemd.services.${mlUnit} = lib.mkIf ml.enable {
       description =
         if name == "alloy-server" then "Alloy game classifier" else "Alloy game classifier (${name})";
-      wantedBy = lib.optional (!mlOnDemand) "multi-user.target";
-      requires = lib.optional mlOnDemand "${mlUnit}.socket";
+      wantedBy = [ "multi-user.target" ];
+      after = [ "network.target" ];
 
       environment = {
+        MACHINE_LEARNING_WORKERS = "1";
+        MACHINE_LEARNING_WORKER_TIMEOUT = "120";
         MACHINE_LEARNING_HOST = ml.host;
         MACHINE_LEARNING_PORT = toString ml.port;
         MACHINE_LEARNING_CACHE_FOLDER = "${mlCacheDir}/models";

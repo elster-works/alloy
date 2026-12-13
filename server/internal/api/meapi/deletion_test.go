@@ -2,6 +2,7 @@ package meapi_test
 
 import (
 	"net/http"
+	"sync"
 	"testing"
 	"time"
 
@@ -72,7 +73,7 @@ func TestDeleteMe(t *testing.T) {
 	spectest.Check(t, f.anon.Do("DELETE", "/api/v1/me", nil).Expect(t, 401), "deleteMe")
 }
 
-func TestDeleteMeDisabledAccountRetries(t *testing.T) {
+func TestDeleteMeWithDisabledSession(t *testing.T) {
 	f := newFixture(t, nil)
 	user, client := f.user(testutil.UserOptions{Status: "disabled"})
 	spectest.Check(t, client.Do("DELETE", "/api/v1/me", nil).Expect(t, 204), "deleteMe")
@@ -108,13 +109,13 @@ func TestDeleteMeRateLimit(t *testing.T) {
 	spectest.Check(t, client.Do("DELETE", "/api/v1/me", nil).Expect(t, 429), "deleteMe")
 }
 
-// While a deletion runs, reactivation is refused, and once it is over the
-// account is gone.
-func TestReactivateDuringDeletion(t *testing.T) {
+func TestDeleteRevokesSessionBeforeClipCleanup(t *testing.T) {
 	f := newFixture(t, nil)
 	user, client := f.user(testutil.UserOptions{})
 	f.insertClip(user.ID, "slow", "", "", 0, time.Now())
 	f.clips.block = make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(f.clips.block) })
+	defer unblock()
 	f.clips.entered = make(chan string, 1)
 
 	done := make(chan int, 1)
@@ -134,16 +135,13 @@ func TestReactivateDuringDeletion(t *testing.T) {
 		t.Fatal("deletion not registered")
 	}
 
-	// The account is already disabled, and its session still works.
-	res := spectest.Check(t, client.Do("POST", "/api/v1/me/reactivate", nil).Expect(t, 409), "reactivateMe")
-	if res.ErrorCode() != "account_deletion_in_progress" {
-		t.Fatalf("code %q", res.ErrorCode())
-	}
+	spectest.Check(t, client.Do("POST", "/api/v1/me/reactivate", nil).Expect(t, 401), "reactivateMe")
+	spectest.Check(t, client.Do("DELETE", "/api/v1/me", nil).Expect(t, 401), "deleteMe")
 	if n := f.count(`select count(*) from "user" where id = $1 and status = 'disabled'`, user.ID); n != 1 {
 		t.Fatal("account not disabled during deletion")
 	}
 
-	close(f.clips.block)
+	unblock()
 	select {
 	case status := <-done:
 		if status != 204 {

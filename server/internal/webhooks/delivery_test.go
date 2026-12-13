@@ -267,6 +267,26 @@ func TestMessageProviderPostsEditsAndReplaces(t *testing.T) {
 	}
 }
 
+func TestOptOutStopsPendingRetry(t *testing.T) {
+	pool := testutil.DB(t)
+	clock := newClock()
+	s := newTestService(t, pool, clock, 0)
+	rc := newReceiver(t)
+	rc.setRespond(respondStatus(500, "retry"))
+	clip := seedClip(t, pool, clipSeed{})
+	hook := insertWebhook(t, pool, ProviderGeneric, rc.URL, "", true)
+	claim(t, s, clip.ID, "")
+	runOnce(t, s)
+	if _, err := pool.Exec(t.Context(), `update "user" set clip_announcements_enabled=false where id=(select author_id from clip where id=$1)`, clip.ID); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(30 * time.Second)
+	runOnce(t, s)
+	if d := onlyDelivery(t, pool, hook); d.Status != "failed" || d.Attempts != 1 || len(rc.got()) != 1 {
+		t.Fatalf("retried after opt-out: %+v", d)
+	}
+}
+
 func TestRetryScheduleAndGiveUp(t *testing.T) {
 	pool := testutil.DB(t)
 	c := newClock()

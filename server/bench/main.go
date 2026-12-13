@@ -4,14 +4,10 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"fmt"
 	"math/rand"
 	"os"
-	"path/filepath"
-	"runtime"
 	"strings"
 )
 
@@ -47,29 +43,6 @@ func main() {
 	}
 }
 
-// migrationsDir locates server/migrations whether the command runs from the
-// server directory or from the repository root.
-func migrationsDir() (string, error) {
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		return "", fmt.Errorf("cannot locate bench source")
-	}
-	dir := filepath.Join(filepath.Dir(file), "..", "migrations")
-	if _, err := os.Stat(filepath.Join(dir, "meta", "_journal.json")); err == nil {
-		return dir, nil
-	}
-	if _, err := os.Stat(filepath.Join("server", "migrations", "meta", "_journal.json")); err == nil {
-		return filepath.Join("server", "migrations"), nil
-	}
-	return "", fmt.Errorf("cannot find migrations/meta/_journal.json")
-}
-
-// hashToken mirrors auth.HashToken: unpadded base64url SHA-256.
-func hashToken(token string) string {
-	sum := sha256.Sum256([]byte(token))
-	return base64.RawURLEncoding.EncodeToString(sum[:])
-}
-
 func randomUUID(r *rand.Rand) string {
 	var b [16]byte
 	_, _ = r.Read(b[:])
@@ -77,11 +50,6 @@ func randomUUID(r *rand.Rand) string {
 	b[8] = (b[8] & 0x3f) | 0x80
 	h := hex.EncodeToString(b[:])
 	return h[0:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:32]
-}
-
-func clipAssetDir(id string) string {
-	hexID := strings.ReplaceAll(id, "-", "")
-	return hexID[:2] + "/" + hexID[2:4] + "/" + id
 }
 
 func clipStamp(id string) string {

@@ -135,7 +135,7 @@ func New(d Deps) *API {
 	return a
 }
 
-// Register adds the operations to r, and the legacy OIDC callback alias.
+// Register adds the operations to r.
 func (a *API) Register(r *httpx.Router) {
 	standard := a.limits.Standard
 	strict := a.limits.Strict
@@ -165,7 +165,6 @@ func (a *API) Register(r *httpx.Router) {
 
 	r.Handle("startOAuthSignIn", "POST", "/auth/oauth/sign-in", a.startOAuthSignIn, httpx.Use(strict))
 	r.Handle("handleOAuthCallback", "GET", "/auth/oauth/callback/{provider}", a.handleOAuthCallback)
-	r.Mount("GET "+oidc.CallbackPath, a.legacyOAuthCallback)
 	r.Handle("getPendingOAuthLink", "GET", "/auth/oauth/pending", a.getPendingOAuthLink)
 	r.Handle("discardPendingOAuthLink", "DELETE", "/auth/oauth/pending", a.discardPendingOAuthLink, httpx.Use(standard))
 	r.Handle("linkPendingOAuth", "POST", "/auth/oauth/pending/link", a.linkPendingOAuth,
@@ -212,7 +211,7 @@ func requiredTrimmed(v *httpx.Validator, path string, value *string) string {
 		v.Add(path, "Required")
 		return ""
 	}
-	trimmed := httpx.JSTrim(*value)
+	trimmed := strings.TrimSpace(*value)
 	v.Check(trimmed != "", path, "Must not be empty")
 	return trimmed
 }

@@ -18,10 +18,7 @@ const (
 
 	accountReactivationPath = "/api/v1/auth/reactivate"
 	oauthPendingLinkPath    = "/api/v1/auth/oauth/pending"
-	// The state cookie must reach both the v1 callback and the legacy
-	// /api/auth/oauth2/callback/oidc alias that identity providers have
-	// registered, so it is scoped to their common prefix.
-	oauthStatePath = "/api"
+	oauthStatePath          = "/api/v1/auth/oauth/callback/oidc"
 
 	// SessionCookieMaxAge is Chromium's cap on cookie lifetimes. The session itself expires
 	// server-side after a period without use; GET /auth/session renews the

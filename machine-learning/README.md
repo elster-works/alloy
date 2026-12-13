@@ -47,7 +47,7 @@ model.onnx.data      optional, external tensor data
 
 When a download fails, `alloy-ml` remembers the error for that model. For the next 60 seconds it answers with that error and starts no new download. The first request after that tries again.
 
-Shutdown cancels running downloads and deletes their staging directories. If the process is killed instead, the staging directory stays, and the next start deletes it. Run one `alloy-ml` process per cache folder, because a second one would delete the first one's staging directories when it starts.
+Shutdown cancels running downloads and deletes their staging directories. If the process is killed instead, the staging directory stays, and the next start deletes it. Gunicorn workers share the disk cache. A file lock serializes downloads of each repository revision and protects staging files during worker restarts.
 
 `huggingface-hub` does the downloading and reads its own environment variables. `HF_ENDPOINT` selects a mirror. `HF_TOKEN` gives access to private and gated repositories. `HF_HOME`, by default `~/.cache/huggingface`, must be writable, because large files arrive through Xet and Xet keeps working files there. If it cannot be writable, set `HF_HUB_DISABLE_XET=1`.
 
@@ -55,19 +55,21 @@ With `HF_HUB_OFFLINE=true`, `alloy-ml` downloads nothing and serves only what is
 
 ## Configuration
 
-| Variable                                  | Default                            | Description                                                       |
-| ----------------------------------------- | ---------------------------------- | ----------------------------------------------------------------- |
-| `MACHINE_LEARNING_HOST`                   | `0.0.0.0`                          | Listen address                                                    |
-| `MACHINE_LEARNING_PORT`                   | `3003`                             | Listen port                                                       |
-| `MACHINE_LEARNING_CACHE_FOLDER`           | `./cache`                          | Folder for model bundles. Must be writable unless offline         |
-| `MACHINE_LEARNING_DEFAULT_MODEL`          | `zekurio/alloy-game-classifier-v1` | Model name used when a request names none                         |
-| `MACHINE_LEARNING_MODEL_TTL`              | `300`                              | Idle seconds before a model is unloaded from memory. `0` disables |
-| `MACHINE_LEARNING_MODEL_TTL_POLL_S`       | `10`                               | Seconds between idle checks                                       |
-| `MACHINE_LEARNING_REQUEST_THREADS`        | `4`                                | Worker threads for model loading and inference                    |
-| `MACHINE_LEARNING_MODEL_INTER_OP_THREADS` | `1`                                | ONNX Runtime inter-op thread count                                |
-| `MACHINE_LEARNING_MODEL_INTRA_OP_THREADS` | `2`                                | ONNX Runtime intra-op thread count                                |
-| `MACHINE_LEARNING_PRELOAD_MODEL`          | unset                              | Model name to load into memory at startup                         |
-| `HF_HUB_OFFLINE`                          | `false`                            | `true` forbids downloads                                          |
+| Variable                                  | Default                            | Description                                                                 |
+| ----------------------------------------- | ---------------------------------- | --------------------------------------------------------------------------- |
+| `MACHINE_LEARNING_HOST`                   | `0.0.0.0`                          | Listen address                                                              |
+| `MACHINE_LEARNING_PORT`                   | `3003`                             | Listen port                                                                 |
+| `MACHINE_LEARNING_CACHE_FOLDER`           | `./cache`                          | Folder for model bundles. Must be writable unless offline                   |
+| `MACHINE_LEARNING_DEFAULT_MODEL`          | `zekurio/alloy-game-classifier-v1` | Model name used when a request names none                                   |
+| `MACHINE_LEARNING_MODEL_TTL`              | `300`                              | Idle seconds before a model is unloaded from memory. `0` disables           |
+| `MACHINE_LEARNING_MODEL_TTL_POLL_S`       | `10`                               | Seconds between idle checks                                                 |
+| `MACHINE_LEARNING_WORKERS`                | `1`                                | Gunicorn processes. Each has a separate in-memory cache and inference pool. |
+| `MACHINE_LEARNING_WORKER_TIMEOUT`         | `120`                              | Seconds before Gunicorn replaces an unresponsive worker.                    |
+| `MACHINE_LEARNING_REQUEST_THREADS`        | `4`                                | Worker threads for model loading and inference                              |
+| `MACHINE_LEARNING_MODEL_INTER_OP_THREADS` | `1`                                | ONNX Runtime inter-op thread count                                          |
+| `MACHINE_LEARNING_MODEL_INTRA_OP_THREADS` | `2`                                | ONNX Runtime intra-op thread count                                          |
+| `MACHINE_LEARNING_PRELOAD_MODEL`          | unset                              | Model name to load into memory at startup                                   |
+| `HF_HUB_OFFLINE`                          | `false`                            | `true` forbids downloads                                                    |
 
 If the preload model is on disk, startup waits until it is loaded. If it has to be downloaded first, startup does not wait, and `alloy-ml` loads the model when the download is done. If it cannot be provided, `alloy-ml` logs the reason and starts without it.
 
@@ -115,7 +117,7 @@ Returns the service version, the default model, the models in memory, the availa
 
 ### `POST /predict`
 
-Takes `multipart/form-data` with 1 to 8 JPEG, PNG or WebP files in `image` or `images`, and an optional `entries` JSON field that names the model and the options. It returns the predicted games, the out-of-distribution energy score and, on request, an embedding. [SPEC.md](SPEC.md) has the formats.
+Takes `multipart/form-data` with 1 to 8 JPEG, PNG or WebP files under `images`, and an optional `entries` JSON field that names the model and the options. It returns the predicted games and the out-of-distribution energy score. [SPEC.md](SPEC.md) has the formats.
 
 If the model is not on disk, `/predict` does not wait for it. It starts the download and answers `503` at once.
 

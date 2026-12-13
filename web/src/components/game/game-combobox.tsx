@@ -325,7 +325,7 @@ export function GameCombobox(props: GameComboboxProps) {
       >
         <ComboboxInput
           class={props.inputClassName}
-          placeholder={props.placeholder ?? t("Search SteamGridDB…")}
+          placeholder={props.placeholder ?? t("Search games")}
           showTrigger={false}
           showClear={allowClear() && controlledValue() !== null}
           disabled={isDisabled()}

@@ -263,10 +263,7 @@ func (c *Client) discover(ctx context.Context) (*metadata, error) {
 	return meta, nil
 }
 
-// AuthRequest is what one authorization request carries. State is
-// required; CodeVerifier is set when PKCE is on (Settings.PKCE) and Nonce
-// when the caller binds the ID token to this request. With Nonce empty the
-// ID token must not carry one.
+// AuthRequest binds the redirect and ID token to this sign-in. CodeVerifier is set when PKCE is enabled.
 type AuthRequest struct {
 	State        string
 	CodeVerifier string
@@ -298,9 +295,7 @@ func (c *Client) AuthorizationURL(ctx context.Context, r AuthRequest) (string, e
 		params.Set("code_challenge", CodeChallenge(r.CodeVerifier))
 		params.Set("code_challenge_method", "S256")
 	}
-	if r.Nonce != "" {
-		params.Set("nonce", r.Nonce)
-	}
+	params.Set("nonce", r.Nonce)
 	if !params.Has("client_id") {
 		params.Set("client_id", c.s.ClientID)
 	}

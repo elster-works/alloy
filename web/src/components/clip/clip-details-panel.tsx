@@ -9,7 +9,7 @@ import { clipHref } from "@/lib/app-paths"
 import { clipGameLabel } from "@/lib/clip-format"
 import type { ClipRow } from "@/lib/clip-queries"
 import { formatRelativeTime } from "@/lib/date-format"
-import { getRecommendedClips } from "@/lib/feed-queries"
+import { getMoreClips } from "@/lib/feed-queries"
 import { formatCount } from "@/lib/number-format"
 import { currentSession } from "@/lib/session"
 import { userAvatar } from "@/lib/user-display"
@@ -39,9 +39,19 @@ export function ClipDetailsPanel(props: {
 }) {
   const navigate = useNavigate()
   const viewerId = () => currentSession()?.user.id ?? null
+  const isScreenshot = () => props.row.mediaKind === "image"
+  const moreLabel = () =>
+    isScreenshot() ? t("More screenshots") : t("More clips")
 
-  const retryRecommendations = (reset: () => void) => {
-    revalidate(getRecommendedClips.keyFor(props.row.id, viewerId()))
+  const retryMoreClips = (reset: () => void) => {
+    revalidate(
+      getMoreClips.keyFor(
+        props.row.id,
+        props.row.gameId,
+        props.row.mediaKind,
+        viewerId(),
+      ),
+    )
     reset()
   }
 
@@ -87,15 +97,16 @@ export function ClipDetailsPanel(props: {
             deletePending={props.deletePending}
           />
         </div>
-        <section aria-label={t("More clips")} class="flex flex-col">
+        <section aria-label={moreLabel()} class="flex flex-col">
           <h2 class="text-foreground px-5 pt-4 pb-3 text-[15px] leading-6 font-semibold">
-            {t("More clips")}
+            {moreLabel()}
           </h2>
           <div class="flex flex-col gap-4 px-5 pb-5">
             <Errored
-              fallback={recommendationsErrorView(
+              fallback={moreClipsErrorView(
                 () => clipHref(props.row.gameRef?.slug ?? null, props.row.id),
-                retryRecommendations,
+                isScreenshot,
+                retryMoreClips,
               )}
             >
               <Loading
@@ -105,8 +116,10 @@ export function ClipDetailsPanel(props: {
                   </div>
                 }
               >
-                <Recommendations
+                <MoreClips
                   clipId={props.row.id}
+                  gameId={props.row.gameId}
+                  mediaKind={props.row.mediaKind}
                   viewerId={viewerId()}
                   onOpen={props.onNavigate}
                 />
@@ -120,11 +133,12 @@ export function ClipDetailsPanel(props: {
 }
 
 /**
- * The recommendations' `<Errored>` fallback: signed-out viewers get a sign-in
- * link back to the clip, other failures a retry.
+ * The "More clips" `<Errored>` fallback: signed-out viewers on a browse-gated
+ * instance get a sign-in link back to the clip, other failures a retry.
  */
-function recommendationsErrorView(
+function moreClipsErrorView(
   clipPath: () => string,
+  isScreenshot: () => boolean,
   retry: (reset: () => void) => void,
 ) {
   return (error: () => unknown, reset: () => void) => (
@@ -132,7 +146,11 @@ function recommendationsErrorView(
       when={isUnauthorized(error())}
       fallback={
         <div class="text-foreground-muted text-sm" role="status">
-          <p>{t("Couldn't load recommendations")}</p>
+          <p>
+            {isScreenshot()
+              ? t("Couldn't load more screenshots")
+              : t("Couldn't load more clips")}
+          </p>
           <Button variant="ghost" size="sm" onClick={() => retry(reset)}>
             {t("Retry")}
           </Button>
@@ -143,7 +161,9 @@ function recommendationsErrorView(
         href={`/login?${new URLSearchParams({ redirect: clipPath() }).toString()}`}
         class="text-accent text-sm hover:underline"
       >
-        {t("Sign in to see recommendations")}
+        {isScreenshot()
+          ? t("Sign in to see more screenshots")
+          : t("Sign in to see more clips")}
       </a>
     </Show>
   )
@@ -153,23 +173,29 @@ function isUnauthorized(error: unknown): boolean {
   return isApiError(error) && error.status === 401
 }
 
-function Recommendations(props: {
+function MoreClips(props: {
   clipId: string
+  gameId: string | null
+  mediaKind: ClipRow["mediaKind"]
   viewerId: string | null
   onOpen: (row: ClipRow) => void
 }) {
-  const recommendations = createMemo(() =>
-    getRecommendedClips(props.clipId, props.viewerId),
+  const moreClips = createMemo(() =>
+    getMoreClips(props.clipId, props.gameId, props.mediaKind, props.viewerId),
   )
-  const rows = () => recommendations().items
+  const rows = () => moreClips().items
   return (
     <Show
       when={rows().length > 0}
       fallback={
         <ContentEmptyState
-          seed={`recommendations-${props.clipId}-empty`}
+          seed={`more-clips-${props.clipId}-empty`}
           size="sm"
-          title={t("No other videos yet")}
+          title={
+            props.mediaKind === "image"
+              ? t("No other screenshots yet")
+              : t("No other clips yet")
+          }
         />
       }
     >

@@ -11,8 +11,7 @@ import type { Clip, QueueClip, QueueEvent } from "@/api/schema.gen"
 
 import { clipListEdits, invalidateClipCaches } from "./clip-queries"
 import { type ContractJsonValue, isObjectRecord } from "./contracts"
-import { currentUser } from "./session"
-import { recheckSession } from "./session-recheck"
+import { currentUser, recheckSession } from "./session"
 
 /**
  * The signed-in user's upload queue, kept current by the server-sent events
@@ -320,7 +319,7 @@ function connect(): () => void {
     if (end === "unauthorized") {
       // The server ends the stream once the session is gone. The re-check
       // signs this client out, which also ends this connection.
-      void recheckSession()
+      recheckSession()
       return
     }
     failures += 1

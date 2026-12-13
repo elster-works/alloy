@@ -391,3 +391,16 @@ func waitFor(t *testing.T, cond func() bool) {
 		time.Sleep(5 * time.Millisecond)
 	}
 }
+
+func TestCatalogueWithoutKey(t *testing.T) {
+	fake := newFakeSGDB(t)
+	client := NewClient(ClientOptions{BaseURL: fake.server.URL})
+	if results, err := client.Search(t.Context(), "example"); err != nil || len(results) != 0 {
+		t.Fatalf("unconfigured search: %v, %v", results, err)
+	}
+	_, err := client.Game(t.Context(), 42)
+	var upstream *UpstreamError
+	if !errors.As(err, &upstream) || !upstream.Unavailable || len(fake.requests) != 0 {
+		t.Fatalf("unconfigured catalogue: %v, requests: %v", err, fake.requests)
+	}
+}

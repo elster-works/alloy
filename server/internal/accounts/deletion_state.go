@@ -20,8 +20,8 @@ func AccountDeletionInProgress() *httpx.Error {
 // user id as the database returns it or a validated request carries it
 // (lowercase). Concurrent deletions of one account share one run and its
 // result, while short reactivation mutations either finish before the
-// deletion starts or are refused for as long as it runs. One process serves
-// every request, so in-process state covers them all.
+// deletion starts or are refused for as long as it runs. Postgres also guards against reactivation between
+// attempts or after a restart.
 type DeletionState struct {
 	mu         sync.Mutex
 	active     map[string]*deletionRun

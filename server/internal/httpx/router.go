@@ -136,7 +136,7 @@ func (rt *Router) Handle(operationID, method, path string, handler HandlerFunc, 
 }
 
 // Mount registers a plain handler for a ServeMux pattern outside the
-// operation registry: aliases, the web app, health probes. The pattern is
+// operation registry: the web app, discovery and health probes. The pattern is
 // used as given, without the router's prefix.
 func (rt *Router) Mount(pattern string, handler HandlerFunc) {
 	rt.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {

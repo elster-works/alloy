@@ -57,7 +57,6 @@ class ClassificationOptions(BaseModel):
 
     topK: int = Field(default=5, ge=1, le=50)
     minScore: float = Field(default=0.05, ge=0.0, le=1.0)
-    returnEmbedding: bool = False
 
 
 class DetectionEntry(BaseModel):
@@ -80,7 +79,7 @@ class GameClassificationTask(BaseModel):
 class PredictEntries(BaseModel):
     """Top-level `entries` JSON payload modeled on immich-ml."""
 
-    model_config = ConfigDict(populate_by_name=True, extra="forbid")
+    model_config = ConfigDict(extra="forbid")
 
     game_classification: GameClassificationTask | None = Field(
         default=None,

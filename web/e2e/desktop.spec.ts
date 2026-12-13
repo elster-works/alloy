@@ -495,3 +495,37 @@ test("regular browsers keep their library and never offer desktop slots", async 
   ).toHaveCount(0)
   await expect(page.locator("[data-alloy-slot]")).toHaveCount(0)
 })
+
+test("a session refresh arriving after sign-out cannot restore the account", async ({
+  desktop: page,
+}) => {
+  const old = await page.request.get("/api/v1/auth/session")
+  let release!: () => void
+  const hold = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route("**/api/v1/auth/session", async (route) => {
+    if (route.request().method() !== "GET") return route.continue()
+    await hold
+    await route.fulfill({ json: await old.json() })
+  })
+  // The theme sync checks the session when a tab returns after 30 seconds.
+  const started = page.waitForRequest("**/api/v1/auth/session")
+  await page.clock.setFixedTime(new Date(Date.now() + 60_000))
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event("visibilitychange")),
+  )
+  await started
+  await page.getByRole("button", { name: /alice/ }).click()
+  await page.getByRole("menuitem", { name: "Sign out", exact: true }).click()
+  await expect(page).toHaveURL(/\/login$/)
+  const refreshed = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/auth/session") &&
+      response.request().method() === "GET",
+  )
+  release()
+  await (await refreshed).finished()
+  await expect(slot(page, "reconnect")).toBeAttached()
+  await expect(page).toHaveURL(/\/login$/)
+})

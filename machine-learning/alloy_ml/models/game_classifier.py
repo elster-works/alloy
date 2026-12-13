@@ -108,27 +108,25 @@ class GameClassifier:
         )
 
         self.providers = select_execution_providers()
-        self._session: ort.InferenceSession | None = ort.InferenceSession(
-            str(onnx_path),
-            sess_options=sess_options,
-            providers=self.providers,
-        )
+        try:
+            self._session: ort.InferenceSession | None = ort.InferenceSession(
+                str(onnx_path),
+                sess_options=sess_options,
+                providers=self.providers,
+            )
+        except Exception as exc:
+            raise InvalidBundleError(model_dir, summarize(exc)) from exc
 
         input_names = {item.name for item in self._session.get_inputs()}
         output_names = {item.name for item in self._session.get_outputs()}
         if "pixel_values" not in input_names:
-            raise ValueError(
-                f"ONNX model is missing expected input 'pixel_values'; found {sorted(input_names)}"
+            raise InvalidBundleError(
+                model_dir, f"ONNX model is missing expected input 'pixel_values'; found {sorted(input_names)}"
             )
         if "logits" not in output_names:
-            raise ValueError(
-                f"ONNX model is missing expected output 'logits'; found {sorted(output_names)}"
+            raise InvalidBundleError(
+                model_dir, f"ONNX model is missing expected output 'logits'; found {sorted(output_names)}"
             )
-        self._has_embedding = "embedding" in output_names
-
-    @property
-    def is_loaded(self) -> bool:
-        return self._session is not None
 
     def close(self) -> None:
         """Release the ONNX Runtime session and free model memory."""
@@ -183,7 +181,6 @@ class GameClassifier:
         model_name: str,
         top_k: int = 5,
         min_score: float = 0.05,
-        return_embedding: bool = False,
     ) -> dict[str, Any]:
         """Run batched multi-frame inference and aggregate logits across frames."""
         if not frames:
@@ -195,12 +192,7 @@ class GameClassifier:
         tensors = [self.preprocess_image(frame) for frame in frames]
         batch = np.ascontiguousarray(np.stack(tensors, axis=0), dtype=np.float32)
 
-        output_names = (
-            ["logits", "embedding"]
-            if return_embedding and self._has_embedding
-            else ["logits"]
-        )
-        outputs = session.run(output_names, {"pixel_values": batch})
+        outputs = session.run(["logits"], {"pixel_values": batch})
 
         logits = np.asarray(outputs[0], dtype=np.float64)
         if logits.ndim != 2 or logits.shape[1] != self.config.num_classes:
@@ -241,20 +233,10 @@ class GameClassifier:
                 }
             )
 
-        result: dict[str, Any] = {
+        return {
             "modelName": model_name,
             "framesProcessed": len(frames),
             "isOutOfDistribution": is_ood,
             "oodScore": round(float(energy), 6),
             "predictions": predictions,
         }
-
-        if return_embedding and self._has_embedding and len(outputs) > 1:
-            embeddings = np.asarray(outputs[1], dtype=np.float64)
-            mean_embedding = embeddings.mean(axis=0)
-            norm = float(np.linalg.norm(mean_embedding))
-            if norm > 0.0:
-                mean_embedding = mean_embedding / norm
-            result["embedding"] = [float(v) for v in mean_embedding.tolist()]
-
-        return result

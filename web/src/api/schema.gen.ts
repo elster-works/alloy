@@ -520,7 +520,7 @@ export type MediaFilter = "all" | "video" | "image"
 /**
  * Order of the home feed.
  */
-export type FeedSort = "recent" | "top" | "recommended"
+export type FeedSort = "recent" | "top"
 
 /**
  * Order of a tag's clips.

@@ -183,38 +183,9 @@ func (t Transcoding) Clone() Transcoding {
 	return t
 }
 
-// MediaSignature identifies the encoding-relevant settings: sha256 of their
-// JSON, first 24 hex digits. Clips encoded before an upgrade carry it, so
-// it must not change byte for byte, or the upgrade would look like a config
-// change and re-encode every clip.
+// MediaSignature identifies the settings used to schedule a new encoding generation.
 func (t Transcoding) MediaSignature() string {
-	type tier struct {
-		Height      int    `json:"height"`
-		MaxFps      int    `json:"maxFps"`
-		MaxrateKbps int    `json:"maxrateKbps"`
-		Codec       string `json:"codec,omitempty"`
-		OG          *bool  `json:"og,omitempty"`
-	}
-	type signed struct {
-		VideoCodec           string `json:"videoCodec"`
-		Quality              int    `json:"quality"`
-		AudioBitrateKbps     int    `json:"audioBitrateKbps"`
-		Tiers                []tier `json:"tiers"`
-		HardwareAcceleration string `json:"hardwareAcceleration"`
-		VAAPIDevice          string `json:"vaapiDevice"`
-	}
-	value := signed{
-		VideoCodec:           t.VideoCodec,
-		Quality:              t.Quality,
-		AudioBitrateKbps:     t.AudioBitrateKbps,
-		Tiers:                make([]tier, len(t.Tiers)),
-		HardwareAcceleration: t.HardwareAcceleration,
-		VAAPIDevice:          t.VAAPIDevice,
-	}
-	for i, rt := range t.Tiers {
-		value.Tiers[i] = tier(rt)
-	}
-	sum := sha256.Sum256(marshalJSON(value))
+	sum := sha256.Sum256(marshalJSON(t))
 	return hex.EncodeToString(sum[:])[:24]
 }
 

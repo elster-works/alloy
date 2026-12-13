@@ -11,8 +11,7 @@ import {
 
 import { loadAccountThemes } from "./account-themes"
 import { clientLogger } from "./client-log"
-import { currentUser, setCurrentUser } from "./session"
-import { recheckSession } from "./session-recheck"
+import { currentUser, setCurrentUser, recheckSession } from "./session"
 
 /** Coalesces bursts, such as clicking through themes, into one save. */
 const SAVE_DELAY_MS = 800
@@ -57,16 +56,17 @@ async function flushSave(): Promise<void> {
   const next = queued
   queued = null
   if (!next || !isSyncable(next)) return
-  saving = api
+  const request = api
     .updateMyThemePreferences({ body: next })
     .then((user) => setCurrentUser(user))
     .catch((cause: unknown) =>
       clientLogger.warn("[theme] Couldn't save theme.", cause),
     )
     .finally(() => {
-      saving = null
+      if (saving === request) saving = null
     })
-  await saving
+  saving = request
+  await request
 }
 
 function saveOutstanding(): boolean {
@@ -90,7 +90,14 @@ export function ThemeAccountSync() {
   createEffect(userId, (id) => {
     if (!id) return
     void loadAccountThemes()
-    return subscribeThemeEdits(scheduleSave)
+    const unsubscribe = subscribeThemeEdits(scheduleSave)
+    return () => {
+      unsubscribe()
+      window.clearTimeout(saveTimer)
+      saveTimer = undefined
+      queued = null
+      saving = null
+    }
   })
 
   createEffect(
@@ -116,7 +123,7 @@ export function ThemeAccountSync() {
       if (document.visibilityState !== "visible") return
       if (Date.now() - lastRead < REVALIDATE_INTERVAL_MS) return
       lastRead = Date.now()
-      void recheckSession()
+      recheckSession()
       void loadAccountThemes()
     }
     document.addEventListener("visibilitychange", revalidate)

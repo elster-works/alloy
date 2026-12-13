@@ -168,7 +168,7 @@ jobs:
           corepack pnpm --filter @alloy/web gen:api
           git diff --exit-code HEAD -- web/src/api/schema.gen.ts
 
-      - name: verify server and upgrade path
+      - name: verify server and migrations
         working-directory: server
         run: |
           unformatted="$(gofmt -l .)"

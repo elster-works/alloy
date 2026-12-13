@@ -83,7 +83,7 @@ func TestInitiateValidateDefaults(t *testing.T) {
 	var req InitiateRequest
 	req.ContentType.Set, req.ContentType.Value = true, "image/png"
 	req.SizeBytes.Set, req.SizeBytes.Value = true, 100
-	req.Title.Set, req.Title.Value = true, "\uFEFF shot \n"
+	req.Title.Set, req.Title.Value = true, "\u0085 shot \n"
 	req.Description.Set, req.Description.Value = true, " a "
 	in, err := req.Validate(limits)
 	if err != nil {

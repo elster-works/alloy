@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/zekurio/alloy/server/internal/auth"
 	"github.com/zekurio/alloy/server/internal/httpx"
@@ -239,7 +240,7 @@ func requiredTrimmed(v *httpx.Validator, path string, field httpx.Optional[strin
 		v.Add(path, "Expected string")
 		return ""
 	}
-	value := httpx.JSTrim(field.Value)
+	value := strings.TrimSpace(field.Value)
 	if value == "" {
 		v.Add(path, "Must not be empty")
 		return ""
@@ -258,7 +259,7 @@ func optionalTrimmed(v *httpx.Validator, path string, field httpx.Optional[strin
 		v.Add(path, "Expected string")
 		return ""
 	}
-	value := httpx.JSTrim(field.Value)
+	value := strings.TrimSpace(field.Value)
 	checkLength(v, path, value, max)
 	return value
 }

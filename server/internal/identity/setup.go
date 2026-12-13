@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -135,7 +136,7 @@ func (s *Service) VerifySetupToken(presented string) (SetupStatus, error) {
 	if !s.SetupRequired() {
 		return SetupStatus{}, httpx.Conflict(setupAlreadyDone)
 	}
-	if !s.setup.matches(httpx.JSTrim(presented)) {
+	if !s.setup.matches(strings.TrimSpace(presented)) {
 		return SetupStatus{}, httpx.BadRequest("That setup token is not valid.")
 	}
 	return s.SetupStatus(true), nil

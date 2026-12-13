@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/zekurio/alloy/server/internal/db"
 	"github.com/zekurio/alloy/server/internal/identity"
 	"github.com/zekurio/alloy/server/internal/storage"
+	"github.com/zekurio/alloy/server/internal/work"
 )
 
 // finalDeadlockRetries bounds the retries of the final transaction when
@@ -39,30 +41,59 @@ const (
 // (identity.DisabledByAdministrator). Concurrent calls for one account share
 // one run and its result.
 //
-// The account is disabled first, which can fail with
-// identity.LastAdminSignIn and then changes nothing. Its sessions stay so a
-// self-delete interrupted by a crash can be retried through a session of
-// the now disabled account. Then its clips are deleted one by one through
-// ClipDeleter, and finally, in one transaction, its avatar and banner are
-// queued for deletion, its view records are detached and the user row goes
-// (sessions, passkeys, linked accounts, the recovery key and themes
-// cascade).
+// BeginDeletion checks the last admin rule and commits the disabled state
+// and deletion request together. If the process stops, DeletionWorker picks
+// up the remaining clips. The final transaction queues profile assets for
+// removal, detaches views and deletes the user and its dependent rows.
 func (s *Service) DeleteUserAccount(ctx context.Context, userID string, source identity.DisableSource) (DeletionResult, error) {
 	return s.deletions.Run(ctx, userID, func(ctx context.Context) (DeletionResult, error) {
-		return s.runAccountDeletion(ctx, userID, source)
+		found, err := s.identity.BeginDeletion(ctx, userID, source)
+		if err != nil {
+			return 0, err
+		}
+		if !found {
+			return AccountNotFound, nil
+		}
+		return s.finishDeletion(ctx, userID)
 	})
 }
 
-func (s *Service) runAccountDeletion(ctx context.Context, userID string, source identity.DisableSource) (DeletionResult, error) {
-	// The short, monotonic transition that takes access away.
-	_, found, err := s.identity.DisableUser(ctx, userID, source)
-	if err != nil {
-		return 0, err
-	}
-	if !found {
-		return AccountNotFound, nil
-	}
+// DeletionWorker resumes requests left by a crash or transient error. Scan
+// all pending IDs before draining any of them so a failed account cannot
+// block another, and a one-connection pool can still delete clips.
+func (s *Service) DeletionWorker() *work.SerialWorker {
+	return work.NewSerialWorker(work.SerialWorkerOptions{
+		ReconcileInterval: time.Minute,
+		RunOne:            s.resumeDeletions,
+		OnError:           func(err error) { s.log.Error("resume account deletions", "error", err) },
+	})
+}
 
+func (s *Service) resumeDeletions(ctx context.Context) (work.RunResult, error) {
+	rows, err := s.pool.Query(ctx, `select id from "user" where deletion_requested_at is not null order by deletion_requested_at,id`)
+	if err != nil {
+		return work.RunResult{}, err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return work.RunResult{}, err
+	}
+	for _, id := range ids {
+		if ctx.Err() != nil {
+			return work.RunResult{}, ctx.Err()
+		}
+		_, err := s.deletions.Run(ctx, id, func(context.Context) (DeletionResult, error) {
+			// Stop between clips on shutdown. The marker remains until the final transaction.
+			return s.finishDeletion(ctx, id)
+		})
+		if err != nil && ctx.Err() == nil {
+			s.log.Error("resume account deletion", "user", id, "error", err)
+		}
+	}
+	return work.RunResult{}, ctx.Err()
+}
+
+func (s *Service) finishDeletion(ctx context.Context, userID string) (DeletionResult, error) {
 	for {
 		clipID, err := s.selectAuthoredClip(ctx, userID)
 		if err != nil {

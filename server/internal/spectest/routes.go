@@ -61,27 +61,15 @@ func (s *Spec) RoutesNotInSpec(routes []httpx.Route) []string {
 	return out
 }
 
-// Uncovered lists the spec operations not registered in routes, except the
-// pending ones, and the pending ids that are registered after all or are not
-// in the spec, one line each, sorted.
-func (s *Spec) Uncovered(routes []httpx.Route, pending ...string) []string {
+// Uncovered lists every missing operation.
+func (s *Spec) Uncovered(routes []httpx.Route) []string {
 	registered := map[string]bool{}
 	for _, r := range routes {
 		registered[r.OperationID] = true
 	}
-	isPending := map[string]bool{}
 	var out []string
-	for _, id := range pending {
-		isPending[id] = true
-		switch {
-		case s.byID[id] == nil:
-			out = append(out, fmt.Sprintf("%s: listed as pending but not in the spec", id))
-		case registered[id]:
-			out = append(out, fmt.Sprintf("%s: listed as pending but registered; remove it from the pending list", id))
-		}
-	}
 	for _, op := range s.ops {
-		if !registered[op.ID] && !isPending[op.ID] {
+		if !registered[op.ID] {
 			out = append(out, fmt.Sprintf("%s: %s %s is not registered", op.ID, op.Method, op.FullPath))
 		}
 	}
@@ -100,12 +88,10 @@ func AssertRoutesInSpec(t testing.TB, routes []httpx.Route) {
 	}
 }
 
-// AssertSpecCovered fails the test unless every spec operation is
-// registered, apart from those listed as pending. A pending id that is
-// registered also fails, so the list can only shrink.
-func AssertSpecCovered(t testing.TB, routes []httpx.Route, pending ...string) {
+// AssertSpecCovered requires a registered route for every operation.
+func AssertSpecCovered(t testing.TB, routes []httpx.Route) {
 	t.Helper()
-	if problems := Load(t).Uncovered(routes, pending...); len(problems) > 0 {
+	if problems := Load(t).Uncovered(routes); len(problems) > 0 {
 		t.Errorf("route coverage of api/openapi.yaml (%d problem(s)):\n  %s",
 			len(problems), strings.Join(problems, "\n  "))
 	}

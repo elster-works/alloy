@@ -17,6 +17,8 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    machine_learning_workers: int = Field(default=1, ge=1)
+    machine_learning_worker_timeout: int = Field(default=120, ge=1)
     machine_learning_host: str = "0.0.0.0"
     machine_learning_port: int = Field(default=3003, ge=1, le=65535)
     machine_learning_cache_folder: Path = Path("./cache")

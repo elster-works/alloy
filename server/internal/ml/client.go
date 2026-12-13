@@ -295,9 +295,8 @@ func (b *requestBody) add(segment []byte) {
 // `images`.
 func predictBody(model string, frames []Frame) *requestBody {
 	type options struct {
-		TopK            int     `json:"topK"`
-		MinScore        float64 `json:"minScore"`
-		ReturnEmbedding bool    `json:"returnEmbedding"`
+		TopK     int     `json:"topK"`
+		MinScore float64 `json:"minScore"`
 	}
 	type detection struct {
 		ModelName string  `json:"modelName"`

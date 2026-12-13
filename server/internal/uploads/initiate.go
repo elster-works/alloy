@@ -104,7 +104,7 @@ func (r *InitiateRequest) Validate(limits config.UploadLimits) (*Initiate, error
 	if !r.Title.Set || r.Title.Null {
 		v.Add("title", "Required")
 	} else {
-		title := httpx.JSTrim(r.Title.Value)
+		title := strings.TrimSpace(r.Title.Value)
 		if v.Check(title != "", "title", "Must not be empty") &&
 			v.Check(httpx.JSLength(title) <= TitleMaxLength, "title", fmt.Sprintf("Must be at most %d characters", TitleMaxLength)) {
 			out.Title = title
@@ -115,7 +115,7 @@ func (r *InitiateRequest) Validate(limits config.UploadLimits) (*Initiate, error
 		if r.Description.Null {
 			v.Add("description", "Expected string")
 		} else {
-			description := httpx.JSTrim(r.Description.Value)
+			description := strings.TrimSpace(r.Description.Value)
 			if v.Check(httpx.JSLength(description) <= DescriptionMaxLength, "description", fmt.Sprintf("Must be at most %d characters", DescriptionMaxLength)) && description != "" {
 				out.Description = &description
 			}

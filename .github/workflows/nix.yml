@@ -87,7 +87,6 @@ jobs:
           docker run --detach --network alloy --name alloy --publish 127.0.0.1:2552:2552 \
             --env DATABASE_URL=postgres://postgres:postgres@postgres/alloy \
             --env PUBLIC_SERVER_URL=https://alloy.test \
-            --env ALLOY_STEAMGRIDDB_API_KEY=boot-check \
             "alloy:$(nix eval --raw .#dockerImage.imageTag)"
           curl --fail --silent --show-error --retry 30 --retry-delay 2 --retry-all-errors \
             http://127.0.0.1:2552/api/v1/setup || { docker logs alloy; exit 1; }

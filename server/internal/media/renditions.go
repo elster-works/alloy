@@ -59,7 +59,7 @@ func EffectiveLadder(s Settings, sourceHeight int, sourceFPS *float64) []LadderS
 		capFPS := sourceFPS == nil || *sourceFPS > float64(tier.MaxFPS)
 		fps := tier.MaxFPS
 		if !capFPS {
-			fps = int(jsRound(*sourceFPS))
+			fps = int(math.Round(*sourceFPS))
 		}
 		fps = max(1, fps)
 		codec := tier.Codec
@@ -169,7 +169,7 @@ func renditionArgs(s Settings, threads int, srcPath string, step LadderStep, tri
 	if err != nil {
 		return nil, err
 	}
-	gop := strconv.Itoa(int(jsRound(float64(step.FPS) * gopSeconds)))
+	gop := strconv.Itoa(int(math.Round(float64(step.FPS) * gopSeconds)))
 	filters := []string{fmt.Sprintf("scale=-2:%d:flags=lanczos", step.Height)}
 	if step.CapFPS {
 		filters = append(filters, fmt.Sprintf("fps=%d", step.Tier.MaxFPS))
@@ -278,7 +278,7 @@ func (t *Tools) encodeRendition(ctx context.Context, opts EncodeOptions, s Setti
 		Path:       path,
 		Width:      probed.Width,
 		Height:     probed.Height,
-		FPS:        int(jsRound(fps)),
+		FPS:        int(math.Round(fps)),
 		DurationMs: probed.DurationMs,
 		Codecs:     probed.Codecs(),
 		SizeBytes:  info.Size(),
@@ -313,9 +313,6 @@ func (t *Tools) EncodeRendition(ctx context.Context, opts EncodeOptions) (*Encod
 
 // EvenFloor rounds down to an even number.
 func EvenFloor(v int) int { return v / 2 * 2 }
-
-// jsRound rounds like JavaScript's Math.round: halves go up.
-func jsRound(v float64) float64 { return math.Floor(v + 0.5) }
 
 // jsNumber formats like JavaScript's String(number) for the values ffmpeg
 // arguments use (no exponents).

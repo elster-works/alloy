@@ -420,7 +420,7 @@ func listingFixture(t *testing.T) (*Store, []string, func(string) string) {
 	store := NewStore(pool)
 	author := testutil.CreateUser(t, pool, testutil.UserOptions{})
 	disabled := testutil.CreateUser(t, pool, testutil.UserOptions{Status: "disabled"})
-	base := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
+	base := time.Date(2026, 5, 1, 10, 0, 0, 123456000, time.UTC)
 
 	titles := map[string]string{}
 	var listed []string
@@ -647,9 +647,8 @@ func TestProfilePagingAcrossChanges(t *testing.T) {
 			if first.NextCursor == nil {
 				t.Fatal("missing continuation")
 			}
-			legacy := read(encodeRaw(`{"offset":2}`), 1)
-			if len(legacy.Items) != 1 || legacy.Items[0].ID != all[2].ID || legacy.NextCursor == nil {
-				t.Fatal("could not resume an older offset cursor")
+			if _, err := store.ListProfilePage(ctx, w, order, encodeRaw(`{"offset":2}`), 1); !isCode(err, "invalid_cursor") {
+				t.Fatalf("offset cursor: %v", err)
 			}
 			other := ProfileSortRecent
 			if order == other {
@@ -739,17 +738,6 @@ func TestCursorRejection(t *testing.T) {
 			t.Errorf("%s: err = %v, want invalid_cursor", name, err)
 		}
 	}
-	// The recommended cursor rejects list cursors and vice versa.
-	if _, err := store.ListRecommended(ctx, w, "", *first.NextCursor, 2, time.Now()); !isCode(err, "invalid_cursor") {
-		t.Errorf("list cursor on recommended: %v", err)
-	}
-	rec, err := store.ListRecommended(ctx, w, "", "", 2, time.Now())
-	if err != nil || rec.NextCursor == nil {
-		t.Fatalf("recommended: %v", err)
-	}
-	if _, err := store.ListPage(ctx, w, SortRecent, *rec.NextCursor, 2); !isCode(err, "invalid_cursor") {
-		t.Errorf("recommended cursor on recent: %v", err)
-	}
 	// Cursor contents match the documented payload.
 	fields := map[string]any{}
 	decoded, _ := decodeRaw(*topFirst.NextCursor)
@@ -758,94 +746,6 @@ func TestCursorRejection(t *testing.T) {
 	}
 	if strings.Join(keys(fields), ",") != "id,publishedAt,sort,v,viewCount" || fields["sort"] != "top" || fields["v"] != float64(1) {
 		t.Errorf("top cursor payload = %v", fields)
-	}
-}
-
-func TestRecommended(t *testing.T) {
-	pool := testutil.DB(t)
-	ctx := context.Background()
-	store := NewStore(pool)
-	viewer := testutil.CreateUser(t, pool, testutil.UserOptions{})
-	liked := testutil.CreateUser(t, pool, testutil.UserOptions{})
-	other := testutil.CreateUser(t, pool, testutil.UserOptions{})
-	now := time.Now().UTC().Truncate(time.Millisecond)
-	at := func(hoursAgo float64) *time.Time {
-		p := now.Add(-time.Duration(hoursAgo * float64(time.Hour)))
-		return &p
-	}
-
-	// Equal views and age: only the viewer's affinity separates these.
-	likedClip := insertClip(t, pool, seedClip{Author: liked.ID, Title: "liked", PublishedAt: at(5), ViewCount: 10})
-	otherClip := insertClip(t, pool, seedClip{Author: other.ID, Title: "other", PublishedAt: at(5), ViewCount: 10})
-	for i := 0; i < 3; i++ {
-		watched := insertClip(t, pool, seedClip{Author: liked.ID, Title: fmt.Sprint("old", i), PublishedAt: at(500), ViewCount: 0})
-		if _, err := pool.Exec(ctx, `insert into clip_view (clip_id, viewer_key, user_id, created_at)
-			values ($1, $2, $3, now() - interval '1 hour')`, watched, "u:"+viewer.ID, viewer.ID); err != nil {
-			t.Fatal(err)
-		}
-	}
-	// A fresh clip beats an old one with the same views.
-	fresh := insertClip(t, pool, seedClip{Author: other.ID, Title: "fresh", PublishedAt: at(0.5), ViewCount: 10})
-	// Published after asOf: never listed on a page anchored before it.
-	future := insertClip(t, pool, seedClip{Author: other.ID, Title: "future", PublishedAt: ptr(now.Add(time.Hour)), ViewCount: 1000})
-
-	var w Where
-	PublicListing(&w, MediaVideo)
-	collect := func(viewerID string, limit int) []string {
-		var ids []string
-		cursor := ""
-		var asOf string
-		for i := 0; i < 20; i++ {
-			page, err := store.ListRecommended(ctx, w, viewerID, cursor, limit, now)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, c := range page.Items {
-				ids = append(ids, c.ID)
-			}
-			if page.NextCursor == nil {
-				return ids
-			}
-			cursor = *page.NextCursor
-			parsed, err := ParseRecommendedCursor(cursor)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if asOf != "" && asOf != httpx.Time(parsed.AsOf).String() {
-				t.Fatal("asOf changed between pages")
-			}
-			asOf = httpx.Time(parsed.AsOf).String()
-		}
-		t.Fatal("recommended cursor does not advance")
-		return nil
-	}
-	indexOf := func(ids []string, id string) int {
-		for i, x := range ids {
-			if x == id {
-				return i
-			}
-		}
-		return -1
-	}
-
-	for _, limit := range []int{1, 2, 10} {
-		ids := collect(viewer.ID, limit)
-		if len(ids) != 6 || indexOf(ids, future) != -1 {
-			t.Fatalf("limit %d: %d clips, future at %d", limit, len(ids), indexOf(ids, future))
-		}
-		if indexOf(ids, fresh) != 0 || indexOf(ids, likedClip) > indexOf(ids, otherClip) {
-			t.Errorf("limit %d: order fresh=%d liked=%d other=%d", limit, indexOf(ids, fresh), indexOf(ids, likedClip), indexOf(ids, otherClip))
-		}
-	}
-	// Signed out there is no affinity: the tie between liked and other falls
-	// to the id order.
-	anon := collect("", 10)
-	wantFirst, wantSecond := likedClip, otherClip
-	if otherClip < likedClip {
-		wantFirst, wantSecond = otherClip, likedClip
-	}
-	if indexOf(anon, wantFirst) > indexOf(anon, wantSecond) {
-		t.Errorf("anonymous tie-break: %v", anon)
 	}
 }
 

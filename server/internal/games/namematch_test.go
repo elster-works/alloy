@@ -5,8 +5,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-
-	"github.com/zekurio/alloy/server/internal/httpx"
 )
 
 func TestExactNameKey(t *testing.T) {
@@ -14,7 +12,7 @@ func TestExactNameKey(t *testing.T) {
 		{"Counter-Strike 2", "counter-strike 2"},
 		{"  ELDEN RING  ", "elden ring"},
 		{"\u00a0Hades\u3000", "hades"},
-		{"\ufeffCeleste", "celeste"},
+		{"\u0085Celeste", "celeste"},
 	}
 	for _, tt := range tests {
 		if got := exactNameKey(tt.a); got != tt.b {
@@ -25,22 +23,17 @@ func TestExactNameKey(t *testing.T) {
 	if exactNameKey("Half-Life") == exactNameKey("Half Life") {
 		t.Errorf("exact key ignores punctuation")
 	}
-	// JavaScript's trim keeps U+0085.
-	if got := httpx.JSTrim("\u0085x"); got != "\u0085x" {
-		t.Errorf("JSTrim trimmed NEL: %q", got)
-	}
 }
 
 func TestNormalizedNameKey(t *testing.T) {
 	tests := []struct {
 		name, want string
 	}{
-		// ® and © vanish without leaving a gap. ™ does not: NFKC runs first
-		// and turns it into "TM".
-		{"DOOM™ Eternal", "doomtm eternal"},
+		// Drop marks before NFKC expands them.
+		{"DOOM™ Eternal", "doom eternal"},
 		{"Tom Clancy's Rainbow Six® Siege", "tom clancy s rainbow six siege"},
 		{"Minecraft©", "minecraft"},
-		{"Assassin™s", "assassintms"},
+		{"Assassin™s", "assassins"},
 		{"Assassin®s", "assassins"},
 		// Runs of punctuation and spaces collapse to one space, trimmed.
 		{"Half-Life: Alyx", "half life alyx"},
@@ -59,7 +52,7 @@ func TestNormalizedNameKey(t *testing.T) {
 		{"原神", "原神"},
 		{"Ведьмак 3: Дикая Охота", "ведьмак 3 дикая охота"},
 		{"", ""},
-		{"™®©", "tm"},
+		{"™®©", ""},
 		{"®©", ""},
 	}
 	for _, tt := range tests {
@@ -154,11 +147,8 @@ func TestRankSearchResults(t *testing.T) {
 	for _, r := range got {
 		ids = append(ids, r.ID)
 	}
-	// 2: 800+120+80+20; 4: 800 (® dropped); 1: 500-160; 7, 5 and 6: 0 keep
-	// upstream order (7 folds to "hadestm ii": NFKD turns ™ into "TM" before
-	// the sign is stripped); 3: "the hades mod" does not contain "hades ii",
-	// so 0-160.
-	want := []int32{2, 4, 1, 7, 5, 6, 3}
+	// Trademark variants tie and retain upstream order.
+	want := []int32{2, 4, 7, 1, 5, 6, 3}
 	if !slices.Equal(ids, want) {
 		t.Fatalf("ranked ids = %v, want %v", ids, want)
 	}
@@ -170,7 +160,7 @@ func TestRankSearchResults(t *testing.T) {
 func TestNormalizeSearchText(t *testing.T) {
 	tests := map[string]string{
 		"Pokémon® Legends: Arceus": "pokemon legends arceus",
-		"Pokémon™":                 "pokemontm",
+		"Pokémon™":                 "pokemon",
 		"  Half-Life 2  ":          "half life 2",
 		"原神 Genshin":               "genshin",
 		"Ærsk":                     "rsk",

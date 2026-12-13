@@ -1,10 +1,11 @@
 import { createSignal, flush } from "solid-js"
 
-import { api } from "@/api/client"
+import { api, onUnauthorized } from "@/api/client"
 import type { AuthUser, Session } from "@/api/schema.gen"
 
 import { clientLogger } from "./client-log"
 import { desktopWindow } from "./desktop"
+import { resetClientState } from "./query-client"
 
 export type { Session }
 
@@ -32,10 +33,14 @@ export function currentUser(): AuthUser | null {
 
 /** Replaces the session, e.g. with the one a sign-in answered. */
 export function setSession(next: Session | null): void {
+  // Invalidate any read started before this sign-in, sign-out or profile edit.
+  pending = null
+  const previous = session()?.user.id
   setSessionSignal(next)
   // Callers navigate right after a sign-in or sign-out; the guards and the
   // next page must already see the new value.
   flush()
+  if (previous && previous !== next?.user.id) resetClientState()
 }
 
 /**
@@ -67,16 +72,24 @@ let pending: Promise<Session | null> | null = null
  * instead of blocking the app.
  */
 export function loadSession(): Promise<Session | null> {
-  pending ??= readSession()
-    .then((fresh) => {
-      if (fresh === undefined) return session()
-      setSession(fresh)
-      return fresh
-    })
-    .finally(() => {
-      pending = null
-    })
-  return pending
+  if (pending) return pending
+  const request = readSession().then((fresh) => {
+    if (pending !== request) return session()
+    pending = null
+    if (fresh !== undefined) setSession(fresh)
+    return session()
+  })
+  pending = request
+  return request
+}
+
+export function recheckSession(): void {
+  if (currentSession()) void loadSession()
+}
+
+export function installSessionRecheck(): void {
+  // Avoid tracking the session inside the query that received the 401.
+  onUnauthorized(() => queueMicrotask(recheckSession))
 }
 
 let loadWarningLogged = false
@@ -89,10 +102,7 @@ async function readSession(): Promise<Session | null | undefined> {
   } catch (cause) {
     if (!loadWarningLogged) {
       loadWarningLogged = true
-      clientLogger.warn(
-        "[auth] Failed to load session; using anonymous state.",
-        cause,
-      )
+      clientLogger.warn("[auth] Failed to refresh session.", cause)
     }
     return undefined
   }

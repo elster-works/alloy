@@ -14,8 +14,6 @@ against it. Change the spec first, then the code.
 - `GET /.well-known/alloy` is the unversioned instance discovery document. It
   needs no authentication, allows cross-origin reads, and returns
   `{ "product": "alloy", "version": "...", "apiVersion": 1, "endpoints": { "api": "<origin>/api/v1", "web": "<origin>" } }`.
-- A few URLs outside `/api/v1` stay as unversioned aliases; see
-  Unversioned aliases.
 
 ## Conventions
 
@@ -135,18 +133,17 @@ Extensions on operations:
 `https`. Clearing a cookie sends the same name and Path with an empty value
 and `Max-Age=0`.
 
-| Name                         | Path                         | Max-Age          | Value                                      |
-| ---------------------------- | ---------------------------- | ---------------- | ------------------------------------------ |
-| `alloy_session`              | `/`                          | 34560000 (400 d) | session token (32 random bytes, base64url) |
-| `alloy_is_authenticated`     | `/`, not `HttpOnly`          | 34560000 (400 d) | `true`, for page JS                        |
-| `alloy_account_reactivation` | `/api/v1/auth/reactivate`    | 600              | reactivation token                         |
-| `alloy_oauth_state_oidc`     | `/api`                       | 600              | browser nonce of the OIDC state            |
-| `alloy_oauth_pending_link`   | `/api/v1/auth/oauth/pending` | 600              | pending-link token                         |
-| `alloy_setup_access`         | `/api`                       | 3600             | the setup token                            |
-| `alloy_viewer`               | `/`                          | 31536000 (1 y)   | anonymous viewer id (UUID)                 |
+| Name                         | Path                               | Max-Age          | Value                                      |
+| ---------------------------- | ---------------------------------- | ---------------- | ------------------------------------------ |
+| `alloy_session`              | `/`                                | 34560000 (400 d) | session token (32 random bytes, base64url) |
+| `alloy_is_authenticated`     | `/`, not `HttpOnly`                | 34560000 (400 d) | `true`, for page JS                        |
+| `alloy_account_reactivation` | `/api/v1/auth/reactivate`          | 600              | reactivation token                         |
+| `alloy_oauth_state_oidc`     | `/api/v1/auth/oauth/callback/oidc` | 600              | browser nonce of the OIDC state            |
+| `alloy_oauth_pending_link`   | `/api/v1/auth/oauth/pending`       | 600              | pending-link token                         |
+| `alloy_setup_access`         | `/api`                             | 3600             | the setup token                            |
+| `alloy_viewer`               | `/`                                | 31536000 (1 y)   | anonymous viewer id (UUID)                 |
 
-`alloy_oauth_state_oidc` has Path `/api` so it reaches both the v1 callback
-and its unversioned alias. "Set session cookies" means setting
+"Set session cookies" means setting
 `alloy_session` and `alloy_is_authenticated` together; "clear session
 cookies" clears both and `alloy_account_reactivation`.
 
@@ -186,26 +183,3 @@ A native client starts with `GET /.well-known/alloy` to confirm
    selected server. Keep it out of renderer JavaScript. The device session
    can be revoked independently in account settings. Downloads use
    `GET /api/v1/clips/{clipId}/media/download` with that session.
-
-## Unversioned aliases
-
-Some URLs that predate `/api/v1` are stored or embedded outside the server:
-identity provider redirect URIs, link-preview caches (Discord), and sent
-webhook payloads. The server keeps them as unversioned, read-only aliases
-that answer exactly like the v1 operation. New responses never emit them.
-
-| Unversioned alias                                     | v1 operation                                |
-| ----------------------------------------------------- | ------------------------------------------- |
-| `GET /api/auth/oauth2/callback/oidc`                  | `handleOAuthCallback` (`provider` = `oidc`) |
-| `GET\|HEAD /api/assets/users/{key}`                   | `getUserAsset`                              |
-| `GET\|HEAD /api/assets/games/{key}`                   | `getGameAsset`                              |
-| `GET\|HEAD /api/clips/{id}/thumbnail`                 | `getClipThumbnail`                          |
-| `GET\|HEAD /api/clips/{id}/source/file`               | `getClipSource`                             |
-| `GET\|HEAD /api/clips/{id}/rendition/{name}/file.mp4` | `getClipRendition`                          |
-| `GET /api/oembed`                                     | `getOEmbed`                                 |
-
-The OIDC callback alias is the exception to "never emitted": it stays the
-`redirect_uri` the server sends, because identity providers have it
-registered. Stored asset URLs are rewritten from `/api/assets/...` to
-`/api/v1/assets/...` by a database migration, so JSON always carries v1
-URLs.

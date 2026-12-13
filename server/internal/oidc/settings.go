@@ -27,9 +27,8 @@ const (
 const ProviderID = "oidc"
 
 // CallbackPath is the redirect URI path admins register with their identity
-// provider. It is unversioned on purpose: changing it would break every
-// existing IdP registration.
-const CallbackPath = "/api/auth/oauth2/callback/" + ProviderID
+// provider.
+const CallbackPath = "/api/v1/auth/oauth/callback/" + ProviderID
 
 // Built-in claim defaults.
 const (

@@ -2,8 +2,7 @@
 
 `flake.nix` exposes the Linux server package, container image, NixOS module,
 and development shell. `.#alloy` is the Go server (`server/`) serving the
-SolidJS web app (`web/`); `.#alloy-server` is the same package under its
-earlier name, and `.#alloy-web` the web app alone. `.#dockerImage` is the
+SolidJS web app (`web/`) and `.#alloy-web` the web app alone. `.#dockerImage` is the
 server's container image. `.#alloy-ml` is the game classifier the server can
 call (`machine-learning`).
 
@@ -35,14 +34,12 @@ call (`machine-learning`).
   source, including nested workspace outputs.
 - `module.nix` defines `services.alloy-server`, including PostgreSQL,
   storage, credentials, and systemd hardening. See
-  [Second instance](#second-instance) to run it twice,
-  [Game classifier](#game-classifier) for `machineLearning`, and
-  [Upgrading from the Node server](#upgrading-from-the-node-server) for a
-  host that ran the earlier implementation.
+  [Second instance](#second-instance) to run it twice and
+  [Game classifier](#game-classifier) for `machineLearning`.
 - `module-test.nix` holds the module's two checks. `nixos-module-eval`
   evaluates configurations: production-mode and HTTPS enforcement, including
   environment overrides, the default package, the sandbox and limits on the
-  unit, the refusal of the removed `implementation` option, and what
+  unit, and what
   `machineLearning` adds to the server and as a unit. `nixos-module-vm`
   boots the module in a VM, uploads a clip through the API and waits for its
   renditions, so the sandbox is exercised by the server, Postgres and
@@ -92,23 +89,19 @@ services.alloy-next = {
 ## Game classifier
 
 `machineLearning.enable` runs `alloy-ml` as `<name>-ml.service` and points the
-server at it for upload suggestions. With the default address or `::1`,
-systemd holds the port open as `<name>-ml.socket`. The first request starts
-the classifier, so it pays for Python startup. After five idle minutes the
-process exits and releases its memory. Downloads and their retry delays
-survive client disconnects. Health checks that keep calling `/ping` also
-keep the process running.
-
-`MACHINE_LEARNING_MODEL_TTL` controls both model eviction and the idle
-timeout. Set it to `0` to keep the process and models warm after first use.
-Setting `MACHINE_LEARNING_PRELOAD_MODEL`, overriding the bind address or
-port through `environment`, or using another host starts the service at
-boot and keeps it running. Alloy can start even if the classifier fails.
+server at it for upload suggestions. The dedicated systemd service runs the classifier
+paired with the selected Alloy package, following the Immich package layout.
+It starts at boot. Alloy can start even if the classifier fails. Gunicorn
+defaults to one worker and a 120-second timeout. Set `MACHINE_LEARNING_WORKERS`
+and `MACHINE_LEARNING_WORKER_TIMEOUT` in the classifier environment to change
+them. Each worker loads its own copy of a model. After five idle minutes
+`MACHINE_LEARNING_MODEL_TTL` evicts the model. Set it to zero to keep models
+warm. Use `MACHINE_LEARNING_PRELOAD_MODEL` to load a model at startup.
 
 | Option under `machineLearning` | Default                                         |                                                                                           |
 | ------------------------------ | ----------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | `enable`                       | `false`                                         | Run the local unit.                                                                       |
-| `package`                      | the flake's `alloy-ml`                          |                                                                                           |
+| `package`                      | `package.machine-learning`                      |                                                                                           |
 | `host`, `port`                 | `127.0.0.1`, `3003`                             | Listen address. A second instance needs its own port.                                     |
 | `model`                        | `null`                                          | `ALLOY_ML_MODEL`. `null` leaves the server's default, `zekurio/alloy-game-classifier-v1`. |
 | `offline`                      | `false`                                         | Forbid downloads; see [Offline](#offline).                                                |
@@ -132,12 +125,12 @@ The unit keeps models in its cache directory, `/var/cache/<name>-ml`, under
 `models`. systemd places the directory in `/var/cache/private`, which only
 root can enter. Nothing clears it at a restart or reboot, so the unit
 downloads each model once. A model an admin no longer uses stays until
-someone empties the directory. For the default socket setup, run
+someone empties the directory. To empty the cache, run
 
 ```sh
-systemctl stop alloy-server-ml.socket alloy-server-ml.service
+systemctl stop alloy-server-ml.service
 systemctl clean --what=cache alloy-server-ml.service
-systemctl start alloy-server-ml.socket
+systemctl start alloy-server-ml.service
 ```
 
 The unit then downloads again what it is asked for. A host that does not keep
@@ -203,29 +196,6 @@ The unit verifies requests to the Hub against the CA certificates of nixpkgs'
 Xet transfers of large files read `/etc/ssl/certs`. For a mirror behind a
 private CA, set
 `environment.SSL_CERT_FILE = "/etc/ssl/certs/ca-certificates.crt"`.
-
-## Upgrading from the Node server
-
-Releases up to 0.1.8 ran a Node server with a React web app through this
-module, and development builds chose between the two servers with
-`implementation`. A host on such a configuration changes as follows when its
-flake input moves past the removal:
-
-- `implementation` is gone. A configuration that still sets it fails to
-  evaluate with a message; delete the line.
-- `package` defaults to the Go server, which continues from the same
-  database and storage. It applies its own migrations at the first start,
-  and they are not reversible: back up the database first if going back
-  must stay possible.
-- The unit runs under a stricter sandbox than the Node server had: no
-  capabilities, a system call filter, restricted address families,
-  protected kernel interfaces and, without `accelerationDevices`, no
-  writable executable memory.
-- `environment.ALLOY_MIGRATIONS_DIR` is no longer read and draws a warning.
-  Every other option and variable keeps its meaning. The unit sets
-  `ALLOY_ENV`, so `NODE_ENV` is only checked, never read.
-- The web app is the SolidJS one and the API lives under `/api/v1`. Old
-  clip links, embeds and the OIDC redirect URI keep working.
 
 ## Updating pnpm or dependencies
 

@@ -4,7 +4,6 @@ import { toast } from "@/ui/lib/toast"
 
 import { clientLogger } from "./client-log"
 import { errorMessage, messageFromUnknown } from "./error-message"
-import { resetClientState } from "./query-client"
 import { setSession } from "./session"
 
 export function authCallbackUrl(path: string): string {
@@ -18,7 +17,6 @@ interface AuthFlowOptions {
 
 async function leaveSignedInState(options: AuthFlowOptions): Promise<void> {
   setSession(null)
-  resetClientState()
   await options.navigate?.()
 }
 

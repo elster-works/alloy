@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"slices"
 	"sync"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -21,16 +20,12 @@ const (
 	FeedFilterGame = "game"
 )
 
-// SortRecommended is the per-viewer feed order, next to clips.SortRecent
-// and clips.SortTop.
-const SortRecommended = "recommended"
-
 // FeedOptions are the parameters of the clip feed. Ids are validated,
 // lowercase uuids or "".
 type FeedOptions struct {
 	Filter string // FeedFilterAll or FeedFilterGame
 	Media  string
-	Sort   string // "recent", "top" or SortRecommended
+	Sort   string // "recent" or "top"
 	// GameID is required with FeedFilterGame; games.UncategorisedID selects
 	// clips without a game.
 	GameID string
@@ -39,11 +34,6 @@ type FeedOptions struct {
 	ExcludeClipID string
 	Cursor        string
 	Limit         int
-	// ViewerID is the active signed-in viewer for the recommended sort, or
-	// "". The other sorts ignore it.
-	ViewerID string
-	// Now freezes the first recommended page's asOf.
-	Now time.Time
 }
 
 // Feed lists publicly listed clips for the home and game feeds. Every sort
@@ -63,9 +53,6 @@ func (s *Service) Feed(ctx context.Context, opts FeedOptions) (httpx.Page[clips.
 		if opts.AuthorID != "" {
 			w.And("c.author_id = " + w.Arg(opts.AuthorID) + "::uuid")
 		}
-	}
-	if opts.Sort == SortRecommended {
-		return s.clips.ListRecommended(ctx, w, opts.ViewerID, opts.Cursor, opts.Limit, opts.Now)
 	}
 	return s.clips.ListPage(ctx, w, clips.Sort(opts.Sort), opts.Cursor, opts.Limit)
 }

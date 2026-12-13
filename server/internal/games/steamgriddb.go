@@ -249,6 +249,9 @@ func NewClient(opts ClientOptions) *Client {
 // Search returns SteamGridDB's autocomplete results for query, in upstream
 // order. query must be trimmed and non-empty.
 func (c *Client) Search(ctx context.Context, query string) ([]SearchResult, error) {
+	if c.apiKey == "" {
+		return []SearchResult{}, nil
+	}
 	endpoint := c.baseURL + "/search/autocomplete/" + encodeURIComponent(query)
 	return c.searches.load(ctx, endpoint, false, func(ctx context.Context) ([]SearchResult, error) {
 		var raw []searchResultJSON
@@ -365,6 +368,9 @@ type envelope struct {
 // envelope's data into dst. A 404 and a success envelope without data both
 // mean "nothing there" and report found = false.
 func (c *Client) request(ctx context.Context, endpoint string, dst any) (found bool, err error) {
+	if c.apiKey == "" {
+		return false, newUpstreamError(0, nil, "SteamGridDB is not configured")
+	}
 	release, err := c.acquire(ctx)
 	if err != nil {
 		return false, err

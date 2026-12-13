@@ -73,7 +73,6 @@ func scenarios() []scenario {
 		{Name: "health", Method: "GET", Path: "/health"},
 		{Name: "feed_recent", Method: "GET", Path: "/api/v1/feed?sort=recent&limit=24", Verify: verifyItems},
 		{Name: "feed_top", Method: "GET", Path: "/api/v1/feed?sort=top&limit=24", Verify: verifyItems},
-		{Name: "feed_recommended_auth", Method: "GET", Path: "/api/v1/feed?sort=recommended&limit=24", Auth: true, Verify: verifyItems},
 		{Name: "clip_detail", Method: "GET", Path: "/api/v1/clips/{clip}", Vary: varyClip, Verify: verifyObject},
 		{Name: "clip_detail_auth", Method: "GET", Path: "/api/v1/clips/{clip}", Auth: true, Vary: varyClip, Verify: verifyObject},
 		{Name: "session", Method: "GET", Path: "/api/v1/auth/session", Auth: true, Verify: verifyObject},

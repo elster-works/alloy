@@ -6,7 +6,7 @@ import (
 	"reflect"
 )
 
-// Saved overrides keep the shape existing databases hold: a JSON object
+// Saved overrides are a JSON object
 // holding only the fields (nested for objects) that differ from the
 // defaults. These helpers work on decoded JSON trees (map[string]any,
 // []any, json.Number, string, bool, nil) so layering and diffing do not
@@ -15,17 +15,13 @@ import (
 // tree is a decoded JSON object.
 type tree = map[string]any
 
-// marshalJSON encodes without HTML escaping, as JavaScript's JSON.stringify
-// does, so signatures and stored values match those already in the database.
 func marshalJSON(v any) []byte {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(v); err != nil {
+	data, err := json.Marshal(v)
+	if err != nil {
 		// Only plain structs, maps, slices and scalars pass through here.
 		panic("config: marshal: " + err.Error())
 	}
-	return bytes.TrimSuffix(buf.Bytes(), []byte{'\n'})
+	return data
 }
 
 // decodeTree decodes JSON keeping numbers as json.Number, so large integers

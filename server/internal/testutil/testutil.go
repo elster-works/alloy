@@ -136,7 +136,13 @@ func migratedTemplate(t testing.TB, ctx context.Context, admin *pgx.Conn, base s
 		if _, err := admin.Exec(ctx, `create database `+pgx.Identifier{building}.Sanitize()); err != nil {
 			t.Fatalf("create template: %v", err)
 		}
-		if _, err := db.Migrate(ctx, withDatabase(t, base, building), migrations.FS); err != nil {
+		conn, err := pgx.Connect(ctx, withDatabase(t, base, building))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = db.Migrate(ctx, conn, migrations.FS)
+		conn.Close(ctx)
+		if err != nil {
 			t.Fatalf("migrate template: %v", err)
 		}
 		if _, err := admin.Exec(ctx, `alter database `+pgx.Identifier{building}.Sanitize()+
@@ -157,7 +163,7 @@ func DatabaseURL(t testing.TB) string {
 	return databaseURL(t, true)
 }
 
-// EmptyDatabaseURL creates a disposable database without Alloy tables for upgrade tests.
+// EmptyDatabaseURL creates a disposable database without Alloy tables for migration tests.
 func EmptyDatabaseURL(t testing.TB) string {
 	t.Helper()
 	return databaseURL(t, false)
@@ -221,7 +227,7 @@ func Env(t testing.TB, databaseURL string, overrides map[string]string) *env.Env
 	t.Helper()
 	dir := t.TempDir()
 	vars := map[string]string{
-		"DATABASE_URL":                     databaseURL,
+		"DATABASE_URL": databaseURL, "ALLOY_ENV": "development",
 		"PUBLIC_SERVER_URL":                "http://localhost:2552",
 		"ALLOY_STEAMGRIDDB_API_KEY":        "test-key",
 		"ALLOY_STORAGE_FS_CLIPS_PATH":      dir + "/clips",

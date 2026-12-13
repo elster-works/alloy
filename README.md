@@ -5,11 +5,12 @@
 <hr />
 
 The open-source, self-hosted alternative to Medal.tv. Alloy handles clip and
-screenshot uploads, playback, editing, profiles, recommendations, search, and
+screenshot uploads, playback, editing, profiles, search, and
 server administration through a self-hosted Go server and the web app it
 serves.
 
 Alloy is early and under active development. Expect sharp edges.
+See the [1.0 architecture](ARCHITECTURE.md) for deployment constraints and recovery behavior.
 
 ### Desktop app
 
@@ -38,13 +39,14 @@ Then import and configure the module:
     enable = true;
     publicServerUrl = "https://alloy.example.com";
     openFirewall = true;
-    environmentFile = "/run/secrets/alloy.env";
+    # environmentFile = "/run/secrets/alloy.env";
   };
 }
 ```
 
-The environment file needs a SteamGridDB API key, which powers game search,
-artwork, and canonical game names:
+For SteamGridDB search, artwork and canonical game names, enable the
+optional environment file above and add the following key. Local games
+work without it.
 
 ```sh
 ALLOY_STEAMGRIDDB_API_KEY=replace-with-your-steamgriddb-api-key
@@ -86,7 +88,7 @@ set with `ALLOY_*` environment variables, through
 admins can change the setting under **Settings → Administration**, the saved
 value applies without a restart, and resetting it returns to the variable.
 Single sign-on uses one OpenID Connect provider; register
-`<public URL>/api/auth/oauth2/callback/oidc` as its redirect URI and put
+`<public URL>/api/v1/auth/oauth/callback/oidc` as its redirect URI and put
 `ALLOY_OIDC_CLIENT_SECRET` in the environment file.
 
 Upload limits default to 50 MiB and 64 megapixels for screenshots, 5 MiB for
@@ -94,9 +96,11 @@ avatars, and 10 MiB for profile banners and game artwork. Screenshot limits
 also apply to edits and to queued screenshots when processing starts; the
 size limit covers the stored PNG as well as the original upload.
 
-Before upgrading an existing instance, [back up the database and media
-together](server/ENVIRONMENT.md#backup-and-restore). The first start runs
-irreversible migrations. See the [upgrade notes for 0.1.8 and earlier](server/ENVIRONMENT.md#upgrading-from-the-node-server).
+**1.0 requires a fresh installation.** The server refuses pre-1.0 databases.
+Keep the previous instance's [database and media together](server/ENVIRONMENT.md#backup-and-restore)
+and use a new database and empty storage directories for 1.0. Update the
+registered OIDC redirect URI above. Old unversioned API links, including
+media URLs in previously sent webhooks, no longer resolve.
 
 #### Container image
 
@@ -126,9 +130,10 @@ the classifier next to the server and sets `ALLOY_ML_URL`; see
 Admins can add webhooks under **Settings → Administration → Webhooks**. A
 public clip is announced once per webhook when its first encode finishes or
 when its author makes it public. Re-encodes and transcoding changes never
-announce again; admins can reannounce a clip from its menu. Authors can opt
-out under their preferences. Deliveries retry up to five times, honour
-`Retry-After`, and wait while a webhook is paused.
+announce again. Admins can reannounce a clip from its menu. An author's
+opt-out also cancels pending deliveries at the next attempt. Deliveries
+make up to five attempts, honour `Retry-After`, and wait while a webhook
+is paused.
 
 Discord and Fluxer webhooks receive the clip link as message content, which
 unfurls into a playable preview. A generic webhook receives a JSON `POST`

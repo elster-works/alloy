@@ -7,21 +7,6 @@ import (
 	"github.com/zekurio/alloy/server/internal/httpx"
 )
 
-func TestTrimText(t *testing.T) {
-	cases := map[string]string{
-		"  a b  ":         "a b",
-		"\ufeff\u00a0x\t": "x",
-		"\u0085x\u0085":   "\u0085x\u0085", // JavaScript keeps NEL
-		"\u2003x\u3000":   "x",
-		"":                "",
-	}
-	for in, want := range cases {
-		if got := httpx.JSTrim(in); got != want {
-			t.Errorf("httpx.JSTrim(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
 func TestTextLength(t *testing.T) {
 	cases := map[string]int{"abc": 3, "é": 1, "😀": 2, "日本": 2, "": 0}
 	for in, want := range cases {
@@ -33,7 +18,7 @@ func TestTextLength(t *testing.T) {
 
 func TestUpdateValidation(t *testing.T) {
 	req := UpdateRequest{}
-	req.Title.Set, req.Title.Value = true, strings.Repeat("😀", 50) // 100 code units
+	req.Title.Set, req.Title.Value = true, "\u0085"+strings.Repeat("😀", 50)+"\u3000" // 100 code units
 	req.Description.Set, req.Description.Value = true, "   "
 	req.GameID.Set, req.GameID.Null = true, true
 	req.MentionedUserIDs.Set = true

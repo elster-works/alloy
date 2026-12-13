@@ -1,4 +1,4 @@
-import type { MediaFilter } from "@/api/schema.gen"
+import type { FeedSort, MediaFilter } from "@/api/schema.gen"
 import { FEED_PAGE_LIMIT } from "@/components/routes/home/home-feed"
 import { gameHref } from "@/lib/app-paths"
 import { DEFAULT_CLIP_SORT } from "@/lib/clip-sort"
@@ -7,14 +7,13 @@ import { getGame, getGameCreators } from "@/lib/game-queries"
 import {
   gameClipsSort,
   parseGameSearch,
-  type ClipFeedSort,
   type GameSearch,
 } from "@/lib/game-search"
 import { parseSearch } from "@/lib/route-search"
 
 /** Search params for the game page; the defaults stay out of the URL. */
 export function gamePageSearch(
-  sort: ClipFeedSort,
+  sort: FeedSort,
   creator: string | null,
   media: MediaFilter,
 ): GameSearch {

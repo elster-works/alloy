@@ -6,6 +6,7 @@ package securityapi
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -148,7 +149,7 @@ func (a *API) listLinkedAccounts(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *API) unlinkAccount(w http.ResponseWriter, r *http.Request) error {
-	accountID := httpx.JSTrim(r.PathValue("accountId"))
+	accountID := strings.TrimSpace(r.PathValue("accountId"))
 	if accountID == "" {
 		return httpx.ValidationFailed("path parameters", httpx.Issue{Path: "accountId", Message: "Required"})
 	}

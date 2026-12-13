@@ -5,8 +5,6 @@ import (
 	"unicode"
 
 	"golang.org/x/text/unicode/norm"
-
-	"github.com/zekurio/alloy/server/internal/httpx"
 )
 
 // uniqueLookupNames trims names, drops blank ones and de-duplicates them by
@@ -15,7 +13,7 @@ func uniqueLookupNames(names []string, max int) []string {
 	seen := make(map[string]struct{}, len(names))
 	out := make([]string, 0, min(len(names), max))
 	for _, name := range names {
-		trimmed := httpx.JSTrim(name)
+		trimmed := strings.TrimSpace(name)
 		if trimmed == "" {
 			continue
 		}
@@ -35,19 +33,19 @@ func uniqueLookupNames(names []string, max int) []string {
 // exactNameKey compares names case-insensitively, ignoring surrounding
 // whitespace.
 func exactNameKey(name string) string {
-	return strings.ToLower(httpx.JSTrim(name))
+	return strings.ToLower(strings.TrimSpace(name))
 }
 
-// normalizedNameKey compares names loosely: compatibility-normalized (NFKC),
-// ™®© dropped, every run of characters that are not letters or digits turned
-// into one space, lowercased. "DOOM: Eternal™" and "doom eternal" match.
+// Strip marks first because Unicode normalization expands ™ into TM.
+var stripMarks = strings.NewReplacer("™", "", "®", "", "©", "")
+
+// normalizedNameKey folds case and compatibility forms, and collapses
+// punctuation and whitespace so "DOOM: Eternal™" and "doom eternal" match.
 func normalizedNameKey(name string) string {
 	var b strings.Builder
 	pendingSpace := false
-	for _, r := range norm.NFKC.String(name) {
+	for _, r := range norm.NFKC.String(stripMarks.Replace(name)) {
 		switch {
-		case r == '™' || r == '®' || r == '©':
-			continue
 		case unicode.IsLetter(r) || unicode.IsNumber(r):
 			if pendingSpace && b.Len() > 0 {
 				b.WriteByte(' ')

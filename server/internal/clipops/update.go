@@ -64,7 +64,7 @@ func (req *UpdateRequest) validate() (update, error) {
 	}
 
 	if notNull(req.Title.Set, req.Title.Null, "title") && req.Title.Set {
-		title := httpx.JSTrim(req.Title.Value)
+		title := strings.TrimSpace(req.Title.Value)
 		n := httpx.JSLength(title)
 		if v.Check(n >= 1, "title", "Must not be empty") &&
 			v.Check(n <= TitleMaxLength, "title", "Must be at most "+strconv.Itoa(TitleMaxLength)+" characters") {
@@ -72,7 +72,7 @@ func (req *UpdateRequest) validate() (update, error) {
 		}
 	}
 	if notNull(req.Description.Set, req.Description.Null, "description") && req.Description.Set {
-		description := httpx.JSTrim(req.Description.Value)
+		description := strings.TrimSpace(req.Description.Value)
 		if v.Check(httpx.JSLength(description) <= DescriptionMaxLength, "description",
 			"Must be at most "+strconv.Itoa(DescriptionMaxLength)+" characters") {
 			u.descriptionSet = true

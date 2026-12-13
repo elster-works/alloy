@@ -176,26 +176,27 @@ func TestOAuthFirstAdmin(t *testing.T) {
 	}
 }
 
-func TestPendingLinkPayloadCompatibility(t *testing.T) {
-	// A pending link stored before an upgrade.
-	raw := json.RawMessage(`{"callbackURL":"https://a.example/x","profile":{"avatarUrl":null,` +
-		`"providerAccountId":"sub","role":"admin","storageQuotaBytes":1073741824,"usernameHint":"bob"}}`)
+func TestPendingLinkPayload(t *testing.T) {
+	raw, err := json.Marshal(pendingLinkPayload{
+		CallbackURL: "https://a.example/x", Profile: &OAuthProfile{
+			ProviderAccountID: "sub", Role: ptr(RoleAdmin), StorageQuotaBytes: ptr(int64(1 << 30)), UsernameHint: ptr("bob"),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	callback, p := pendingLinkFromPayload(raw)
 	if callback != "https://a.example/x" || p == nil || p.ProviderAccountID != "sub" || *p.Role != RoleAdmin ||
 		*p.StorageQuotaBytes != 1<<30 || *p.UsernameHint != "bob" || p.AvatarURL != nil {
-		t.Fatalf("legacy payload: %q %+v", callback, p)
+		t.Fatalf("pending payload: %q %+v", callback, p)
 	}
 	for _, bad := range []string{
-		`{}`, `{"callbackURL":"x"}`, `{"callbackURL":"x","profile":{"providerAccountId":""}}`,
+		`{}`, `{"profile":{"providerAccountId":"s"}}`, `{"callbackURL":"x"}`, `{"callbackURL":"x","profile":{"providerAccountId":""}}`,
 		`{"callbackURL":"x","profile":{"providerAccountId":"s","role":"owner"}}`, `[]`,
 	} {
 		if _, p := pendingLinkFromPayload(json.RawMessage(bad)); p != nil {
 			t.Errorf("payload %s accepted", bad)
 		}
 	}
-	// What this server stores reads back the same.
-	encoded, _ := json.Marshal(pendingLinkPayload{CallbackURL: ptr("/"), Profile: &OAuthProfile{ProviderAccountID: "s"}})
-	if string(encoded) != `{"callbackURL":"/","profile":{"providerAccountId":"s","usernameHint":null,"avatarUrl":null}}` {
-		t.Fatalf("encoded payload %s", encoded)
-	}
+
 }

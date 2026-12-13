@@ -236,11 +236,12 @@ func TestListAdminUsers(t *testing.T) {
 		return u.ID
 	}
 	alice := create("Alice", base.Add(2*time.Hour))
-	// Three users created in the same millisecond: id breaks the tie.
+	// Three users share a sub-millisecond timestamp. The cursor must keep
+	// its microseconds and use the ID to break the tie.
 	tied := []string{
-		create("malia", base.Add(3*time.Hour)),
-		create("bob", base.Add(3*time.Hour)),
-		create("a_lix", base.Add(3*time.Hour)),
+		create("malia", base.Add(3*time.Hour+123*time.Microsecond)),
+		create("bob", base.Add(3*time.Hour+123*time.Microsecond)),
+		create("a_lix", base.Add(3*time.Hour+123*time.Microsecond)),
 	}
 	f.exec(`update "user" set image = 'http://x/a.webp', storage_quota_bytes = 1000 where id = $1`, alice)
 	f.exec(`update "user" set status = 'disabled', disabled_at = now(), admin_suspended_at = now() where id = $1`, tied[1])

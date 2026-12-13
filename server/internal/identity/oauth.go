@@ -502,12 +502,10 @@ func validateProfile(profile OAuthProfile) error {
 	return nil
 }
 
-// pendingLinkPayload is the stored pending link. Its fields must not change:
-// a link pending across an upgrade still has to parse.
 type pendingLinkPayload struct {
 	// CallbackURL is where the sign-in started, already checked against the
 	// trusted origins.
-	CallbackURL *string       `json:"callbackURL"`
+	CallbackURL string        `json:"callbackURL"`
 	Profile     *OAuthProfile `json:"profile"`
 }
 
@@ -515,14 +513,14 @@ type pendingLinkPayload struct {
 // hold a whole link.
 func pendingLinkFromPayload(raw json.RawMessage) (callbackURL string, profile *OAuthProfile) {
 	var payload pendingLinkPayload
-	if json.Unmarshal(raw, &payload) != nil || payload.CallbackURL == nil || payload.Profile == nil {
+	if json.Unmarshal(raw, &payload) != nil || payload.CallbackURL == "" || payload.Profile == nil {
 		return "", nil
 	}
 	p := payload.Profile
 	if p.ProviderAccountID == "" || (p.Role != nil && !validRole(*p.Role)) {
 		return "", nil
 	}
-	return *payload.CallbackURL, p
+	return payload.CallbackURL, p
 }
 
 // SavePendingOAuthLink keeps a verified sign-in identity whose username claim
@@ -532,7 +530,7 @@ func pendingLinkFromPayload(raw json.RawMessage) (callbackURL string, profile *O
 // at the provider cannot hand their identity to someone else's session.
 func (s *Service) SavePendingOAuthLink(ctx context.Context, callbackURL string, profile OAuthProfile) (string, error) {
 	token := auth.RandomToken(32)
-	payload := pendingLinkPayload{CallbackURL: &callbackURL, Profile: &profile}
+	payload := pendingLinkPayload{CallbackURL: callbackURL, Profile: &profile}
 	_, err := s.insertChallenge(ctx, s.pool, purposeOAuthPendingLink, token, token, payload, nil, pendingLinkTTL)
 	return token, err
 }

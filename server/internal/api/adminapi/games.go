@@ -122,7 +122,7 @@ func requiredTrimmed(v *httpx.Validator, path string, field httpx.Optional[strin
 }
 
 func checkTrimmed(v *httpx.Validator, path, raw string, max int) (string, bool) {
-	value := httpx.JSTrim(raw)
+	value := strings.TrimSpace(raw)
 	if value == "" {
 		v.Add(path, "Must not be empty")
 		return "", false

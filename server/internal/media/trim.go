@@ -1,6 +1,9 @@
 package media
 
-import "context"
+import (
+	"context"
+	"math"
+)
 
 const (
 	// cutQuality is the CRF-scale quality of the exact cut (mapped to the
@@ -66,11 +69,11 @@ func exactCutStep(width, height int, sourceFPS *float64) LadderStep {
 	if sourceFPS != nil {
 		fpsValue = *sourceFPS
 	}
-	fps := max(1, int(jsRound(fpsValue)))
+	fps := max(1, int(math.Round(fpsValue)))
 	// The scale filter emits -2:<height>, so odd source heights round to
 	// even.
 	evenHeight := EvenFloor(height)
-	maxrate := int(jsRound(float64(width*height*fps) * cutMaxBitsPerPixel / 1000))
+	maxrate := int(math.Round(float64(width*height*fps) * cutMaxBitsPerPixel / 1000))
 	maxrate = min(cutMaxMaxrateKbps, max(cutMinMaxrateKbps, maxrate))
 	return LadderStep{
 		Tier:   Tier{Height: evenHeight, MaxFPS: fps, MaxrateKbps: maxrate},

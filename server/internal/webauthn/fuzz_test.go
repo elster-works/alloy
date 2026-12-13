@@ -1,7 +1,6 @@
 package webauthn
 
 import (
-	"bytes"
 	"encoding/json"
 	"testing"
 )
@@ -14,35 +13,24 @@ func cborSeeds(f *testing.F) {
 	f.Add(cb(tmap{"fmt", "none", "attStmt", tmap{}, "authData", a.authData(testCtx.RPID, true, nil)}))
 	f.Add(newAuthenticator(f, AlgRS256).coseKey())
 	f.Add(newAuthenticator(f, AlgEdDSA).coseKey())
-	f.Add(append(bytes.Clone(firefoxBadEdDSAKey), 0x21, 0x41, 0x00))
 	f.Add([]byte{0x9b, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff})
 	f.Add([]byte{0xf9, 0x7c, 0x00})
 	f.Add([]byte{0x7a, 0xff, 0xff, 0xff, 0xff})
 }
 
-// FuzzCBOR checks the decoder and re-encoder never panic, and that
-// re-encoding is stable: what the re-encoder produces decodes to the same
-// bytes again (except text, whose header tiny-cbor got wrong for non-ASCII).
+// FuzzCBOR checks bounds and that the decoded item can stand alone.
 func FuzzCBOR(f *testing.F) {
 	cborSeeds(f)
 	f.Fuzz(func(t *testing.T, data []byte) {
-		v, n, err := decodeCBORFirst(data)
+		_, n, err := decodeCBORFirst(data)
 		if err != nil {
 			return
 		}
 		if n <= 0 || n > len(data) {
 			t.Fatalf("consumed %d of %d", n, len(data))
 		}
-		encoded := encodeCBOR(v)
-		if hasNonASCIIText(v) {
-			return // tiny-cbor wrote non-ASCII text with a wrong header
-		}
-		again, _, err := decodeCBORFirst(encoded)
-		if err != nil {
-			t.Fatalf("re-encoding %x does not decode: %v", encoded, err)
-		}
-		if !bytes.Equal(encodeCBOR(again), encoded) {
-			t.Fatalf("re-encoding is not stable: %x -> %x", encoded, encodeCBOR(again))
+		if _, used, err := decodeCBORFirst(data[:n]); err != nil || used != n {
+			t.Fatalf("invalid item length %d", n)
 		}
 	})
 }
@@ -56,12 +44,8 @@ func FuzzAuthenticatorData(f *testing.F) {
 		if err != nil {
 			return
 		}
-		if parsed.hasAttest {
-			key, _, err := decodeCBORFirst(parsed.publicKey)
-			if err == nil {
-				_, _ = verifyCOSESignature(key, data, data, cborValue{})
-				_, _ = verifyCOSESignature(key, data, data, cborValue{kind: cborNumber, num: AlgES256})
-			}
+		if parsed.publicKey != nil {
+			parsed.key.verify(data, data)
 		}
 	})
 }
@@ -85,22 +69,4 @@ func FuzzVerifyRegistration(f *testing.F) {
 		}
 		_, _ = VerifyRegistration(&resp, testChallenge, testCtx)
 	})
-}
-
-func hasNonASCIIText(v cborValue) bool {
-	if v.kind == cborText {
-		for _, b := range v.raw {
-			if b >= 0x80 {
-				return true
-			}
-		}
-		// A leading BOM was dropped, so the text is shorter than it was.
-		return false
-	}
-	for _, item := range v.items {
-		if hasNonASCIIText(item) {
-			return true
-		}
-	}
-	return false
 }

@@ -160,7 +160,7 @@ def test_http_endpoints_answer_400_for_an_invalid_name(
         predict = client.post(
             "/predict",
             data={"entries": json.dumps(entries)},
-            files={"image": ("f.png", png, "image/png")},
+            files={"images": ("f.png", png, "image/png")},
         )
         assert predict.status_code == 400
         assert "Invalid model name" in predict.json()["detail"]

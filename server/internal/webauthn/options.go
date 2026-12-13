@@ -28,8 +28,7 @@ const (
 	userVerificationRequired = "required"
 )
 
-// RegistrationOptions is PublicKeyCredentialCreationOptionsJSON, shaped as
-// SimpleWebAuthn's generateRegistrationOptions returns it. It is the
+// RegistrationOptions is PublicKeyCredentialCreationOptionsJSON, the
 // `options` member of WebAuthnRegistrationOptions.
 type RegistrationOptions struct {
 	Challenge              string                 `json:"challenge"`

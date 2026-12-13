@@ -474,6 +474,9 @@ func (s *Service) maybeRefresh(c *cachedRow) {
 }
 
 func (s *Service) startRefresh(gameID string, steamgriddbID int32) {
+	if s.sgdb == nil || s.sgdb.apiKey == "" {
+		return
+	}
 	s.refreshMu.Lock()
 	if _, running := s.refreshing[gameID]; running || s.closed || len(s.refreshing) >= maxBackgroundRefreshes {
 		s.refreshMu.Unlock()

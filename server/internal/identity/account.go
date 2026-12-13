@@ -73,7 +73,8 @@ func activeState() AccountState { return AccountState{Status: StatusActive} }
 
 // lockedAccount is the account row as locked for a state change.
 type lockedAccount struct {
-	Role string
+	Role     string
+	Deleting bool
 	AccountState
 }
 
@@ -85,8 +86,8 @@ func lockAccountState(ctx context.Context, tx pgx.Tx, userID string) (*lockedAcc
 	}
 	var row lockedAccount
 	err := tx.QueryRow(ctx,
-		`select role, status, disabled_at, admin_suspended_at from "user" where id = $1 for update`, userID,
-	).Scan(&row.Role, &row.Status, &row.DisabledAt, &row.AdminSuspendedAt)
+		`select role, status, disabled_at, admin_suspended_at, deletion_requested_at is not null from "user" where id = $1 for update`, userID,
+	).Scan(&row.Role, &row.Status, &row.DisabledAt, &row.AdminSuspendedAt, &row.Deleting)
 	if db.IsNoRows(err) {
 		return nil, nil
 	}
@@ -106,9 +107,19 @@ func writeAccountState(ctx context.Context, tx pgx.Tx, userID string, state Acco
 // DisableUser disables an account, as its owner or an administrator. It
 // refuses with LastAdminSignIn when the account is an active admin and no
 // other active admin keeps a usable sign-in method. found is false when the
-// account does not exist. Sessions are left alone: account deletion keeps
-// them so a crashed self-delete can be retried; DisableSelf ends them.
+// account does not exist. Sessions are left alone. DisableSelf ends them.
 func (s *Service) DisableUser(ctx context.Context, userID string, source DisableSource) (disabledAt time.Time, found bool, err error) {
+	return s.disable(ctx, userID, source, false)
+}
+
+// BeginDeletion disables the account, records the irreversible deletion
+// request and revokes every session under the same user row lock as sign-in.
+func (s *Service) BeginDeletion(ctx context.Context, userID string, source DisableSource) (bool, error) {
+	_, found, err := s.disable(ctx, userID, source, true)
+	return found, err
+}
+
+func (s *Service) disable(ctx context.Context, userID string, source DisableSource, deleting bool) (disabledAt time.Time, found bool, err error) {
 	err = s.adminAccessTx(ctx, func(tx pgx.Tx) error {
 		row, err := lockAccountState(ctx, tx, userID)
 		if err != nil || row == nil {
@@ -123,7 +134,18 @@ func (s *Service) DisableUser(ctx context.Context, userID string, source Disable
 		now := s.now()
 		next := row.disabled(source, now)
 		disabledAt = *next.DisabledAt
-		return writeAccountState(ctx, tx, userID, next, now)
+		if err := writeAccountState(ctx, tx, userID, next, now); err != nil {
+			return err
+		}
+		if !deleting {
+			return nil
+		}
+		if !row.Deleting {
+			if _, err := tx.Exec(ctx, `update "user" set deletion_requested_at = $2 where id = $1`, userID, now); err != nil {
+				return err
+			}
+		}
+		return auth.DeleteAllForUser(ctx, tx, userID)
 	})
 	return disabledAt, found, err
 }
@@ -182,6 +204,9 @@ func (s *Service) UpdateUserAsAdmin(ctx context.Context, userID string, patch Ad
 		}
 		if patch.Status != nil {
 			nextStatus = *patch.Status
+			if nextStatus == StatusActive && current.Deleting {
+				return deletionPending()
+			}
 		}
 		losesAdminAccess := current.Role == RoleAdmin && current.Status == StatusActive &&
 			(nextRole != RoleAdmin || nextStatus != StatusActive)
@@ -228,6 +253,10 @@ func (s *Service) UpdateUserAsAdmin(ctx context.Context, userID string, patch Ad
 	return true, nil
 }
 
+func deletionPending() *httpx.Error {
+	return httpx.Conflict("Account deletion is in progress.").WithCode("account_deletion_in_progress")
+}
+
 // ReactivationResult is the outcome of ReactivateSelf.
 type ReactivationResult int
 
@@ -253,6 +282,9 @@ func (s *Service) ReactivateSelf(ctx context.Context, userID string) (Reactivati
 		}
 		if row == nil {
 			return ReactivationNotFound, nil
+		}
+		if row.Deleting {
+			return 0, deletionPending()
 		}
 		if row.AdminSuspendedAt != nil {
 			return ReactivationSuspended, nil

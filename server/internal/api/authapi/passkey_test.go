@@ -168,7 +168,7 @@ func TestFinishPasskeySignUpErrors(t *testing.T) {
 	bad := "a/b"
 	id, err := webauthn.NewChallenges(nil).Insert(f.ctx, f.pool, webauthn.NewChallengeRow{
 		Purpose: webauthn.PurposeRegistration, Identifier: bad, Challenge: "c2lnbg",
-		Payload: webauthn.RegistrationPayload{Username: &bad, Context: wctx}, TTL: webauthn.RegistrationTTL,
+		Payload: webauthn.RegistrationPayload{Username: &bad, FirstAdmin: new(bool), Context: wctx}, TTL: webauthn.RegistrationTTL,
 	})
 	if err != nil {
 		t.Fatal(err)

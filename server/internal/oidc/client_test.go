@@ -42,7 +42,7 @@ func TestExchangeHappyPath(t *testing.T) {
 			s := idp.settings()
 			s.TokenAuthMethod = method
 			c := New(s, nil)
-			cb, authURL := startFlow(t, c, "")
+			cb, authURL := startFlow(t, c, "nonce-1")
 			idp.configure(func(cfg *idpConfig) { cfg.authMethod = method; cfg.verifier = cb.CodeVerifier })
 
 			q := authURL.Query()
@@ -62,8 +62,8 @@ func TestExchangeHappyPath(t *testing.T) {
 					t.Errorf("auth param %s = %q, want %q", k, got, v)
 				}
 			}
-			if q.Has("nonce") {
-				t.Errorf("unexpected nonce param")
+			if q.Get("nonce") != "nonce-1" {
+				t.Error("missing nonce")
 			}
 			if authURL.Path != "/authorize" {
 				t.Errorf("auth path %q", authURL.Path)
@@ -104,7 +104,7 @@ func TestExchangeSignatureAlgorithms(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			idp := newIdP(t)
 			c := New(idp.settings(), nil)
-			cb, _ := startFlow(t, c, "")
+			cb, _ := startFlow(t, c, "nonce-1")
 			idp.configure(func(cfg *idpConfig) {
 				cfg.verifier = cb.CodeVerifier
 				cfg.idHeader = map[string]any{"alg": tc.alg, "kid": "k2"}
@@ -264,11 +264,6 @@ func TestExchangeRejections(t *testing.T) {
 			stage: StageIDToken, message: msgInvalid,
 		},
 		{
-			name:  "nonce when none was sent",
-			setup: func(cfg *idpConfig) { cfg.idClaims = map[string]any{"nonce": "x"} },
-			stage: StageIDToken, message: msgClaim,
-		},
-		{
 			name:  "wrong nonce",
 			setup: func(cfg *idpConfig) { cfg.idClaims = map[string]any{"nonce": "other"} },
 			edit:  func(_ *Client, cb *Callback) { cb.Nonce = "expected" },
@@ -276,7 +271,7 @@ func TestExchangeRejections(t *testing.T) {
 		},
 		{
 			name:  "missing nonce",
-			edit:  func(_ *Client, cb *Callback) { cb.Nonce = "expected" },
+			setup: func(cfg *idpConfig) { cfg.idClaims = map[string]any{"nonce": nil} },
 			stage: StageIDToken, message: msgInvalid,
 		},
 		{
@@ -443,7 +438,7 @@ func TestExchangeRejections(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			idp := newIdP(t)
 			c := New(idp.settings(), nil)
-			cb, _ := startFlow(t, c, "")
+			cb, _ := startFlow(t, c, "nonce-1")
 			idp.configure(func(cfg *idpConfig) {
 				cfg.verifier = cb.CodeVerifier
 				if tc.setup != nil {
@@ -470,7 +465,7 @@ func TestUserInfoJWT(t *testing.T) {
 		cfg.userInfo = map[string]any{"sub": "user-1", "aud": testClientID, "iss": idp.issuer(), "preferred_username": "jwt-user"}
 	})
 	c := New(idp.settings(), nil)
-	cb, _ := startFlow(t, c, "")
+	cb, _ := startFlow(t, c, "nonce-1")
 	idp.configure(func(cfg *idpConfig) { cfg.verifier = cb.CodeVerifier })
 	p, err := c.Exchange(context.Background(), cb)
 	if err != nil {
@@ -487,7 +482,7 @@ func TestJWKSRefetchOnRotation(t *testing.T) {
 	c := New(idp.settings(), nil)
 	clock := time.Now()
 	c.now = func() time.Time { return clock }
-	cb, _ := startFlow(t, c, "")
+	cb, _ := startFlow(t, c, "nonce-1")
 	idp.configure(func(cfg *idpConfig) { cfg.verifier = cb.CodeVerifier })
 	if _, err := c.Exchange(context.Background(), cb); err != nil {
 		t.Fatal(err)
@@ -672,7 +667,7 @@ func TestExplicitEndpoints(t *testing.T) {
 	s.UserInfoURL = idp.issuer() + "/userinfo"
 	s.PKCE = false
 	c := New(s, nil)
-	cb, authURL := startFlow(t, c, "")
+	cb, authURL := startFlow(t, c, "nonce-1")
 	if authURL.Query().Has("code_challenge") {
 		t.Fatal("code_challenge sent with PKCE off")
 	}
@@ -692,34 +687,6 @@ func TestExplicitEndpoints(t *testing.T) {
 	s.TokenURL = ""
 	_, err = New(s, nil).AuthorizationURL(context.Background(), AuthRequest{State: "s"})
 	expectError(t, err, StageConfig, msgEndpointsIncomplete)
-}
-
-func TestPlainOAuthUserInfo(t *testing.T) {
-	idp := newIdP(t)
-	s := idp.settings()
-	s.IssuerURL = ""
-	s.AuthorizationURL = idp.issuer() + "/authorize"
-	s.TokenURL = idp.issuer() + "/token"
-	s.UserInfoURL = idp.issuer() + "/userinfo"
-	s.Scopes = []string{"read:user"}
-	c := New(s, nil)
-	cb, _ := startFlow(t, c, "")
-	idp.configure(func(cfg *idpConfig) {
-		cfg.verifier = cb.CodeVerifier
-		cfg.noIDToken = true
-		cfg.userInfo = map[string]any{"id": "42", "preferred_username": "octo"}
-	})
-	p, err := c.Exchange(context.Background(), cb)
-	if err != nil {
-		t.Fatalf("Exchange: %v", err)
-	}
-	if p.ProviderAccountID != "42" || p.UsernameHint != "octo" || p.Role != "" || p.StorageQuotaBytes != nil {
-		t.Fatalf("profile = %+v", p)
-	}
-
-	idp.configure(func(cfg *idpConfig) { cfg.userInfoStatus = 503 })
-	_, err = c.Exchange(context.Background(), cb)
-	expectError(t, err, StageUserInfo, "OAuth provider user info request failed with HTTP 503.")
 }
 
 // New builds a Client with its own discovery state.

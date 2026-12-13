@@ -33,9 +33,7 @@ type ChallengePayload struct {
 	CodeVerifier string `json:"codeVerifier,omitempty"`
 	Mode         Mode   `json:"mode"`
 	UserID       string `json:"userId,omitempty"`
-	// Nonce is the OIDC nonce, when the caller sends one. Rows written
-	// before the flow sent one have none.
-	Nonce string `json:"nonce,omitempty"`
+	Nonce        string `json:"nonce"`
 }
 
 // Flow failures, with their messages for the oauth_error parameter.
@@ -46,41 +44,11 @@ var (
 	ErrInvalidChallengePayload = &Error{Stage: StageCallback, Message: "OAuth state payload is invalid."}
 )
 
-// ParseChallengePayload decodes and validates a stored payload: browserNonce
-// and callbackURL strings, mode sign-in or link, and codeVerifier, userId and
-// nonce strings when present.
+// ParseChallengePayload validates the state saved before the redirect.
 func ParseChallengePayload(raw []byte) (ChallengePayload, error) {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
-		return ChallengePayload{}, ErrInvalidChallengePayload
-	}
-	str := func(name string, required bool) (string, bool) {
-		value, ok := fields[name]
-		if !ok {
-			return "", !required
-		}
-		var s string
-		if string(value) == "null" || json.Unmarshal(value, &s) != nil {
-			return "", false
-		}
-		return s, true
-	}
 	var p ChallengePayload
-	var ok [6]bool
-	p.BrowserNonce, ok[0] = str("browserNonce", true)
-	p.CallbackURL, ok[1] = str("callbackURL", true)
-	p.CodeVerifier, ok[2] = str("codeVerifier", false)
-	var mode string
-	mode, ok[3] = str("mode", true)
-	p.Mode = Mode(mode)
-	p.UserID, ok[4] = str("userId", false)
-	p.Nonce, ok[5] = str("nonce", false)
-	for _, valid := range ok {
-		if !valid {
-			return ChallengePayload{}, ErrInvalidChallengePayload
-		}
-	}
-	if p.Mode != ModeSignIn && p.Mode != ModeLink {
+	if json.Unmarshal(raw, &p) != nil || p.BrowserNonce == "" || p.Nonce == "" || p.CallbackURL == "" ||
+		!(p.Mode == ModeSignIn && p.UserID == "" || p.Mode == ModeLink && p.UserID != "") {
 		return ChallengePayload{}, ErrInvalidChallengePayload
 	}
 	return p, nil

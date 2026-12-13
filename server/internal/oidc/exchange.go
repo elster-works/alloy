@@ -19,8 +19,7 @@ type Callback struct {
 	State string
 	// CodeVerifier is the PKCE verifier, or "" when PKCE was off.
 	CodeVerifier string
-	// Nonce is the nonce the authorization request carried, or "" when it
-	// sent none (then the ID token must not carry one, and is optional).
+	// Nonce binds the ID token to this authorization request.
 	Nonce string
 }
 
@@ -40,13 +39,12 @@ func (c *Client) Exchange(ctx context.Context, cb Callback) (*Profile, error) {
 	if err != nil {
 		return nil, err
 	}
-	claims := map[string]any{}
-	if tokens.idToken != "" {
-		if claims, err = c.validateIDToken(ctx, meta, tokens.idToken, cb.Nonce); err != nil {
-			return nil, err
-		}
-	} else if cb.Nonce != "" {
+	if tokens.idToken == "" {
 		return nil, failf(StageToken, msgInvalid, "token response has no id_token")
+	}
+	claims, err := c.validateIDToken(ctx, meta, tokens.idToken, cb.Nonce)
+	if err != nil {
+		return nil, err
 	}
 
 	raw := claims

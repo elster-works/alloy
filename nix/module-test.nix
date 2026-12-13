@@ -2,8 +2,7 @@
 #
 # `eval` evaluates configurations without building anything: production mode
 # and the HTTPS origin cannot be lowered, the sandbox and limits reach the
-# unit, the removed `implementation` option is refused, and `machineLearning`
-# adds what it should to the server and as a unit.
+# unit, and `machineLearning` adds what it should to the server and as a unit.
 #
 # `vm` boots services.alloy-server in a VM and uploads and transcodes a clip
 # through the API, so the sandbox in module.nix is exercised by the server,
@@ -57,20 +56,13 @@ let
     test "$PUBLIC_SERVER_URL" = https://alloy.example
   '';
   server = settings: evaluate alloyModule "alloy-server" ({ package = stubPackage; } // settings);
-  next = settings: evaluate alloyNextModule "alloy-next" ({ package = stubPackage; } // settings);
   holds =
     message: config:
     (lib.findFirst (
       item: item.message == message
     ) (throw "Alloy assertion not found: ${message}") config.assertions).assertion;
-  refusesImplementation =
-    config: name:
-    lib.any (
-      item: !item.assertion && lib.hasInfix "services.${name}.implementation" item.message
-    ) config.assertions;
-
   requiresPublicUrl = "Set services.alloy-server.publicServerUrl or services.alloy-server.environment.PUBLIC_SERVER_URL for production deployments.";
-  requiresHttps = "The effective services.alloy-server PUBLIC_SERVER_URL must use https:// in production.";
+  requiresHttps = "The effective services.alloy-server PUBLIC_SERVER_URL must be an HTTPS origin in production.";
   environmentUrl = server {
     publicServerUrl = null;
     environment = {
@@ -99,11 +91,11 @@ let
   # models unless offline is set.
   mlOff = (server { }).systemd.services;
   mlRemote = (server { machineLearning.url = "http://ml.example:3003"; }).systemd.services;
-  mlLocalConfig = server { machineLearning.enable = true; };
+  mlLocalConfig = evaluate alloyModule "alloy-server" { machineLearning.enable = true; };
   mlLocal = mlLocalConfig.systemd.services;
   mlLocalUnit = mlLocal.alloy-server-ml;
   mlOffline =
-    (server {
+    (evaluate alloyModule "alloy-server" {
       machineLearning = {
         enable = true;
         offline = true;
@@ -113,7 +105,7 @@ let
   mlOfflineUnit = mlOffline.alloy-server-ml;
   # The named module, with the classifier on every interface.
   mlNamed =
-    (next {
+    (evaluate alloyNextModule "alloy-next" {
       machineLearning = {
         enable = true;
         offline = true;
@@ -146,23 +138,11 @@ let
     developmentModeRejected =
       !holds "services.alloy-server.environment.ALLOY_ENV must be production." (server {
         environment.ALLOY_ENV = "development";
-      })
-      && !holds "services.alloy-server.environment.NODE_ENV must be production." (server {
-        environment.NODE_ENV = "development";
       });
-
-    # A configuration from before the Go server replaced the Node one.
-    implementationRefused =
-      refusesImplementation (server { implementation = "node"; }) "alloy-server"
-      && refusesImplementation (next { implementation = "go"; }) "alloy-next"
-      && !refusesImplementation (server { }) "alloy-server";
-    migrationsDirWarned =
-      (server { }).warnings == [ ]
-      &&
-        lib.any (lib.hasInfix "ALLOY_MIGRATIONS_DIR")
-          (server {
-            environment.ALLOY_MIGRATIONS_DIR = "/var/lib/alloy/migrations";
-          }).warnings;
+    publicPathRejected =
+      !holds requiresHttps (server {
+        publicServerUrl = "https://alloy.example/subpath";
+      });
 
     defaultPackageIsTheServer =
       defaultPackage.pname == "alloy-server" && defaultPackage.ffmpegPackage == pkgs.ffmpeg;
@@ -205,12 +185,14 @@ let
     mlEnableAddsLocalUnit =
       mlLocal.alloy-server.environment.ALLOY_ML_URL == "http://127.0.0.1:3003"
       && !(mlLocal.alloy-server.environment ? ALLOY_ML_MODEL)
-      && builtins.elem "alloy-server-ml.socket" mlLocal.alloy-server.wants
-      && builtins.elem "alloy-server-ml.socket" mlLocal.alloy-server.after
-      && !(builtins.elem "alloy-server-ml.socket" mlLocal.alloy-server.requires)
-      && mlLocalConfig.systemd.sockets.alloy-server-ml.listenStreams == [ "127.0.0.1:3003" ]
-      && mlLocalUnit.wantedBy == [ ]
-      && mlLocalConfig.services.alloy-server.machineLearning.package.pname == "alloy-ml"
+      && builtins.elem "alloy-server-ml.service" mlLocal.alloy-server.wants
+      && builtins.elem "alloy-server-ml.service" mlLocal.alloy-server.after
+      && !(builtins.elem "alloy-server-ml.service" mlLocal.alloy-server.requires)
+      && !(mlLocalConfig.systemd.sockets ? alloy-server-ml)
+      && builtins.elem "multi-user.target" mlLocalUnit.wantedBy
+      && mlLocalUnit.environment.MACHINE_LEARNING_WORKERS == "1"
+      && mlLocalUnit.environment.MACHINE_LEARNING_WORKER_TIMEOUT == "120"
+      && mlLocalConfig.services.alloy-server.machineLearning.package == defaultPackage.machine-learning
       && mlLocalUnit.environment.MACHINE_LEARNING_HOST == "127.0.0.1"
       && mlLocalUnit.environment.MACHINE_LEARNING_PORT == "3003"
       && mlLocalUnit.environment.MACHINE_LEARNING_CACHE_FOLDER == "/var/cache/alloy-server-ml/models"
@@ -260,7 +242,7 @@ let
   # The classifier's default model as its repository on the Hub: the files at
   # <repository>/resolve/main. The bundle is the three-class one the
   # classifier's tests use.
-  mlPackage = self.packages.${system}.alloy-ml;
+  mlPackage = self.packages.${system}.alloy.machine-learning;
   mlDefaultModel = "zekurio/alloy-game-classifier-v1";
   mlBundle = "${mlHub}/${mlDefaultModel}/resolve/main";
   mlHub =
@@ -314,7 +296,6 @@ in
       services.alloy-server = {
         enable = true;
         inherit publicServerUrl;
-        environment.ALLOY_STEAMGRIDDB_API_KEY = "vm-test";
         tasksMax = 512;
         memoryHigh = "1G";
         memoryMax = "1536M";
@@ -348,7 +329,6 @@ in
           user = "alloy-next";
         };
         publicServerUrl = "https://next.alloy.test";
-        environment.ALLOY_STEAMGRIDDB_API_KEY = "vm-test";
         machineLearning = {
           enable = true;
           port = 3004;
@@ -418,7 +398,7 @@ in
       def classify(port):
           status = machine.succeed(
               "curl --silent --show-error --max-time 30 --output /tmp/predict.json --write-out '%{http_code}' "
-              f"--form image=@/tmp/frame.png http://127.0.0.1:{port}/predict"
+              f"--form images=@/tmp/frame.png http://127.0.0.1:{port}/predict"
           ).strip()
           return status, machine.succeed("cat /tmp/predict.json")
 
@@ -438,8 +418,7 @@ in
           # other's Hub is down. Both say so at once (503); no request waits
           # for a download.
           for unit, port in classifiers:
-              machine.wait_for_unit(f"{unit}.socket")
-              machine.fail(f"systemctl is-active {unit}.service")
+              machine.wait_for_unit(f"{unit}.service")
               machine.wait_until_succeeds(
                   f"test \"$(curl --fail --silent http://127.0.0.1:{port}/ping)\" = pong", timeout=120
               )
@@ -456,11 +435,11 @@ in
           )
           assert classifies(3003), machine.succeed("cat /tmp/predict.json")
 
-          # The process exits, but the next prediction can use the same
-          # listener and bundle without a service restart or a warmup ping.
+          # The model expires without stopping the Gunicorn service.
           machine.wait_until_succeeds(
-              "systemctl show -p ActiveState --value alloy-server-ml.service | grep -x inactive", timeout=30
+              "curl -fsS http://127.0.0.1:3003/info | grep -F '\"loadedModels\":[]'", timeout=30
           )
+          machine.succeed("systemctl is-active alloy-server-ml.service")
           assert classifies(3003), machine.succeed("cat /tmp/predict.json")
 
           # The Hub comes up. The download is retried later, once the hold

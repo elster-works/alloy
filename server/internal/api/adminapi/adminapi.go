@@ -1,7 +1,6 @@
 // Package adminapi serves the admin operations on games and runtime config,
 // the transcoding capability probe, the game classifier's status, and the
-// public instance metadata (getInstance, and the auth-tagged
-// getPublicAuthConfig and listLoginBackdrops through RegisterInstanceAuth).
+// public instance metadata, sign-in config and login backdrops.
 //
 // Users, invites, passkey links and webhooks are other packages' routes.
 package adminapi
@@ -59,7 +58,7 @@ type Deps struct {
 
 	// PublicAuthConfig builds the public sign-in configuration
 	// (identity.Service.PublicAuthConfig), the one source shared with the app
-	// shell. Needed only by RegisterInstanceAuth.
+	// shell.
 	PublicAuthConfig func() any
 
 	// TempDir holds uploads while they are checked and processed; "" uses
@@ -77,8 +76,8 @@ type API struct {
 // New builds the handlers. It panics when a required dependency is missing,
 // since that is a wiring bug.
 func New(deps Deps) *API {
-	if deps.WithAdminAccess == nil || deps.Lockout == nil || deps.Classifier == nil {
-		panic("adminapi: WithAdminAccess, Lockout and Classifier are required")
+	if deps.WithAdminAccess == nil || deps.Lockout == nil || deps.Classifier == nil || deps.PublicAuthConfig == nil {
+		panic("adminapi: WithAdminAccess, Lockout, Classifier and PublicAuthConfig are required")
 	}
 	if deps.Logger == nil {
 		deps.Logger = slog.Default()
@@ -102,6 +101,8 @@ func New(deps Deps) *API {
 func (a *API) Register(r *httpx.Router) {
 	r.Mount("GET /.well-known/alloy", a.getWellKnown)
 	r.Handle("getInstance", http.MethodGet, "/instance", a.getInstance)
+	r.Handle("getPublicAuthConfig", http.MethodGet, "/instance/auth", a.getPublicAuthConfig)
+	r.Handle("listLoginBackdrops", http.MethodGet, "/instance/login-backdrops", a.listLoginBackdrops)
 
 	admin := httpx.Use(a.deps.Sessions.RequireAdmin())
 	// Upload routes bound their bodies themselves, at a limit read per
@@ -126,15 +127,4 @@ func (a *API) Register(r *httpx.Router) {
 	r.Handle("updateAdminGameIdentificationConfig", http.MethodPatch, "/admin/config/game-identification", a.updateGameIdentificationConfig, admin)
 	r.Handle("getAdminGameIdentificationStatus", http.MethodGet, "/admin/game-identification/status", a.getGameIdentificationStatus, admin)
 	r.Handle("getAdminTranscodingCapabilities", http.MethodGet, "/admin/transcoding/capabilities", a.getTranscodingCapabilities, admin)
-}
-
-// RegisterInstanceAuth adds the two public, auth-tagged instance reads:
-// getPublicAuthConfig and listLoginBackdrops. They are separate from
-// Register so the composition root can leave them to another package.
-func (a *API) RegisterInstanceAuth(r *httpx.Router) {
-	if a.deps.PublicAuthConfig == nil {
-		panic("adminapi: RegisterInstanceAuth needs PublicAuthConfig")
-	}
-	r.Handle("getPublicAuthConfig", http.MethodGet, "/instance/auth", a.getPublicAuthConfig)
-	r.Handle("listLoginBackdrops", http.MethodGet, "/instance/login-backdrops", a.listLoginBackdrops)
 }

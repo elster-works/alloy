@@ -7,12 +7,7 @@ import { initializeClientLocale } from "@/i18n"
 import { removeBootSplash } from "@/lib/boot-splash"
 import { installDeploymentRecovery } from "@/lib/deployment-recovery"
 import { loadPublicConfig } from "@/lib/public-config"
-import { resetClientState } from "@/lib/query-client"
-import { loadSession } from "@/lib/session"
-import {
-  installSessionRecheck,
-  setSessionEndedHandler,
-} from "@/lib/session-recheck"
+import { installSessionRecheck, loadSession } from "@/lib/session"
 import { initTheme } from "@/ui/lib/theme"
 
 import { Router } from "./router"
@@ -30,7 +25,6 @@ initTheme()
 // knows it, the session is cleared (which sends protected pages to /login
 // through the route guard) and the previous viewer's data is dropped.
 installSessionRecheck()
-setSessionEndedHandler(resetClientState)
 
 async function boot() {
   try {

@@ -142,9 +142,9 @@ func TestPayloads(t *testing.T) {
 	if err != nil || *out.FirstAdmin != true || *out.Username != "zoe" || out.UserID != nil || out.Context != testCtx {
 		t.Fatalf("%+v %v", out, err)
 	}
-	// A payload without the newer fields, as older challenges hold.
-	legacy := `{"userId":"` + userID + `","linkId":"l","webAuthnOrigin":"https://alloy.example","webAuthnRpId":"alloy.example"}`
-	out, err = ParseRegistrationPayload([]byte(legacy))
+	// Registering with a passkey link uses the account and link IDs.
+	link := `{"userId":"` + userID + `","linkId":"l","webAuthnOrigin":"https://alloy.example","webAuthnRpId":"alloy.example"}`
+	out, err = ParseRegistrationPayload([]byte(link))
 	if err != nil || *out.UserID != userID || *out.LinkID != "l" {
 		t.Fatalf("%+v %v", out, err)
 	}

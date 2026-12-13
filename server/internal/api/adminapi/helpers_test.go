@@ -143,7 +143,6 @@ func newFixture(t *testing.T) *fixture {
 	api := adminapi.New(f.deps)
 	f.router = httpx.NewRouter("/api/v1")
 	api.Register(f.router)
-	api.RegisterInstanceAuth(f.router)
 	spectest.AssertRoutesInSpec(t, f.router.Routes())
 
 	sessions := testutil.Sessions(f.pool)

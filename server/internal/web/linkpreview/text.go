@@ -2,10 +2,9 @@ package linkpreview
 
 import (
 	"math"
+	"strings"
 	"unicode"
 	"unicode/utf16"
-
-	"github.com/zekurio/alloy/server/internal/httpx"
 )
 
 // AppendHTMLEscaped appends s escaped for an HTML attribute value or element
@@ -45,8 +44,7 @@ const (
 // AccentColor is the theme-color of a clip embed for a game name (the linked
 // game's name, else the clip's free-text game).
 func AccentColor(gameName string) string {
-	// JavaScript's trim also removes the byte order mark.
-	name := httpx.JSTrim(gameName)
+	name := strings.TrimSpace(gameName)
 	hue := accentNoGameHue
 	if name != "" {
 		hue = int(StableHash(name) % 360)

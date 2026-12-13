@@ -11,7 +11,7 @@ func TestNormalizeUsername(t *testing.T) {
 	}{
 		{"alice", "alice", ""},
 		{"  Alice  ", "Alice", ""},
-		{"\u00a0bob\ufeff", "bob", ""}, // JavaScript trim set
+		{"\u00a0bob\ufeff", "bob\ufeff", ""}, // A byte order mark is not Unicode whitespace.
 		{"a", "a", ""},
 		{strings.Repeat("x", 24), strings.Repeat("x", 24), ""},
 		{strings.Repeat("x", 25), "", "invalid_username"},
@@ -25,7 +25,7 @@ func TestNormalizeUsername(t *testing.T) {
 		{`a\b`, "", "invalid_username"},
 		{"a\x00b", "", "invalid_username"},
 		{"a\u0085b", "", "invalid_username"}, // C1 control
-		{"\u0085a", "", "invalid_username"},  // not trimmed by JavaScript, so refused
+		{"\u0085a", "a", ""},
 		{"a\x7fb", "", "invalid_username"},
 		{"a\xffb", "", "invalid_username"}, // invalid UTF-8 stands for a lone surrogate
 		{".", "", "invalid_username"},

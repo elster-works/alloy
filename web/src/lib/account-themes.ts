@@ -11,6 +11,7 @@ import {
 } from "@/ui/lib/theme-custom"
 
 import { clientLogger } from "./client-log"
+import { currentUser } from "./session"
 
 /**
  * Custom themes belong to the account. The theme engine keeps the browser's
@@ -23,6 +24,7 @@ import { clientLogger } from "./client-log"
 let revision = 0
 
 export async function loadAccountThemes(): Promise<void> {
+  const owner = currentUser()?.id
   const started = revision
   let themes
   try {
@@ -31,7 +33,7 @@ export async function loadAccountThemes(): Promise<void> {
     clientLogger.warn("[theme] Couldn't load custom themes.", cause)
     return
   }
-  if (started !== revision) return
+  if (started !== revision || owner !== currentUser()?.id) return
   setCustomThemes(themes.items.map(customThemeFromAccount))
 }
 
@@ -39,6 +41,7 @@ export async function loadAccountThemes(): Promise<void> {
 export async function saveAccountTheme(
   theme: CustomTheme,
 ): Promise<CustomTheme> {
+  const owner = currentUser()?.id
   revision += 1
   try {
     const data = await api.saveMyTheme({
@@ -46,7 +49,7 @@ export async function saveAccountTheme(
       body: accountThemeInput(theme),
     })
     const saved = customThemeFromAccount(data)
-    saveCustomTheme(saved)
+    if (owner === currentUser()?.id) saveCustomTheme(saved)
     return saved
   } finally {
     revision += 1
@@ -55,10 +58,11 @@ export async function saveAccountTheme(
 
 /** Deletes the theme; modes that used it go back to Alloy. */
 export async function deleteAccountTheme(id: string): Promise<void> {
+  const owner = currentUser()?.id
   revision += 1
   try {
     await api.deleteMyTheme({ path: { themeId: id } })
-    deleteCustomTheme(id)
+    if (owner === currentUser()?.id) deleteCustomTheme(id)
   } finally {
     revision += 1
   }

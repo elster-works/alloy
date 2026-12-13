@@ -25,7 +25,10 @@
       alloy-web = pkgs.callPackage ./nix/web-package.nix { };
       # The Go server (server/) serving the web app.
       # `.override { webDist = null; }` serves the API only.
-      alloy-server = pkgs.callPackage ./nix/server-package.nix { webDist = alloy-web; };
+      alloy-server = pkgs.callPackage ./nix/server-package.nix {
+        webDist = alloy-web;
+        machine-learning = alloy-ml;
+      };
       # The game classifier service (machine-learning) the server
       # calls once it has a classifier URL (ALLOY_ML_URL or the admin setting).
       alloy-ml = pkgs.callPackage ./nix/ml-package.nix { };
@@ -35,7 +38,6 @@
         # Go reads the system CA store for outbound HTTPS (SteamGridDB, OIDC,
         # webhooks).
         contents = [
-          alloy-server
           pkgs.cacert
         ];
         # os.TempDir() is /tmp, which the image would otherwise lack.
@@ -64,14 +66,11 @@
       };
     in
     {
-      # `alloy` and `alloy-server` are one package: existing configurations
-      # use either name.
       packages.${system} = {
         default = alloy-server;
         alloy = alloy-server;
         inherit
           alloy-ml
-          alloy-server
           alloy-web
           dockerImage
           ;

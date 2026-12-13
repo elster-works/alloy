@@ -67,7 +67,7 @@ type userCursor struct {
 }
 
 func encodeUserCursor(u *AdminUser) string {
-	return cursor.Encode(userCursor{CreatedAt: u.CreatedAt.String(), ID: u.ID})
+	return cursor.Encode(userCursor{CreatedAt: time.Time(u.CreatedAt).UTC().Format(time.RFC3339Nano), ID: u.ID})
 }
 
 // decodeUserCursor reads a cursor from encodeUserCursor. The id is compared

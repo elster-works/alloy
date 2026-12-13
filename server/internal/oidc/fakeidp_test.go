@@ -26,7 +26,7 @@ const (
 	testSecret   = "s3cret-value"
 	testCode     = "the-code"
 	testToken    = "access-token-1"
-	testRedirect = "https://alloy.example.com/api/auth/oauth2/callback/oidc"
+	testRedirect = "https://alloy.example.com/api/v1/auth/oauth/callback/oidc"
 )
 
 var (
@@ -162,7 +162,7 @@ func newIdP(t *testing.T) *fakeIdP {
 		keys:       []map[string]any{rsaJWK("k1", &key.PublicKey)},
 		idHeader:   map[string]any{"alg": "RS256", "kid": "k1"},
 		idKey:      key,
-		userInfo:   map[string]any{"sub": "user-1", "preferred_username": "  alice  "},
+		userInfo:   map[string]any{"sub": "user-1", "nonce": "nonce-1", "preferred_username": "  alice  "},
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/.well-known/openid-configuration", idp.discovery)
@@ -255,9 +255,9 @@ func (idp *fakeIdP) jwks(w http.ResponseWriter, _ *http.Request) {
 func (idp *fakeIdP) idToken(cfg idpConfig) string {
 	now := time.Now().Unix()
 	claims := map[string]any{
-		"iss":         idp.issuer(),
-		"aud":         testClientID,
-		"sub":         "user-1",
+		"iss": idp.issuer(),
+		"aud": testClientID,
+		"sub": "user-1", "nonce": "nonce-1",
 		"exp":         now + 300,
 		"iat":         now,
 		"picture":     "HTTPS://CDN.Example.com:443/a.png",

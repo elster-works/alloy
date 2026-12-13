@@ -62,10 +62,8 @@ type TestPayload struct {
 // announceableClipSQL reads, in one query, everything the envelope needs
 // about a clip that may still be announced.
 //
-// The conditions are the anonymous-visitor rule embeds use (ready, author not
-// disabled) narrowed to public: embeds admit unlisted clips because they are
-// reachable by link, but announcements are not, only public clips leave the
-// instance. Browser playback can start from the source while encoding
+// Recheck visibility and the author’s preference on every attempt.
+// Browser playback can start from the source while encoding
 // continues, so the committed social-preview (og) rendition is required as
 // well; it is also the video the envelope links. When several renditions
 // are flagged, the first in rendition order wins, as for link previews.
@@ -82,7 +80,8 @@ from clip c
 		order by r.height desc, r.fps desc, r.name
 		limit 1
 	) og on true
-where c.id = $1 and c.status = 'ready' and c.privacy = 'public' and u.disabled_at is null`
+where c.id = $1 and c.status = 'ready' and c.privacy = 'public' and u.disabled_at is null
+ and u.clip_announcements_enabled`
 
 // ClipPublished builds the clip.published envelope, or nil when the clip is
 // no longer announceable.

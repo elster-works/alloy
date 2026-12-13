@@ -163,11 +163,11 @@ func (a *API) getClipThumbnail(w http.ResponseWriter, r *http.Request) error {
 			w.WriteHeader(http.StatusNotModified)
 			return nil
 		}
-		obj, err = a.thumbFiles.Open(variantKey)
+		obj, err = openMedia(r, a.thumbFiles, variantKey)
 		switch {
 		case err == nil:
 			servedKey = variantKey
-			defer obj.File.Close()
+			defer closeMedia(obj)
 		case errors.Is(err, storage.ErrNotFound) || errors.Is(err, storage.ErrKeyEscapesRoot):
 			obj = nil
 		default:
@@ -181,14 +181,14 @@ func (a *API) getClipThumbnail(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	}
 	if obj == nil {
-		obj, err = a.thumbFiles.Open(key)
+		obj, err = openMedia(r, a.thumbFiles, key)
 		if errors.Is(err, storage.ErrNotFound) || errors.Is(err, storage.ErrKeyEscapesRoot) {
 			return httpx.NotFound("No thumbnail")
 		}
 		if err != nil {
 			return err
 		}
-		defer obj.File.Close()
+		defer closeMedia(obj)
 	}
 	header["Content-Type"] = headerValue(obj.ContentType)
 	header["Content-Length"] = headerValue(strconv.FormatInt(obj.Size, 10))
@@ -210,14 +210,14 @@ func (a *API) downloadClip(w http.ResponseWriter, r *http.Request) error {
 	if !ok {
 		return httpx.NotFound("Unknown download")
 	}
-	obj, err := a.clipFiles.Open(asset.Key)
+	obj, err := openMedia(r, a.clipFiles, asset.Key)
 	if errors.Is(err, storage.ErrNotFound) || errors.Is(err, storage.ErrKeyEscapesRoot) {
 		return httpx.NotFound("Download unavailable")
 	}
 	if err != nil {
 		return err
 	}
-	defer obj.File.Close()
+	defer closeMedia(obj)
 
 	contentType := asset.ContentType
 	if contentType == "" {
