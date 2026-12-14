@@ -249,7 +249,7 @@ let
     pkgs.runCommand "alloy-ml-test-hub"
       {
         nativeBuildInputs = [
-          (pkgs.python313.withPackages (ps: [
+          (pkgs.python3.withPackages (ps: [
             (ps.toPythonModule mlPackage)
             ps.onnx
           ]))

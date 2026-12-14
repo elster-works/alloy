@@ -343,3 +343,22 @@ def test_preload_model_on_startup(tmp_path: Path) -> None:
 
     with TestClient(app) as client:
         assert client.get("/info").json()["loadedModels"] == ["alloy-game-v1"]
+
+
+def test_gunicorn_config_disables_control_socket(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from alloy_ml.__main__ import Classifier
+
+    monkeypatch.setenv("MACHINE_LEARNING_HOST", "::1")
+    monkeypatch.setenv("MACHINE_LEARNING_PORT", "3456")
+    monkeypatch.setenv("MACHINE_LEARNING_WORKERS", "2")
+    monkeypatch.setenv("MACHINE_LEARNING_WORKER_TIMEOUT", "90")
+
+    app = Classifier()
+    assert app.cfg.bind == ["[::1]:3456"]
+    assert app.cfg.workers == 2
+    assert app.cfg.timeout == 90
+    assert app.cfg.worker_class_str == "uvicorn_worker.UvicornWorker"
+    if "control_socket_disable" in app.cfg.settings:
+        assert app.cfg.control_socket_disable is True
