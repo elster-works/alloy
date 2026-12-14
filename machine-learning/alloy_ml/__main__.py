@@ -17,6 +17,10 @@ class Classifier(BaseApplication):
         self.cfg.set("workers", self.settings.machine_learning_workers)
         self.cfg.set("timeout", self.settings.machine_learning_worker_timeout)
         self.cfg.set("worker_class", "uvicorn_worker.UvicornWorker")
+        # Gunicorn 26+ enables a control socket under $HOME, which fails in
+        # read-only sandboxes (DynamicUser + ProtectSystem=strict).
+        if "control_socket_disable" in self.cfg.settings:
+            self.cfg.set("control_socket_disable", True)
 
     def load(self):
         # Import ONNX Runtime and create each worker's model cache after fork.

@@ -21,9 +21,8 @@ call (`machine-learning`).
   serves `alloy-web` through `WEB_DIST_DIR`; `.override { webDist = null; }`
   builds an API-only server.
 - `ml-package.nix` builds `alloy-ml` with nixpkgs' Python packages and runs
-  its pytest suite, which needs no network. It uses Python 3.13 because
-  `pyproject.toml` excludes 3.14. nixpkgs' ONNX Runtime includes the OpenVINO
-  provider, which `alloy-ml` prefers over the plain CPU one.
+  its pytest suite, which needs no network. nixpkgs' ONNX Runtime includes the
+  OpenVINO provider, which `alloy-ml` prefers over the plain CPU one.
 - `server-tests.nix` is the `alloy-server-tests` check: `gofmt -l`,
   `go vet ./...` and `go test ./...` against a throwaway Postgres in the
   build sandbox, with ffmpeg on PATH so the media tests run.

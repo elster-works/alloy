@@ -4,9 +4,7 @@
 # there by hand.
 {
   lib,
-  # pyproject.toml requires Python below 3.14, which is older than nixpkgs'
-  # default python3.
-  python313Packages,
+  python3Packages,
   version ? (lib.importTOML ../machine-learning/pyproject.toml).project.version,
 }:
 
@@ -14,7 +12,7 @@ let
   root = ../machine-learning;
   cleaned = lib.fileset.fromSource (import ./source.nix { inherit lib root; });
 in
-python313Packages.buildPythonApplication {
+python3Packages.buildPythonApplication {
   pname = "alloy-ml";
   inherit version;
   pyproject = true;
@@ -32,10 +30,10 @@ python313Packages.buildPythonApplication {
     );
   };
 
-  build-system = [ python313Packages.hatchling ];
+  build-system = [ python3Packages.hatchling ];
 
   dependencies =
-    with python313Packages;
+    with python3Packages;
     [
       fastapi
       huggingface-hub
@@ -52,7 +50,7 @@ python313Packages.buildPythonApplication {
     ++ uvicorn.optional-dependencies.standard;
 
   # The tests build their own small ONNX bundle and need no network.
-  nativeCheckInputs = with python313Packages; [
+  nativeCheckInputs = with python3Packages; [
     httpx
     onnx
     pytestCheckHook

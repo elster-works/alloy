@@ -7,7 +7,7 @@ name = "alloy-ml"
 version = "0.1.0"
 description = "ONNX Runtime inference microservice for Alloy game classification."
 readme = "README.md"
-requires-python = ">=3.11,<3.14"
+requires-python = ">=3.11,<3.15"
 dependencies = [
   "gunicorn>=23",
   "uvicorn-worker>=0.3",
