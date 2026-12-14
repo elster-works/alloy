@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
@@ -11,7 +10,7 @@ from fastapi.testclient import TestClient
 from alloy_ml.errors import InvalidModelNameError
 from alloy_ml.main import create_app
 from alloy_ml.names import parse_model_name
-from tests.helpers import make_image_bytes, make_settings
+from tests.helpers import make_settings, predict
 
 VALID_NAMES = {
     "alloy-game-v1": "alloy-game-v1",
@@ -83,6 +82,9 @@ def test_valid_name_maps_to_its_directory(name: str, directory: str) -> None:
     ref = parse_model_name(name)
     assert ref.name == name.strip()
     assert ref.directory.as_posix() == directory
+    repo, _, revision = name.strip().partition("@")
+    assert ref.repo_id == (repo if "/" in repo else None)
+    assert ref.revision == (revision or None)
 
 
 @pytest.mark.parametrize("name", INVALID_NAMES)
@@ -91,24 +93,11 @@ def test_invalid_name_is_rejected(name: str) -> None:
         parse_model_name(name)
 
 
-def test_repository_id_and_revision_are_split() -> None:
-    plain = parse_model_name("alloy-game-v1")
-    assert (plain.repo_id, plain.revision) == (None, None)
-
-    default_branch = parse_model_name("zekurio/alloy-game-classifier-v1")
-    assert default_branch.repo_id == "zekurio/alloy-game-classifier-v1"
-    assert default_branch.revision is None
-
-    pinned = parse_model_name("zekurio/alloy-game-classifier-v1@v1.0")
-    assert pinned.repo_id == "zekurio/alloy-game-classifier-v1"
-    assert pinned.revision == "v1.0"
-
-
 def test_directories_stay_inside_the_cache_folder_and_do_not_collide(
     tmp_path: Path,
 ) -> None:
     root = (tmp_path / "game-classification").resolve()
-    names = [
+    names = {
         *(name.strip() for name in VALID_NAMES),
         # Pairs that a careless separator would map to one directory.
         "a",
@@ -127,22 +116,21 @@ def test_directories_stay_inside_the_cache_folder_and_do_not_collide(
         "model.onnx",
         "a/model.onnx",
         "a/labels.json",
-    ]
+    }
     directories = set()
-    for name in set(names):
+    for name in names:
         directory = parse_model_name(name).directory
         assert not directory.is_absolute()
         assert all(part[0].isalnum() or part == "_hf" for part in directory.parts)
         resolved = (root / directory).resolve()
         assert resolved != root and resolved.is_relative_to(root)
         directories.add(resolved)
-    assert len(directories) == len(set(names))
+    assert len(directories) == len(names)
 
     # No bundle directory lies inside another one, so a file of one bundle
     # cannot be a directory of another.
-    for one in directories:
-        for other in directories:
-            assert one == other or not one.is_relative_to(other)
+    for directory in directories:
+        assert directories.isdisjoint(directory.parents)
 
 
 @pytest.mark.parametrize(
@@ -152,18 +140,10 @@ def test_directories_stay_inside_the_cache_folder_and_do_not_collide(
 def test_http_endpoints_answer_400_for_an_invalid_name(
     cache_root: Path, name: str
 ) -> None:
-    app = create_app(make_settings(cache_root))
-    png = make_image_bytes((255, 0, 0))
-    entries = {"game-classification": {"detection": {"modelName": name}}}
-
-    with TestClient(app) as client:
-        predict = client.post(
-            "/predict",
-            data={"entries": json.dumps(entries)},
-            files={"images": ("f.png", png, "image/png")},
-        )
-        assert predict.status_code == 400
-        assert "Invalid model name" in predict.json()["detail"]
+    with TestClient(create_app(make_settings(cache_root))) as client:
+        result = predict(client, name)
+        assert result.status_code == 400
+        assert "Invalid model name" in result.json()["detail"]
 
         prepare = client.post("/models/prepare", json={"modelName": name})
         assert prepare.status_code == 400

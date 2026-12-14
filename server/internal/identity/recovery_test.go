@@ -2,10 +2,11 @@ package identity
 
 import (
 	"regexp"
-	"sync"
 	"testing"
 
+	"github.com/zekurio/alloy/server/internal/identity/identitytest"
 	"github.com/zekurio/alloy/server/internal/testutil"
+	"github.com/zekurio/alloy/server/internal/webauthn"
 )
 
 // A recovery key is stored as the unpadded base64url SHA-256 of
@@ -96,35 +97,19 @@ func TestRecoveryRoundTrip(t *testing.T) {
 
 	// Two recoveries started on one key: one wins.
 	testutil.SessionCookie(t, f.pool, user.ID)
-	var wg sync.WaitGroup
-	results := make([]error, 2)
-	keys := make([]*NewRecoveryKey, 2)
-	for i := range results {
-		wg.Add(1)
-		go func(i int) {
-			defer wg.Done()
-			signIn, newKey, err := f.svc.FinishRecovery(f.ctx, request(), user.ID, target.RecoveryHash, credential())
-			if err == nil && signIn.Kind != SignInSession {
-				t.Errorf("recovery %d: sign-in kind %v", i, signIn.Kind)
-			}
-			results[i], keys[i] = err, newKey
-		}(i)
-	}
-	wg.Wait()
-	wins := 0
-	var newKey *NewRecoveryKey
-	for i, err := range results {
-		switch errCode(err) {
-		case "":
-			wins++
-			newKey = keys[i]
-		case "bad_request":
-		default:
-			t.Fatalf("recovery %d: %v", i, err)
+	credentials := []webauthn.Registration{identitytest.Credential(t), identitytest.Credential(t)}
+	var keys [2]*NewRecoveryKey
+	winner := expectOneWinner(t, "bad_request", func(i int) error {
+		signIn, key, err := f.svc.FinishRecovery(f.ctx, request(), user.ID, target.RecoveryHash, credentials[i])
+		if err == nil && signIn.Kind != SignInSession {
+			t.Errorf("recovery %d: sign-in kind %v", i, signIn.Kind)
 		}
-	}
-	if wins != 1 || newKey == nil {
-		t.Fatalf("%d recoveries won, want 1", wins)
+		keys[i] = key
+		return err
+	})
+	newKey := keys[winner]
+	if newKey == nil {
+		t.Fatal("winning recovery returned no new key")
 	}
 
 	// The old key is used up, the new one works, the old sessions are gone
@@ -134,22 +119,19 @@ func TestRecoveryRoundTrip(t *testing.T) {
 	if _, err := f.svc.StartRecovery(f.ctx, "recoverer", newKey.RecoveryKey); err != nil {
 		t.Fatalf("new key: %v", err)
 	}
-	var sessions, passkeys int
-	f.pool.QueryRow(f.ctx, `select count(*) from auth_session where user_id = $1`, user.ID).Scan(&sessions)
-	f.pool.QueryRow(f.ctx, `select count(*) from user_passkey where user_id = $1`, user.ID).Scan(&passkeys)
+	sessions := testutil.Value[int](t, f.pool, `select count(*) from auth_session where user_id = $1`, user.ID)
+	passkeys := testutil.Value[int](t, f.pool, `select count(*) from user_passkey where user_id = $1`, user.ID)
 	if sessions != 1 || passkeys != 2 {
 		t.Fatalf("after recovery: %d sessions (want only the new one), %d passkeys (want 2)", sessions, passkeys)
 	}
 
 	// Banned accounts are refused once the key matches; passkeys off refuses
 	// first.
-	if _, err := f.pool.Exec(f.ctx,
-		`update "user" set status = 'disabled', disabled_at = now(), admin_suspended_at = now() where id = $1`, user.ID); err != nil {
-		t.Fatal(err)
-	}
+	testutil.Exec(t, f.pool,
+		`update "user" set status = 'disabled', disabled_at = now(), admin_suspended_at = now() where id = $1`, user.ID)
 	_, err = f.svc.StartRecovery(f.ctx, "recoverer", newKey.RecoveryKey)
 	expectCode(t, "banned", err, "account_banned")
-	f.settings.set(func(s *fakeSettings) { s.passkeyEnabled = false })
+	f.settings.SetPasskeys(false)
 	_, err = f.svc.StartRecovery(f.ctx, "recoverer", newKey.RecoveryKey)
 	expectCode(t, "passkeys off", err, "passkeys_disabled")
 	_, err = f.svc.RotateRecoveryKey(f.ctx, user.ID)

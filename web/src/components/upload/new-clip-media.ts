@@ -1,79 +1,40 @@
 import type { UploadLimits } from "@/api/schema.gen"
 import { t } from "@/i18n"
 import { getInstanceInfo } from "@/lib/instance-queries"
-import { requireObjectUrl, revokeObjectUrl } from "@/lib/object-url"
 import { formatBytes } from "@/lib/storage-format"
-import { teardownVideoElement } from "@/lib/video-events"
+import { withLoadedVideo } from "@/lib/video-events"
 
 import type { SelectedFile } from "./new-clip-helpers"
 
-const VIDEO_LOAD_TIMEOUT_MS = 15000
-
-type VideoSession = {
-  video: HTMLVideoElement
-  cleanup: () => void
-}
-
-type ProbedFile = Omit<SelectedFile, "contentType">
+type Probe = Pick<SelectedFile, "durationMs" | "width" | "height">
 
 /** The instance's effective upload limits. */
 export async function fetchUploadLimits(): Promise<UploadLimits> {
   return (await getInstanceInfo()).uploadLimits
 }
 
-export function probeFile(file: File): Promise<ProbedFile> {
-  if (file.type.startsWith("image/") || /\.(png|jpe?g|webp)$/i.test(file.name))
-    return probeImage(file)
-  return new Promise<ProbedFile>((resolve, reject) => {
-    const { video, cleanup: cleanupVideo } = createVideoSession(
-      file,
-      "metadata",
-    )
-    let settled = false
-    let timeoutId = 0
-    const cleanup = () => {
-      window.clearTimeout(timeoutId)
-      cleanupVideo()
-    }
-
-    const fail = (message: string) => {
-      if (settled) return
-      settled = true
-      cleanup()
-      reject(new Error(message))
-    }
-
-    video.onloadedmetadata = () => {
-      if (settled) return
-      settled = true
-      const width = video.videoWidth
-      const height = video.videoHeight
-      const durationMs = Math.round((video.duration || 0) * 1000)
-      cleanup()
-      if (!width || !height || !durationMs) {
-        reject(new Error(t("Could not read video metadata")))
-        return
-      }
-      resolve({
+export async function probeFile(
+  file: File,
+): Promise<Omit<SelectedFile, "contentType">> {
+  const image =
+    file.type.startsWith("image/") || /\.(png|jpe?g|webp)$/i.test(file.name)
+  const metadata = image
+    ? await probeImage(file)
+    : await withLoadedVideo(
         file,
-        name: file.name,
-        durationMs,
-        width,
-        height,
-        sizeBytes: file.size,
-      })
-    }
-    video.onerror = () => {
-      fail(videoErrorMessage(video, t("Could not read video metadata")))
-    }
-    timeoutId = window.setTimeout(() => {
-      fail(t("Timed out while reading video metadata"))
-    }, VIDEO_LOAD_TIMEOUT_MS)
-    video.load()
-  })
+        { preload: "metadata", timeoutMs: 15_000 },
+        (video) => {
+          const { videoWidth: width, videoHeight: height } = video
+          const durationMs = Math.round(video.duration * 1000)
+          if (!width || !height || !durationMs)
+            throw new Error(t("Could not read video metadata"))
+          return { width, height, durationMs }
+        },
+      )
+  return { file, name: file.name, sizeBytes: file.size, ...metadata }
 }
 
-async function probeImage(file: File): Promise<ProbedFile> {
+async function probeImage(file: File): Promise<Probe> {
   const limits = await fetchUploadLimits()
   if (file.size > limits.screenshotMaxBytes)
     throw new Error(
@@ -86,40 +47,8 @@ async function probeImage(file: File): Promise<ProbedFile> {
     const { width, height } = image
     if (width * height > limits.screenshotMaxPixels)
       throw new Error(t("Image dimensions are too large"))
-    return {
-      file,
-      name: file.name,
-      durationMs: 0,
-      width,
-      height,
-      sizeBytes: file.size,
-    }
+    return { durationMs: 0, width, height }
   } finally {
     image.close()
   }
-}
-
-function createVideoSession(
-  file: File,
-  preload: HTMLVideoElement["preload"],
-): VideoSession {
-  const url = requireObjectUrl(file, "video file URL")
-  const video = document.createElement("video")
-  video.preload = preload
-  video.muted = true
-  video.playsInline = true
-  video.src = url
-
-  return {
-    video,
-    cleanup: () => {
-      revokeObjectUrl(url, "video file URL")
-      teardownVideoElement(video)
-    },
-  }
-}
-
-function videoErrorMessage(video: HTMLVideoElement, fallback: string): string {
-  const message = video.error?.message
-  return message ? t("{fallback}: {message}", { fallback, message }) : fallback
 }

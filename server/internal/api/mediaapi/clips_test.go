@@ -50,7 +50,7 @@ func TestClipSourceRanges(t *testing.T) {
 	etag := `"src-` + clips.AssetVersion(c.SourceKey) + `"`
 
 	// Anonymous playback works even while browsing requires sign-in.
-	full := expect(t, f.anon.Get(path), 200, "getClipSource")
+	full := expect(t, f.Client.Get(path), 200, "getClipSource")
 	if !bytes.Equal(full.Body, body) {
 		t.Fatalf("full body differs (%d bytes)", len(full.Body))
 	}
@@ -64,7 +64,7 @@ func TestClipSourceRanges(t *testing.T) {
 		t.Errorf("Last-Modified = %q", lastModified)
 	}
 
-	head := expect(t, f.anon.Do("HEAD", path, nil), 200, "getClipSource")
+	head := expect(t, f.Client.Do("HEAD", path, nil), 200, "getClipSource")
 	header(t, head, "Content-Length", "1000")
 	header(t, head, "ETag", etag)
 
@@ -72,16 +72,20 @@ func TestClipSourceRanges(t *testing.T) {
 		rangeHeader string
 		start, end  int
 	}{
+		{"bytes=0-0", 0, 0},
 		{"bytes=0-9", 0, 9},
+		{"bytes=999-", 999, 999},
 		{" bytes=10-19 ", 10, 19},
 		{"bytes=990-", 990, 999},
 		{"bytes=500-5000", 500, 999},
 		{"bytes=-5", 995, 999},
+		{"bytes=-1000", 0, 999},
 		{"bytes=-5000", 0, 999},
+		{"bytes=-99999999999999999999", 0, 999},
 		{"bytes=0-99999999999999999999999", 0, 999},
 	}
 	for _, tc := range partial {
-		res := expect(t, f.anon.Get(path, "Range", tc.rangeHeader), 206, "getClipSource")
+		res := expect(t, f.Client.Get(path, "Range", tc.rangeHeader), 206, "getClipSource")
 		if !bytes.Equal(res.Body, body[tc.start:tc.end+1]) {
 			t.Errorf("%q: body is %d bytes, want %d-%d", tc.rangeHeader, len(res.Body), tc.start, tc.end)
 		}
@@ -91,12 +95,12 @@ func TestClipSourceRanges(t *testing.T) {
 		header(t, res, "ETag", etag)
 		header(t, res, "Accept-Ranges", "bytes")
 	}
-	headRange := expect(t, f.anon.Do("HEAD", path, nil, "Range", "bytes=0-9"), 206, "getClipSource")
+	headRange := expect(t, f.Client.Do("HEAD", path, nil, "Range", "bytes=0-9"), 206, "getClipSource")
 	header(t, headRange, "Content-Length", "10")
 	header(t, headRange, "Content-Range", "bytes 0-9/1000")
 
 	for _, unsatisfiable := range []string{"bytes=1000-", "bytes=5000-6000", "bytes=20-10", "bytes=-0", "bytes=99999999999999999999-"} {
-		res := expect(t, f.anon.Get(path, "Range", unsatisfiable), 416, "getClipSource")
+		res := expect(t, f.Client.Get(path, "Range", unsatisfiable), 416, "getClipSource")
 		if res.ErrorCode() != "range_not_satisfiable" {
 			t.Errorf("%q: code %q", unsatisfiable, res.ErrorCode())
 		}
@@ -108,8 +112,8 @@ func TestClipSourceRanges(t *testing.T) {
 	}
 
 	// Forms outside the one understood range are ignored.
-	for _, ignored := range []string{"bytes=0-1,5-6", "items=0-1", "bytes=-", "bytes=a-b", "bytes 0-1"} {
-		res := expect(t, f.anon.Get(path, "Range", ignored), 200, "getClipSource")
+	for _, ignored := range []string{"bytes=0-1,5-6", "items=0-1", "bytes=-", "bytes=a-b", "bytes 0-1", "Bytes=1-2", "bytes=1--2", "bytes=+1-2"} {
+		res := expect(t, f.Client.Get(path, "Range", ignored), 200, "getClipSource")
 		if len(res.Body) != 1000 {
 			t.Errorf("%q: %d bytes", ignored, len(res.Body))
 		}
@@ -121,25 +125,25 @@ func TestClipSourceRanges(t *testing.T) {
 		etag: 206, " " + etag + " ": 206, lastModified: 206,
 		`"src-stale"`: 200, "W/" + etag: 200, "Mon, 01 Jan 2001 00:00:00 GMT": 200,
 	} {
-		expect(t, f.anon.Get(path, "Range", "bytes=0-9", "If-Range", ifRange), want, "getClipSource")
+		expect(t, f.Client.Get(path, "Range", "bytes=0-9", "If-Range", ifRange), want, "getClipSource")
 	}
 
 	// If-None-Match comes first, and wins over Range.
 	for _, inm := range []string{etag, "W/" + etag, "*", `"other", ` + etag, ` W/"x" ,` + etag + ` `} {
-		res := expect(t, f.anon.Get(path, "If-None-Match", inm, "Range", "bytes=0-9"), 304, "getClipSource")
+		res := expect(t, f.Client.Get(path, "If-None-Match", inm, "Range", "bytes=0-9"), 304, "getClipSource")
 		header(t, res, "ETag", etag)
 		header(t, res, "Last-Modified", lastModified)
 		header(t, res, "Accept-Ranges", "bytes")
 		header(t, res, "Cache-Control", "public, no-cache, must-revalidate")
 		noHeader(t, res, "Content-Type")
 	}
-	expect(t, f.anon.Do("HEAD", path, nil, "If-None-Match", etag), 304, "getClipSource")
-	expect(t, f.anon.Get(path, "If-None-Match", `"src-other"`), 200, "getClipSource")
-	expect(t, f.anon.Get(path, "If-None-Match", ""), 200, "getClipSource")
+	expect(t, f.Client.Do("HEAD", path, nil, "If-None-Match", etag), 304, "getClipSource")
+	expect(t, f.Client.Get(path, "If-None-Match", `"src-other"`), 200, "getClipSource")
+	expect(t, f.Client.Get(path, "If-None-Match", ""), 200, "getClipSource")
 
 	// The uppercase id is the same clip; a malformed id is a 400.
-	expect(t, f.anon.Get("/api/v1/clips/"+strings.ToUpper(c.ID)+"/media/source"), 200, "getClipSource")
-	res := expect(t, f.anon.Get("/api/v1/clips/not-a-uuid/media/source"), 400, "getClipSource")
+	expect(t, f.Client.Get("/api/v1/clips/"+strings.ToUpper(c.ID)+"/media/source"), 200, "getClipSource")
+	res := expect(t, f.Client.Get("/api/v1/clips/not-a-uuid/media/source"), 400, "getClipSource")
 	if res.ErrorCode() != "validation_failed" {
 		t.Errorf("bad id code %q", res.ErrorCode())
 	}
@@ -149,10 +153,10 @@ func TestClipSourceRanges(t *testing.T) {
 	f.put(f.storage.Clips, empty.SourceKey, nil)
 	emptyPath := "/api/v1/clips/" + empty.ID + "/media/source"
 	for _, r := range []string{"bytes=0-", "bytes=-1"} {
-		res := expect(t, f.anon.Get(emptyPath, "Range", r), 416, "getClipSource")
+		res := expect(t, f.Client.Get(emptyPath, "Range", r), 416, "getClipSource")
 		header(t, res, "Content-Range", "bytes */0")
 	}
-	header(t, f.anon.Get(emptyPath).Expect(t, 200), "Content-Length", "0")
+	header(t, f.Client.Get(emptyPath).Expect(t, 200), "Content-Length", "0")
 }
 
 func TestClipSourceAccess(t *testing.T) {
@@ -165,7 +169,7 @@ func TestClipSourceAccess(t *testing.T) {
 	cut := f.clip(clipRow{Cut: true, SourceType: "video/quicktime"})
 	f.put(f.storage.Clips, cut.SourceKey, body)
 	f.put(f.storage.Clips, cut.CutKey, cutBody)
-	res := expect(t, f.anon.Get(path(cut.ID)), 200, "getClipSource")
+	res := expect(t, f.Client.Get(path(cut.ID)), 200, "getClipSource")
 	if string(res.Body) != string(cutBody) {
 		t.Errorf("cut clip served %q", res.Body)
 	}
@@ -175,11 +179,11 @@ func TestClipSourceAccess(t *testing.T) {
 	// Screenshots serve the image with its stored type.
 	shot := f.clip(clipRow{MediaKind: clips.MediaImage, SourceType: "image/png"})
 	f.put(f.storage.Clips, shot.SourceKey, body)
-	header(t, expect(t, f.anon.Get(path(shot.ID)), 200, "getClipSource"), "Content-Type", "image/png")
+	header(t, expect(t, f.Client.Get(path(shot.ID)), 200, "getClipSource"), "Content-Type", "image/png")
 
 	private := f.clip(clipRow{Privacy: clips.PrivacyPrivate})
 	f.put(f.storage.Clips, private.SourceKey, body)
-	expectNotFound(t, f.anon.Get(path(private.ID)), "getClipSource", "Not found")
+	expectNotFound(t, f.Client.Get(path(private.ID)), "getClipSource", "Not found")
 	expectNotFound(t, f.asOther.Get(path(private.ID)), "getClipSource", "Not found")
 	header(t, expect(t, f.asAuthor.Get(path(private.ID)), 200, "getClipSource"),
 		"Cache-Control", "private, no-cache, must-revalidate")
@@ -187,14 +191,14 @@ func TestClipSourceAccess(t *testing.T) {
 
 	unlisted := f.clip(clipRow{Privacy: clips.PrivacyUnlisted})
 	f.put(f.storage.Clips, unlisted.SourceKey, body)
-	header(t, expect(t, f.anon.Get(path(unlisted.ID)), 200, "getClipSource"),
+	header(t, expect(t, f.Client.Get(path(unlisted.ID)), 200, "getClipSource"),
 		"Cache-Control", "private, no-cache, must-revalidate")
 
 	// A disabled author's clips are hidden from everyone but admins, the
 	// author included: a disabled account has no owner rights.
 	hidden := f.clip(clipRow{Author: f.disabled.ID})
 	f.put(f.storage.Clips, hidden.SourceKey, body)
-	expectNotFound(t, f.anon.Get(path(hidden.ID)), "getClipSource", "Not found")
+	expectNotFound(t, f.Client.Get(path(hidden.ID)), "getClipSource", "Not found")
 	expectNotFound(t, f.asDisabled.Get(path(hidden.ID)), "getClipSource", "Not found")
 	expect(t, f.asAdmin.Get(path(hidden.ID)), 200, "getClipSource")
 
@@ -205,15 +209,15 @@ func TestClipSourceAccess(t *testing.T) {
 	expectNotFound(t, f.asAdmin.Get(path(processing.ID)), "getClipSource", "Clip not ready")
 
 	nothing := f.clip(clipRow{NoSource: true})
-	expectNotFound(t, f.anon.Get(path(nothing.ID)), "getClipSource", "Source unavailable")
+	expectNotFound(t, f.Client.Get(path(nothing.ID)), "getClipSource", "Source unavailable")
 	gone := f.clip(clipRow{})
-	expectNotFound(t, f.anon.Get(path(gone.ID)), "getClipSource", "Source unavailable")
+	expectNotFound(t, f.Client.Get(path(gone.ID)), "getClipSource", "Source unavailable")
 	if !strings.Contains(f.logs.String(), "bytes missing under "+gone.SourceKey) {
 		t.Error("missing bytes were not logged")
 	}
-	expectNotFound(t, f.anon.Get(path("8d3c9a4e-0000-4000-8000-000000000000")), "getClipSource", "Not found")
+	expectNotFound(t, f.Client.Get(path("8d3c9a4e-0000-4000-8000-000000000000")), "getClipSource", "Not found")
 	// A conditional request for missing bytes is still a 404.
-	expectNotFound(t, f.anon.Get(path(gone.ID), "If-None-Match", "*"), "getClipSource", "Source unavailable")
+	expectNotFound(t, f.Client.Get(path(gone.ID), "If-None-Match", "*"), "getClipSource", "Source unavailable")
 }
 
 func TestClipOriginalAndWaveform(t *testing.T) {
@@ -255,13 +259,13 @@ func TestClipOriginalAndWaveform(t *testing.T) {
 		expectNotFound(t, f.asOther.Get(original), "getClipOriginal", "Not found")
 		expectNotFound(t, f.asOther.Get(waveform), "getClipWaveform", "Not found")
 		if gated {
-			expect(t, f.anon.Get(original), 401, "getClipOriginal")
-			expect(t, f.anon.Get(waveform), 401, "getClipWaveform")
+			expect(t, f.Client.Get(original), 401, "getClipOriginal")
+			expect(t, f.Client.Get(waveform), 401, "getClipWaveform")
 			expect(t, f.asDisabled.Get(original), 401, "getClipOriginal")
 		} else {
-			expectNotFound(t, f.anon.Get(original), "getClipOriginal", "Not found")
-			expectNotFound(t, f.anon.Get(waveform), "getClipWaveform", "Not found")
-			expect(t, f.anon.Get("/api/v1/clips/nope/media/original"), 400, "getClipOriginal")
+			expectNotFound(t, f.Client.Get(original), "getClipOriginal", "Not found")
+			expectNotFound(t, f.Client.Get(waveform), "getClipWaveform", "Not found")
+			expect(t, f.Client.Get("/api/v1/clips/nope/media/original"), 400, "getClipOriginal")
 		}
 
 		// Any status is fine for the owner.
@@ -284,37 +288,37 @@ func TestClipRendition(t *testing.T) {
 	path := "/api/v1/clips/" + c.ID + "/media/renditions/720p?v=abc"
 	etag := `"rnd-` + clips.AssetVersion(key) + `"`
 
-	res := expect(t, f.anon.Get(path), 200, "getClipRendition")
+	res := expect(t, f.Client.Get(path), 200, "getClipRendition")
 	if !bytes.Equal(res.Body, body) {
 		t.Error("rendition body differs")
 	}
 	header(t, res, "Content-Type", "video/mp4")
 	header(t, res, "ETag", etag)
 	header(t, res, "Cache-Control", "public, no-cache, must-revalidate")
-	res = expect(t, f.anon.Get(path, "Range", "bytes=1024-2047"), 206, "getClipRendition")
+	res = expect(t, f.Client.Get(path, "Range", "bytes=1024-2047"), 206, "getClipRendition")
 	if !bytes.Equal(res.Body, body[1024:2048]) {
 		t.Error("rendition range differs")
 	}
-	expect(t, f.anon.Get(path, "If-None-Match", etag), 304, "getClipRendition")
-	expect(t, f.anon.Get(path, "Range", "bytes=4096-"), 416, "getClipRendition")
-	expect(t, f.anon.Do("HEAD", path, nil), 200, "getClipRendition")
+	expect(t, f.Client.Get(path, "If-None-Match", etag), 304, "getClipRendition")
+	expect(t, f.Client.Get(path, "Range", "bytes=4096-"), 416, "getClipRendition")
+	expect(t, f.Client.Do("HEAD", path, nil), 200, "getClipRendition")
 
-	expectNotFound(t, f.anon.Get("/api/v1/clips/"+c.ID+"/media/renditions/480p"), "getClipRendition", "Rendition unavailable")
-	expectNotFound(t, f.anon.Get("/api/v1/clips/"+c.ID+"/media/renditions/1080p"), "getClipRendition", "Rendition unavailable")
-	res = expect(t, f.anon.Get("/api/v1/clips/"+c.ID+"/media/renditions/"+strings.Repeat("a", 65)), 400, "getClipRendition")
+	expectNotFound(t, f.Client.Get("/api/v1/clips/"+c.ID+"/media/renditions/480p"), "getClipRendition", "Rendition unavailable")
+	expectNotFound(t, f.Client.Get("/api/v1/clips/"+c.ID+"/media/renditions/1080p"), "getClipRendition", "Rendition unavailable")
+	res = expect(t, f.Client.Get("/api/v1/clips/"+c.ID+"/media/renditions/"+strings.Repeat("a", 65)), 400, "getClipRendition")
 	if res.ErrorCode() != "validation_failed" {
 		t.Errorf("long name code %q", res.ErrorCode())
 	}
-	expect(t, f.anon.Get("/api/v1/clips/bad/media/renditions/720p"), 400, "getClipRendition")
+	expect(t, f.Client.Get("/api/v1/clips/bad/media/renditions/720p"), 400, "getClipRendition")
 
 	private := f.clip(clipRow{Privacy: clips.PrivacyPrivate})
 	f.put(f.storage.Clips, f.rendition(private.ID, "720p", false), body)
-	expectNotFound(t, f.anon.Get("/api/v1/clips/"+private.ID+"/media/renditions/720p"), "getClipRendition", "Not found")
+	expectNotFound(t, f.Client.Get("/api/v1/clips/"+private.ID+"/media/renditions/720p"), "getClipRendition", "Not found")
 	header(t, expect(t, f.asAuthor.Get("/api/v1/clips/"+private.ID+"/media/renditions/720p"), 200, "getClipRendition"),
 		"Cache-Control", "private, no-cache, must-revalidate")
 	// The hidden clip's rendition name is not probed: a missing name on a
 	// private clip is the same plain 404 as the clip itself.
-	expectNotFound(t, f.anon.Get("/api/v1/clips/"+private.ID+"/media/renditions/nope"), "getClipRendition", "Not found")
+	expectNotFound(t, f.Client.Get("/api/v1/clips/"+private.ID+"/media/renditions/nope"), "getClipRendition", "Not found")
 }
 
 func TestClipThumbnail(t *testing.T) {
@@ -328,7 +332,7 @@ func TestClipThumbnail(t *testing.T) {
 	jpegETag := clips.ThumbnailETag(c.ThumbKey)
 	webpETag := clips.ThumbnailETag(c.ThumbKey + ".w320.webp")
 
-	res := expect(t, f.anon.Get(path+"?v=1"), 200, "getClipThumbnail")
+	res := expect(t, f.Client.Get(path+"?v=1"), 200, "getClipThumbnail")
 	if string(res.Body) != string(jpeg) {
 		t.Errorf("thumbnail %q", res.Body)
 	}
@@ -341,13 +345,13 @@ func TestClipThumbnail(t *testing.T) {
 	if want := `"thumb1-` + clips.AssetVersion(c.ThumbKey) + `"`; jpegETag != want {
 		t.Errorf("thumbnail ETag %s, want %s", jpegETag, want)
 	}
-	header(t, expect(t, f.anon.Do("HEAD", path, nil), 200, "getClipThumbnail"), "Content-Length", strconv.Itoa(len(jpeg)))
+	header(t, expect(t, f.Client.Do("HEAD", path, nil), 200, "getClipThumbnail"), "Content-Length", strconv.Itoa(len(jpeg)))
 	// No Range support: the header is ignored.
-	if res := expect(t, f.anon.Get(path, "Range", "bytes=0-1"), 200, "getClipThumbnail"); len(res.Body) != len(jpeg) {
+	if res := expect(t, f.Client.Get(path, "Range", "bytes=0-1"), 200, "getClipThumbnail"); len(res.Body) != len(jpeg) {
 		t.Error("thumbnail honoured Range")
 	}
 
-	res = expect(t, f.anon.Get(path+"?w=320&v=1"), 200, "getClipThumbnail")
+	res = expect(t, f.Client.Get(path+"?w=320&v=1"), 200, "getClipThumbnail")
 	if string(res.Body) != string(webp) {
 		t.Errorf("variant %q", res.Body)
 	}
@@ -356,57 +360,55 @@ func TestClipThumbnail(t *testing.T) {
 
 	// A variant that was never written falls back to the JPEG, under the
 	// JPEG's validator.
-	res = expect(t, f.anon.Get(path+"?w=640"), 200, "getClipThumbnail")
+	res = expect(t, f.Client.Get(path+"?w=640"), 200, "getClipThumbnail")
 	header(t, res, "Content-Type", "image/jpeg")
 	header(t, res, "ETag", jpegETag)
 
-	res = expect(t, f.anon.Get(path, "If-None-Match", "W/"+jpegETag), 304, "getClipThumbnail")
+	res = expect(t, f.Client.Get(path, "If-None-Match", "W/"+jpegETag), 304, "getClipThumbnail")
 	header(t, res, "ETag", jpegETag)
 	header(t, res, "Cache-Control", "public, no-cache, must-revalidate")
-	expect(t, f.anon.Get(path+"?w=640", "If-None-Match", jpegETag), 304, "getClipThumbnail")
+	expect(t, f.Client.Get(path+"?w=640", "If-None-Match", jpegETag), 304, "getClipThumbnail")
 	// A cached variant revalidates without touching storage, so it still
 	// answers 304 after the file is gone.
-	if err := f.storage.Thumbnails.Delete(c.ThumbKey + ".w320.webp"); err != nil {
-		t.Fatal(err)
-	}
-	expect(t, f.anon.Get(path+"?w=320", "If-None-Match", webpETag), 304, "getClipThumbnail")
+	testutil.NoError(t, f.storage.Thumbnails.Delete(c.ThumbKey+".w320.webp"))
+	expect(t, f.Client.Get(path+"?w=320", "If-None-Match", webpETag), 304, "getClipThumbnail")
 	// A stale variant validator gets the JPEG once the variant is gone.
-	header(t, expect(t, f.anon.Get(path+"?w=320", "If-None-Match", `"thumb1-old"`), 200, "getClipThumbnail"),
+	header(t, expect(t, f.Client.Get(path+"?w=320", "If-None-Match", `"thumb1-old"`), 200, "getClipThumbnail"),
 		"ETag", jpegETag)
 
 	for _, bad := range []string{"?w=100", "?w=abc", "?w=320.0"} {
-		res := expect(t, f.anon.Get(path+bad), 400, "getClipThumbnail")
+		res := expect(t, f.Client.Get(path+bad), 400, "getClipThumbnail")
 		if res.ErrorCode() != "validation_failed" {
 			t.Errorf("%s: %s", bad, res.ErrorCode())
 		}
 	}
-	expect(t, f.anon.Get("/api/v1/clips/zzz/media/thumbnail"), 400, "getClipThumbnail")
+	expect(t, f.Client.Get("/api/v1/clips/zzz/media/thumbnail"), 400, "getClipThumbnail")
 
 	noThumb := f.clip(clipRow{})
-	expectNotFound(t, f.anon.Get("/api/v1/clips/"+noThumb.ID+"/media/thumbnail"), "getClipThumbnail", "No thumbnail")
+	expectNotFound(t, f.Client.Get("/api/v1/clips/"+noThumb.ID+"/media/thumbnail"), "getClipThumbnail", "No thumbnail")
 	lost := f.clip(clipRow{Thumb: true})
-	expectNotFound(t, f.anon.Get("/api/v1/clips/"+lost.ID+"/media/thumbnail"), "getClipThumbnail", "No thumbnail")
+	expectNotFound(t, f.Client.Get("/api/v1/clips/"+lost.ID+"/media/thumbnail"), "getClipThumbnail", "No thumbnail")
 
 	// Owners see thumbnails of in-flight uploads, privately cached; others
 	// do not see them at all.
 	pending := f.clip(clipRow{Thumb: true, Status: clips.StatusProcessing})
 	f.put(f.storage.Thumbnails, pending.ThumbKey, jpeg)
 	pendingPath := "/api/v1/clips/" + pending.ID + "/media/thumbnail"
-	expectNotFound(t, f.anon.Get(pendingPath), "getClipThumbnail", "Not found")
+	expectNotFound(t, f.Client.Get(pendingPath), "getClipThumbnail", "Not found")
 	header(t, expect(t, f.asAuthor.Get(pendingPath), 200, "getClipThumbnail"),
 		"Cache-Control", "private, no-cache, must-revalidate")
 
 	private := f.clip(clipRow{Thumb: true, Privacy: clips.PrivacyPrivate})
 	f.put(f.storage.Thumbnails, private.ThumbKey, jpeg)
-	expectNotFound(t, f.anon.Get("/api/v1/clips/"+private.ID+"/media/thumbnail"), "getClipThumbnail", "Not found")
+	expectNotFound(t, f.Client.Get("/api/v1/clips/"+private.ID+"/media/thumbnail"), "getClipThumbnail", "Not found")
 	expect(t, f.asAdmin.Get("/api/v1/clips/"+private.ID+"/media/thumbnail"), 200, "getClipThumbnail")
 	hidden := f.clip(clipRow{Thumb: true, Author: f.disabled.ID})
 	f.put(f.storage.Thumbnails, hidden.ThumbKey, jpeg)
-	expectNotFound(t, f.anon.Get("/api/v1/clips/"+hidden.ID+"/media/thumbnail"), "getClipThumbnail", "Not found")
+	expectNotFound(t, f.Client.Get("/api/v1/clips/"+hidden.ID+"/media/thumbnail"), "getClipThumbnail", "Not found")
 
 	unlisted := f.clip(clipRow{Thumb: true, Privacy: clips.PrivacyUnlisted})
 	f.put(f.storage.Thumbnails, unlisted.ThumbKey, jpeg)
-	header(t, expect(t, f.anon.Get("/api/v1/clips/"+unlisted.ID+"/media/thumbnail"), 200, "getClipThumbnail"),
+	header(t, expect(t, f.Client.Get("/api/v1/clips/"+unlisted.ID+"/media/thumbnail"), 200, "getClipThumbnail"),
 		"Cache-Control", "private, no-cache, must-revalidate")
 }
 
@@ -418,7 +420,7 @@ func TestDownloadClip(t *testing.T) {
 	path := "/api/v1/clips/" + c.ID + "/media/download"
 	etag := `"src-` + clips.AssetVersion(c.CutKey) + `"`
 
-	res := expect(t, f.anon.Get(path), 200, "downloadClip")
+	res := expect(t, f.Client.Get(path), 200, "downloadClip")
 	if string(res.Body) != "the cut" {
 		t.Errorf("download %q", res.Body)
 	}
@@ -432,36 +434,36 @@ func TestDownloadClip(t *testing.T) {
 	noHeader(t, res, "Last-Modified")
 
 	// Neither If-None-Match nor Range applies to a download.
-	expect(t, f.anon.Get(path, "If-None-Match", etag), 200, "downloadClip")
-	if res := expect(t, f.anon.Get(path, "Range", "bytes=0-1"), 200, "downloadClip"); string(res.Body) != "the cut" {
+	expect(t, f.Client.Get(path, "If-None-Match", etag), 200, "downloadClip")
+	if res := expect(t, f.Client.Get(path, "Range", "bytes=0-1"), 200, "downloadClip"); string(res.Body) != "the cut" {
 		t.Errorf("download honoured Range: %q", res.Body)
 	}
-	head := expect(t, f.anon.Do("HEAD", path, nil), 200, "downloadClip")
+	head := expect(t, f.Client.Do("HEAD", path, nil), 200, "downloadClip")
 	header(t, head, "Content-Length", "7")
 
 	// Owners download in any status; others only ready clips.
 	pending := f.clip(clipRow{Status: clips.StatusPending, Title: " "})
 	f.put(f.storage.Clips, pending.SourceKey, []byte("x"))
 	pendingPath := "/api/v1/clips/" + pending.ID + "/media/download"
-	expectNotFound(t, f.anon.Get(pendingPath), "downloadClip", "Not found")
+	expectNotFound(t, f.Client.Get(pendingPath), "downloadClip", "Not found")
 	res = expect(t, f.asAuthor.Get(pendingPath), 200, "downloadClip")
 	header(t, res, "Content-Disposition", `attachment; filename="`+pending.ID+`.mp4"; filename*=UTF-8''`+pending.ID+`.mp4`)
 
 	private := f.clip(clipRow{Privacy: clips.PrivacyPrivate})
 	f.put(f.storage.Clips, private.SourceKey, []byte("x"))
-	expectNotFound(t, f.anon.Get("/api/v1/clips/"+private.ID+"/media/download"), "downloadClip", "Not found")
+	expectNotFound(t, f.Client.Get("/api/v1/clips/"+private.ID+"/media/download"), "downloadClip", "Not found")
 	header(t, expect(t, f.asAuthor.Get("/api/v1/clips/"+private.ID+"/media/download"), 200, "downloadClip"),
 		"Cache-Control", "private, no-cache, must-revalidate")
 
 	nothing := f.clip(clipRow{NoSource: true})
-	expectNotFound(t, f.anon.Get("/api/v1/clips/"+nothing.ID+"/media/download"), "downloadClip", "Unknown download")
+	expectNotFound(t, f.Client.Get("/api/v1/clips/"+nothing.ID+"/media/download"), "downloadClip", "Unknown download")
 	gone := f.clip(clipRow{})
-	expectNotFound(t, f.anon.Get("/api/v1/clips/"+gone.ID+"/media/download"), "downloadClip", "Download unavailable")
-	expect(t, f.anon.Get("/api/v1/clips/x/media/download"), 400, "downloadClip")
+	expectNotFound(t, f.Client.Get("/api/v1/clips/"+gone.ID+"/media/download"), "downloadClip", "Download unavailable")
+	expect(t, f.Client.Get("/api/v1/clips/x/media/download"), 400, "downloadClip")
 
 	gated := newFixture(t, true)
 	g := gated.clip(clipRow{})
 	gated.put(gated.storage.Clips, g.SourceKey, []byte("x"))
-	expect(t, gated.anon.Get("/api/v1/clips/"+g.ID+"/media/download"), 401, "downloadClip")
+	expect(t, gated.Client.Get("/api/v1/clips/"+g.ID+"/media/download"), 401, "downloadClip")
 	expect(t, gated.asOther.Get("/api/v1/clips/"+g.ID+"/media/download"), 200, "downloadClip")
 }

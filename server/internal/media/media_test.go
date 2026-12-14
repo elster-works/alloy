@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/zekurio/alloy/server/internal/blurhash"
+	"github.com/zekurio/alloy/server/internal/testutil"
 )
 
 // testVideo writes a 3s 640x360 30fps H.264 + AAC MP4. ffmpeg's default MP4
@@ -35,9 +36,7 @@ func TestVideoPipeline(t *testing.T) {
 	src := testVideo(t, tools, dir, "testsrc2=s=640x360:r=30:d=3")
 
 	probe, err := tools.ProbeMedia(ctx, src)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	if probe.Width != 640 || probe.Height != 360 || probe.VideoCodec != "h264" || probe.AudioCodec != "aac" ||
 		probe.FPS == nil || *probe.FPS != 30 || probe.DurationMs < 2900 || probe.DurationMs > 3100 {
 		t.Fatalf("probe %+v", probe)
@@ -78,9 +77,7 @@ func TestVideoPipeline(t *testing.T) {
 			SrcPath: src, OutDir: filepath.Join(dir, "r240"), Settings: s, Step: ladder[0],
 			DurationMs: probe.DurationMs, OnProgress: func(f float64) { progress = append(progress, f) },
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, err)
 		if out.Height != 240 || out.Width != 426 || out.FPS != 15 || out.SizeBytes == 0 ||
 			!strings.HasPrefix(out.Codecs, "avc1.") || !strings.HasSuffix(out.Codecs, ",mp4a.40.2") {
 			t.Fatalf("rendition %+v", out)
@@ -115,9 +112,7 @@ func TestVideoPipeline(t *testing.T) {
 			SourceWidth: probe.Width, SourceHeight: probe.Height, SourceFPS: probe.FPS,
 			StartMs: 500, EndMs: 1700,
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, err)
 		if out.Width != 640 || out.Height != 360 || out.FPS != 30 || out.DurationMs < 1150 || out.DurationMs > 1250 ||
 			!strings.HasPrefix(out.Codecs, "avc1.64") {
 			t.Fatalf("cut %+v", out)
@@ -126,9 +121,7 @@ func TestVideoPipeline(t *testing.T) {
 
 	t.Run("waveform", func(t *testing.T) {
 		out := filepath.Join(dir, "waveform.m4a")
-		if err := tools.ExtractWaveformAudio(ctx, src, out, probe.DurationMs); err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, tools.ExtractWaveformAudio(ctx, src, out, probe.DurationMs))
 		probed, err := tools.Probe(ctx, out)
 		if err != nil || len(probed.Streams) != 1 || probed.Streams[0].CodecName != "aac" {
 			t.Fatalf("waveform %+v %v", probed, err)
@@ -152,9 +145,7 @@ func TestVideoPipeline(t *testing.T) {
 		}
 
 		variants, err := tools.ThumbnailVariants(ctx, poster.JPEGPath, work)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, err)
 		want := map[int][2]int{320: {320, 180}, 640: {640, 360}, 1280: {640, 360}} // never enlarged
 		for _, v := range variants {
 			codec, w, h := probeImage(t, tools, v.Path)
@@ -236,13 +227,9 @@ func TestUniformCheck(t *testing.T) {
 func writeTestPNG(t *testing.T, path string, img image.Image) string {
 	t.Helper()
 	file, err := os.Create(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	defer file.Close()
-	if err := png.Encode(file, img); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, png.Encode(file, img))
 	return path
 }
 
@@ -276,13 +263,9 @@ func TestTransformImage(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			header, err := ValidateImageFile(tc.in, tc.ctype, 0)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testutil.NoError(t, err)
 			out := filepath.Join(dir, strings.ReplaceAll(tc.name, " ", "-")+".out")
-			if err := tools.TransformImage(ctx, tc.in, header, out, tc.tr); err != nil {
-				t.Fatal(err)
-			}
+			testutil.NoError(t, tools.TransformImage(ctx, tc.in, header, out, tc.tr))
 			if codec, w, h := probeImage(t, tools, out); codec != tc.codec || w != tc.w || h != tc.h {
 				t.Fatalf("got %s %dx%d, want %s %dx%d", codec, w, h, tc.codec, tc.w, tc.h)
 			}
@@ -318,13 +301,9 @@ func TestEXIFOrientationIsApplied(t *testing.T) {
 	ctx := context.Background()
 	fixture := "testdata/orient6.jpg"
 	header, err := ValidateImageFile(fixture, ContentTypeJPEG, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	out := filepath.Join(dir, "oriented.png")
-	if err := tools.TransformImage(ctx, fixture, header, out, ImageTransform{Width: 32, Height: 64, Format: FormatPNG}); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, tools.TransformImage(ctx, fixture, header, out, ImageTransform{Width: 32, Height: 64, Format: FormatPNG}))
 	img := decodePNG(t, out)
 	if b := img.Bounds(); b.Dx() != 32 || b.Dy() != 64 {
 		t.Fatalf("oriented size %v", b)
@@ -368,9 +347,7 @@ func TestEXIFOrientationIsApplied(t *testing.T) {
 		}
 		ours := filepath.Join(dir, "ours.png")
 		tr := ImageTransform{Width: h.DisplayWidth(), Height: h.DisplayHeight(), Format: FormatPNG}
-		if err := tools.TransformImage(ctx, tagged, h, ours, tr); err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, tools.TransformImage(ctx, tagged, h, ours, tr))
 		reference := filepath.Join(dir, "reference.png")
 		generate(t, tools, "-i", tagged, "-update", "1", reference)
 		if diff := maxPixelDiff(decodePNG(t, ours), decodePNG(t, reference)); diff > 24 {
@@ -382,9 +359,7 @@ func TestEXIFOrientationIsApplied(t *testing.T) {
 		if err != nil || h.Orientation != orientation {
 			t.Fatalf("png orientation %d header %+v %v", orientation, h, err)
 		}
-		if err := tools.TransformImage(ctx, pngTagged, h, ours, tr); err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, tools.TransformImage(ctx, pngTagged, h, ours, tr))
 		if diff := maxPixelDiff(decodePNG(t, ours), decodePNG(t, reference)); diff > 24 {
 			t.Errorf("png orientation %d differs by %d", orientation, diff)
 		}
@@ -394,9 +369,7 @@ func TestEXIFOrientationIsApplied(t *testing.T) {
 		if err != nil || h.Orientation != orientation {
 			t.Fatalf("webp orientation %d header %+v %v", orientation, h, err)
 		}
-		if err := tools.TransformImage(ctx, webpTagged, h, ours, tr); err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, tools.TransformImage(ctx, webpTagged, h, ours, tr))
 		if diff := maxPixelDiff(decodePNG(t, ours), decodePNG(t, reference)); diff > 24 {
 			t.Errorf("webp orientation %d differs by %d", orientation, diff)
 		}
@@ -438,9 +411,7 @@ func TestImageBlurHash(t *testing.T) {
 	cx, cy := blurhash.Components(w, h)
 	want := blurhash.Encode(img.Pix, w, h, cx, cy)
 	got, err := tools.ImageBlurHash(ctx, path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	if got != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}
@@ -467,9 +438,7 @@ func TestPrepareScreenshot(t *testing.T) {
 	generate(t, tools, "-f", "lavfi", "-i", "testsrc2=s=2000x1000,format=rgba", "-frames:v", "1", "-update", "1", in)
 	out := t.TempDir()
 	shot, err := tools.PrepareScreenshot(ctx, in, ContentTypePNG, out, limits)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	if shot.Width != 2000 || shot.Height != 1000 || shot.PNGBytes == 0 || !blurhash.IsValid(shot.BlurHash) {
 		t.Fatalf("screenshot %+v", shot)
 	}
@@ -510,9 +479,7 @@ func TestProbeCapabilities(t *testing.T) {
 	tools := testTools(t)
 	ctx := context.Background()
 	caps, err := tools.ProbeCapabilities(ctx, "", false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	if caps.Version == nil || !strings.HasPrefix(*caps.Version, "ffmpeg version") || len(caps.Encoders) != len(Codecs)*len(Accelerations) {
 		t.Fatalf("caps %+v", caps)
 	}

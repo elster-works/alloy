@@ -2,6 +2,7 @@ import { api } from "@/api/client"
 import type {
   Passkey,
   WebAuthnAuthenticationOptions,
+  WebAuthnAuthenticationVerifyRequest,
   WebAuthnRegistrationOptions,
   WebAuthnRegistrationVerifyRequest,
 } from "@/api/schema.gen"
@@ -13,14 +14,12 @@ import type {
  * all the encoding; no WebAuthn library is needed.
  */
 
-/** A credential in its JSON form, as the passkey verify operations take it. */
-type CredentialJson = WebAuthnRegistrationVerifyRequest["response"]
-
 /** Runs a passkey registration ceremony for server-made creation options. */
-export async function createPasskeyCredential(
-  options: WebAuthnRegistrationOptions["options"],
-): Promise<CredentialJson> {
-  if (!isCreationOptions(options)) {
+export async function createPasskeyCredential({
+  options,
+  challengeId,
+}: WebAuthnRegistrationOptions): Promise<WebAuthnRegistrationVerifyRequest> {
+  if (typeof options.challenge !== "string") {
     throw new TypeError("The server sent invalid passkey options.")
   }
   const credential = await navigator.credentials.create({
@@ -29,14 +28,15 @@ export async function createPasskeyCredential(
   if (!(credential instanceof PublicKeyCredential)) {
     throw new DOMException("No passkey was created.", "NotAllowedError")
   }
-  return { ...credential.toJSON() }
+  return { challengeId, response: { ...credential.toJSON() } }
 }
 
 /** Runs a passkey sign-in ceremony for server-made request options. */
-export async function getPasskeyAssertion(
-  options: WebAuthnAuthenticationOptions["options"],
-): Promise<CredentialJson> {
-  if (!isRequestOptions(options)) {
+export async function getPasskeyAssertion({
+  options,
+  challengeId,
+}: WebAuthnAuthenticationOptions): Promise<WebAuthnAuthenticationVerifyRequest> {
+  if (typeof options.challenge !== "string") {
     throw new TypeError("The server sent invalid passkey options.")
   }
   const credential = await navigator.credentials.get({
@@ -45,25 +45,7 @@ export async function getPasskeyAssertion(
   if (!(credential instanceof PublicKeyCredential)) {
     throw new DOMException("No passkey was selected.", "NotAllowedError")
   }
-  return { ...credential.toJSON() }
-}
-
-/**
- * The schema types the options as an open object; the browser's parser does
- * the real validation, so these only narrow to the JSON type it takes.
- */
-function isCreationOptions(
-  options: WebAuthnRegistrationOptions["options"],
-): options is WebAuthnRegistrationOptions["options"] &
-  PublicKeyCredentialCreationOptionsJSON {
-  return typeof options.challenge === "string"
-}
-
-function isRequestOptions(
-  options: WebAuthnAuthenticationOptions["options"],
-): options is WebAuthnAuthenticationOptions["options"] &
-  PublicKeyCredentialRequestOptionsJSON {
-  return typeof options.challenge === "string"
+  return { challengeId, response: { ...credential.toJSON() } }
 }
 
 /** Adds a passkey to the signed-in account, named by the user or not. */
@@ -71,9 +53,9 @@ export async function addPasskeyWithLabel(input: {
   label?: string | null
 }): Promise<Passkey> {
   const start = await api.startMyPasskeyRegistration()
-  const response = await createPasskeyCredential(start.options)
+  const registration = await createPasskeyCredential(start)
   const name = input.label?.trim()
   return api.createMyPasskey({
-    body: { challengeId: start.challengeId, response, name: name || null },
+    body: { ...registration, name: name || null },
   })
 }

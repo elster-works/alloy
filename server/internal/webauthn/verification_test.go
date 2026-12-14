@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/zekurio/alloy/server/internal/testutil"
 )
 
 // Fixed authenticator responses cover valid credentials and malformed inputs.
@@ -21,7 +23,6 @@ type verificationVector struct {
 }
 
 type testCredentialData struct {
-	ID        string `json:"id"`
 	PublicKey string `json:"publicKey"`
 	Counter   int64  `json:"counter"`
 }
@@ -42,13 +43,9 @@ type verificationResult struct {
 
 func TestVerificationVectors(t *testing.T) {
 	raw, err := os.ReadFile("testdata/verification.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	var vectors []verificationVector
-	if err := json.Unmarshal(raw, &vectors); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, json.Unmarshal(raw, &vectors))
 	for _, v := range vectors {
 		t.Run(v.Kind+"/"+v.Name, func(t *testing.T) {
 			got := runVector(t, v)
@@ -63,9 +60,7 @@ func runVector(t *testing.T, v verificationVector) verificationResult {
 	ctx := Context{Origin: v.Origin, RPID: v.RPID}
 	if v.Kind == "registration" {
 		var resp RegistrationResponse
-		if err := json.Unmarshal(v.Response, &resp); err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, json.Unmarshal(v.Response, &resp))
 		reg, err := VerifyRegistration(&resp, v.Challenge, ctx)
 		if err != nil {
 			return verificationResult{Error: err.Error()}
@@ -84,10 +79,12 @@ func runVector(t *testing.T, v verificationVector) verificationResult {
 		}
 	}
 	var resp AuthenticationResponse
-	if err := json.Unmarshal(v.Response, &resp); err != nil {
-		t.Fatal(err)
+	testutil.NoError(t, json.Unmarshal(v.Response, &resp))
+	key, ok := decodeBase64URL(v.Credential.PublicKey)
+	if !ok {
+		t.Fatal("invalid public key in verification vector")
 	}
-	cred := Credential{ID: v.Credential.ID, PublicKey: v.Credential.PublicKey, Counter: v.Credential.Counter}
+	cred := Credential{PublicKey: key, Counter: v.Credential.Counter}
 	auth, err := VerifyAuthentication(&resp, v.Challenge, ctx, cred)
 	if err != nil {
 		return verificationResult{Error: err.Error()}

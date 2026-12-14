@@ -16,8 +16,8 @@ import (
 	"github.com/zekurio/alloy/server/internal/webauthn"
 )
 
-// Deps lists what the handlers need.
-type Deps struct {
+// API is the handler set.
+type API struct {
 	Pool       *pgxpool.Pool
 	Sessions   *auth.Sessions
 	RateLimits auth.RateLimits
@@ -31,46 +31,22 @@ type Deps struct {
 	TrustedOrigins  []string
 }
 
-// API is the handler set.
-type API struct {
-	pool            *pgxpool.Pool
-	sessions        *auth.Sessions
-	limits          auth.RateLimits
-	identity        *identity.Service
-	challenges      *webauthn.Challenges
-	publicServerURL string
-	trustedOrigins  []string
-}
-
-// New builds the handlers.
-func New(d Deps) *API {
-	return &API{
-		pool:            d.Pool,
-		sessions:        d.Sessions,
-		limits:          d.RateLimits,
-		identity:        d.Identity,
-		challenges:      d.Challenges,
-		publicServerURL: d.PublicServerURL,
-		trustedOrigins:  d.TrustedOrigins,
-	}
-}
-
 // Register adds the operations to r.
-func (a *API) Register(r *httpx.Router) {
-	read := httpx.Use(a.sessions.Require())
+func (a API) Register(r *httpx.Router) {
+	read := httpx.Use(a.Sessions.Require())
 	// The shared auth bucket counts every mutating request, signed in or
 	// not, so it runs before the session check.
-	write := httpx.Use(a.limits.Standard, a.sessions.Require())
+	write := httpx.Use(a.RateLimits.Standard, a.Sessions.Require())
 
 	r.Handle("listMySessions", "GET", "/me/sessions", a.listSessions, read)
 	r.Handle("revokeMyOtherSessions", "DELETE", "/me/sessions", a.revokeOtherSessions, write)
-	r.Handle("revokeMySession", "DELETE", "/me/sessions/{sessionId}", a.revokeSession, write)
+	r.Handle("revokeMySession", "DELETE", "/me/sessions/{sessionId}", httpx.WithUUID("sessionId", a.revokeSession), write)
 
 	r.Handle("listMyPasskeys", "GET", "/me/passkeys", a.listPasskeys, read)
 	r.Handle("startMyPasskeyRegistration", "POST", "/me/passkeys/options", a.startPasskeyRegistration, write)
 	r.Handle("createMyPasskey", "POST", "/me/passkeys", a.createPasskey, write)
-	r.Handle("updateMyPasskey", "PATCH", "/me/passkeys/{passkeyId}", a.updatePasskey, write)
-	r.Handle("deleteMyPasskey", "DELETE", "/me/passkeys/{passkeyId}", a.deletePasskey, write)
+	r.Handle("updateMyPasskey", "PATCH", "/me/passkeys/{passkeyId}", httpx.WithUUID("passkeyId", a.updatePasskey), write)
+	r.Handle("deleteMyPasskey", "DELETE", "/me/passkeys/{passkeyId}", httpx.WithUUID("passkeyId", a.deletePasskey), write)
 
 	r.Handle("getMyRecoveryKey", "GET", "/me/recovery-key", a.getRecoveryKey, read)
 	r.Handle("rotateMyRecoveryKey", "POST", "/me/recovery-key", a.rotateRecoveryKey, write)
@@ -82,8 +58,8 @@ func (a *API) Register(r *httpx.Router) {
 // Sessions.
 
 func (a *API) listSessions(w http.ResponseWriter, r *http.Request) error {
-	viewer := auth.Viewer(r.Context())
-	rows, err := a.sessions.ListForUser(r.Context(), viewer.User.ID, viewer.Session.ID)
+	viewer := auth.Viewer(r)
+	rows, err := a.Sessions.ListForUser(r.Context(), viewer.User.ID, viewer.Session.ID)
 	if err != nil {
 		return err
 	}
@@ -91,26 +67,20 @@ func (a *API) listSessions(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *API) revokeOtherSessions(w http.ResponseWriter, r *http.Request) error {
-	viewer := auth.Viewer(r.Context())
-	if _, err := a.sessions.DeleteOthers(r.Context(), viewer.User.ID, viewer.Session.ID); err != nil {
-		return err
-	}
-	return httpx.NoContent(w)
+	viewer := auth.Viewer(r)
+	_, err := a.Sessions.DeleteOthers(r.Context(), viewer.User.ID, viewer.Session.ID)
+	return httpx.NoContentResult(w, err)
 }
 
-func (a *API) revokeSession(w http.ResponseWriter, r *http.Request) error {
-	id, err := httpx.PathUUID(r, "sessionId")
-	if err != nil {
-		return err
-	}
-	viewer := auth.Viewer(r.Context())
+func (a *API) revokeSession(w http.ResponseWriter, r *http.Request, id string) error {
+	viewer := auth.Viewer(r)
 	// Ending the current session is signing out, which also clears the
 	// cookies; that belongs to signOut, so it is refused here and nothing
 	// is deleted.
 	if id == viewer.Session.ID {
 		return httpx.BadRequest("Sign out to end the current session.").WithCode("current_session")
 	}
-	deleted, err := a.sessions.DeleteForUser(r.Context(), viewer.User.ID, id)
+	deleted, err := a.Sessions.DeleteForUser(r.Context(), viewer.User.ID, id)
 	if err != nil {
 		return err
 	}
@@ -123,29 +93,20 @@ func (a *API) revokeSession(w http.ResponseWriter, r *http.Request) error {
 // Recovery key.
 
 func (a *API) getRecoveryKey(w http.ResponseWriter, r *http.Request) error {
-	status, err := a.identity.RecoveryKeyStatus(r.Context(), auth.ViewerID(r.Context()))
-	if err != nil {
-		return err
-	}
-	return httpx.OK(w, status)
+	status, err := a.Identity.RecoveryKeyStatus(r.Context(), auth.ViewerID(r))
+	return httpx.OKResult(w, status, err)
 }
 
 func (a *API) rotateRecoveryKey(w http.ResponseWriter, r *http.Request) error {
-	key, err := a.identity.RotateRecoveryKey(r.Context(), auth.ViewerID(r.Context()))
-	if err != nil {
-		return err
-	}
-	return httpx.OK(w, key)
+	key, err := a.Identity.RotateRecoveryKey(r.Context(), auth.ViewerID(r))
+	return httpx.OKResult(w, key, err)
 }
 
 // Linked accounts.
 
 func (a *API) listLinkedAccounts(w http.ResponseWriter, r *http.Request) error {
-	accounts, err := a.identity.ListLinkedAccounts(r.Context(), auth.ViewerID(r.Context()))
-	if err != nil {
-		return err
-	}
-	return httpx.OK(w, httpx.NewItems(accounts))
+	accounts, err := a.Identity.ListLinkedAccounts(r.Context(), auth.ViewerID(r))
+	return httpx.OKResult(w, httpx.NewItems(accounts), err)
 }
 
 func (a *API) unlinkAccount(w http.ResponseWriter, r *http.Request) error {
@@ -153,8 +114,5 @@ func (a *API) unlinkAccount(w http.ResponseWriter, r *http.Request) error {
 	if accountID == "" {
 		return httpx.ValidationFailed("path parameters", httpx.Issue{Path: "accountId", Message: "Required"})
 	}
-	if err := a.identity.UnlinkOAuthAccount(r.Context(), auth.ViewerID(r.Context()), accountID); err != nil {
-		return err
-	}
-	return httpx.NoContent(w)
+	return httpx.NoContentResult(w, a.Identity.UnlinkOAuthAccount(r.Context(), auth.ViewerID(r), accountID))
 }

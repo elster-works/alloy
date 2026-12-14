@@ -5,15 +5,16 @@ import { Button } from "@/ui/components/button"
 import { Input } from "@/ui/components/input"
 import { cva, type VariantProps } from "@/ui/lib/cva"
 import { fieldControlTransitionClassName } from "@/ui/lib/field-control"
+import { styledProps } from "@/ui/lib/styled"
 import { cn } from "@/ui/lib/utils"
 
 function InputGroup(props: ComponentProps<"div">) {
-  const rest = omit(props, "class")
   return (
     <div
       data-slot="input-group"
       role="group"
-      class={cn(
+      {...styledProps(
+        props,
         "group/input-group relative flex h-9 w-full min-w-0 items-center rounded-lg border border-border-strong bg-input outline-none sm:h-8",
         fieldControlTransitionClassName,
         "hover:border-border-emphasis hover:bg-surface-raised",
@@ -24,9 +25,7 @@ function InputGroup(props: ComponentProps<"div">) {
         "has-[:user-invalid]:border-destructive has-[:user-invalid]:bg-danger-soft has-[:user-invalid]:ring-2 has-[:user-invalid]:ring-destructive/15 has-[:user-invalid]:ring-inset",
         "has-[>[data-align=block-end]]:h-auto! has-[>[data-align=block-end]]:flex-col has-[>[data-align=block-start]]:h-auto! has-[>[data-align=block-start]]:flex-col has-[>textarea]:h-auto!",
         "has-[>[data-align=block-end]]:[&>input]:pt-2.5 has-[>[data-align=block-start]]:[&>input]:pb-2.5 has-[>[data-align=inline-end]]:[&>input]:pr-1.5 has-[>[data-align=inline-start]]:[&>input]:pl-1.5",
-        props.class,
       )}
-      {...rest}
     />
   )
 }
@@ -120,28 +119,24 @@ function InputGroupButton(props: InputGroupButtonProps) {
 }
 
 function InputGroupText(props: ComponentProps<"span">) {
-  const rest = omit(props, "class")
   return (
     <span
-      class={cn(
+      {...styledProps(
+        props,
         "flex items-center gap-2 text-sm text-muted-foreground [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4",
-        props.class,
       )}
-      {...rest}
     />
   )
 }
 
 function InputGroupInput(props: ComponentProps<"input">) {
-  const rest = omit(props, "class")
   return (
     <Input
       data-slot="input-group-control"
-      class={cn(
+      {...styledProps(
+        props,
         "h-full flex-1 rounded-none border-0 bg-transparent px-0 shadow-none ring-0 hover:border-transparent hover:bg-transparent focus-visible:border-transparent focus-visible:bg-transparent focus-visible:ring-0 disabled:bg-transparent aria-invalid:ring-0",
-        props.class,
       )}
-      {...rest}
     />
   )
 }

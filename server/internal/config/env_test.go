@@ -12,110 +12,94 @@ import (
 
 const fakeDatabaseURL = "postgres://localhost/unused"
 
-func ptr[T any](v T) *T { return &v }
-
 func parseTestEnv(t *testing.T, vars map[string]string) (envDefaults, error) {
 	t.Helper()
 	return parseEnv(testutil.Env(t, fakeDatabaseURL, vars))
 }
 
-func TestBuiltinDefaults(t *testing.T) {
-	got, err := parseTestEnv(t, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(got.values, builtinValues()) {
-		t.Fatalf("defaults without env = %+v, want built-ins", got.values)
-	}
-	if got.oidcClientSecret != "" || len(got.set) != 0 {
-		t.Fatalf("unexpected env state: %+v", got)
-	}
-}
-
 func TestEnvDefaults(t *testing.T) {
-	tests := []struct {
-		name, value string
-		check       func(v Values) bool
+	// A blank variable must not count as an environment override.
+	blank, err := parseTestEnv(t, map[string]string{"ALLOY_TRANSCODE_VAAPI_DEVICE": "   "})
+	testutil.NoError(t, err)
+	if len(blank.set) != 0 || blank.oidcClientSecret != "" || !reflect.DeepEqual(blank.values, builtinValues()) {
+		t.Fatalf("unexpected defaults: %+v", blank)
+	}
+
+	tests := map[string]struct {
+		value string
+		check func(v Values) bool
 	}{
-		{"ALLOY_OPEN_REGISTRATIONS", "yes", func(v Values) bool { return v.Auth.OpenRegistrations }},
-		{"ALLOY_PASSKEY_ENABLED", "off", func(v Values) bool { return !v.Auth.PasskeyEnabled }},
-		{"ALLOY_REQUIRE_AUTH_TO_BROWSE", "0", func(v Values) bool { return !v.Auth.RequireAuthToBrowse }},
-		{"ALLOY_OIDC_ENABLED", "false", func(v Values) bool { return !v.OIDC.Enabled }},
-		{"ALLOY_OIDC_DISPLAY_NAME", "Pocket ID", func(v Values) bool { return v.OIDC.DisplayName == "Pocket ID" }},
-		{"ALLOY_OIDC_CLIENT_ID", "client", func(v Values) bool { return v.OIDC.ClientID == "client" }},
-		{"ALLOY_OIDC_ISSUER_URL", "https://auth.example.com", func(v Values) bool { return v.OIDC.IssuerURL == "https://auth.example.com" }},
-		{"ALLOY_OIDC_AUTHORIZATION_URL", "https://a.example/auth", func(v Values) bool { return v.OIDC.AuthorizationURL == "https://a.example/auth" }},
-		{"ALLOY_OIDC_TOKEN_URL", "https://a.example/token", func(v Values) bool { return v.OIDC.TokenURL == "https://a.example/token" }},
-		{"ALLOY_OIDC_USERINFO_URL", "https://a.example/me", func(v Values) bool { return v.OIDC.UserInfoURL == "https://a.example/me" }},
-		{"ALLOY_OIDC_SCOPES", "openid, profile  email", func(v Values) bool {
+		"ALLOY_OPEN_REGISTRATIONS":     {"yes", func(v Values) bool { return v.Auth.OpenRegistrations }},
+		"ALLOY_PASSKEY_ENABLED":        {"off", func(v Values) bool { return !v.Auth.PasskeyEnabled }},
+		"ALLOY_REQUIRE_AUTH_TO_BROWSE": {"0", func(v Values) bool { return !v.Auth.RequireAuthToBrowse }},
+		"ALLOY_OIDC_ENABLED":           {"false", func(v Values) bool { return !v.OIDC.Enabled }},
+		"ALLOY_OIDC_DISPLAY_NAME":      {"  Pocket ID  ", func(v Values) bool { return v.OIDC.DisplayName == "Pocket ID" }},
+		"ALLOY_OIDC_CLIENT_ID":         {"client", func(v Values) bool { return v.OIDC.ClientID == "client" }},
+		"ALLOY_OIDC_ISSUER_URL":        {"https://auth.example.com", func(v Values) bool { return v.OIDC.IssuerURL == "https://auth.example.com" }},
+		"ALLOY_OIDC_AUTHORIZATION_URL": {"https://a.example/auth", func(v Values) bool { return v.OIDC.AuthorizationURL == "https://a.example/auth" }},
+		"ALLOY_OIDC_TOKEN_URL":         {"https://a.example/token", func(v Values) bool { return v.OIDC.TokenURL == "https://a.example/token" }},
+		"ALLOY_OIDC_USERINFO_URL":      {"https://a.example/me", func(v Values) bool { return v.OIDC.UserInfoURL == "https://a.example/me" }},
+		"ALLOY_OIDC_SCOPES": {"openid, profile  email", func(v Values) bool {
 			return reflect.DeepEqual(v.OIDC.Scopes, []string{"openid", "profile", "email"})
 		}},
-		{"ALLOY_OIDC_ALLOW_SIGN_UP", "true", func(v Values) bool { return v.OIDC.AllowSignUp }},
-		{"ALLOY_OIDC_MANAGE_USERNAMES", "on", func(v Values) bool { return v.OIDC.ManageUsernames }},
-		{"ALLOY_OIDC_PKCE", "no", func(v Values) bool { return !v.OIDC.PKCE }},
-		{"ALLOY_OIDC_TOKEN_AUTH_METHOD", "client_secret_basic", func(v Values) bool { return v.OIDC.TokenAuthMethod == TokenAuthClientSecretBasic }},
-		{"ALLOY_OIDC_FETCH_USERINFO", "false", func(v Values) bool { return !v.OIDC.FetchUserInfo }},
-		{"ALLOY_OIDC_AUTH_PARAMS", `{"prompt":"consent","max_age":1.0,"x":true}`, func(v Values) bool {
+		"ALLOY_OIDC_ALLOW_SIGN_UP":     {"true", func(v Values) bool { return v.OIDC.AllowSignUp }},
+		"ALLOY_OIDC_MANAGE_USERNAMES":  {"on", func(v Values) bool { return v.OIDC.ManageUsernames }},
+		"ALLOY_OIDC_PKCE":              {"no", func(v Values) bool { return !v.OIDC.PKCE }},
+		"ALLOY_OIDC_TOKEN_AUTH_METHOD": {"client_secret_basic", func(v Values) bool { return v.OIDC.TokenAuthMethod == TokenAuthClientSecretBasic }},
+		"ALLOY_OIDC_FETCH_USERINFO":    {"false", func(v Values) bool { return !v.OIDC.FetchUserInfo }},
+		"ALLOY_OIDC_AUTH_PARAMS": {`{"prompt":"consent","max_age":1.0,"x":true}`, func(v Values) bool {
 			return reflect.DeepEqual(v.OIDC.AuthParams, map[string]string{"prompt": "consent", "max_age": "1", "x": "true"})
 		}},
-		{"ALLOY_OIDC_UID_CLAIM", "oid", func(v Values) bool { return v.OIDC.UIDClaim == "oid" }},
-		{"ALLOY_OIDC_USERNAME_CLAIM", "name", func(v Values) bool { return v.OIDC.UsernameClaim == "name" }},
-		{"ALLOY_OIDC_AVATAR_CLAIM", "avatar", func(v Values) bool { return v.OIDC.AvatarClaim == "avatar" }},
-		{"ALLOY_OIDC_QUOTA_CLAIM", "quota", func(v Values) bool { return v.OIDC.QuotaClaim == "quota" }},
-		{"ALLOY_OIDC_ROLE_CLAIM", "role", func(v Values) bool { return v.OIDC.RoleClaim == "role" }},
-		{"ALLOY_ACCENT_COLOR_LIGHT", "3B5BDB", func(v Values) bool { return *v.Appearance.AccentColors.Light == "#3b5bdb" }},
-		{"ALLOY_ACCENT_COLOR_DARK", "#6d8cf5", func(v Values) bool { return *v.Appearance.AccentColors.Dark == "#6d8cf5" }},
-		{"ALLOY_LOGIN_SPLASH_ENABLED", "true", func(v Values) bool { return v.Appearance.LoginSplash.Enabled }},
-		{"ALLOY_LOGIN_SPLASH_BLUR_PX", "12.5", func(v Values) bool { return v.Appearance.LoginSplash.BlurPx == 12.5 }},
-		{"ALLOY_LOGIN_SPLASH_DARKEN_OPACITY", "0.5", func(v Values) bool { return v.Appearance.LoginSplash.DarkenOpacity == 0.5 }},
-		{"ALLOY_TRANSCODE_VIDEO_CODEC", "hevc", func(v Values) bool { return v.Transcoding.VideoCodec == CodecHEVC }},
-		{"ALLOY_TRANSCODE_HARDWARE_ACCELERATION", "vaapi", func(v Values) bool { return v.Transcoding.HardwareAcceleration == HWAccelVAAPI }},
-		{"ALLOY_TRANSCODE_VAAPI_DEVICE", "/dev/dri/renderD129", func(v Values) bool { return v.Transcoding.VAAPIDevice == "/dev/dri/renderD129" }},
-		{"ALLOY_TRANSCODE_QUALITY", "30", func(v Values) bool { return v.Transcoding.Quality == 30 }},
-		{"ALLOY_TRANSCODE_AUDIO_BITRATE_KBPS", "192", func(v Values) bool { return v.Transcoding.AudioBitrateKbps == 192 }},
-		{"ALLOY_TRANSCODE_TIERS", `[{"height":720,"maxFps":30,"maxrateKbps":3000,"codec":"av1","og":true}]`, func(v Values) bool {
-			return reflect.DeepEqual(v.Transcoding.Tiers, []RenditionTier{{Height: 720, MaxFps: 30, MaxrateKbps: 3000, Codec: CodecAV1, OG: ptr(true)}})
+		"ALLOY_OIDC_UID_CLAIM":                  {"oid", func(v Values) bool { return v.OIDC.UIDClaim == "oid" }},
+		"ALLOY_OIDC_USERNAME_CLAIM":             {"name", func(v Values) bool { return v.OIDC.UsernameClaim == "name" }},
+		"ALLOY_OIDC_AVATAR_CLAIM":               {"avatar", func(v Values) bool { return v.OIDC.AvatarClaim == "avatar" }},
+		"ALLOY_OIDC_QUOTA_CLAIM":                {"quota", func(v Values) bool { return v.OIDC.QuotaClaim == "quota" }},
+		"ALLOY_OIDC_ROLE_CLAIM":                 {"role", func(v Values) bool { return v.OIDC.RoleClaim == "role" }},
+		"ALLOY_ACCENT_COLOR_LIGHT":              {"3B5BDB", func(v Values) bool { return *v.Appearance.AccentColors.Light == "#3b5bdb" }},
+		"ALLOY_ACCENT_COLOR_DARK":               {"#6d8cf5", func(v Values) bool { return *v.Appearance.AccentColors.Dark == "#6d8cf5" }},
+		"ALLOY_LOGIN_SPLASH_ENABLED":            {"true", func(v Values) bool { return v.Appearance.LoginSplash.Enabled }},
+		"ALLOY_LOGIN_SPLASH_BLUR_PX":            {"12.5", func(v Values) bool { return v.Appearance.LoginSplash.BlurPx == 12.5 }},
+		"ALLOY_LOGIN_SPLASH_DARKEN_OPACITY":     {"0.5", func(v Values) bool { return v.Appearance.LoginSplash.DarkenOpacity == 0.5 }},
+		"ALLOY_TRANSCODE_VIDEO_CODEC":           {"hevc", func(v Values) bool { return v.Transcoding.VideoCodec == CodecHEVC }},
+		"ALLOY_TRANSCODE_HARDWARE_ACCELERATION": {"vaapi", func(v Values) bool { return v.Transcoding.HardwareAcceleration == HWAccelVAAPI }},
+		"ALLOY_TRANSCODE_VAAPI_DEVICE":          {"/dev/dri/renderD129", func(v Values) bool { return v.Transcoding.VAAPIDevice == "/dev/dri/renderD129" }},
+		"ALLOY_TRANSCODE_QUALITY":               {"30", func(v Values) bool { return v.Transcoding.Quality == 30 }},
+		"ALLOY_TRANSCODE_AUDIO_BITRATE_KBPS":    {"192", func(v Values) bool { return v.Transcoding.AudioBitrateKbps == 192 }},
+		"ALLOY_TRANSCODE_TIERS": {`[{"height":720,"maxFps":30,"maxrateKbps":3000,"codec":"av1","og":true}]`, func(v Values) bool {
+			return reflect.DeepEqual(v.Transcoding.Tiers, []RenditionTier{{Height: 720, MaxFps: 30, MaxrateKbps: 3000, Codec: CodecAV1, OG: new(true)}})
 		}},
-		{"ALLOY_UPLOAD_SCREENSHOT_MAX_BYTES", "1000", func(v Values) bool { return v.UploadLimits.ScreenshotMaxBytes == 1000 }},
-		{"ALLOY_UPLOAD_SCREENSHOT_MAX_PIXELS", "2000", func(v Values) bool { return v.UploadLimits.ScreenshotMaxPixels == 2000 }},
-		{"ALLOY_UPLOAD_AVATAR_MAX_BYTES", "3000", func(v Values) bool { return v.UploadLimits.AvatarMaxBytes == 3000 }},
-		{"ALLOY_UPLOAD_BANNER_MAX_BYTES", "4000", func(v Values) bool { return v.UploadLimits.BannerMaxBytes == 4000 }},
-		{"ALLOY_UPLOAD_GAME_ASSET_MAX_BYTES", "5000", func(v Values) bool { return v.UploadLimits.GameAssetMaxBytes == 5000 }},
-		{"ALLOY_DEFAULT_STORAGE_QUOTA_BYTES", "1073741824", func(v Values) bool {
+		"ALLOY_UPLOAD_SCREENSHOT_MAX_BYTES":  {"1000", func(v Values) bool { return v.UploadLimits.ScreenshotMaxBytes == 1000 }},
+		"ALLOY_UPLOAD_SCREENSHOT_MAX_PIXELS": {"2000", func(v Values) bool { return v.UploadLimits.ScreenshotMaxPixels == 2000 }},
+		"ALLOY_UPLOAD_AVATAR_MAX_BYTES":      {"3000", func(v Values) bool { return v.UploadLimits.AvatarMaxBytes == 3000 }},
+		"ALLOY_UPLOAD_BANNER_MAX_BYTES":      {"4000", func(v Values) bool { return v.UploadLimits.BannerMaxBytes == 4000 }},
+		"ALLOY_UPLOAD_GAME_ASSET_MAX_BYTES":  {"5000", func(v Values) bool { return v.UploadLimits.GameAssetMaxBytes == 5000 }},
+		"ALLOY_DEFAULT_STORAGE_QUOTA_BYTES": {"1073741824", func(v Values) bool {
 			return v.Limits.DefaultStorageQuotaBytes != nil && *v.Limits.DefaultStorageQuotaBytes == 1<<30
 		}},
-		{"ALLOY_UPLOAD_TTL_SEC", "3600", func(v Values) bool { return v.Limits.UploadTTLSec == 3600 }},
-		{"ALLOY_ML_URL", "HTTP://ml.internal:3003/classifier/", func(v Values) bool {
+		"ALLOY_UPLOAD_TTL_SEC": {"3600", func(v Values) bool { return v.Limits.UploadTTLSec == 3600 }},
+		"ALLOY_ML_URL": {"HTTP://ml.internal:3003/classifier/", func(v Values) bool {
 			return v.GameIdentification.URL != nil && *v.GameIdentification.URL == "HTTP://ml.internal:3003/classifier"
 		}},
-		{"ALLOY_ML_MODEL", "owner/name@v2", func(v Values) bool { return v.GameIdentification.Model == "owner/name@v2" }},
+		"ALLOY_ML_MODEL": {"owner/name@v2", func(v Values) bool { return v.GameIdentification.Model == "owner/name@v2" }},
 	}
-	covered := map[string]bool{}
-	for _, tt := range tests {
-		covered[tt.name] = true
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := parseTestEnv(t, map[string]string{tt.name: tt.value})
-			if err != nil {
-				t.Fatal(err)
+	if len(tests) != len(envSettings) {
+		t.Errorf("%d cases for %d environment settings", len(tests), len(envSettings))
+	}
+	for _, setting := range envSettings {
+		t.Run(setting.name, func(t *testing.T) {
+			tt, ok := tests[setting.name]
+			if !ok {
+				t.Fatal("no test for", setting.name)
 			}
+			got, err := parseTestEnv(t, map[string]string{setting.name: tt.value})
+			testutil.NoError(t, err)
 			if !tt.check(got.values) {
-				t.Fatalf("%s=%q not applied: %+v", tt.name, tt.value, got.values)
+				t.Fatalf("%s=%q not applied: %+v", setting.name, tt.value, got.values)
 			}
-			var section Section
-			for _, s := range envSettings {
-				if s.name == tt.name {
-					section = s.section
-				}
-			}
-			if set := got.set[section]; len(set) != 1 || set[0].name != tt.name {
-				t.Fatalf("set variables = %+v", set)
+			if set := got.set[setting.section]; len(got.set) != 1 || len(set) != 1 || set[0].name != setting.name {
+				t.Fatalf("set variables = %+v", got.set)
 			}
 		})
-	}
-	for _, s := range envSettings {
-		if !covered[s.name] {
-			t.Errorf("no test for %s", s.name)
-		}
 	}
 }
 
@@ -126,7 +110,9 @@ func TestEnvDefaultsInvalid(t *testing.T) {
 	}{
 		{map[string]string{"ALLOY_PASSKEY_ENABLED": "maybe"}, "Invalid ALLOY_PASSKEY_ENABLED: Expected true or false"},
 		{map[string]string{"ALLOY_UPLOAD_TTL_SEC": "15m"}, "Invalid ALLOY_UPLOAD_TTL_SEC: Expected a whole number"},
-		{map[string]string{"ALLOY_UPLOAD_TTL_SEC": "30"}, "Invalid ALLOY_UPLOAD_TTL_SEC: Must be between 60 and 86400"},
+		// A parsing failure must not mask validation errors in other sections.
+		{map[string]string{"ALLOY_PASSKEY_ENABLED": "maybe", "ALLOY_UPLOAD_TTL_SEC": "30"},
+			"Invalid ALLOY_PASSKEY_ENABLED: Expected true or false\n  Invalid ALLOY_UPLOAD_TTL_SEC: Must be between 60 and 86400"},
 		{map[string]string{"ALLOY_UPLOAD_TTL_SEC": "1.5"}, "Invalid ALLOY_UPLOAD_TTL_SEC: Expected a whole number"},
 		{map[string]string{"ALLOY_DEFAULT_STORAGE_QUOTA_BYTES": "0"}, "Invalid ALLOY_DEFAULT_STORAGE_QUOTA_BYTES"},
 		{map[string]string{"ALLOY_UPLOAD_AVATAR_MAX_BYTES": "2147483648"}, "Invalid ALLOY_UPLOAD_AVATAR_MAX_BYTES"},
@@ -178,23 +164,12 @@ func TestEnvDefaultsInvalid(t *testing.T) {
 	}
 }
 
-func TestEnvReportsEveryInvalidVariable(t *testing.T) {
-	_, err := parseTestEnv(t, map[string]string{"ALLOY_PASSKEY_ENABLED": "maybe", "ALLOY_UPLOAD_TTL_SEC": "5"})
-	if err == nil || !strings.Contains(err.Error(), "ALLOY_PASSKEY_ENABLED") || !strings.Contains(err.Error(), "ALLOY_UPLOAD_TTL_SEC") {
-		t.Fatalf("err = %v", err)
-	}
-}
-
 func TestEnvClientSecret(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "secret")
-	if err := os.WriteFile(file, []byte("  from-file\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, os.WriteFile(file, []byte("  from-file\n"), 0o600))
 	empty := filepath.Join(dir, "empty")
-	if err := os.WriteFile(empty, []byte("\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, os.WriteFile(empty, []byte("\n"), 0o600))
 
 	got, err := parseTestEnv(t, map[string]string{"ALLOY_OIDC_CLIENT_SECRET": " plain "})
 	if err != nil || got.oidcClientSecret != "plain" {
@@ -207,40 +182,5 @@ func TestEnvClientSecret(t *testing.T) {
 	if _, err := parseTestEnv(t, map[string]string{"ALLOY_OIDC_CLIENT_SECRET_FILE": empty}); err == nil ||
 		!strings.Contains(err.Error(), "ALLOY_OIDC_CLIENT_SECRET_FILE is empty.") {
 		t.Fatalf("empty file err = %v", err)
-	}
-}
-
-func TestEnvTrimsAndFallsBack(t *testing.T) {
-	got, err := parseTestEnv(t, map[string]string{
-		"ALLOY_OIDC_DISPLAY_NAME":      "  Pocket ID  ",
-		"ALLOY_TRANSCODE_VAAPI_DEVICE": "   ",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.values.OIDC.DisplayName != "Pocket ID" {
-		t.Fatalf("display name = %q", got.values.OIDC.DisplayName)
-	}
-	// A blank variable counts as unset.
-	if got.values.Transcoding.VAAPIDevice != DefaultVAAPIDevice || len(got.set[SectionTranscoding]) != 0 {
-		t.Fatalf("vaapi = %q, set = %v", got.values.Transcoding.VAAPIDevice, got.set[SectionTranscoding])
-	}
-}
-
-func TestMediaSignature(t *testing.T) {
-	settings := builtinValues().Transcoding
-	signature := settings.MediaSignature()
-	copy := settings.Clone()
-	if signature != copy.MediaSignature() {
-		t.Fatal("same settings changed signature")
-	}
-	copy.Tiers[0].MaxrateKbps++
-	if signature == copy.MediaSignature() {
-		t.Fatal("tier change missed")
-	}
-	copy = settings.Clone()
-	copy.Quality++
-	if signature == copy.MediaSignature() {
-		t.Fatal("quality change missed")
 	}
 }

@@ -23,6 +23,7 @@ import (
 
 	"github.com/zekurio/alloy/server/internal/auth"
 	"github.com/zekurio/alloy/server/internal/httpx"
+	"github.com/zekurio/alloy/server/internal/identity"
 	"github.com/zekurio/alloy/server/internal/web/linkpreview"
 )
 
@@ -34,17 +35,6 @@ type ClipPreviews interface {
 	// raw path segment and may be anything, including not a UUID; returning
 	// an error for that is fine, errors are logged and treated as nil.
 	PreviewClip(ctx context.Context, id string) (*linkpreview.Clip, error)
-}
-
-// Instance supplies the instance settings the app shell needs.
-type Instance interface {
-	// RequireAuthToBrowse reports whether anonymous visitors are sent to
-	// /login.
-	RequireAuthToBrowse() bool
-	// PublicAuthConfig returns the compact JSON of the public auth config,
-	// the same object as the body of the getAuthConfig operation. It is
-	// injected into every page, so it should be cheap (cached).
-	PublicAuthConfig(ctx context.Context) ([]byte, error)
 }
 
 // Sessions looks up the signed-in user; *auth.Sessions implements it.
@@ -61,21 +51,20 @@ type Options struct {
 	Production bool
 	// PublicServerURL is env.PublicServerURL; absolute URLs written into
 	// pages use its origin.
-	PublicServerURL string
-	Clips           ClipPreviews
-	Instance        Instance
-	Sessions        Sessions
+	PublicServerURL  string
+	Clips            ClipPreviews
+	PublicAuthConfig func() identity.PublicAuthConfig
+	Sessions         Sessions
 }
 
 // Web serves the built web app. A nil *Web serves nothing.
 type Web struct {
-	origin   string
-	assets   map[string]*file
-	static   map[string]*file
-	shell    shellTemplate
-	clips    ClipPreviews
-	instance Instance
-	sessions Sessions
+	origin           string
+	files            map[string]*file
+	shell            shellTemplate
+	clips            ClipPreviews
+	publicAuthConfig func() identity.PublicAuthConfig
+	sessions         Sessions
 }
 
 // New loads the web build. It returns nil, nil when there is nothing to
@@ -100,25 +89,20 @@ func New(opts Options) (*Web, error) {
 		}
 		return nil, nil
 	}
-	if opts.Clips == nil || opts.Instance == nil || opts.Sessions == nil {
-		return nil, errors.New("web: Clips, Instance and Sessions are required")
+	if opts.Clips == nil || opts.PublicAuthConfig == nil || opts.Sessions == nil {
+		return nil, errors.New("web: Clips, PublicAuthConfig and Sessions are required")
 	}
-	assets, err := indexAssets(dist)
-	if err != nil {
-		return nil, err
-	}
-	static, err := indexStatic(dist)
+	files, err := indexFiles(dist)
 	if err != nil {
 		return nil, err
 	}
 	return &Web{
-		origin:   linkpreview.Origin(opts.PublicServerURL),
-		assets:   assets,
-		static:   static,
-		shell:    compileShell(string(index)),
-		clips:    opts.Clips,
-		instance: opts.Instance,
-		sessions: opts.Sessions,
+		origin:           linkpreview.Origin(opts.PublicServerURL),
+		files:            files,
+		shell:            compileShell(string(index)),
+		clips:            opts.Clips,
+		publicAuthConfig: opts.PublicAuthConfig,
+		sessions:         opts.Sessions,
 	}, nil
 }
 
@@ -139,27 +123,15 @@ func (h *Web) Serve(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	}
 	path := r.URL.Path
-	if strings.HasPrefix(path, "/assets/") || path == "/assets" {
-		// No app-shell fallback under /assets/: a missing chunk must fail
-		// loudly, not parse index.html as JavaScript.
-		if f := h.assets[path]; f != nil {
-			return serveFile(w, r, f)
-		}
-		writeNotFound(w)
-		return nil
-	}
-	if f, ok := h.static[path]; ok {
-		if f == nil {
-			writeNotFound(w)
-			return nil
-		}
+	f, indexed := h.files[path]
+	if f != nil {
 		return serveFile(w, r, f)
 	}
 	if strings.HasPrefix(path, "/api/") {
-		// An unknown API path never returns HTML.
 		return httpx.NotFound()
 	}
-	if path == "/health" || path == "/.well-known/alloy" {
+	// Missing chunks, fixed files and reserved routes must never return HTML.
+	if indexed || path == "/assets" || strings.HasPrefix(path, "/assets/") || path == "/health" || path == "/.well-known/alloy" {
 		writeNotFound(w)
 		return nil
 	}
@@ -178,17 +150,6 @@ func publicPage(path string) bool {
 
 func (h *Web) serveShell(w http.ResponseWriter, r *http.Request) error {
 	path := r.URL.Path
-	// The clip head is computed only when something reads it: the gate, or a
-	// GET body.
-	var head []byte
-	headDone := false
-	clipHead := func() []byte {
-		if !headDone {
-			head, headDone = h.clipHead(r.Context(), path), true
-		}
-		return head
-	}
-
 	// The gate and the device-only media policy share a session lookup.
 	// Requests without a cookie still need no database round trip.
 	session, err := h.sessions.Get(r)
@@ -196,7 +157,13 @@ func (h *Web) serveShell(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	active := session != nil && session.User.Active()
-	if !active && h.instance.RequireAuthToBrowse() && !publicPage(path) && len(clipHead()) == 0 {
+	authConfig := h.publicAuthConfig()
+	gated := !active && authConfig.RequireAuthToBrowse && !publicPage(path)
+	var head []byte
+	if gated || r.Method != http.MethodHead {
+		head = h.clipHead(r.Context(), path)
+	}
+	if gated && len(head) == 0 {
 		w.Header().Set("Location", "/login")
 		w.WriteHeader(http.StatusFound)
 		return nil
@@ -222,13 +189,11 @@ func (h *Web) serveShell(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	}
 
-	config, err := h.instance.PublicAuthConfig(r.Context())
-	if err != nil {
-		return fmt.Errorf("public auth config: %w", err)
-	}
 	buf := shellBuffers.Get().(*bytes.Buffer)
 	buf.Reset()
-	h.shell.render(buf, nonce, clipHead(), config)
+	if err := h.shell.render(buf, nonce, head, authConfig); err != nil {
+		return fmt.Errorf("public auth config: %w", err)
+	}
 	header.Set("Content-Length", strconv.Itoa(buf.Len()))
 	w.WriteHeader(http.StatusOK)
 	w.Write(buf.Bytes()) //nolint:errcheck // the client went away

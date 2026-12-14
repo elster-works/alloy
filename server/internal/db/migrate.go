@@ -43,12 +43,8 @@ func Migrate(ctx context.Context, conn *pgx.Conn, files fs.FS) ([]string, error)
 		)`); err != nil {
 			return fmt.Errorf("prepare migrations: %w", err)
 		}
-		rows, err := tx.Query(ctx, "select name, sha256 from public.alloy_migration order by name")
-		if err != nil {
-			return err
-		}
 		type record struct{ Name, Hash string }
-		history, err := pgx.CollectRows(rows, pgx.RowToStructByPos[record])
+		history, err := Collect(ctx, tx, pgx.RowToStructByPos[record], "select name, sha256 from public.alloy_migration order by name")
 		if err != nil {
 			return err
 		}

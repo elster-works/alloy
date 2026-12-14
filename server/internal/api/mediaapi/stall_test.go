@@ -1,10 +1,10 @@
 package mediaapi
 
 import (
-	"fmt"
 	"log/slog"
+	"net"
+	"net/http"
 	"testing"
-	"time"
 
 	"github.com/zekurio/alloy/server/internal/httpx"
 	"github.com/zekurio/alloy/server/internal/httpx/httpxtest"
@@ -21,36 +21,21 @@ func TestRenditionStalledReaderIsCutOff(t *testing.T) {
 
 	timeouts := httpxtest.Fast()
 	handler := httpx.ObserveWithTimeouts(slog.New(slog.DiscardHandler), timeouts,
-		testutil.Sessions(f.pool).Attach(f.router))
+		testutil.Sessions(f.Pool).Attach(f.router))
 	addr := httpxtest.Serve(t, handler)
 	path := "/api/v1/clips/" + c.ID + "/media/renditions/720p"
 
 	for _, tc := range []struct {
-		name, status string
-		headers      []string
+		name    string
+		status  int
+		headers []string
 	}{
-		{"whole", "HTTP/1.1 200 OK", nil},
-		{"range", "HTTP/1.1 206 Partial Content", []string{"Range: bytes=1000-"}},
+		{"whole", http.StatusOK, nil},
+		{"range", http.StatusPartialContent, []string{"Range: bytes=1000-"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			baseHandlers := httpxtest.Goroutines("mediaapi.serveRanged")
-			baseFiles := httpxtest.OpenFiles(t)
-			conn := httpxtest.Dial(t, addr)
-			start := time.Now()
-			if status := httpxtest.Request(t, conn, path, tc.headers...); status != tc.status {
-				t.Fatalf("status %q, want %q", status, tc.status)
-			}
-			httpxtest.Eventually(t, timeouts.WriteStall+5*time.Second, "the handler to return", func() (bool, string) {
-				n := httpxtest.Goroutines("mediaapi.serveRanged")
-				return n <= baseHandlers, fmt.Sprintf("%d handlers running", n)
-			})
-			if elapsed := time.Since(start); elapsed < timeouts.WriteStall {
-				t.Errorf("cut off after %s, before the %s deadline", elapsed, timeouts.WriteStall)
-			}
-			// Only the client end of the connection stays open.
-			httpxtest.Eventually(t, 5*time.Second, "the rendition file and server socket to close", func() (bool, string) {
-				n := httpxtest.OpenFiles(t)
-				return n <= baseFiles+1, fmt.Sprintf("%d open, %d before", n, baseFiles)
+			httpxtest.CheckWriteStall(t, addr, "mediaapi.serveRanged", timeouts.WriteStall, func(conn net.Conn) {
+				httpxtest.Request(t, conn, path, tc.status, tc.headers...)
 			})
 		})
 	}

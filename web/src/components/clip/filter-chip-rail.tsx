@@ -1,30 +1,14 @@
-import type { ComponentProps, JSX } from "@solidjs/web"
-import { For, omit, Show } from "solid-js"
+import type { JSX } from "@solidjs/web"
+import { For, Show } from "solid-js"
 
-import { FilterCarousel } from "@/components/filter-carousel"
-import { Chip } from "@/ui/components/chip"
+import { FilterCarousel, FilterCarouselItem } from "@/ui/components/carousel"
+import { Chip, ChipLink } from "@/ui/components/chip"
 import { cn } from "@/ui/lib/utils"
 
-export type FilterChipOption<K extends string> = {
-  key: K
+export type FilterChipOption = {
+  key: string | null
   label: string
-  /** Leading visual (GameIcon/GlobeIcon/BanIcon). */
   icon?: JSX.Element
-}
-
-/**
- * Renders a chip as another element, usually a link: spread `props` on it.
- *
- *   (props) => <a {...props} href={href} />
- */
-export type FilterChipRender = (props: ComponentProps<"a">) => JSX.Element
-
-/** The chip's props for a link: everything but the button's `type`. */
-function chipLinkProps(props: ComponentProps<"button">): ComponentProps<"a"> {
-  const rest = omit(props, "type")
-  // SAFETY: Chip passes only global attributes (class, data-*, children and
-  // handlers that read no button-only members), all valid on an anchor.
-  return rest as ComponentProps<"a">
 }
 
 const responsiveChipClass = cn(
@@ -47,70 +31,53 @@ const linkChipClass = cn(
   "aria-[current=page]:border-transparent! aria-[current=page]:bg-border-strong! aria-[current=page]:text-foreground!",
 )
 
-/** Label text: on mobile only the active chip keeps its visible label. */
-function ChipLabel(props: { active: boolean; children: JSX.Element }) {
-  // sr-only (not hidden) keeps the label in the accessible name.
-  return (
-    <span class={props.active ? undefined : "max-md:sr-only"}>
-      {props.children}
-    </span>
-  )
-}
+type FilterChipRailProps = {
+  options: readonly FilterChipOption[]
+  activeKey: string | null
+} & (
+  | { href: (key: string | null) => string; onSelect?: never }
+  | { href?: never; onSelect: (key: string | null) => void }
+)
 
-type FilterChipRailProps<K extends string> = {
-  options: ReadonlyArray<FilterChipOption<K>>
-  activeKey: K
-  /** Defaults to "min-w-0 flex-1" so the rail fills the toolbar row. */
-  class?: string
-  onSelect?: (key: K) => void
-  /** Renders each chip as a link (see `FilterChipRender`). */
-  renderOptionLink?: (
-    option: FilterChipOption<K>,
-    active: boolean,
-  ) => FilterChipRender
-}
-
-export function FilterChipRail<K extends string>(
-  props: FilterChipRailProps<K>,
-): JSX.Element {
+export function FilterChipRail(props: FilterChipRailProps) {
   return (
-    <FilterCarousel class={cn("min-w-0 flex-1", props.class)}>
+    <FilterCarousel class="min-w-0 flex-1">
       <For each={props.options} keyed={(option) => option.key}>
         {(option) => {
           const active = () => option().key === props.activeKey
           const content = () => (
             <>
               {option().icon}
-              <ChipLabel active={active()}>{option().label}</ChipLabel>
+              <span class={active() ? undefined : "max-md:sr-only"}>
+                {option().label}
+              </span>
             </>
           )
           return (
-            <Show
-              when={props.renderOptionLink}
-              fallback={
-                <Chip
-                  class={responsiveChipClass}
-                  data-active={active() ? "true" : undefined}
-                  onClick={() => props.onSelect?.(option().key)}
-                >
-                  {content()}
-                </Chip>
-              }
-            >
-              {(renderOptionLink) => (
-                <Chip
-                  class={linkChipClass}
-                  aria-current={active() ? "page" : undefined}
-                  render={(chipProps) =>
-                    renderOptionLink()(option(), active())(
-                      chipLinkProps(chipProps),
-                    )
-                  }
-                >
-                  {content()}
-                </Chip>
-              )}
-            </Show>
+            <FilterCarouselItem>
+              <Show
+                when={props.href}
+                fallback={
+                  <Chip
+                    class={responsiveChipClass}
+                    data-active={active() ? "true" : undefined}
+                    onClick={() => props.onSelect?.(option().key)}
+                  >
+                    {content()}
+                  </Chip>
+                }
+              >
+                {(href) => (
+                  <ChipLink
+                    class={linkChipClass}
+                    aria-current={active() ? "page" : undefined}
+                    href={href()(option().key)}
+                  >
+                    {content()}
+                  </ChipLink>
+                )}
+              </Show>
+            </FilterCarouselItem>
           )
         }}
       </For>

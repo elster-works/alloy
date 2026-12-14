@@ -111,12 +111,8 @@ func (s *Service) beginReactivation(ctx context.Context, userID string) (string,
 
 // ReactivateAccount is reactivateAccount: it uses up the token from the
 // alloy_account_reactivation cookie (the handler clears the cookie on every
-// outcome), reactivates the account, and signs in. guard wraps the
-// reactivation itself; the handler passes the account-deletion guard, which
-// returns account_deletion_in_progress while a deletion runs, or nil.
-func (s *Service) ReactivateAccount(ctx context.Context, r *http.Request, token string,
-	guard func(userID string, reactivate func() error) error,
-) (*SignIn, error) {
+// outcome), reactivates the account, and signs in.
+func (s *Service) ReactivateAccount(ctx context.Context, r *http.Request, token string) (*SignIn, error) {
 	if token == "" {
 		return nil, httpx.BadRequest(reactivationExpired)
 	}
@@ -128,17 +124,7 @@ func (s *Service) ReactivateAccount(ctx context.Context, r *http.Request, token 
 		return nil, httpx.BadRequest(reactivationExpired)
 	}
 	userID := *row.UserID
-	var result ReactivationResult
-	reactivate := func() error {
-		var err error
-		result, err = s.ReactivateSelf(ctx, userID)
-		return err
-	}
-	if guard != nil {
-		err = guard(userID, reactivate)
-	} else {
-		err = reactivate()
-	}
+	result, err := s.ReactivateSelf(ctx, userID)
 	if err != nil {
 		return nil, err
 	}

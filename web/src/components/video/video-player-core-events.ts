@@ -1,10 +1,10 @@
 import { createEffect, onSettled } from "solid-js"
 
-import { readPlayerVolume } from "@/lib/player-volume"
+import { applyPlayerVolume } from "@/lib/player-volume"
 
 import type { PlayerStore } from "./video-player-store"
-import { readPlaybackClock, toPlaybackTime } from "./video-player-timeline"
-import type { MediaPlaybackRange } from "./video-player-types"
+import { readPlaybackClock } from "./video-player-timeline"
+import type { VideoPlayerProps } from "./video-player-types"
 
 type ResumeState = { time: number; play: boolean }
 type SourceState = { identity: string; mediaKey: string }
@@ -13,63 +13,47 @@ type SourceState = { identity: string; mediaKey: string }
 export type PlaybackFlags = {
   /** Bumped to drop the result of an outdated `play()` request. */
   playRequestId: number
-  /** Whether playback reached the end of the playback range. */
-  rangeEnded: boolean
-}
-
-/** Marks the current source's first frame on screen, once per source. */
-export function useRenderedFrame(
-  store: PlayerStore,
-  onFrameReady: () => (() => void) | undefined,
-) {
-  return () => {
-    if (store.get().hasRenderedFrame) return
-    store.set({ hasRenderedFrame: true })
-    onFrameReady()?.()
-  }
+  ended: boolean
 }
 
 /**
- * Resets player state when the source changes and applies the start position
- * once metadata loads. A new `identity` starts over from `initialTime`; a new
- * `mediaKey` for the same identity (quality or range switch) reloads the
- * element and resumes where playback was. Returns the `loadedmetadata`
- * handler. Option accessors are read at call time.
+ * Keep source changes and the element's playback events on the same timeline.
+ * A new identity starts over. A quality switch for the same clip
+ * resumes from the previous position after metadata loads.
  */
-export function useSourceLoading(options: {
-  store: PlayerStore
-  video: () => HTMLVideoElement | undefined
-  identity: () => string
-  mediaKey: () => string
-  playbackRange: () => MediaPlaybackRange | undefined
-  durationHint: () => number | undefined
-  initialTime: () => number
-  autoPlay: () => boolean
-  isCoarsePointer: () => boolean
-  flags: PlaybackFlags
-  setPlayingState: (playing: boolean) => void
-  clearBuffering: () => void
-  clearChromeHideTimer: () => void
-  syncBuffered: () => void
-  playInternal: (reportBlocked?: boolean) => Promise<void>
-  markFrameRendered: () => void
-}) {
+export function usePlaybackEvents(
+  props: VideoPlayerProps,
+  options: {
+    store: PlayerStore
+    video: () => HTMLVideoElement | undefined
+    identity: () => string
+    mediaKey: () => string
+    isCoarsePointer: () => boolean
+    flags: PlaybackFlags
+    setPlayingState: (playing: boolean) => void
+    clearBuffering: () => void
+    clearChromeHideTimer: () => void
+    syncBuffered: () => void
+    playInternal: (reportBlocked?: boolean) => Promise<void>
+    syncTime: () => void
+  },
+) {
   const { store, flags } = options
   let resume: ResumeState | null = null
   let prevSource: SourceState | null = null
 
+  const markFrameRendered = () => {
+    if (store.get().hasRenderedFrame) return
+    store.set({ hasRenderedFrame: true })
+    props.onFrameReady?.()
+  }
+
   const handleLoadedMetadata = () => {
     const element = options.video()
     if (!element) return
-    const clock = readPlaybackClock(
-      element,
-      options.playbackRange(),
-      options.durationHint(),
-    )
+    const clock = readPlaybackClock(element, props.durationHint)
     const nextDuration = clock.duration
-    const { volume, muted } = readPlayerVolume()
-    element.volume = volume
-    element.muted = muted
+    applyPlayerVolume(element)
     element.playbackRate = store.get().playbackRate
     store.set({
       duration: nextDuration,
@@ -80,29 +64,24 @@ export function useSourceLoading(options: {
 
     const pending = resume
     resume = null
+    const target = pending
+      ? nextDuration > 0
+        ? Math.min(pending.time, nextDuration)
+        : pending.time
+      : clock.clamp(props.initialTime ?? 0)
+    const mediaTarget = clock.clamp(target)
     if (pending) {
-      const target =
-        nextDuration > 0 ? Math.min(pending.time, nextDuration) : pending.time
       try {
-        element.currentTime = clock.toMediaTime(target)
+        element.currentTime = mediaTarget
       } catch {
         // Seeking can throw before the element has a seekable range.
       }
-      store.set({ currentTime: target })
-      if (pending.play) void options.playInternal(false)
-      options.syncBuffered()
-      return
+    } else if (element.currentTime !== mediaTarget) {
+      element.currentTime = mediaTarget
     }
-
-    const target = toPlaybackTime(
-      options.initialTime(),
-      nextDuration,
-      undefined,
-    )
-    const mediaTarget = clock.toMediaTime(target)
-    if (element.currentTime !== mediaTarget) element.currentTime = mediaTarget
     store.set({ currentTime: target })
-    if (options.autoPlay()) void options.playInternal(false)
+    // A native autoplay attribute would also start paused quality switches.
+    if (pending?.play ?? props.autoPlay) void options.playInternal(false)
     options.syncBuffered()
   }
 
@@ -118,14 +97,14 @@ export function useSourceLoading(options: {
     options.clearBuffering()
     options.clearChromeHideTimer()
     store.set({
-      chromeVisible: !(options.isCoarsePointer() && options.autoPlay()),
+      chromeVisible: !(options.isCoarsePointer() && props.autoPlay),
     })
 
     if (isNewMedia) {
       resume = null
       store.set({ duration: 0, currentTime: 0, posterHeld: true })
       options.setPlayingState(false)
-      flags.rangeEnded = false
+      flags.ended = false
     } else {
       const { currentTime, playing } = store.get()
       resume = { time: currentTime, play: playing }
@@ -137,7 +116,7 @@ export function useSourceLoading(options: {
     if (element.readyState >= HTMLMediaElement.HAVE_METADATA)
       handleLoadedMetadata()
     if (element.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA)
-      options.markFrameRendered()
+      markFrameRendered()
   }
 
   // Runs after the element took the new `src`.
@@ -162,62 +141,23 @@ export function useSourceLoading(options: {
     },
   )
 
-  return handleLoadedMetadata
-}
-
-/**
- * Stops or loops playback at the end of a playback range, which the element
- * does not know about, and reports the end of playback. Returns the
- * `timeupdate` and `ended` handlers.
- */
-export function usePlaybackEnd(options: {
-  video: () => HTMLVideoElement | undefined
-  playbackRange: () => MediaPlaybackRange | undefined
-  durationHint: () => number | undefined
-  loop: () => boolean
-  flags: PlaybackFlags
-  setPlayingState: (playing: boolean) => void
-  syncTime: () => void
-  syncBuffered: () => void
-  playInternal: (reportBlocked?: boolean) => Promise<void>
-  onEnded: () => (() => void) | undefined
-}) {
-  const { flags } = options
-
   const handleTimeUpdate = () => {
     options.syncTime()
     options.syncBuffered()
-    const element = options.video()
-    const range = options.playbackRange()
-    if (!element || !range || flags.rangeEnded) return
-    const clock = readPlaybackClock(element, range, options.durationHint())
-    if (!(clock.duration > 0) || clock.currentTime < clock.duration - 0.01)
-      return
-
-    flags.rangeEnded = true
-    if (options.loop()) {
-      element.currentTime = clock.toMediaTime(0)
-      flags.rangeEnded = false
-      void options.playInternal(false)
-      return
-    }
-    element.pause()
-    options.setPlayingState(false)
-    options.onEnded()?.()
   }
 
   const handleEnded = () => {
     options.setPlayingState(false)
     options.syncTime()
-    if (options.playbackRange() && options.loop()) {
-      flags.rangeEnded = false
-      void options.playInternal(false)
-      return
-    }
-    if (flags.rangeEnded) return
-    flags.rangeEnded = true
-    options.onEnded()?.()
+    if (flags.ended) return
+    flags.ended = true
+    props.onEnded?.()
   }
 
-  return { handleTimeUpdate, handleEnded }
+  return {
+    handleLoadedMetadata,
+    markFrameRendered,
+    handleTimeUpdate,
+    handleEnded,
+  }
 }

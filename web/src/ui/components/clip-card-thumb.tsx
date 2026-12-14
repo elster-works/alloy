@@ -1,12 +1,7 @@
 import type { JSX } from "@solidjs/web"
-import {
-  createEffect,
-  createMemo,
-  createSignal,
-  onSettled,
-  Show,
-} from "solid-js"
+import { createMemo, createSignal, onSettled, Show } from "solid-js"
 
+import { teardownVideoElement } from "@/lib/video-events"
 import { MediaPlaceholder } from "@/ui/components/media-placeholder"
 import { useImageLoaded } from "@/ui/hooks/use-image-loaded"
 import { isPlainPrimaryClick } from "@/ui/lib/link-click"
@@ -47,125 +42,83 @@ interface ClipCardThumbProps {
 }
 
 export function ClipCardThumb(props: ClipCardThumbProps) {
-  let video: HTMLVideoElement | undefined
-  let timer: number | null = null
-  // Plain flags, not signals: they gate imperative media calls and never
-  // drive rendering on their own.
-  let hovered = false
-  let shouldPreview = false
+  let timer: number | undefined
   let preloadedThumbnail: string | null = null
+  const [dwelled, setDwelled] = createSignal(false)
   const [previewing, setPreviewing] = createSignal(false)
-  const [previewMounted, setPreviewMounted] = createSignal(false)
   const [failedThumbnails, setFailedThumbnails] = createSignal<
     readonly string[]
   >([])
   const [pointerActivated, setPointerActivated] = createSignal(false)
 
-  onSettled(() => () => {
-    if (timer !== null) window.clearTimeout(timer)
-  })
-
-  const canPreview = () => Boolean(props.streamUrl)
+  onSettled(() => () => window.clearTimeout(timer))
 
   const activeThumbnail = createMemo(() => {
     const src = props.thumbnail
     return src && !failedThumbnails().includes(src) ? src : undefined
   })
   const image = useImageLoaded(activeThumbnail)
-  const thumbnailLoaded = () => image.loaded()
-
-  const preloadThumbnail = () => {
+  const intent = () => {
+    props.onIntent?.()
     const src = activeThumbnail()
-    if (!src) return
-    if (preloadedThumbnail === src) return
+    if (!src || preloadedThumbnail === src) return
     preloadedThumbnail = src
     const preload = new Image()
     preload.decoding = "async"
     preload.src = src
   }
 
-  const revealPreview = () => {
-    const v = video
-    if (!v || !hovered || !shouldPreview || v.paused) return
-
-    if ("requestVideoFrameCallback" in v) {
-      v.requestVideoFrameCallback(() => {
-        if (hovered && shouldPreview && !v.paused) setPreviewing(true)
-      })
-      return
-    }
-
-    setPreviewing(true)
-  }
-
-  // The effect below hands in the value it tracked; the hover timer runs
-  // outside any reactive scope and reads the prop itself.
-  const startPreview = (streamUrl = props.streamUrl) => {
-    const v = video
-    if (!v || !streamUrl || !hovered || !shouldPreview) return
-
-    if (!v.paused) {
-      revealPreview()
-      return
-    }
-
-    // The source only attaches once the hover dwell elapses, so a quick
-    // pointer pass across the grid never starts a download.
-    if (v.getAttribute("src") !== streamUrl) {
-      v.src = streamUrl
-      v.load()
-    }
-    if (v.readyState < HTMLMediaElement.HAVE_METADATA) return
-
-    v.currentTime = 0
-    void v
-      .play()
-      .then(revealPreview)
-      .catch((cause: unknown) => {
-        // Leaving mid-load aborts the play request; that is not an error.
-        if (!shouldPreview) return
-        props.onPreviewError?.(cause)
-        setPreviewing(false)
-      })
-  }
-
-  // The video mounts on the first hover; start it once it exists, and again
-  // if the source changes underneath a hover.
-  createEffect(
-    () => [previewMounted(), props.streamUrl] as const,
-    ([mounted, streamUrl]) => {
-      if (!mounted || !hovered) return
-      startPreview(streamUrl)
-    },
-  )
-
-  const schedulePreview = () => {
-    if (!canPreview()) return
-    hovered = true
-    setPreviewMounted(true)
-    if (timer !== null) window.clearTimeout(timer)
-    timer = window.setTimeout(() => {
-      shouldPreview = true
-      startPreview()
-    }, HOVER_PREVIEW_DELAY_MS)
-  }
-
   const cancelPreview = () => {
-    hovered = false
-    shouldPreview = false
-    if (timer !== null) {
-      window.clearTimeout(timer)
-      timer = null
-    }
-    const v = video
-    if (v) {
-      v.pause()
-      // Detaching the source aborts the in-flight download; abandoned
-      // previews would otherwise keep buffering in the background.
-      v.removeAttribute("src")
-      v.load()
-    }
-    setPreviewing(false)
+    window.clearTimeout(timer)
+    setDwelled(false)
+  }
+
+  // Mount only after a sustained hover. Each source gets one play request,
+  // even when a rejected request is followed by more readiness events.
+  const previewVideo = (src: string) => {
+    let video: HTMLVideoElement | undefined
+    onSettled(() => {
+      const node = video
+      if (!node) return
+      let active = true
+      const reveal = () => {
+        if (active && !node.paused) setPreviewing(true)
+      }
+      node.muted = true
+      void node.play().then(
+        () => {
+          if (!active) return
+          if ("requestVideoFrameCallback" in node)
+            node.requestVideoFrameCallback(reveal)
+          else reveal()
+        },
+        (cause: unknown) => {
+          if (active) props.onPreviewError?.(cause)
+        },
+      )
+      return () => {
+        active = false
+        node.pause()
+        teardownVideoElement(node)
+        setPreviewing(false)
+      }
+    })
+    return (
+      <video
+        ref={(el) => (video = el)}
+        src={src}
+        muted
+        loop
+        playsinline
+        preload="auto"
+        aria-hidden="true"
+        class={cn(
+          CLIP_MEDIA_CLASS,
+          "transition-opacity duration-[var(--duration-fast)] ease-[var(--ease-out)]",
+          previewing() ? "opacity-100" : "pointer-events-none opacity-0",
+        )}
+      />
+    )
   }
 
   const interactive = () => Boolean(props.onClick)
@@ -179,24 +132,20 @@ export function ClipCardThumb(props: ClipCardThumbProps) {
     )
   const hoverHandlers = {
     onPointerEnter: (event: PointerEvent) => {
-      props.onIntent?.()
-      preloadThumbnail()
-      if (event.pointerType === "touch") return
-      schedulePreview()
+      intent()
+      if (event.pointerType === "touch" || !props.streamUrl) return
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => setDwelled(true), HOVER_PREVIEW_DELAY_MS)
     },
     onPointerDown: () => {
       setPointerActivated(true)
-      props.onIntent?.()
-      preloadThumbnail()
+      intent()
     },
     onKeyDown: () => {
       setPointerActivated(false)
     },
     onPointerLeave: cancelPreview,
-    onFocus: () => {
-      props.onIntent?.()
-      preloadThumbnail()
-    },
+    onFocus: intent,
     onBlur: () => {
       setPointerActivated(false)
       cancelPreview()
@@ -217,11 +166,11 @@ export function ClipCardThumb(props: ClipCardThumbProps) {
         // pixels, so drop the placeholder once the still has faded in.
         class={cn(
           "transition-opacity duration-0",
-          thumbnailLoaded() && !previewing() && "opacity-0 delay-200",
+          image.loaded() && !previewing() && "opacity-0 delay-200",
         )}
       />
 
-      <Show when={props.fillBands && thumbnailLoaded() && activeThumbnail()}>
+      <Show when={props.fillBands && image.loaded() && activeThumbnail()}>
         {(src) => (
           <img
             src={src()}
@@ -246,7 +195,7 @@ export function ClipCardThumb(props: ClipCardThumbProps) {
               // Hide the still while the preview plays; the contained video box
               // can be sub-pixel smaller than the thumbnail, which otherwise
               // leaves a sliver of the thumbnail visible along the edges.
-              thumbnailLoaded() && !previewing() ? "opacity-100" : "opacity-0",
+              image.loaded() && !previewing() ? "opacity-100" : "opacity-0",
             )}
             loading="lazy"
             decoding="async"
@@ -260,30 +209,8 @@ export function ClipCardThumb(props: ClipCardThumbProps) {
         )}
       </Show>
 
-      <Show when={canPreview() && previewMounted()}>
-        <video
-          ref={(el) => {
-            video = el
-            // The attribute alone sets `defaultMuted`; autoplay policies look
-            // at the property.
-            el.muted = true
-          }}
-          muted
-          loop
-          playsinline
-          preload="auto"
-          onLoadedMetadata={() => startPreview()}
-          onLoadedData={() => startPreview()}
-          onCanPlay={() => startPreview()}
-          onPlaying={revealPreview}
-          onTimeUpdate={revealPreview}
-          aria-hidden="true"
-          class={cn(
-            CLIP_MEDIA_CLASS,
-            "transition-opacity duration-[var(--duration-fast)] ease-[var(--ease-out)]",
-            previewing() ? "opacity-100" : "pointer-events-none opacity-0",
-          )}
-        />
+      <Show when={dwelled() && props.streamUrl} keyed>
+        {previewVideo}
       </Show>
       <Show when={props.badge}>
         <span

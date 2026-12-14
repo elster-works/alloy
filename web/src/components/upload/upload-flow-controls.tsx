@@ -1,16 +1,17 @@
 import type { JSX } from "@solidjs/web"
+import { createContext, useContext } from "solid-js"
 
-import { WebUploadActionContext } from "./upload-flow-context"
-import { uploadQueueStore } from "./upload-queue-store"
-import { useWebUploadAction } from "./web-upload-action"
+import { useWebUploadAction, type WebUploadAction } from "./web-upload-action"
 
-/**
- * Holds the shell's pick-and-publish flow. The queue itself is the
- * module-level `uploadQueueStore`; `UploadFlow` attaches it to the server
- * queue while someone is signed in.
- */
+const WebUploadActionContext = createContext<WebUploadAction>()
+
+export function useWebUploadActionContext(): WebUploadAction {
+  return useContext(WebUploadActionContext)
+}
+
+/** One pick-and-publish flow per app shell. */
 export function UploadFlowProvider(props: { children: JSX.Element }) {
-  const webUploadAction = useWebUploadAction(uploadQueueStore.publishClip)
+  const webUploadAction = useWebUploadAction()
 
   return (
     <WebUploadActionContext value={webUploadAction}>

@@ -4,27 +4,23 @@ import { t } from "@/i18n"
 import {
   clipSourceFileUrl,
   clipRenditionFileUrl,
-  clipThumbnailUrl,
+  clipThumbnail,
   clipThumbnailSrcSet,
 } from "./clip-urls"
 import { formatRelativeTime } from "./date-format"
 import { canPlaySource } from "./media-capability"
 import { formatMediaDurationMs } from "./media-time"
 import { formatCount } from "./number-format"
-import { displayName, type UserAvatar, userAvatar } from "./user-display"
+import { userChipData, type UserChipData } from "./user-display"
 
 interface ClipCardData {
   clipId: string
   title: string
   game: string
   gameRef: GameRef | null
-  /** Display label for the author. */
-  author: string
+  author: UserChipData
   /** Lowercase handle (`user.username`) — always use this for profile links. */
   authorUsername: string
-  /** Uploader's avatar image URL when set — `null` when none is available. */
-  authorImage: string | null
-  authorAvatar: UserAvatar
   views: string
   viewCount: number
   postedAt: string
@@ -42,6 +38,15 @@ interface ClipCardData {
 
 export function clipGameLabel(row: Pick<Clip, "gameRef" | "game">): string {
   return row.gameRef?.name ?? row.game ?? t("Uncategorised")
+}
+
+export function clipAuthor(row: Clip): UserChipData {
+  return userChipData({
+    id: row.authorId,
+    username: row.authorUsername,
+    displayName: row.authorDisplayName,
+    image: row.authorImage,
+  })
 }
 
 /**
@@ -62,31 +67,18 @@ function previewStreamUrl(row: Clip): string {
   return clipRenditionFileUrl(row.id, lowest.name, lowest.version)
 }
 
-export function toClipCardData(row: Clip, now?: number): ClipCardData {
-  const game = clipGameLabel(row)
-  const authorAvatar = userAvatar({
-    id: row.authorId,
-    username: row.authorUsername,
-    image: row.authorImage,
-  })
+export function toClipCardData(row: Clip): ClipCardData {
   return {
     clipId: row.id,
     title: row.title,
-    game,
+    game: clipGameLabel(row),
     gameRef: row.gameRef,
-    author: displayName({
-      username: row.authorUsername,
-      displayName: row.authorDisplayName,
-    }),
+    author: clipAuthor(row),
     authorUsername: row.authorUsername,
-    authorImage: authorAvatar.src ?? null,
-    authorAvatar,
     views: formatCount(row.viewCount),
     viewCount: row.viewCount,
-    postedAt: formatRelativeTime(row.publishedAt ?? row.createdAt, now),
-    thumbnail: row.thumbKey
-      ? clipThumbnailUrl(row.id, row.thumbVersion)
-      : undefined,
+    postedAt: formatRelativeTime(row.publishedAt ?? row.createdAt),
+    thumbnail: clipThumbnail(row),
     thumbnailSrcSet: row.thumbKey
       ? clipThumbnailSrcSet(row.id, row.thumbVersion)
       : undefined,

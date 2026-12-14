@@ -101,42 +101,34 @@ type Spec struct {
 	indexProblems []string
 	formats       []string
 
-	mu       sync.Mutex
-	compiler *jsonschema.Compiler
-	compiled map[string]*jsonschema.Schema
+	mu        sync.Mutex
+	compilers map[bool]*jsonschema.Compiler // keyed by strict URI validation
 }
 
-var (
-	loadOnce sync.Once
-	loaded   *Spec
-	loadErr  error
-)
+var repositorySpec = sync.OnceValues(func() (*Spec, error) {
+	path, err := findSpec()
+	if err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	spec, err := Parse(data)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return spec, nil
+})
 
-// Load returns the repository's spec, parsed once per test binary. It finds
-// api/openapi.yaml by walking up from the working directory and fails the
-// test when the file is missing or malformed.
+// Load returns the repository's spec, parsed once per test binary.
 func Load(t testing.TB) *Spec {
 	t.Helper()
-	loadOnce.Do(func() {
-		path, err := findSpec()
-		if err != nil {
-			loadErr = err
-			return
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			loadErr = fmt.Errorf("read %s: %w", path, err)
-			return
-		}
-		loaded, loadErr = Parse(data)
-		if loadErr != nil {
-			loadErr = fmt.Errorf("%s: %w", path, loadErr)
-		}
-	})
-	if loadErr != nil {
-		t.Fatalf("spectest: %v", loadErr)
+	spec, err := repositorySpec()
+	if err != nil {
+		t.Fatalf("spectest: %v", err)
 	}
-	return loaded
+	return spec
 }
 
 func findSpec() (string, error) {
@@ -177,7 +169,7 @@ func Parse(data []byte) (*Spec, error) {
 	if v, _ := doc["openapi"].(string); !strings.HasPrefix(v, "3.1") {
 		return nil, fmt.Errorf("openapi version %q, want 3.1.x", v)
 	}
-	s := &Spec{doc: doc, byID: map[string]*Operation{}, compiled: map[string]*jsonschema.Schema{}}
+	s := &Spec{doc: doc, byID: map[string]*Operation{}, compilers: map[bool]*jsonschema.Compiler{}}
 	if servers, _ := doc["servers"].([]any); len(servers) > 0 {
 		if server, _ := servers[0].(map[string]any); server != nil {
 			url, _ := server["url"].(string)
@@ -190,9 +182,6 @@ func Parse(data []byte) (*Spec, error) {
 	s.formats = collectFormats(doc)
 	return s, nil
 }
-
-// Prefix is the path prefix from the spec's first `servers` entry.
-func (s *Spec) Prefix() string { return s.prefix }
 
 // Operations lists the operations of `paths`, sorted by operation id.
 // Outgoing webhooks are not operations the server answers and are left out.

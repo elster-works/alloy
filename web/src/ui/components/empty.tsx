@@ -1,32 +1,18 @@
 import type { ComponentProps } from "@solidjs/web"
 import { omit } from "solid-js"
 
+import { divSlot, styledProps } from "@/ui/lib/styled"
 import { cn } from "@/ui/lib/utils"
 
-function Empty(props: ComponentProps<"div">) {
-  const rest = omit(props, "class")
-  return (
-    <div
-      data-slot="empty"
-      class={cn(
-        "flex w-full min-w-0 flex-1 flex-col items-center justify-center gap-4 rounded-xl border-dashed p-6 text-center text-balance",
-        props.class,
-      )}
-      {...rest}
-    />
-  )
-}
+const Empty = divSlot(
+  "empty",
+  "flex w-full min-w-0 flex-1 flex-col items-center justify-center gap-4 rounded-xl border-dashed p-6 text-center text-balance",
+)
 
-function EmptyHeader(props: ComponentProps<"div">) {
-  const rest = omit(props, "class")
-  return (
-    <div
-      data-slot="empty-header"
-      class={cn("flex max-w-sm flex-col items-center gap-2", props.class)}
-      {...rest}
-    />
-  )
-}
+const EmptyHeader = divSlot(
+  "empty-header",
+  "flex max-w-sm flex-col items-center gap-2",
+)
 
 function EmptyMedia(
   props: ComponentProps<"div"> & { variant?: "default" | "icon" },
@@ -48,44 +34,27 @@ function EmptyMedia(
   )
 }
 
-function EmptyTitle(props: ComponentProps<"div">) {
-  const rest = omit(props, "class")
-  return (
-    <div
-      data-slot="empty-title"
-      class={cn("font-heading text-sm font-medium tracking-tight", props.class)}
-      {...rest}
-    />
-  )
-}
+const EmptyTitle = divSlot(
+  "empty-title",
+  "font-heading text-sm font-medium tracking-tight",
+)
 
 function EmptyDescription(props: ComponentProps<"p">) {
-  const rest = omit(props, "class")
   return (
     <p
       data-slot="empty-description"
-      class={cn(
+      {...styledProps(
+        props,
         "text-sm/relaxed text-foreground-muted [&>a]:underline [&>a]:underline-offset-4 [&>a:hover]:text-primary",
-        props.class,
       )}
-      {...rest}
     />
   )
 }
 
-function EmptyContent(props: ComponentProps<"div">) {
-  const rest = omit(props, "class")
-  return (
-    <div
-      data-slot="empty-content"
-      class={cn(
-        "flex w-full max-w-sm min-w-0 flex-col items-center gap-2.5 text-sm text-balance",
-        props.class,
-      )}
-      {...rest}
-    />
-  )
-}
+const EmptyContent = divSlot(
+  "empty-content",
+  "flex w-full max-w-sm min-w-0 flex-col items-center gap-2.5 text-sm text-balance",
+)
 
 export {
   Empty,

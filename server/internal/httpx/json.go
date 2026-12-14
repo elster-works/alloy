@@ -5,7 +5,8 @@ import (
 	"reflect"
 	"sync"
 	"time"
-	"unicode/utf8"
+
+	"github.com/zekurio/alloy/server/internal/jsonx"
 )
 
 // JSONAppender is a value that writes its own JSON. JSON, OK and Created
@@ -120,61 +121,50 @@ func (b *jsonBuffer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// appendSlice encodes a slice field of Page or Items: through the elements'
-// AppendJSON when *T has its own, else not at all (ok false).
-func appendSlice[T any](dst []byte, items []T) (out []byte, ok bool, err error) {
-	if _, ok := asAppender((*T)(nil)); !ok {
-		return dst, false, nil
-	}
-	if items == nil {
-		return append(dst, "null"...), true, nil
-	}
-	dst = append(dst, '[')
-	for i := range items {
-		if i > 0 {
-			dst = append(dst, ',')
-		}
-		if dst, err = any(&items[i]).(JSONAppender).AppendJSON(dst); err != nil {
-			return dst, true, err
-		}
-	}
-	return append(dst, ']'), true, nil
-}
-
-// AppendJSON makes a page of JSONAppender elements skip reflection; other
-// pages go through encoding/json.
+// AppendJSON encodes each item directly when it has its own JSONAppender.
 func (p Page[T]) AppendJSON(dst []byte) ([]byte, error) {
-	start := len(dst)
-	dst = append(dst, `{"items":`...)
-	dst, ok, err := appendSlice(dst, p.Items)
-	if err != nil {
-		return dst[:start], err
-	}
-	if !ok {
-		// encoding/json does not know AppendJSON, so this cannot recurse.
-		return appendReflect(dst[:start], p)
-	}
-	dst = append(dst, `,"nextCursor":`...)
-	if p.NextCursor == nil {
-		dst = append(dst, "null"...)
-	} else {
-		dst = AppendJSONString(dst, *p.NextCursor)
-	}
-	return append(dst, '}'), nil
+	return p.appendJSON(dst, true)
 }
 
-// AppendJSON is Page's, for lists that never page.
+// AppendJSON writes the same envelope as Page without a cursor.
 func (l Items[T]) AppendJSON(dst []byte) ([]byte, error) {
-	start := len(dst)
-	dst = append(dst, `{"items":`...)
-	dst, ok, err := appendSlice(dst, l.Items)
-	if err != nil {
-		return dst[:start], err
+	return Page[T]{Items: l.Items}.appendJSON(dst, false)
+}
+
+func (p Page[T]) appendJSON(dst []byte, paged bool) ([]byte, error) {
+	if _, ok := asAppender((*T)(nil)); !ok {
+		if paged {
+			return appendReflect(dst, p)
+		}
+		return appendReflect(dst, Items[T]{Items: p.Items})
 	}
-	if !ok {
-		return appendReflect(dst[:start], l)
+
+	out := append(dst, `{"items":`...)
+	if p.Items == nil {
+		out = append(out, "null"...)
+	} else {
+		out = append(out, '[')
+		for i := range p.Items {
+			if i > 0 {
+				out = append(out, ',')
+			}
+			var err error
+			out, err = any(&p.Items[i]).(JSONAppender).AppendJSON(out)
+			if err != nil {
+				return dst, err
+			}
+		}
+		out = append(out, ']')
 	}
-	return append(dst, '}'), nil
+	if paged {
+		out = append(out, `,"nextCursor":`...)
+		if p.NextCursor == nil {
+			out = append(out, "null"...)
+		} else {
+			out = AppendJSONString(out, *p.NextCursor)
+		}
+	}
+	return append(out, '}'), nil
 }
 
 // AppendJSONTime appends t as the JSON string Time encodes to.
@@ -184,71 +174,7 @@ func AppendJSONTime(dst []byte, t Time) []byte {
 	return append(dst, '"')
 }
 
-// jsonSafe marks the ASCII bytes a JSON string carries unescaped with HTML
-// escaping off. Bytes from 0x80 are false: they start UTF-8 sequences,
-// which need checking.
-var jsonSafe = func() (safe [256]bool) {
-	for b := 0x20; b < utf8.RuneSelf; b++ {
-		safe[b] = b != '"' && b != '\\'
-	}
-	return safe
-}()
-
-const hexDigits = "0123456789abcdef"
-
-// AppendJSONString appends s as a JSON string exactly as encoding/json
-// writes it with HTML escaping off: quotes, backslashes and control
-// characters escaped (\b, \f, \n, \r and \t short, the rest as \u00XX),
-// U+2028 and U+2029 escaped, invalid UTF-8 replaced with \ufffd, and
-// everything else, '<', '>' and '&' included, copied.
+// AppendJSONString appends s as encoding/json writes it with HTML escaping off.
 func AppendJSONString(dst []byte, s string) []byte {
-	dst = append(dst, '"')
-	start := 0
-	for i := 0; i < len(s); {
-		b := s[i]
-		if jsonSafe[b] {
-			i++
-			continue
-		}
-		if b < utf8.RuneSelf {
-			dst = append(dst, s[start:i]...)
-			switch b {
-			case '\\', '"':
-				dst = append(dst, '\\', b)
-			case '\b':
-				dst = append(dst, '\\', 'b')
-			case '\f':
-				dst = append(dst, '\\', 'f')
-			case '\n':
-				dst = append(dst, '\\', 'n')
-			case '\r':
-				dst = append(dst, '\\', 'r')
-			case '\t':
-				dst = append(dst, '\\', 't')
-			default:
-				dst = append(dst, '\\', 'u', '0', '0', hexDigits[b>>4], hexDigits[b&0xF])
-			}
-			i++
-			start = i
-			continue
-		}
-		c, size := utf8.DecodeRuneInString(s[i:])
-		if c == utf8.RuneError && size == 1 {
-			dst = append(dst, s[start:i]...)
-			dst = append(dst, `\ufffd`...)
-			i++
-			start = i
-			continue
-		}
-		if c == '\u2028' || c == '\u2029' {
-			dst = append(dst, s[start:i]...)
-			dst = append(dst, '\\', 'u', '2', '0', '2', hexDigits[c&0xF])
-			i += size
-			start = i
-			continue
-		}
-		i += size
-	}
-	dst = append(dst, s[start:]...)
-	return append(dst, '"')
+	return jsonx.AppendString(dst, s, false)
 }

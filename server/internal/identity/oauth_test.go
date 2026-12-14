@@ -5,19 +5,20 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/zekurio/alloy/server/internal/identity/identitytest"
 	"github.com/zekurio/alloy/server/internal/testutil"
 )
 
 func profile(sub string, hint *string) OAuthProfile {
-	return OAuthProfile{ProviderAccountID: sub, UsernameHint: hint, AvatarURL: ptr("https://idp.example/a.png")}
+	return OAuthProfile{ProviderAccountID: sub, UsernameHint: hint, AvatarURL: new("https://idp.example/a.png")}
 }
 
 func TestOAuthFindOrCreate(t *testing.T) {
 	f := newFixture(t)
-	f.settings.set(func(s *fakeSettings) { s.oidcUsable = true })
+	f.settings.Update(func(s *identitytest.Values) { s.OIDC.Enabled = true })
 
 	// An unknown identity creates an account named after its claim.
-	res, err := f.svc.OAuthSignIn(f.ctx, request(), "http://localhost:2552/", profile("sub-new", ptr("New.Person@corp")))
+	res, err := f.svc.OAuthSignIn(f.ctx, request(), "http://localhost:2552/", profile("sub-new", new("New.Person@corp")))
 	if err != nil || res.Kind != OAuthCreated || res.SignIn == nil || res.SignIn.Kind != SignInSession {
 		t.Fatalf("first sign-in: %+v, %v", res, err)
 	}
@@ -29,8 +30,14 @@ func TestOAuthFindOrCreate(t *testing.T) {
 		t.Fatalf("avatar syncs %v", f.avatars)
 	}
 
+	// A duplicate sign-up must roll back the user it just created.
+	_, err = f.svc.CreateUserForOAuth(f.ctx, profile("sub-new", new("another-user")))
+	if errCode(err) != "bad_request" || testutil.Value[int](t, f.pool, `select count(*) from "user"`) != 1 {
+		t.Fatalf("duplicate sign-up: %v", err)
+	}
+
 	// The same identity signs in to the same account and refreshes its label.
-	res, err = f.svc.OAuthSignIn(f.ctx, request(), "http://localhost:2552/", profile("sub-new", ptr("relabelled")))
+	res, err = f.svc.OAuthSignIn(f.ctx, request(), "http://localhost:2552/", profile("sub-new", new("relabelled")))
 	if err != nil || res.Kind != OAuthMatched || res.UserID != created {
 		t.Fatalf("second sign-in: %+v, %v", res, err)
 	}
@@ -42,7 +49,7 @@ func TestOAuthFindOrCreate(t *testing.T) {
 	// A claim naming an existing user asks that user to link; nothing is
 	// created.
 	existing := f.user(testutil.UserOptions{Username: "Existing"})
-	res, err = f.svc.OAuthSignIn(f.ctx, request(), "http://localhost:2552/clips?x=1", profile("sub-ex", ptr("existing")))
+	res, err = f.svc.OAuthSignIn(f.ctx, request(), "http://localhost:2552/clips?x=1", profile("sub-ex", new("existing")))
 	if err != nil || res.Kind != OAuthLinkRequired || res.UserID != existing.ID || res.PendingToken == "" || res.SignIn != nil {
 		t.Fatalf("matching claim: %+v, %v", res, err)
 	}
@@ -61,7 +68,7 @@ func TestOAuthFindOrCreate(t *testing.T) {
 	}
 	_, err = f.svc.LinkPendingOAuth(f.ctx, res.PendingToken, existing.ID)
 	expectCode(t, "link pending twice", err, "bad_request")
-	res, err = f.svc.OAuthSignIn(f.ctx, request(), "/", profile("sub-ex", ptr("existing")))
+	res, err = f.svc.OAuthSignIn(f.ctx, request(), "/", profile("sub-ex", new("existing")))
 	if err != nil || res.Kind != OAuthMatched || res.UserID != existing.ID {
 		t.Fatalf("sign-in after link: %+v, %v", res, err)
 	}
@@ -72,20 +79,20 @@ func TestOAuthFindOrCreate(t *testing.T) {
 		t.Fatalf("link conflict: %v", err)
 	}
 	// Linking the same identity again to its own user is a refresh.
-	if err := f.svc.LinkOAuthAccount(f.ctx, existing.ID, profile("sub-ex", ptr("existing"))); err != nil {
+	if err := f.svc.LinkOAuthAccount(f.ctx, existing.ID, profile("sub-ex", new("existing"))); err != nil {
 		t.Fatalf("relink: %v", err)
 	}
 
 	// Sign-up off: an unlinked identity is refused.
-	f.settings.set(func(s *fakeSettings) { s.oidc.AllowSignUp = false })
-	_, err = f.svc.OAuthSignIn(f.ctx, request(), "/", profile("sub-other", ptr("zzz")))
+	f.settings.Update(func(s *identitytest.Values) { s.OIDC.AllowSignUp = false })
+	_, err = f.svc.OAuthSignIn(f.ctx, request(), "/", profile("sub-other", new("zzz")))
 	if errCode(err) != "bad_request" || !strings.Contains(err.Error(), "No Alloy account is linked") {
 		t.Fatalf("sign-up off: %v", err)
 	}
 
 	// A pending sign-up creates a new account instead of linking.
-	f.settings.set(func(s *fakeSettings) { s.oidc.AllowSignUp = true })
-	res, err = f.svc.OAuthSignIn(f.ctx, request(), "http://localhost:2552/", profile("sub-twin", ptr("Existing")))
+	f.settings.Update(func(s *identitytest.Values) { s.OIDC.AllowSignUp = true })
+	res, err = f.svc.OAuthSignIn(f.ctx, request(), "http://localhost:2552/", profile("sub-twin", new("Existing")))
 	if err != nil || res.Kind != OAuthLinkRequired {
 		t.Fatalf("twin: %+v, %v", res, err)
 	}
@@ -95,29 +102,27 @@ func TestOAuthFindOrCreate(t *testing.T) {
 		t.Fatalf("sign up pending: %+v, %q, %v", signIn, callback, err)
 	}
 	// Discarding, and SSO turned off meanwhile.
-	res, _ = f.svc.OAuthSignIn(f.ctx, request(), "/", profile("sub-third", ptr("existing")))
-	if err := f.svc.DiscardPendingOAuthLink(f.ctx, res.PendingToken); err != nil {
-		t.Fatal(err)
-	}
+	res, _ = f.svc.OAuthSignIn(f.ctx, request(), "/", profile("sub-third", new("existing")))
+	testutil.NoError(t, f.svc.DiscardPendingOAuthLink(f.ctx, res.PendingToken))
 	if pending, _ := f.svc.PendingOAuthLink(f.ctx, res.PendingToken); pending != nil {
 		t.Fatal("discarded link still pending")
 	}
-	res, _ = f.svc.OAuthSignIn(f.ctx, request(), "/", profile("sub-fourth", ptr("existing")))
-	f.settings.set(func(s *fakeSettings) { s.oidcUsable = false })
+	res, _ = f.svc.OAuthSignIn(f.ctx, request(), "/", profile("sub-fourth", new("existing")))
+	f.settings.Update(func(s *identitytest.Values) { s.OIDC.Enabled = false })
 	_, err = f.svc.LinkPendingOAuth(f.ctx, res.PendingToken, existing.ID)
 	expectCode(t, "link with SSO off", err, "oauth_disabled")
 }
 
 func TestOAuthRoleSync(t *testing.T) {
 	f := newFixture(t)
-	f.settings.set(func(s *fakeSettings) { s.oidcUsable = true; s.passkeyEnabled = false })
+	f.settings.Update(func(s *identitytest.Values) { s.OIDC.Enabled = true; s.PasskeyEnabled = false })
 
 	// The only admin with a method (a linked account) is not demoted by a
 	// role claim; the demotion is skipped and sign-in goes on.
 	admin := f.user(testutil.UserOptions{Role: RoleAdmin})
 	f.link(admin.ID, "sub-admin")
 	p := profile("sub-admin", nil)
-	p.Role = ptr(RoleUser)
+	p.Role = new(RoleUser)
 	res, err := f.svc.OAuthSignIn(f.ctx, request(), "/", p)
 	if err != nil || res.Kind != OAuthMatched || res.SignIn.Session.User.Role != RoleAdmin {
 		t.Fatalf("demotion of last admin: %+v, %v", res, err)
@@ -127,12 +132,12 @@ func TestOAuthRoleSync(t *testing.T) {
 	user := f.user(testutil.UserOptions{})
 	f.link(user.ID, "sub-user")
 	p = profile("sub-user", nil)
-	p.Role = ptr(RoleAdmin)
+	p.Role = new(RoleAdmin)
 	if res, err := f.svc.OAuthSignIn(f.ctx, request(), "/", p); err != nil || res.SignIn.Session.User.Role != RoleAdmin {
 		t.Fatalf("promotion: %+v, %v", res, err)
 	}
 	p = profile("sub-admin", nil)
-	p.Role = ptr(RoleUser)
+	p.Role = new(RoleUser)
 	if res, err := f.svc.OAuthSignIn(f.ctx, request(), "/", p); err != nil || res.SignIn.Session.User.Role != RoleUser {
 		t.Fatalf("demotion: %+v, %v", res, err)
 	}
@@ -140,17 +145,17 @@ func TestOAuthRoleSync(t *testing.T) {
 
 func TestOAuthManagedUsername(t *testing.T) {
 	f := newFixture(t)
-	f.settings.set(func(s *fakeSettings) { s.oidcUsable = true; s.oidc.ManageUsernames = true })
+	f.settings.Update(func(s *identitytest.Values) { s.OIDC.Enabled = true; s.OIDC.ManageUsernames = true })
 	user := f.user(testutil.UserOptions{Username: "old"})
 	f.link(user.ID, "sub-1")
 	f.user(testutil.UserOptions{Username: "Holder"})
 
 	// A free claim renames; a taken one leaves the name alone.
-	res, err := f.svc.OAuthSignIn(f.ctx, request(), "/", profile("sub-1", ptr("New Name")))
+	res, err := f.svc.OAuthSignIn(f.ctx, request(), "/", profile("sub-1", new("New Name")))
 	if err != nil || res.SignIn.Session.User.Username != "new-name" {
 		t.Fatalf("managed rename: %+v, %v", res, err)
 	}
-	res, err = f.svc.OAuthSignIn(f.ctx, request(), "/", profile("sub-1", ptr("holder")))
+	res, err = f.svc.OAuthSignIn(f.ctx, request(), "/", profile("sub-1", new("holder")))
 	if err != nil || res.SignIn.Session.User.Username != "new-name" {
 		t.Fatalf("taken managed name: %+v, %v", res, err)
 	}
@@ -158,14 +163,18 @@ func TestOAuthManagedUsername(t *testing.T) {
 
 func TestOAuthFirstAdmin(t *testing.T) {
 	f := newFixture(t)
-	f.settings.set(func(s *fakeSettings) { s.setupComplete = false; s.oidcUsable = true; s.oidc.AllowSignUp = false })
+	f.settings.Update(func(s *identitytest.Values) {
+		s.SetupComplete = false
+		s.OIDC.Enabled = true
+		s.OIDC.AllowSignUp = false
+	})
 
-	_, err := f.svc.OAuthSignIn(f.ctx, request(), "/", profile("sub-1", ptr("root")))
+	_, err := f.svc.OAuthSignIn(f.ctx, request(), "/", profile("sub-1", new("root")))
 	if errCode(err) != "bad_request" || !strings.Contains(err.Error(), "marks as an admin") {
 		t.Fatalf("non-admin during setup: %v", err)
 	}
-	p := profile("sub-1", ptr("root"))
-	p.Role = ptr(RoleAdmin)
+	p := profile("sub-1", new("root"))
+	p.Role = new(RoleAdmin)
 	res, err := f.svc.OAuthSignIn(f.ctx, request(), "/", p)
 	if err != nil || res.Kind != OAuthFirstAdmin || res.SignIn.Kind != SignInSession ||
 		res.SignIn.Session.User.Role != RoleAdmin || f.svc.SetupRequired() {
@@ -179,12 +188,10 @@ func TestOAuthFirstAdmin(t *testing.T) {
 func TestPendingLinkPayload(t *testing.T) {
 	raw, err := json.Marshal(pendingLinkPayload{
 		CallbackURL: "https://a.example/x", Profile: &OAuthProfile{
-			ProviderAccountID: "sub", Role: ptr(RoleAdmin), StorageQuotaBytes: ptr(int64(1 << 30)), UsernameHint: ptr("bob"),
+			ProviderAccountID: "sub", Role: new(RoleAdmin), StorageQuotaBytes: new(int64(1 << 30)), UsernameHint: new("bob"),
 		},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	callback, p := pendingLinkFromPayload(raw)
 	if callback != "https://a.example/x" || p == nil || p.ProviderAccountID != "sub" || *p.Role != RoleAdmin ||
 		*p.StorageQuotaBytes != 1<<30 || *p.UsernameHint != "bob" || p.AvatarURL != nil {

@@ -16,6 +16,8 @@ export function AdminDialogFooter(props: {
   /** Blocks submitting, e.g. while the form is unchanged or incomplete. */
   disabled?: boolean
   pendingLabel: string
+  /** Omit to submit the enclosing form. */
+  onConfirm?: () => void
   children: JSX.Element
 }) {
   return (
@@ -33,7 +35,8 @@ export function AdminDialogFooter(props: {
         {t("Cancel")}
       </ResponsiveDialogClose>
       <FeedbackButton
-        type="submit"
+        type={props.onConfirm ? "button" : "submit"}
+        onClick={props.onConfirm}
         state={props.pending ? "pending" : props.failed ? "error" : "idle"}
         pendingLabel={props.pendingLabel}
         errorLabel={t("Try again")}

@@ -8,12 +8,8 @@ import { t } from "@/i18n"
 import { PROFILE_BANNER_ASPECT_CLASS } from "@/lib/banner-layout"
 import { publicConfig } from "@/lib/public-config"
 import { currentUser } from "@/lib/session"
-import {
-  displayName,
-  TintedAvatar,
-  userAvatar,
-  userImageSrc,
-} from "@/lib/user-display"
+import { displayName, userAvatar, userImageSrc } from "@/lib/user-display"
+import { TintedAvatar } from "@/ui/components/avatar"
 import { Button } from "@/ui/components/button"
 import {
   Dialog,

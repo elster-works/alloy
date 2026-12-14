@@ -22,10 +22,11 @@ type RunResult struct {
 type SerialWorkerOptions struct {
 	// ReconcileInterval bounds how long the worker sleeps when nothing is
 	// scheduled. It covers restarts and wake-ups lost between a committing
-	// transaction and this process.
+	// transaction and this process. Zero disables polling, including the
+	// initial drain. Such workers wait for their first Wake.
 	ReconcileInterval time.Duration
 	// ErrorRetry is the pause after RunOne fails. Zero means
-	// ReconcileInterval.
+	// ReconcileInterval. When both are zero, only Wake retries.
 	ErrorRetry time.Duration
 	// RunOne performs at most one unit of work. Its context is cancelled by
 	// Stop.
@@ -93,15 +94,16 @@ func (w *SerialWorker) Stop() {
 
 func (w *SerialWorker) loop(ctx context.Context, done chan struct{}) {
 	defer close(done)
-	var delay time.Duration
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+	if w.opts.ReconcileInterval == 0 {
+		timer.Stop()
+	}
 	for {
-		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
-			timer.Stop()
 			return
 		case <-w.wake:
-			timer.Stop()
 		case <-timer.C:
 		}
 
@@ -109,16 +111,20 @@ func (w *SerialWorker) loop(ctx context.Context, done chan struct{}) {
 		if ctx.Err() != nil {
 			return
 		}
-		switch {
-		case err != nil:
+		delay := w.opts.ReconcileInterval
+		if err != nil {
 			if w.opts.OnError != nil {
 				w.opts.OnError(err)
 			}
 			delay = w.opts.ErrorRetry
-		case next.IsZero():
-			delay = w.opts.ReconcileInterval
+		}
+		switch {
+		case !next.IsZero() && (delay == 0 || time.Until(next) < delay):
+			timer.Reset(time.Until(next))
+		case delay > 0:
+			timer.Reset(delay)
 		default:
-			delay = min(w.opts.ReconcileInterval, max(0, time.Until(next)))
+			timer.Stop()
 		}
 	}
 }
@@ -134,30 +140,4 @@ func (w *SerialWorker) drain(ctx context.Context) (time.Time, error) {
 		}
 	}
 	return time.Time{}, nil
-}
-
-// ExpiryStore is a table of rows with deadlines.
-type ExpiryStore interface {
-	// DeleteExpiredBatch removes up to limit expired rows and returns how
-	// many it removed.
-	DeleteExpiredBatch(ctx context.Context, limit int) (int, error)
-	// NextExpiry returns the earliest remaining deadline, or the zero time.
-	NextExpiry(ctx context.Context) (time.Time, error)
-}
-
-// NewExpiryWorker returns a worker that deletes expired rows in batches and
-// sleeps until the next one is due.
-func NewExpiryWorker(store ExpiryStore, batchSize int, opts SerialWorkerOptions) *SerialWorker {
-	opts.RunOne = func(ctx context.Context) (RunResult, error) {
-		deleted, err := store.DeleteExpiredBatch(ctx, batchSize)
-		if err != nil {
-			return RunResult{}, err
-		}
-		if deleted >= batchSize {
-			return RunResult{Worked: true}, nil
-		}
-		next, err := store.NextExpiry(ctx)
-		return RunResult{NextRunAt: next}, err
-	}
-	return NewSerialWorker(opts)
 }

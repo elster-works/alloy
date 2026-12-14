@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/zekurio/alloy/server/internal/db"
 	"github.com/zekurio/alloy/server/internal/httpx"
 	"github.com/zekurio/alloy/server/internal/media"
@@ -13,7 +15,6 @@ import (
 // MediaRow is the media-bearing subset of a clip row a run reads, as it was
 // when the run claimed it.
 type MediaRow struct {
-	ID                string
 	AuthorID          string
 	SourceKey         *string
 	SourceContentType *string
@@ -29,7 +30,6 @@ type MediaRow struct {
 	TrimStartMs       *int64
 	TrimEndMs         *int64
 	DurationMs        *int64
-	EncodeAttempt     int
 }
 
 // Claim is one claimed run: the lease (RunID), the request it serves and the
@@ -46,25 +46,25 @@ type Claim struct {
 	Row                     MediaRow
 	EncodeFingerprint       *string
 	EncodeFailedFingerprint *string
-	EncodeGeneration        int
 	EncodeFailedGeneration  *int
 	// Facts is nil when the clip has no probed height or frame rate yet.
 	Facts *media.FingerprintFacts
 }
 
-func (c *Claim) completion() completion {
-	return completion{requestID: c.RequestID, targetGeneration: c.TargetGeneration}
-}
-
-// completion identifies the request a finishing run settles.
-type completion struct {
-	requestID        string
-	targetGeneration int
-}
-
 // staleLease is how old a lease's heartbeat may get before another run may
 // take the clip over. Heartbeats come every 30 s.
 const staleLeaseSQL = `interval '2 minutes'`
+
+const leaseAvailableSQL = `c.encode_run_id is null or c.encode_locked_at is null
+	or c.encode_locked_at < now() - ` + staleLeaseSQL
+
+// Return the row under the claim's lock so that the run sees exactly what it claimed.
+const claimReturningSQL = `
+returning c.id, c.encode_request_id, c.encode_request_force, c.encode_attempt, c.status,
+	c.author_id, c.source_key, c.source_content_type, c.source_audio_codec, c.source_size_bytes,
+	c.source_duration_ms, c.waveform_key, c.cut_key, c.thumb_key, c.thumb_blur_hash, c.thumb_failed_at,
+	c.thumb_time_ms, c.trim_start_ms, c.trim_end_ms, c.duration_ms, c.encode_fingerprint,
+	c.encode_failed_fingerprint, c.encode_failed_generation, c.height, c.source_fps`
 
 // The explicit claim takes the most urgent requested clip whose lease is
 // free or stale. A claim of the request a previous run already held spends
@@ -77,11 +77,7 @@ with candidate as (
 		and c.status in ('processing', 'ready')
 		and not (c.id = any($2::uuid[]))
 		and c.encode_run_after <= now()
-		and (
-			c.encode_run_id is null
-			or c.encode_locked_at is null
-			or c.encode_locked_at < now() - ` + staleLeaseSQL + `
-		)
+		and (` + leaseAvailableSQL + `)
 	order by
 		c.encode_priority asc,
 		c.encode_run_after asc,
@@ -104,8 +100,7 @@ set
 	failure_reason = null,
 	updated_at = now()
 from candidate
-where c.id = candidate.id
-returning c.id, c.encode_request_id, c.encode_request_force`
+where c.id = candidate.id` + claimReturningSQL
 
 // The reconciliation claim creates a background request for a ready video
 // whose media lags the current generation, lacks a thumbnail, or whose cut
@@ -121,29 +116,12 @@ with candidate as (
 		and c.source_key is not null
 		and c.encode_request_id is null
 		and not (c.id = any($4::uuid[]))
+		and (` + leaseAvailableSQL + `)
+		and c.encode_failed_generation is distinct from $3::int
 		and (
-			c.encode_run_id is null
-			or c.encode_locked_at is null
-			or c.encode_locked_at < now() - ` + staleLeaseSQL + `
-		)
-		and (
-			(
-				c.encode_generation <> $3::int
-				and c.encode_failed_generation is distinct from $3::int
-			)
-			or (
-				c.encode_generation = $3::int
-				and c.thumb_key is null
-				and c.thumb_failed_at is null
-				and c.encode_failed_generation is distinct from $3::int
-			)
-			or (
-				(
-					(c.trim_start_ms is not null and c.trim_end_ms is not null)
-					<> (c.cut_key is not null)
-				)
-				and c.encode_failed_generation is distinct from $3::int
-			)
+			c.encode_generation <> $3::int
+			or (c.thumb_key is null and c.thumb_failed_at is null)
+			or (c.trim_start_ms is not null and c.trim_end_ms is not null) <> (c.cut_key is not null)
 		)
 	order by c.encode_generation asc, c.id asc
 	limit 1
@@ -163,82 +141,47 @@ set
 	failure_reason = null,
 	updated_at = now()
 from candidate
-where c.id = candidate.id
-returning c.id, c.encode_request_id, c.encode_request_force`
-
-const claimSelectSQL = `
-select id, author_id, status, source_key, source_content_type, source_audio_codec,
-	source_size_bytes, source_duration_ms, waveform_key, cut_key, thumb_key,
-	thumb_blur_hash, thumb_failed_at, thumb_time_ms, trim_start_ms, trim_end_ms,
-	duration_ms, encode_attempt, encode_fingerprint, encode_failed_fingerprint,
-	encode_generation, encode_failed_generation, height, source_fps
-from clip
-where id = $1 and encode_run_id = $2
-limit 1`
-
-type rawClaim struct {
-	id        string
-	requestID string
-	force     bool
-}
+where c.id = candidate.id` + claimReturningSQL
 
 // claimClipMedia claims the next clip to process: an explicit request
 // first, then reconciliation against generation. excluded clips (running
 // here or held by WithClipMediaStopped) are skipped. It returns nil when
 // nothing is due.
 func claimClipMedia(ctx context.Context, q db.Querier, generation Generation, excluded []string) (*Claim, error) {
-	runID := httpx.NewUUID()
 	if excluded == nil {
 		excluded = []string{}
 	}
-	raw, err := scanRawClaim(q.QueryRow(ctx, claimExplicitSQL, runID, excluded))
-	if err != nil {
-		return nil, fmt.Errorf("claim clip media: %w", err)
-	}
-	if raw == nil {
-		raw, err = scanRawClaim(q.QueryRow(ctx, claimReconciliationSQL, runID, httpx.NewUUID(), generation.Generation, excluded))
+	claim := &Claim{RunID: httpx.NewUUID(), TargetGeneration: generation.Generation}
+	err := claim.scan(q.QueryRow(ctx, claimExplicitSQL, claim.RunID, excluded))
+	if db.IsNoRows(err) {
+		err = claim.scan(q.QueryRow(ctx, claimReconciliationSQL, claim.RunID, httpx.NewUUID(), generation.Generation, excluded))
+		if db.IsNoRows(err) {
+			return nil, nil
+		}
 		if err != nil {
 			return nil, fmt.Errorf("claim clip media reconciliation: %w", err)
 		}
-	}
-	if raw == nil {
-		return nil, nil
-	}
-
-	claim := &Claim{ID: raw.id, RunID: runID, RequestID: raw.requestID, TargetGeneration: generation.Generation, Force: raw.force}
-	r := &claim.Row
-	var height, sourceFPS *int
-	err = q.QueryRow(ctx, claimSelectSQL, raw.id, runID).Scan(
-		&r.ID, &r.AuthorID, &claim.Status, &r.SourceKey, &r.SourceContentType, &r.SourceAudioCodec,
-		&r.SourceSizeBytes, &r.SourceDurationMs, &r.WaveformKey, &r.CutKey, &r.ThumbKey,
-		&r.ThumbBlurHash, &r.ThumbFailedAt, &r.ThumbTimeMs, &r.TrimStartMs, &r.TrimEndMs,
-		&r.DurationMs, &r.EncodeAttempt, &claim.EncodeFingerprint, &claim.EncodeFailedFingerprint,
-		&claim.EncodeGeneration, &claim.EncodeFailedGeneration, &height, &sourceFPS)
-	if db.IsNoRows(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("read claimed clip: %w", err)
-	}
-	claim.Attempt = r.EncodeAttempt
-	if height != nil && sourceFPS != nil {
-		claim.Facts = &media.FingerprintFacts{
-			Height: *height, SourceFPS: *sourceFPS, TrimStartMs: r.TrimStartMs, TrimEndMs: r.TrimEndMs,
-		}
+	} else if err != nil {
+		return nil, fmt.Errorf("claim clip media: %w", err)
 	}
 	return claim, nil
 }
 
-func scanRawClaim(row interface{ Scan(...any) error }) (*rawClaim, error) {
-	var raw rawClaim
-	err := row.Scan(&raw.id, &raw.requestID, &raw.force)
-	if db.IsNoRows(err) {
-		return nil, nil
+func (c *Claim) scan(row pgx.Row) error {
+	r := &c.Row
+	var height, sourceFPS *int
+	err := row.Scan(
+		&c.ID, &c.RequestID, &c.Force, &c.Attempt, &c.Status,
+		&r.AuthorID, &r.SourceKey, &r.SourceContentType, &r.SourceAudioCodec, &r.SourceSizeBytes,
+		&r.SourceDurationMs, &r.WaveformKey, &r.CutKey, &r.ThumbKey, &r.ThumbBlurHash, &r.ThumbFailedAt,
+		&r.ThumbTimeMs, &r.TrimStartMs, &r.TrimEndMs, &r.DurationMs, &c.EncodeFingerprint,
+		&c.EncodeFailedFingerprint, &c.EncodeFailedGeneration, &height, &sourceFPS)
+	if err == nil && height != nil && sourceFPS != nil {
+		c.Facts = &media.FingerprintFacts{
+			Height: *height, SourceFPS: *sourceFPS, TrimStartMs: r.TrimStartMs, TrimEndMs: r.TrimEndMs,
+		}
 	}
-	if err != nil {
-		return nil, err
-	}
-	return &raw, nil
+	return err
 }
 
 // nextClipMediaRunAt is when the earliest pending request becomes claimable,
@@ -251,9 +194,7 @@ func nextClipMediaRunAt(ctx context.Context, q db.Querier, excluded []string) (t
 	err := q.QueryRow(ctx, `
 		select min(
 			case
-				when c.encode_run_id is null
-					or c.encode_locked_at is null
-					or c.encode_locked_at < now() - `+staleLeaseSQL+`
+				when `+leaseAvailableSQL+`
 					then coalesce(c.encode_run_after, now())
 				else greatest(
 					coalesce(c.encode_run_after, now()),

@@ -2,10 +2,9 @@ package mediaqueue
 
 import (
 	"context"
-	"io/fs"
+	"fmt"
 	"log/slog"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -85,26 +84,15 @@ type fixture struct {
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	ffmpeg, err := exec.LookPath("ffmpeg")
-	if err != nil {
-		t.Skip("ffmpeg not on PATH")
-	}
-	ffprobe, err := exec.LookPath("ffprobe")
-	if err != nil {
-		t.Skip("ffprobe not on PATH")
-	}
+	ffmpeg, ffprobe := testutil.FFmpegTools(t)
 	tools := &media.Tools{FFmpeg: ffmpeg, FFprobe: ffprobe, Concurrency: 1, Logger: quietLog()}
 	pool := testutil.DB(t)
 	e := testutil.Env(t, pool.Config().ConnString(), map[string]string{"ALLOY_TRANSCODE_TIERS": testTiers})
 	ctx := context.Background()
 	st, err := storage.New(e.Storage, pool, quietLog())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	cfg, err := config.Load(ctx, pool, e, quietLog())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	return &fixture{
 		t: t, ctx: ctx, pool: pool, storage: st, config: cfg,
 		hub: clips.NewHub(pool, quietLog()), tools: tools,
@@ -118,19 +106,39 @@ func quietLog() *slog.Logger {
 }
 
 func (f *fixture) newQueue(concurrency int) *Queue {
-	q := New(Deps{
+	return New(Deps{
 		Pool: f.pool, Storage: f.storage, Tools: f.tools, Config: f.config, Hub: f.hub,
 		Concurrency: concurrency, Log: quietLog(),
 	})
-	return q
 }
 
 func (f *fixture) start(q *Queue) {
 	f.t.Helper()
-	if err := q.Start(f.ctx); err != nil {
-		f.t.Fatal(err)
-	}
+	testutil.NoError(f.t, q.Start(f.ctx))
 	f.t.Cleanup(q.Stop)
+}
+
+const noClaim action = "no claim"
+
+// runNext checks a single claim and waits for the real worker to finish it.
+// The scheduler stays stopped so that it cannot take the claim first.
+func (f *fixture) runNext(q *Queue, want action) {
+	f.t.Helper()
+	claim, err := claimClipMedia(f.ctx, f.pool, q.snap.generation, nil)
+	testutil.NoError(f.t, err)
+	got := noClaim
+	if claim != nil {
+		got = actionFor(claim, q.snap)
+	}
+	if got != want {
+		f.t.Fatalf("next action = %s, want %s", got, want)
+	}
+	if claim != nil {
+		q.mu.Lock()
+		q.startRunLocked(claim, q.snap)
+		q.mu.Unlock()
+		q.runs.Wait()
+	}
 }
 
 type clipOptions struct {
@@ -160,26 +168,20 @@ func (f *fixture) insertClip(opts clipOptions) string {
 		insert into clip (id, author_id, title, media_kind, status, source_content_type, trim_start_ms, trim_end_ms)
 		values ($1, $2, 'clip', $3, 'processing', $4, $5, $6)`,
 		id, f.user.ID, opts.kind, opts.contentType, opts.trimStart, opts.trimEnd)
-	if err != nil {
-		f.t.Fatal(err)
-	}
+	testutil.NoError(f.t, err)
 	path := filepath.Join(f.files, opts.file)
 	if opts.path != "" {
 		path = opts.path
 	}
 	key := "uploads/" + id + "/" + httpx.NewUUID() + "/source" + filepath.Ext(opts.file)
 	size, err := f.storage.Clips.UploadFromFile(path, key)
-	if err != nil {
-		f.t.Fatal(err)
-	}
+	testutil.NoError(f.t, err)
 	_, err = f.pool.Exec(f.ctx, `
 		insert into upload_ticket (owner_id, target_id, storage_key, content_type, expected_bytes, expires_at, used_at)
 		values ($1, $2, $3, $4, $5, now() + interval '1 hour', now())`,
 		f.user.ID, id, key, opts.contentType, size)
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	ok, err := RequestClipMedia(f.ctx, f.pool, id, RequestOptions{})
+	testutil.NoError(f.t, err)
+	ok, err := clips.RequestMedia(f.ctx, f.pool, id, clips.MediaOptions{})
 	if err != nil || !ok {
 		f.t.Fatalf("request clip media: %v %v", ok, err)
 	}
@@ -232,40 +234,55 @@ func (f *fixture) state(id string) clipState {
 		&s.EncodeStage, &s.EncodeRunID, &s.EncodeRequestID, &s.EncodeAttempt, &s.EncodeFingerprint,
 		&s.EncodeGeneration, &s.EncodeFailedGen, &s.PublishedAt, &s.EncodeRunAfter,
 		&s.Renditions, &s.RenditionKeys, &s.UploadTicketsCount)
-	if err != nil {
-		f.t.Fatal(err)
-	}
+	testutil.NoError(f.t, err)
 	return s
 }
 
-func (f *fixture) waitFor(what string, timeout time.Duration, cond func() bool) {
+func (f *fixture) waitState(id string, match func(clipState) bool) clipState {
 	f.t.Helper()
-	deadline := time.Now().Add(timeout)
-	for !cond() {
-		if time.Now().After(deadline) {
-			f.t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	var s clipState
+	testutil.Eventually(f.t, time.Minute, "clip "+id+" to settle", func() (bool, string) {
+		s = f.state(id)
+		return match(s), fmt.Sprintf("%s, attempt %d, generation %d", s.Status, s.EncodeAttempt, s.EncodeGeneration)
+	})
+	return s
 }
 
 // waitIdle waits until the clip has no request and no lease.
 func (f *fixture) waitIdle(id string) clipState {
 	f.t.Helper()
-	var s clipState
-	f.waitFor("clip "+id+" to settle", 60*time.Second, func() bool {
-		s = f.state(id)
-		return s.EncodeRequestID == nil && s.EncodeRunID == nil
-	})
-	return s
+	return f.waitState(id, func(s clipState) bool { return s.EncodeRequestID == nil && s.EncodeRunID == nil })
+}
+
+// Check that failed attempts schedule a retry, then advance the deadline
+// in the database so tests need not wait for each backoff.
+func (f *fixture) runToFailure(q *Queue, id string) clipState {
+	f.t.Helper()
+	for attempt := 1; ; attempt++ {
+		s := f.waitState(id, func(s clipState) bool {
+			return s.EncodeRunID == nil && s.EncodeAttempt == attempt && s.FailureReason != nil
+		})
+		if attempt == MaxAttempts {
+			if s.Status != "failed" || s.EncodeRequestID != nil || deref(s.EncodeFailedGen) != 1 || s.UploadTicketsCount != 1 {
+				f.t.Fatalf("final attempt must leave a failed clip and its staged upload: %+v", s)
+			}
+			return s
+		}
+		if s.Status != "processing" || s.EncodeRequestID == nil || s.EncodeRunAfter == nil {
+			f.t.Fatalf("no retry after attempt %d: %+v", attempt, s)
+		}
+		if wait := time.Until(*s.EncodeRunAfter); wait < time.Duration(attempt)*30*time.Second-5*time.Second {
+			f.t.Errorf("attempt %d retries in %v", attempt, wait)
+		}
+		testutil.Exec(f.t, f.pool, `update clip set encode_run_after = now() where id = $1`, id)
+		q.Wake()
+	}
 }
 
 func (f *fixture) exists(store *storage.Store, key string) bool {
 	f.t.Helper()
 	ok, err := store.Exists(key)
-	if err != nil {
-		f.t.Fatal(err)
-	}
+	testutil.NoError(f.t, err)
 	return ok
 }
 
@@ -275,22 +292,10 @@ func (f *fixture) storedFiles(id string) map[string]bool {
 	out := map[string]bool{}
 	dir := storage.ClipAssetDir(id)
 	for _, store := range []*storage.Store{f.storage.Clips, f.storage.Thumbnails} {
-		root := filepath.Join(store.Root(), dir)
-		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-			if err != nil {
-				if os.IsNotExist(err) {
-					return nil
-				}
-				return err
-			}
-			if !d.IsDir() {
-				rel, _ := filepath.Rel(store.Root(), path)
-				out[filepath.ToSlash(rel)] = true
-			}
-			return nil
-		})
-		if err != nil {
-			f.t.Fatal(err)
+		for _, path := range testutil.FilesUnder(f.t, store.Root(), dir) {
+			rel, err := filepath.Rel(store.Root(), path)
+			testutil.NoError(f.t, err)
+			out[filepath.ToSlash(rel)] = true
 		}
 	}
 	return out
@@ -299,17 +304,12 @@ func (f *fixture) storedFiles(id string) map[string]bool {
 // drainDeletions runs the deletion worker until no intent is due.
 func (f *fixture) drainDeletions() {
 	f.t.Helper()
-	if err := f.storage.Deletions.Start(f.ctx); err != nil {
-		f.t.Fatal(err)
-	}
+	testutil.NoError(f.t, f.storage.Deletions.Start(f.ctx))
 	defer f.storage.Deletions.Stop()
 	f.storage.Deletions.Wake()
-	f.waitFor("due deletions to drain", 30*time.Second, func() bool {
-		var due int
-		if err := f.pool.QueryRow(f.ctx, `select count(*) from storage_deletion where next_attempt_at <= now()`).Scan(&due); err != nil {
-			f.t.Fatal(err)
-		}
-		return due == 0
+	testutil.Eventually(f.t, 30*time.Second, "due deletions to drain", func() (bool, string) {
+		due := testutil.Value[int](f.t, f.pool, `select count(*) from storage_deletion where next_attempt_at <= now()`)
+		return due == 0, fmt.Sprintf("%d outstanding", due)
 	})
 }
 

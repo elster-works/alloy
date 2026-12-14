@@ -11,147 +11,22 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
+	"reflect"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/zekurio/alloy/server/internal/config"
 	"github.com/zekurio/alloy/server/internal/identity"
+	"github.com/zekurio/alloy/server/internal/imageupload"
 	"github.com/zekurio/alloy/server/internal/logx"
 	"github.com/zekurio/alloy/server/internal/media"
+	"github.com/zekurio/alloy/server/internal/media/mediatest"
 	"github.com/zekurio/alloy/server/internal/oidc"
 	"github.com/zekurio/alloy/server/internal/storage"
 	"github.com/zekurio/alloy/server/internal/testutil"
 )
-
-func TestDeletionStateSharesOneRun(t *testing.T) {
-	s := NewDeletionState()
-	release := make(chan struct{})
-	started := make(chan struct{})
-	var runs atomic.Int32
-	op := func(ctx context.Context) (DeletionResult, error) {
-		if runs.Add(1) == 1 {
-			close(started)
-		}
-		<-release
-		return AccountDeleted, nil
-	}
-
-	var wg sync.WaitGroup
-	results := make([]DeletionResult, 3)
-	errs := make([]error, 3)
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		results[0], errs[0] = s.Run(context.Background(), "u", op)
-	}()
-	<-started
-	for i := 1; i < 3; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			results[i], errs[i] = s.Run(context.Background(), "u", func(context.Context) (DeletionResult, error) {
-				t.Error("a joining caller ran its own deletion")
-				return AccountNotFound, nil
-			})
-		}()
-	}
-	// Reactivations are refused while the run lasts; other accounts are not.
-	if ok, _ := s.WithInactive("u", func() error { t.Error("guarded fn ran"); return nil }); ok {
-		t.Fatal("WithInactive allowed during a deletion")
-	}
-	if ok, err := s.WithInactive("other", func() error { return nil }); !ok || err != nil {
-		t.Fatal("another account was blocked")
-	}
-	waitFor(t, func() bool { return s.joined("u") == 2 })
-	close(release)
-	wg.Wait()
-	for i := range results {
-		if results[i] != AccountDeleted || errs[i] != nil {
-			t.Fatalf("caller %d: %v %v", i, results[i], errs[i])
-		}
-	}
-	if runs.Load() != 1 {
-		t.Fatalf("%d runs", runs.Load())
-	}
-	if s.Active("u") {
-		t.Fatal("run still registered")
-	}
-	// A later deletion is a new run.
-	if _, err := s.Run(context.Background(), "u", func(context.Context) (DeletionResult, error) { runs.Add(1); return AccountNotFound, nil }); err != nil || runs.Load() != 2 {
-		t.Fatal("no new run after the first finished")
-	}
-}
-
-func TestDeletionStateWaitsForActivities(t *testing.T) {
-	s := NewDeletionState()
-	inside := make(chan struct{})
-	release := make(chan struct{})
-	go func() {
-		s.WithInactive("u", func() error { //nolint:errcheck
-			close(inside)
-			<-release
-			return nil
-		})
-	}()
-	<-inside
-
-	var ran atomic.Bool
-	runDone := make(chan struct{})
-	go func() {
-		defer close(runDone)
-		s.Run(context.Background(), "u", func(context.Context) (DeletionResult, error) { //nolint:errcheck
-			ran.Store(true)
-			return AccountDeleted, nil
-		})
-	}()
-	time.Sleep(50 * time.Millisecond)
-	if ran.Load() {
-		t.Fatal("deletion started while a guarded mutation ran")
-	}
-	if ok, _ := s.WithInactive("u", func() error { return nil }); ok {
-		t.Fatal("a new guarded mutation started after the deletion was registered")
-	}
-	close(release)
-	<-runDone
-	if !ran.Load() {
-		t.Fatal("deletion never ran")
-	}
-}
-
-func waitFor(t *testing.T, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatal("condition not reached")
-		}
-		time.Sleep(time.Millisecond)
-	}
-}
-
-func TestDeletionStateJoinerContext(t *testing.T) {
-	s := NewDeletionState()
-	release := make(chan struct{})
-	started := make(chan struct{})
-	go s.Run(context.Background(), "u", func(context.Context) (DeletionResult, error) { //nolint:errcheck
-		close(started)
-		<-release
-		return AccountDeleted, nil
-	})
-	<-started
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := s.Run(ctx, "u", nil); !errors.Is(err, context.Canceled) {
-		t.Fatalf("joiner with a cancelled context: %v", err)
-	}
-	close(release)
-}
 
 func TestArchiveEntryName(t *testing.T) {
 	cases := []struct{ id, title, contentType, want string }{
@@ -170,36 +45,10 @@ func TestArchiveEntryName(t *testing.T) {
 	}
 }
 
-func TestConditionalUploadMatches(t *testing.T) {
-	url := "/api/v1/assets/users/x?v=1"
-	other := "/api/v1/assets/users/y?v=2"
-	cases := []struct {
-		name     string
-		current  *string
-		revision string
-		expected *AssetExpectation
-		want     bool
-	}{
-		{"unconditional", &url, "r1", nil, true},
-		{"same", &url, "r1", &AssetExpectation{CurrentURL: &url, Revision: "r1"}, true},
-		{"both empty", nil, "r1", &AssetExpectation{Revision: "r1"}, true},
-		{"revision moved", nil, "r2", &AssetExpectation{Revision: "r1"}, false},
-		{"url appeared", &url, "r1", &AssetExpectation{Revision: "r1"}, false},
-		{"url changed", &other, "r1", &AssetExpectation{CurrentURL: &url, Revision: "r1"}, false},
-	}
-	for _, tc := range cases {
-		if got := ConditionalUploadMatches(tc.current, tc.revision, tc.expected); got != tc.want {
-			t.Errorf("%s: got %v", tc.name, got)
-		}
-	}
-}
-
 func TestParseThemeInput(t *testing.T) {
 	input, err := ParseThemeInput([]byte(`{"name":" N ","guided":false,"extra":1,
 		"variants":[{"id":"a","name":"  V ","appearance":"light","colors":{"text":"#000000","background":"#ffffff"}}]}`), "request body")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	if input.Name != "N" || *input.Variants[0].Name != "V" || *input.Variants[0].Colors.Text != "#000000" {
 		t.Fatalf("parsed %+v", input)
 	}
@@ -229,22 +78,9 @@ type domainFixture struct {
 
 func newDomainFixture(t *testing.T, avatars *oidc.AvatarFetcher) *domainFixture {
 	t.Helper()
-	if _, err := exec.LookPath("ffmpeg"); err != nil {
-		t.Skip("ffmpeg not on PATH")
-	}
-	ctx := context.Background()
+	testutil.RequireTool(t, "ffmpeg")
 	pool := testutil.DB(t)
-	e := testutil.Env(t, "postgres://unused", nil)
-	cfg, err := config.Load(ctx, pool, e, logx.Discard())
-	if err != nil {
-		t.Fatal(err)
-	}
-	store, err := storage.New(e.Storage, pool, logx.Discard())
-	if err != nil {
-		t.Fatal(err)
-	}
-	tools := media.NewTools(e.Transcode)
-	tools.Logger = logx.Discard()
+	cfg, store, tools := mediatest.Setup(t, pool, nil)
 	sessions := testutil.Sessions(pool)
 	id := identity.New(identity.Options{Pool: pool, Settings: cfg, Sessions: sessions, Log: logx.Discard()})
 	return &domainFixture{
@@ -252,7 +88,6 @@ func newDomainFixture(t *testing.T, avatars *oidc.AvatarFetcher) *domainFixture 
 		storage: store,
 		accounts: New(Options{
 			Pool: pool, Settings: cfg, Storage: store, Media: tools, Identity: id,
-			Clips:   ClipDeleterFunc(func(context.Context, string) (bool, error) { return false, nil }),
 			Avatars: avatars, TempDir: t.TempDir(), Log: logx.Discard(),
 		}),
 	}
@@ -266,19 +101,13 @@ func pngData(t *testing.T) []byte {
 	}
 	img.Set(0, 0, color.White)
 	var buf bytes.Buffer
-	if err := png.Encode(&buf, img); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, png.Encode(&buf, img))
 	return buf.Bytes()
 }
 
 func (f *domainFixture) userImage(t *testing.T, userID string) *string {
 	t.Helper()
-	var image *string
-	if err := f.pool.QueryRow(context.Background(), `select image from "user" where id = $1`, userID).Scan(&image); err != nil {
-		t.Fatal(err)
-	}
-	return image
+	return testutil.Value[*string](t, f.pool, `select image from "user" where id = $1`, userID)
 }
 
 func TestSyncOAuthAvatar(t *testing.T) {
@@ -290,6 +119,10 @@ func TestSyncOAuthAvatar(t *testing.T) {
 		case "/avatar.png":
 			w.Header().Set("Content-Type", "image/png")
 			w.Write(data) //nolint:errcheck
+		case "/partial":
+			w.Header().Set("Content-Type", "image/png")
+			w.Header().Set("Content-Length", "4096")
+			w.Write(data[:20])
 		case "/gif":
 			w.Header().Set("Content-Type", "image/gif")
 			w.Write([]byte("GIF89a....")) //nolint:errcheck
@@ -303,9 +136,7 @@ func TestSyncOAuthAvatar(t *testing.T) {
 	ctx := context.Background()
 
 	user := testutil.CreateUser(t, f.pool, testutil.UserOptions{})
-	if err := f.accounts.SyncOAuthAvatar(ctx, user.ID, server.URL+"/avatar.png"); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, f.accounts.syncOAuthAvatar(ctx, user.ID, server.URL+"/avatar.png"))
 	image := f.userImage(t, user.ID)
 	if image == nil || !strings.HasPrefix(*image, storage.UserAssetPathPrefix) {
 		t.Fatalf("avatar not set: %v", image)
@@ -313,9 +144,7 @@ func TestSyncOAuthAvatar(t *testing.T) {
 
 	// An account with an avatar is left alone, without a download.
 	before := hits.Load()
-	if err := f.accounts.SyncOAuthAvatar(ctx, user.ID, server.URL+"/avatar.png"); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, f.accounts.syncOAuthAvatar(ctx, user.ID, server.URL+"/avatar.png"))
 	if hits.Load() != before || *f.userImage(t, user.ID) != *image {
 		t.Fatal("existing avatar replaced")
 	}
@@ -323,13 +152,18 @@ func TestSyncOAuthAvatar(t *testing.T) {
 	// An unsupported image is skipped; a failed download is an error the
 	// syncer only logs.
 	other := testutil.CreateUser(t, f.pool, testutil.UserOptions{})
-	if err := f.accounts.SyncOAuthAvatar(ctx, other.ID, server.URL+"/gif"); err != nil {
+	if err := f.accounts.syncOAuthAvatar(ctx, other.ID, server.URL+"/gif"); err != nil {
 		t.Fatalf("unsupported avatar: %v", err)
 	}
-	if err := f.accounts.SyncOAuthAvatar(ctx, other.ID, server.URL+"/missing"); err == nil {
-		t.Fatal("404 avatar not reported")
+	if err := f.accounts.syncOAuthAvatar(ctx, other.ID, server.URL+"/partial"); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("partial avatar: %v", err)
 	}
-	f.accounts.AvatarSyncer()(ctx, other.ID, server.URL+"/missing")
+	var warnings bytes.Buffer
+	f.accounts.deps.Log = logx.NewWriter(&warnings, false)
+	f.accounts.SyncAvatar(ctx, other.ID, server.URL+"/missing")
+	if !strings.Contains(warnings.String(), other.ID) || !strings.Contains(warnings.String(), "avatar sync failed") {
+		t.Fatalf("failed avatar not reported for this account: %s", warnings.String())
+	}
 	if f.userImage(t, other.ID) != nil {
 		t.Fatal("avatar set from a failed sync")
 	}
@@ -338,11 +172,16 @@ func TestSyncOAuthAvatar(t *testing.T) {
 	guarded := newDomainFixture(t, oidc.NewAvatarFetcher(false))
 	third := testutil.CreateUser(t, guarded.pool, testutil.UserOptions{})
 	before = hits.Load()
-	if err := guarded.accounts.SyncOAuthAvatar(ctx, third.ID, server.URL+"/avatar.png"); err != nil {
+	if err := guarded.accounts.syncOAuthAvatar(ctx, third.ID, server.URL+"/avatar.png"); err != nil {
 		t.Fatalf("non-public address: %v", err)
 	}
 	if hits.Load() != before || guarded.userImage(t, third.ID) != nil {
 		t.Fatal("guarded fetcher reached loopback")
+	}
+	for _, dir := range []string{f.accounts.deps.TempDir, guarded.accounts.deps.TempDir} {
+		if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+			t.Errorf("avatar temporary files: %v, %v", files, err)
+		}
 	}
 }
 
@@ -352,36 +191,38 @@ func TestUploadUserAssetConditionalRejection(t *testing.T) {
 	f := newDomainFixture(t, nil)
 	ctx := context.Background()
 	user := testutil.CreateUser(t, f.pool, testutil.UserOptions{})
+	data := pngData(t)
 	path := t.TempDir() + "/a.png"
-	if err := os.WriteFile(path, pngData(t), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	image := &SpooledImage{Path: path, Size: int64(len(pngData(t))), ContentType: media.ContentTypePNG}
+	testutil.NoError(t, os.WriteFile(path, data, 0600))
+	image := &imageupload.File{Path: path, Size: int64(len(data)), ContentType: media.ContentTypePNG}
 
-	got, err := f.accounts.UploadUserAsset(ctx, user.ID, storage.AssetAvatar, image, &AssetExpectation{Revision: "stale"})
-	if err != nil {
-		t.Fatal(err)
+	rev := testutil.Value[string](t, f.pool, `select updated_at::text from "user" where id = $1`, user.ID)
+	cases := []struct {
+		actual   *string
+		expected assetExpectation
+	}{
+		{nil, assetExpectation{Revision: "stale"}},
+		{nil, assetExpectation{Revision: rev, CurrentURL: new("")}},
+		{new("/current"), assetExpectation{Revision: rev}},
+		{new("/current"), assetExpectation{Revision: rev, CurrentURL: new("/other")}},
 	}
-	if got.Image != nil || f.userImage(t, user.ID) != nil {
-		t.Fatal("stale conditional upload landed")
+	for _, tc := range cases {
+		testutil.Exec(t, f.pool, `update "user" set image=$2 where id=$1`, user.ID, tc.actual)
+		got, err := f.accounts.uploadUserAsset(ctx, user.ID, storage.AssetAvatar, image, &tc.expected)
+		testutil.NoError(t, err)
+		if !reflect.DeepEqual(got.Image, tc.actual) || !reflect.DeepEqual(f.userImage(t, user.ID), tc.actual) {
+			t.Fatalf("stale upload landed: %+v", tc)
+		}
 	}
-	var reason, source string
-	err = f.pool.QueryRow(ctx,
-		`select reason, source_type from storage_deletion where namespace = 'assets' and next_attempt_at <= now()`,
-	).Scan(&reason, &source)
-	if err != nil {
-		t.Fatalf("rejected object not queued: %v", err)
+	queued := testutil.Value[int](t, f.pool, `select count(*) from storage_deletion where namespace = 'assets'
+		and next_attempt_at <= now() and reason = 'conditional user asset upload rejected' and source_type = $1`, storage.SourcePrewrite)
+	if queued != len(cases) {
+		t.Fatalf("queued %d rejected objects, want %d", queued, len(cases))
 	}
-	if reason != "conditional user asset upload rejected" || source != storage.SourcePrewrite {
-		t.Fatalf("queued %q from %q", reason, source)
-	}
-}
-
-func TestDeleteUserAccountNotFound(t *testing.T) {
-	f := newDomainFixture(t, nil)
-	result, err := f.accounts.DeleteUserAccount(context.Background(), "00000000-0000-4000-8000-000000000000", identity.DisabledByAdministrator)
-	if err != nil || result != AccountNotFound {
-		t.Fatalf("got %v %v", result, err)
+	got, err := f.accounts.uploadUserAsset(ctx, user.ID, storage.AssetAvatar, image, &assetExpectation{Revision: rev, CurrentURL: new("/current")})
+	testutil.NoError(t, err)
+	if got.Image == nil || !strings.HasPrefix(*got.Image, storage.UserAssetPathPrefix) {
+		t.Fatalf("matching upload did not land: %+v", got)
 	}
 }
 
@@ -407,24 +248,18 @@ func TestWriteClipsArchiveStops(t *testing.T) {
 	user := testutil.CreateUser(t, f.pool, testutil.UserOptions{})
 	for i := range 3 {
 		var id string
-		if err := f.pool.QueryRow(ctx,
+		testutil.NoError(t, f.pool.QueryRow(ctx,
 			`insert into clip (author_id, title, created_at) values ($1, 'c', now() + make_interval(secs => $2)) returning id`,
-			user.ID, i).Scan(&id); err != nil {
-			t.Fatal(err)
-		}
+			user.ID, i).Scan(&id))
 		key := storage.ClipAssetDir(id) + "/source.mp4"
 		if _, err := f.storage.Clips.Put(key, bytes.NewReader(bytes.Repeat([]byte{byte(i)}, 100_000))); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := f.pool.Exec(ctx, `update clip set source_key = $2, source_content_type = 'video/mp4' where id = $1`, id, key); err != nil {
-			t.Fatal(err)
-		}
+		testutil.Exec(t, f.pool, `update clip set source_key = $2, source_content_type = 'video/mp4' where id = $1`, id, key)
 	}
 
 	var full bytes.Buffer
-	if err := f.accounts.WriteClipsArchive(ctx, user.ID, &full); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, f.accounts.WriteClipsArchive(ctx, user.ID, &full))
 	w := &failingWriter{limit: 150_000}
 	if err := f.accounts.WriteClipsArchive(ctx, user.ID, w); !errors.Is(err, errClientGone) {
 		t.Fatalf("failed write: %v", err)
@@ -438,13 +273,4 @@ func TestWriteClipsArchiveStops(t *testing.T) {
 	if err := f.accounts.WriteClipsArchive(cancelled, user.ID, io.Discard); err == nil {
 		t.Fatal("cancelled archive did not stop")
 	}
-}
-
-func (s *DeletionState) joined(userID string) int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if run := s.active[userID]; run != nil {
-		return run.joined
-	}
-	return 0
 }

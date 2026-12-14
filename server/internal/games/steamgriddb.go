@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -66,11 +67,7 @@ var AssetRoles = [...]string{RoleHero, RoleGrid, RoleLogo, RoleIcon}
 
 // IsAssetRole reports whether role names an artwork slot.
 func IsAssetRole(role string) bool {
-	switch role {
-	case RoleHero, RoleGrid, RoleLogo, RoleIcon:
-		return true
-	}
-	return false
+	return slices.Contains(AssetRoles[:], role)
 }
 
 // One listing per artwork role. Heroes and grids are filtered to the frames
@@ -252,7 +249,7 @@ func (c *Client) Search(ctx context.Context, query string) ([]SearchResult, erro
 	if c.apiKey == "" {
 		return []SearchResult{}, nil
 	}
-	endpoint := c.baseURL + "/search/autocomplete/" + encodeURIComponent(query)
+	endpoint := c.baseURL + "/search/autocomplete/" + httpx.EncodeURIComponent(query)
 	return c.searches.load(ctx, endpoint, false, func(ctx context.Context) ([]SearchResult, error) {
 		var raw []searchResultJSON
 		found, err := c.request(ctx, endpoint, &raw)
@@ -322,32 +319,25 @@ func (c *Client) Assets(ctx context.Context, id int32, role string, fresh bool) 
 	})
 }
 
-// assetFetch is the first asset of one role, telling "SteamGridDB lists
-// none" (asset nil, err nil) apart from "the listing failed" (err set).
-// Callers that persist artwork keep what they have on failure instead of
-// clearing it.
+// A successful empty listing clears artwork. A failed one keeps the stored URL.
 type assetFetch struct {
-	asset *Asset
-	err   error
+	url *string
+	err error
 }
 
-func (f assetFetch) url() *string {
-	if f.asset == nil {
-		return nil
+func (f assetFetch) orPrevious(stored *string) *string {
+	if f.err != nil {
+		return stored
 	}
-	u := f.asset.URL
-	return &u
+	return f.url
 }
 
 func (c *Client) firstAsset(ctx context.Context, id int32, role string) assetFetch {
 	assets, err := c.Assets(ctx, id, role, false)
-	if err != nil {
+	if err != nil || len(assets) == 0 {
 		return assetFetch{err: err}
 	}
-	if len(assets) == 0 {
-		return assetFetch{}
-	}
-	return assetFetch{asset: &assets[0]}
+	return assetFetch{url: new(assets[0].URL)}
 }
 
 type searchResultJSON struct {
@@ -515,23 +505,6 @@ func isAbsoluteURL(value string) bool {
 	return err == nil && u.Scheme != "" && u.Host != ""
 }
 
-// encodeURIComponent escapes like JavaScript's function of that name, so a
-// query is sent (and cached) the way SteamGridDB has always received it.
-func encodeURIComponent(s string) string {
-	const unreserved = "-_.!~*'()"
-	var b strings.Builder
-	b.Grow(len(s))
-	for i := 0; i < len(s); i++ {
-		ch := s[i]
-		if ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' || strings.IndexByte(unreserved, ch) >= 0 {
-			b.WriteByte(ch)
-			continue
-		}
-		fmt.Fprintf(&b, "%%%02X", ch)
-	}
-	return b.String()
-}
-
 // endpointCache holds the answers of one endpoint, keyed by URL. Entries
 // expire after the endpoint's TTL; the least recently used go first once the
 // cache is full. Loads of a URL already loading share that load.
@@ -542,7 +515,7 @@ type endpointCache[V any] struct {
 
 	mu      sync.Mutex
 	entries map[string]*list.Element
-	order   *list.List // front = most recently used
+	order   list.List // front = most recently used
 	loads   flight[string, V]
 }
 
@@ -558,7 +531,6 @@ func newEndpointCache[V any](ttl time.Duration, maxEntries int, now func() time.
 		maxEntries: maxEntries,
 		now:        now,
 		entries:    make(map[string]*list.Element),
-		order:      list.New(),
 	}
 }
 

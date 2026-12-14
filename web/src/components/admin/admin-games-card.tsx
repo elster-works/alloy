@@ -12,7 +12,6 @@ import {
 import { api } from "@/api/client"
 import { ListEmpty } from "@/components/feedback/empty-state"
 import { t } from "@/i18n"
-import { errorMessage } from "@/lib/error-message"
 import { Button } from "@/ui/components/button"
 import { Card } from "@/ui/components/card"
 import { ConfirmDeleteDialog } from "@/ui/components/confirm-delete-dialog"
@@ -32,9 +31,8 @@ import {
   newGamesFirst,
   type AdminGameRow,
 } from "./admin-game-data"
-import { CreateGameDialog, EditGameDialog } from "./admin-game-dialogs"
+import { GameDialog } from "./admin-game-dialogs"
 import { adminLoadError } from "./admin-load-error"
-import { createMutation } from "./admin-mutation"
 
 export function AdminGamesCard() {
   const serverGames = createMemo(() => getAdminGames())
@@ -79,7 +77,7 @@ export function AdminGamesCard() {
                 aria-label={t("Search games")}
               />
             </InputGroup>
-            <CreateGameDialog />
+            <GameDialog />
           </div>
         </div>
 
@@ -138,17 +136,15 @@ function AdminGameCard(props: { game: AdminGameRow }) {
 const deleteGame = action(async function* (gameId: string) {
   await api.deleteAdminGame({ path: { gameId } })
   yield
-  // Dropping the row from the list unmounts it, and its dialog with it.
   invalidateAdminGames()
 })
 
 function GameActions(props: { game: AdminGameRow }) {
   const [deleteOpen, setDeleteOpen] = createSignal(false)
-  const remove = createMutation(() => deleteGame(props.game.id))
 
   return (
     <div class="flex shrink-0 items-center gap-1.5">
-      <EditGameDialog game={props.game} />
+      <GameDialog game={props.game} />
       <Button
         type="button"
         variant="ghost"
@@ -167,23 +163,15 @@ function GameActions(props: { game: AdminGameRow }) {
       </Button>
       <ConfirmDeleteDialog
         open={deleteOpen()}
-        onOpenChange={(open) => {
-          setDeleteOpen(open)
-          if (!open) remove.reset()
-        }}
+        onOpenChange={setDeleteOpen}
         title={t("Delete this game?")}
         description={t(
           "The game and its artwork will be removed. This can't be undone.",
         )}
         confirmLabel={t("Delete")}
         pendingLabel={t("Deleting")}
-        pending={remove.pending()}
-        error={
-          remove.error()
-            ? errorMessage(remove.error(), t("Couldn't delete game"))
-            : null
-        }
-        onConfirm={() => remove.mutate()}
+        fallbackError={t("Couldn't delete game")}
+        onConfirm={() => deleteGame(props.game.id)}
       >
         <DeleteGamePreview game={props.game} />
       </ConfirmDeleteDialog>

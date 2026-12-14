@@ -1,8 +1,7 @@
-import { useNavigate } from "@solidjs/router"
 import { Dynamic } from "@solidjs/web"
 import { createSignal, Show, type Accessor } from "solid-js"
 
-import type { ClipPrivacy, UpdateClipRequest } from "@/api/schema.gen"
+import type { ClipPrivacy } from "@/api/schema.gen"
 import {
   type ClipMetadataDraft,
   useClipMetadataDraft,
@@ -12,7 +11,6 @@ import { t } from "@/i18n"
 import { absoluteClipHref } from "@/lib/app-paths"
 import { type ClipRow, updateClip } from "@/lib/clip-queries"
 import { copyTextToClipboard } from "@/lib/clipboard"
-import { librarySearchHref } from "@/lib/library-search"
 import { useActionFeedback } from "@/lib/use-action-feedback"
 import { Button } from "@/ui/components/button"
 import { Callout } from "@/ui/components/callout"
@@ -32,16 +30,14 @@ import {
   Link2OffIcon,
   SaveIcon,
 } from "@/ui/icons"
+import { isPlainPrimaryClick } from "@/ui/lib/link-click"
 
 import {
   profileVisibilityIntent,
   type VisibilityIntent,
   visibilityFeedbackIntent,
 } from "./library-clip-visibility"
-import {
-  leaveEditorWithoutPrompt,
-  useLibrarySearch,
-} from "./library-entry-navigation"
+import type { LibraryNavigation } from "./library-entry-navigation"
 import { ClipFileLocation } from "./library-file-location"
 
 type VisibilityAction = {
@@ -91,9 +87,10 @@ const VISIBILITY_ACTIONS = {
   },
 } as const satisfies Record<VisibilityIntent, VisibilityAction>
 
-/** Shared by the tabs container and the details form it hosts. */
+/** One draft and the same actions for desktop and touch layouts. */
 export interface ClipDetailsProps {
   row: ClipRow
+  navigation: LibraryNavigation
   canManage: boolean
   onRequestDelete: () => void
   deleting: boolean
@@ -102,8 +99,8 @@ export interface ClipDetailsProps {
   /** True while the media edit is being saved. */
   mediaPending: boolean
   mediaError: string | null
-  /** Save the media edit with the metadata fields. */
-  onSaveMedia: () => void
+  /** The touch trimmer stays open until the edit is saved. */
+  onSaveMedia: () => Promise<boolean>
   /**
    * The metadata draft, owned by the editor so its edits outlive this sheet
    * (the touch layout swaps it out for the trimmer) and count as unsaved.
@@ -115,29 +112,17 @@ export interface ClipDetailsProps {
 export function useClipRowMetadataDraft(
   row: Accessor<ClipRow>,
 ): ClipMetadataDraft {
-  return useClipMetadataDraft(
-    () => ({
-      title: row().title,
-      description: row().description ?? "",
-      game: row().gameRef,
-      mentions: row().mentions ?? [],
-      tags: row().tags,
-    }),
-    () => ({
-      title: row().title,
-      description: row().description ?? "",
-      gameId: row().gameRef?.id ?? null,
-      mentionIds: (row().mentions ?? []).map((mention) => mention.id),
-      tags: row().tags,
-    }),
-  )
+  return useClipMetadataDraft(() => ({
+    title: row().title,
+    description: row().description ?? "",
+    game: row().gameRef,
+    mentions: row().mentions ?? [],
+    tags: row().tags,
+  }))
 }
 
 /** Metadata sheet: the dialog editor's fields and dirty tracking, inline. */
 export function ClipEditorDetails(props: ClipDetailsProps) {
-  const metadata = () => props.metadata
-  const navigate = useNavigate()
-  const librarySearch = useLibrarySearch()
   const saveFeedback = useActionFeedback()
   const visibilityFeedback = useActionFeedback()
   const [activeVisibilityIntent, setActiveVisibilityIntent] =
@@ -179,18 +164,11 @@ export function ClipEditorDetails(props: ClipDetailsProps) {
   // Save commits everything outstanding at once: the field edits and any
   // pending media edit from the stage. The two server calls are independent.
   const handleSave = () => {
-    const draft = metadata()
+    const draft = props.metadata
     if (saving() || props.mediaPending || draft.titleInvalid()) return
-    if (props.canSaveMedia) props.onSaveMedia()
-    if (!draft.dirty()) return
-    const input: UpdateClipRequest = {}
-    if (draft.titleChanged()) input.title = draft.normalizedTitle()
-    if (draft.descriptionChanged()) {
-      input.description = draft.normalizedDescription()
-    }
-    if (draft.gameChanged()) input.gameId = draft.game()?.id ?? null
-    if (draft.mentionsChanged()) input.mentionedUserIds = draft.mentionIds()
-    if (draft.tagsChanged()) input.tags = draft.tags()
+    if (props.canSaveMedia) void props.onSaveMedia()
+    const input = draft.changes()
+    if (!input) return
     const clipId = props.row.id
     void saveFeedback.run(async () => {
       await updateClip(clipId, input)
@@ -211,14 +189,11 @@ export function ClipEditorDetails(props: ClipDetailsProps) {
       )
     ]
 
-  const primaryPublishes = () => !metadata().dirty() && !props.canSaveMedia
+  const primaryPublishes = () => !props.metadata.dirty() && !props.canSaveMedia
   const primaryDisabled = () =>
     primaryPublishes()
       ? visibilityPending() || props.deleting
-      : (!metadata().dirty() && !props.canSaveMedia) ||
-        metadata().titleInvalid() ||
-        saving() ||
-        props.mediaPending
+      : props.metadata.titleInvalid() || saving() || props.mediaPending
   const primaryLabel = () =>
     primaryPublishes()
       ? visibilityPending()
@@ -231,30 +206,18 @@ export function ClipEditorDetails(props: ClipDetailsProps) {
     primaryPublishes() ? profileVisibilityAction().icon : SaveIcon
   const primaryFeedback = () =>
     primaryPublishes() ? visibilityFeedback.feedback() : saveFeedback.feedback()
-  const actionError = () => {
-    const save = saveFeedback.feedback()
-    if (save.state === "error") return save.message
-    const visibility = visibilityFeedback.feedback()
-    if (visibility.state === "error") return visibility.message
-    return props.mediaError
-  }
-  const cancelHref = () => librarySearchHref("/library", librarySearch())
+  const actionError = () =>
+    saveFeedback.feedback().message ??
+    visibilityFeedback.feedback().message ??
+    props.mediaError
+  const actionsDisabled = () =>
+    props.deleting || saving() || visibilityPending()
 
   return (
     <div class="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-4">
       <ClipMetadataEditor
-        title={metadata().title()}
-        onTitleChange={(value) => metadata().setTitle(value)}
-        description={metadata().description()}
-        onDescriptionChange={(value) => metadata().setDescription(value)}
-        game={metadata().game()}
-        onGameChange={(game) => metadata().setGame(game)}
-        mentions={metadata().mentions()}
-        onMentionsChange={(mentions) => metadata().setMentions(mentions)}
-        tags={metadata().tags()}
-        onTagsChange={(tags) => metadata().setTags(tags)}
+        draft={props.metadata}
         disabled={saving() || !props.canManage}
-        titleInvalid={metadata().titleInvalid()}
       />
 
       <Show when={actionError()}>
@@ -268,17 +231,9 @@ export function ClipEditorDetails(props: ClipDetailsProps) {
 
       <ClipFileLocation
         row={props.row}
-        deleteAction={
-          props.canManage
-            ? {
-                disabled: props.deleting || saving() || visibilityPending(),
-                label: t("Delete clip"),
-                pending: props.deleting,
-                pendingLabel: t("Deleting..."),
-                onSelect: () => props.onRequestDelete(),
-              }
-            : null
-        }
+        onDelete={props.canManage ? props.onRequestDelete : undefined}
+        deleting={props.deleting}
+        disabled={actionsDisabled()}
       />
 
       <Show when={props.canManage}>
@@ -286,26 +241,16 @@ export function ClipEditorDetails(props: ClipDetailsProps) {
           <Button
             type="button"
             variant="ghost"
-            disabled={props.deleting || saving() || visibilityPending()}
+            disabled={actionsDisabled()}
             class={visibilityPending() ? "disabled:opacity-100" : undefined}
             render={(buttonProps) => (
               <a
                 {...buttonProps}
-                href={cancelHref()}
+                href={props.navigation.gridHref()}
                 onClick={(event) => {
-                  // Modified clicks open the link elsewhere; nothing to guard.
-                  if (
-                    event.button !== 0 ||
-                    event.metaKey ||
-                    event.ctrlKey ||
-                    event.shiftKey ||
-                    event.altKey
-                  ) {
-                    return
-                  }
+                  if (!isPlainPrimaryClick(event)) return
                   event.preventDefault()
-                  // Cancel drops the edits on purpose, so it doesn't ask.
-                  leaveEditorWithoutPrompt(() => navigate(cancelHref()))
+                  props.navigation.cancel()
                 }}
               />
             )}

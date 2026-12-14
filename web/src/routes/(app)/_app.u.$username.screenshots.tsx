@@ -1,7 +1,8 @@
 import type { RouteProps } from "@solidjs/router"
 
+import { userProfileHref } from "@/lib/app-paths"
 import { parseProfileClipSearch } from "@/lib/profile-all-search"
-import { useRouteSearch } from "@/lib/route-search"
+import { searchHref, useRouteSearch } from "@/lib/route-search"
 
 import { Navigate } from "../navigate"
 
@@ -14,12 +15,12 @@ export default function ProfileScreenshotsRedirect(
 ) {
   const search = useRouteSearch(parseProfileClipSearch)
   const href = () => {
-    const query = new URLSearchParams()
     const { sort, game } = search()
-    if (sort) query.set("sort", sort)
-    if (game) query.set("game", game)
-    query.set("media", "image")
-    return `/u/${encodeURIComponent(props.params.username)}/all?${query}`
+    return searchHref(`${userProfileHref(props.params.username)}/all`, {
+      sort,
+      game,
+      media: "image",
+    })
   }
   return <Navigate href={href()} />
 }

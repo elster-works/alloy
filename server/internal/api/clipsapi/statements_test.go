@@ -12,9 +12,9 @@ import (
 // that adds a round trip shows up here.
 func TestStatementCounts(t *testing.T) {
 	f := newFixture(t)
-	owner, client := f.user(testutil.UserOptions{})
-	_, admin := f.user(testutil.UserOptions{Role: "admin"})
-	friend := testutil.CreateUser(t, f.pool, testutil.UserOptions{})
+	owner, client := f.NewUser(testutil.UserOptions{})
+	_, admin := f.NewUser(testutil.UserOptions{Role: "admin"})
+	friend := testutil.CreateUser(t, f.Pool, testutil.UserOptions{})
 	client.Get(clipPath(missingID)) // warm the pool's connections
 
 	ready := f.clip(clipSeed{Author: owner.ID})

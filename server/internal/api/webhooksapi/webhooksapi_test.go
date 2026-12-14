@@ -28,7 +28,7 @@ func setup(t *testing.T) fixture {
 	service := webhooks.New(webhooks.Options{Pool: pool, PublicServerURL: "https://alloy.example", Log: logx.Discard()})
 	t.Cleanup(service.Stop)
 	r := httpx.NewRouter("/api/v1")
-	webhooksapi.New(webhooksapi.Deps{Sessions: sessions, Webhooks: service}).Register(r)
+	webhooksapi.API{Sessions: sessions, Webhooks: service}.Register(r)
 
 	status := new(atomic.Int32)
 	status.Store(http.StatusNoContent)
@@ -41,36 +41,25 @@ func setup(t *testing.T) fixture {
 	}))
 	t.Cleanup(endpoint.Close)
 
-	anon := testutil.Serve(t, sessions.Attach(r))
-	admin := testutil.CreateUser(t, pool, testutil.UserOptions{Role: "admin"})
-	user := testutil.CreateUser(t, pool, testutil.UserOptions{})
-	f := fixture{
-		admin:    anon.As(testutil.SessionCookie(t, pool, admin.ID)),
-		user:     anon.As(testutil.SessionCookie(t, pool, user.ID)),
-		anon:     anon,
-		endpoint: endpoint,
-		status:   status,
-	}
-	spectest.AssertRoutesInSpec(t, r.Routes())
-	return f
+	site := testutil.ServeSite(t, pool, sessions.Attach(r))
+	_, admin := site.NewUser(testutil.UserOptions{Role: "admin"})
+	_, user := site.NewUser(testutil.UserOptions{})
+	return fixture{admin: admin, user: user, anon: site.Client, endpoint: endpoint, status: status}
 }
 
 type wireWebhook struct {
-	ID        string  `json:"id"`
-	URL       string  `json:"url"`
-	Name      string  `json:"name"`
-	SecretSet bool    `json:"secretSet"`
-	Enabled   bool    `json:"enabled"`
-	Error     *string `json:"lastDeliveryError"`
+	ID        string `json:"id"`
+	URL       string `json:"url"`
+	Name      string `json:"name"`
+	SecretSet bool   `json:"secretSet"`
+	Enabled   bool   `json:"enabled"`
 }
 
 func create(t *testing.T, f fixture, body map[string]any) wireWebhook {
 	t.Helper()
 	res := f.admin.Do("POST", "/api/v1/admin/webhooks", spectest.Request(t, "createAdminWebhook", body))
 	spectest.Check(t, res.Expect(t, 201), "createAdminWebhook")
-	var out wireWebhook
-	res.JSON(t, &out)
-	return out
+	return testutil.ReadJSON[wireWebhook](t, res)
 }
 
 func TestListAdminWebhooks(t *testing.T) {
@@ -83,10 +72,9 @@ func TestListAdminWebhooks(t *testing.T) {
 	second := create(t, f, map[string]any{"name": "b", "provider": "discord", "url": "https://discord.com/api/webhooks/1/tok"})
 
 	res = spectest.Check(t, f.admin.Get("/api/v1/admin/webhooks").Expect(t, 200), "listAdminWebhooks")
-	var list struct{ Items []wireWebhook }
-	res.JSON(t, &list)
-	if len(list.Items) != 2 || list.Items[0].ID != second.ID || list.Items[1].ID != first.ID {
-		t.Fatalf("not newest first: %+v", list.Items)
+	ids := testutil.ItemIDs(t, res)
+	if len(ids) != 2 || ids[0] != second.ID || ids[1] != first.ID {
+		t.Fatalf("not newest first: %v", ids)
 	}
 	if strings.Contains(string(res.Body), "tok") {
 		t.Fatalf("token leaked: %s", res.Body)
@@ -148,8 +136,7 @@ func TestUpdateAdminWebhook(t *testing.T) {
 	res := spectest.Check(t, patch(spectest.Request(t, "updateAdminWebhook", map[string]any{
 		"name": " renamed ", "enabled": true,
 	})).Expect(t, 200), "updateAdminWebhook")
-	var out wireWebhook
-	res.JSON(t, &out)
+	out := testutil.ReadJSON[wireWebhook](t, res)
 	if out.Name != "renamed" || !out.Enabled || !out.SecretSet {
 		t.Fatalf("after rename %+v", out)
 	}
@@ -173,7 +160,7 @@ func TestUpdateAdminWebhook(t *testing.T) {
 		t.Fatalf("code %s", res.ErrorCode())
 	}
 	res = f.admin.Do("PATCH", "/api/v1/admin/webhooks/not-a-uuid", map[string]any{"name": "x"})
-	expectBadParam(t, spectest.Check(t, res, "updateAdminWebhook"), "webhookId")
+	spectest.Check(t, res, "updateAdminWebhook").ExpectIssue(t, "webhookId")
 	res = f.admin.Do("PATCH", "/api/v1/admin/webhooks/00000000-0000-4000-8000-000000000001", map[string]any{"name": "x"})
 	spectest.Check(t, res.Expect(t, 404), "updateAdminWebhook")
 
@@ -194,7 +181,7 @@ func TestDeleteAdminWebhook(t *testing.T) {
 	spectest.Check(t, f.user.Do("DELETE", path, nil).Expect(t, 403), "deleteAdminWebhook")
 	spectest.Check(t, f.admin.Do("DELETE", path, nil).Expect(t, 204), "deleteAdminWebhook")
 	spectest.Check(t, f.admin.Do("DELETE", path, nil).Expect(t, 404), "deleteAdminWebhook")
-	expectBadParam(t, spectest.Check(t, f.admin.Do("DELETE", "/api/v1/admin/webhooks/x", nil), "deleteAdminWebhook"), "webhookId")
+	spectest.Check(t, f.admin.Do("DELETE", "/api/v1/admin/webhooks/x", nil), "deleteAdminWebhook").ExpectIssue(t, "webhookId")
 }
 
 func TestTestAdminWebhook(t *testing.T) {
@@ -228,29 +215,5 @@ func TestTestAdminWebhook(t *testing.T) {
 	spectest.Check(t, f.anon.Do("POST", path, nil).Expect(t, 401), "testAdminWebhook")
 	spectest.Check(t, f.user.Do("POST", path, nil).Expect(t, 403), "testAdminWebhook")
 	spectest.Check(t, f.admin.Do("POST", "/api/v1/admin/webhooks/00000000-0000-4000-8000-000000000001/test", nil).Expect(t, 404), "testAdminWebhook")
-	expectBadParam(t, spectest.Check(t, f.admin.Do("POST", "/api/v1/admin/webhooks/nope/test", nil), "testAdminWebhook"), "webhookId")
-}
-
-// expectBadParam checks a 400 validation_failed whose issues name the path
-// parameter param.
-func expectBadParam(t *testing.T, res *testutil.Response, param string) {
-	t.Helper()
-	res.Expect(t, 400)
-	var body struct {
-		Error struct {
-			Code    string `json:"code"`
-			Details struct {
-				Issues []httpx.Issue `json:"issues"`
-			} `json:"details"`
-		} `json:"error"`
-	}
-	res.JSON(t, &body)
-	if body.Error.Code == "validation_failed" {
-		for _, issue := range body.Error.Details.Issues {
-			if issue.Path == param {
-				return
-			}
-		}
-	}
-	t.Fatalf("%s %s: want validation_failed naming %q, got %s", res.Request.Method, res.Request.URL.Path, param, res.Body)
+	spectest.Check(t, f.admin.Do("POST", "/api/v1/admin/webhooks/nope/test", nil), "testAdminWebhook").ExpectIssue(t, "webhookId")
 }

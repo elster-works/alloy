@@ -2,7 +2,6 @@ package mediaqueue
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 
@@ -19,7 +18,7 @@ const screenshotFingerprint = "screenshot:1"
 func (q *Queue) runImageProcessing(ctx context.Context, claim *Claim) error {
 	id, runID, row := claim.ID, claim.RunID, &claim.Row
 	return q.withRunWorkspace(ctx, claim, "screenshot", func(w *runWorkspace) error {
-		if err := abortUnless(q.beginProcessing(ctx, id, runID)); err != nil {
+		if err := abortUnless(q.beginProcessing(ctx, claim)); err != nil {
 			return err
 		}
 		path := filepath.Join(w.workDir, "image")
@@ -27,19 +26,10 @@ func (q *Queue) runImageProcessing(ctx context.Context, claim *Claim) error {
 			if err := q.storage.Clips.DownloadToFile(*row.SourceKey, path); err != nil {
 				return err
 			}
-		} else {
-			key, err := selectVideoTicketKey(ctx, q.pool, id)
-			if err != nil {
-				return err
-			}
-			if key == "" {
-				return errors.New("Uploaded screenshot is missing")
-			}
-			if err := q.storage.ForClipKey(key).DownloadToFile(key, path); err != nil {
-				return err
-			}
+		} else if err := q.downloadStaged(ctx, id, path, "screenshot"); err != nil {
+			return err
 		}
-		if err := q.ensureStillPresent(ctx, id, runID); err != nil {
+		if err := q.ensureStillPresent(ctx, claim); err != nil {
 			return err
 		}
 		limits := q.config.UploadLimits()
@@ -57,21 +47,21 @@ func (q *Queue) runImageProcessing(ctx context.Context, claim *Claim) error {
 		if err != nil {
 			return err
 		}
-		if err := q.ensureStillPresent(ctx, id, runID); err != nil {
+		if err := q.ensureStillPresent(ctx, claim); err != nil {
 			return err
 		}
 		sourceKey := storage.RunScopedSourceKey(id, runID)
 		thumbKey := storage.RunScopedThumbKey(id, runID)
-		if err := w.uploads.reserve(ctx, sourceKey, thumbKey); err != nil {
+		if err := w.reserve(ctx, sourceKey, thumbKey); err != nil {
 			return err
 		}
 		if _, err := q.storage.Clips.UploadFromFile(image.PNGPath, sourceKey); err != nil {
 			return err
 		}
-		if err := q.putClipThumbnail(ctx, thumbKey, image.ThumbnailPath, w.workDir); err != nil {
+		if err := q.storage.PutClipThumbnail(ctx, q.tools, q.log, thumbKey, image.ThumbnailPath); err != nil {
 			return err
 		}
-		if err := q.ensureStillPresent(ctx, id, runID); err != nil {
+		if err := q.ensureStillPresent(ctx, claim); err != nil {
 			return err
 		}
 		ready := &readyPatch{
@@ -82,14 +72,13 @@ func (q *Queue) runImageProcessing(ctx context.Context, claim *Claim) error {
 				Width:             image.Width,
 				Height:            image.Height,
 			},
-			thumbPatch:        thumbPatch{ThumbKey: &thumbKey, ThumbBlurHash: ptr(image.BlurHash)},
+			thumbPatch:        thumbPatch{ThumbKey: &thumbKey, ThumbBlurHash: new(image.BlurHash)},
 			EncodeFingerprint: screenshotFingerprint,
 		}
-		if err := abortUnless(q.commitClipMediaReady(ctx, id, runID, ready, nil, claim.completion())); err != nil {
+		if err := abortUnless(q.commitClipMediaReady(ctx, claim, ready, nil)); err != nil {
 			return err
 		}
-		w.retain(&sourceKey)
-		w.retain(&thumbKey)
+		w.retain(&sourceKey, &thumbKey)
 		q.hub.PublishUpsert(ctx, row.AuthorID, id)
 		return nil
 	})

@@ -192,20 +192,32 @@ function parseErrorEnvelope(payload: unknown): ErrorEnvelope | null {
   }
 }
 
-async function toApiError(response: Response): Promise<ApiError> {
+export function retryAfterSeconds(header: string | null): number | null {
+  const seconds = Number(header)
+  return Number.isFinite(seconds) && seconds > 0 ? seconds : null
+}
+
+/** Upload parts use XHR for progress events. Both transports share the API error envelope. */
+export function apiErrorFromResponse(
+  response: Response | XMLHttpRequest,
+  text: string,
+): ApiError {
   let envelope: ErrorEnvelope | null = null
   try {
-    envelope = parseErrorEnvelope(await response.json())
+    envelope = parseErrorEnvelope(JSON.parse(text))
   } catch {
     // A proxy or crash answered without the JSON envelope.
   }
-  const retryAfter = Number(response.headers.get("Retry-After"))
+  const retryAfter =
+    "getResponseHeader" in response
+      ? response.getResponseHeader("Retry-After")
+      : response.headers.get("Retry-After")
   return new ApiError(
     response.status,
     envelope?.code ?? `http_${response.status}`,
     envelope?.message || response.statusText || `HTTP ${response.status}`,
     envelope?.details,
-    Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : null,
+    retryAfterSeconds(retryAfter),
   )
 }
 
@@ -242,7 +254,10 @@ async function send(
 
   const response = await fetch(buildUrl(operation, request), init)
   if (!response.ok) {
-    const error = await toApiError(response)
+    const error = apiErrorFromResponse(
+      response,
+      await response.text().catch(() => ""),
+    )
     if (error.status === 401) unauthorizedListener?.(error)
     throw error
   }

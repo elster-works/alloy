@@ -1,12 +1,37 @@
-import { type Accessor } from "solid-js"
+import { createSignal } from "solid-js"
 
-import { currentSession } from "./session"
+import { isApiError } from "@/api/client"
 
-/**
- * Whether the login and sign-up pages should render. Their guard redirects a
- * signed-in visitor, so this only matters for the moment a sign-in lands on
- * the page, before the guard moves it on.
- */
-export function useSignedOut(): Accessor<boolean> {
-  return () => !currentSession()
+import { toastAuthAttemptFailure } from "./auth-flow"
+import { AUTH_ERROR_CODES } from "./contracts"
+
+/** Success navigates away or replaces the sign-in step. Only a failure unlocks it. */
+export function useAuthAttempt(
+  action: string,
+  fallback: string,
+  options: {
+    onReactivationRequired?: () => void
+    onFailure?: () => void | Promise<void>
+  } = {},
+) {
+  const [pending, setPending] = createSignal(false)
+  async function run(task: () => Promise<unknown>) {
+    if (pending()) return
+    setPending(true)
+    try {
+      await task()
+    } catch (cause) {
+      setPending(false)
+      if (
+        isApiError(cause, AUTH_ERROR_CODES.accountReactivationRequired) &&
+        options.onReactivationRequired
+      ) {
+        options.onReactivationRequired()
+        return
+      }
+      toastAuthAttemptFailure(action, fallback, cause)
+      await options.onFailure?.()
+    }
+  }
+  return { pending, run }
 }

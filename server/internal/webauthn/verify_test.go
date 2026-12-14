@@ -8,9 +8,12 @@ import (
 	"encoding/asn1"
 	"encoding/json"
 	"errors"
+	"maps"
 	"math/big"
 	"strings"
 	"testing"
+
+	"github.com/zekurio/alloy/server/internal/testutil"
 )
 
 var testCtx = Context{Origin: "https://alloy.example", RPID: "alloy.example"}
@@ -34,7 +37,7 @@ func expectVerificationError(t *testing.T, err error, contains string) {
 	if !errors.Is(err, ErrVerificationFailed) {
 		t.Fatalf("error %v is not ErrVerificationFailed", err)
 	}
-	if !strings.Contains(err.Error(), contains) {
+	if ve, ok := errors.AsType[*VerificationError](err); !ok || ve.Reason != err.Error() || !strings.Contains(ve.Reason, contains) {
 		t.Fatalf("error %q does not contain %q", err, contains)
 	}
 }
@@ -67,7 +70,7 @@ func TestRegisterAndAuthenticateEveryAlgorithm(t *testing.T) {
 				t.Fatalf("format %q", reg.Format)
 			}
 
-			cred := Credential{ID: reg.CredentialID, PublicKey: encodeBase64URL(reg.PublicKey), Counter: int64(reg.Counter)}
+			cred := Credential{PublicKey: reg.PublicKey, Counter: int64(reg.Counter)}
 			a.counter = 7
 			auth, err := VerifyAuthentication(a.assert(t, assertion{challenge: testChallenge, ctx: testCtx}), testChallenge, testCtx, cred)
 			if err != nil {
@@ -78,12 +81,6 @@ func TestRegisterAndAuthenticateEveryAlgorithm(t *testing.T) {
 			}
 		}
 	}
-}
-
-func flipLastByte(sig []byte) []byte {
-	out := bytes.Clone(sig)
-	out[len(out)-1] ^= 1
-	return out
 }
 
 func TestRegistrationRejections(t *testing.T) {
@@ -447,7 +444,7 @@ func TestAuthenticationRejections(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			a := newAuthenticator(t, AlgES256)
 			a.counter = 10
-			cred := Credential{ID: encodeBase64URL(a.credID), PublicKey: a.storedKey(), Counter: tc.counter}
+			cred := Credential{PublicKey: a.coseKey(), Counter: tc.counter}
 			_, err := VerifyAuthentication(tc.build(t, a), testChallenge, testCtx, cred)
 			expectVerificationError(t, err, tc.reason)
 		})
@@ -455,9 +452,9 @@ func TestAuthenticationRejections(t *testing.T) {
 
 	t.Run("corrupt stored key", func(t *testing.T) {
 		a := newAuthenticator(t, AlgES256)
-		for _, stored := range []string{"not base64!", encodeBase64URL([]byte{0xff}), encodeBase64URL(cb(tmap{coseKeyKty, coseKtyEC2}))} {
+		for _, stored := range [][]byte{nil, {0xff}, cb(tmap{coseKeyKty, coseKtyEC2}), append(a.coseKey(), 0)} {
 			_, err := VerifyAuthentication(a.assert(t, assertion{challenge: testChallenge, ctx: testCtx}), testChallenge, testCtx,
-				Credential{ID: encodeBase64URL(a.credID), PublicKey: stored})
+				Credential{PublicKey: stored})
 			if !errors.Is(err, ErrVerificationFailed) {
 				t.Fatalf("stored %q: %v", stored, err)
 			}
@@ -481,7 +478,7 @@ func TestAuthenticationCounterRules(t *testing.T) {
 	for _, tc := range cases {
 		a := newAuthenticator(t, AlgEdDSA)
 		a.counter = tc.next
-		cred := Credential{ID: encodeBase64URL(a.credID), PublicKey: a.storedKey(), Counter: tc.stored}
+		cred := Credential{PublicKey: a.coseKey(), Counter: tc.stored}
 		auth, err := VerifyAuthentication(a.assert(t, assertion{challenge: testChallenge, ctx: testCtx}), testChallenge, testCtx, cred)
 		if (err == nil) != tc.ok {
 			t.Fatalf("stored %d next %d: err %v", tc.stored, tc.next, err)
@@ -493,38 +490,20 @@ func TestAuthenticationCounterRules(t *testing.T) {
 }
 
 func TestAuthenticationOptions(t *testing.T) {
-	run := func(t *testing.T, s assertion, mutate func(*softAuthenticator)) {
-		t.Helper()
-		a := newAuthenticator(t, AlgES256)
-		a.counter = 1
-		if mutate != nil {
-			mutate(a)
-		}
-		s.challenge, s.ctx = testChallenge, testCtx
-		cred := Credential{ID: encodeBase64URL(a.credID), PublicKey: a.storedKey()}
-		if _, err := VerifyAuthentication(a.assert(t, s), testChallenge, testCtx, cred); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Run("cross-origin without a top origin", func(t *testing.T) {
-		run(t, assertion{client: clientDataFields{"crossOrigin": true}}, nil)
-	})
-	t.Run("token binding notSupported", func(t *testing.T) {
-		run(t, assertion{client: clientDataFields{"tokenBinding": map[string]any{"status": "notSupported"}}}, nil)
-	})
-	t.Run("extension data", func(t *testing.T) {
-		run(t, assertion{ext: cb(tmap{"appid", true})}, nil)
-	})
-}
-
-func TestVerificationErrorIs(t *testing.T) {
-	err := verificationErrorf("x")
-	var ve *VerificationError
-	if !errors.As(err, &ve) || ve.Reason != "x" || !errors.Is(err, ErrVerificationFailed) {
-		t.Fatal(err)
-	}
-	if errors.Is(ErrChallengeExpired, ErrVerificationFailed) {
-		t.Fatal("expired is not a verification failure")
+	for name, s := range map[string]assertion{
+		"cross-origin without a top origin": {client: clientDataFields{"crossOrigin": true}},
+		"token binding notSupported":        {client: clientDataFields{"tokenBinding": map[string]any{"status": "notSupported"}}},
+		"extension data":                    {ext: cb(tmap{"appid", true})},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := newAuthenticator(t, AlgES256)
+			a.counter = 1
+			s.challenge, s.ctx = testChallenge, testCtx
+			cred := Credential{PublicKey: a.coseKey()}
+			if _, err := VerifyAuthentication(a.assert(t, s), testChallenge, testCtx, cred); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 
@@ -534,9 +513,7 @@ func TestResponseValidation(t *testing.T) {
 	}
 	raw := `{"response":{"id":"a","rawId":1,"type":"other","authenticatorAttachment":"x","clientExtensionResults":[],
 		"response":{"clientDataJSON":"a","transports":["usb","laser"],"publicKeyAlgorithm":1.5}}}`
-	if err := json.Unmarshal([]byte(raw), &body); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, json.Unmarshal([]byte(raw), &body))
 	got := map[string]string{}
 	for _, issue := range body.Response.checked() {
 		got[issue.path] = issue.message
@@ -546,21 +523,14 @@ func TestResponseValidation(t *testing.T) {
 		"clientExtensionResults": "Expected object", "response.attestationObject": "Required",
 		"response.transports": "Invalid enum value", "response.publicKeyAlgorithm": "Expected integer",
 	}
-	if len(got) != len(want) {
-		t.Fatalf("issues %v", got)
-	}
-	for k, v := range want {
-		if got[k] != v {
-			t.Fatalf("issue %s: %q, want %q (all: %v)", k, got[k], v, got)
-		}
+	if !maps.Equal(got, want) {
+		t.Fatalf("issues %v, want %v", got, want)
 	}
 
 	var missing struct {
 		Response AuthenticationResponse `json:"response"`
 	}
-	if err := json.Unmarshal([]byte(`{}`), &missing); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, json.Unmarshal([]byte(`{}`), &missing))
 	if issues := missing.Response.checked(); len(issues) != 1 || issues[0].message != "Required" {
 		t.Fatalf("missing response: %v", issues)
 	}

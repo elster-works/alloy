@@ -3,15 +3,17 @@ package mediaqueue
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/zekurio/alloy/server/internal/blurhash"
 	"github.com/zekurio/alloy/server/internal/clips"
+	"github.com/zekurio/alloy/server/internal/db"
 	"github.com/zekurio/alloy/server/internal/media"
 	"github.com/zekurio/alloy/server/internal/storage"
+	"github.com/zekurio/alloy/server/internal/uploads"
 )
 
 // trim is a source-time cut in milliseconds.
@@ -22,7 +24,7 @@ type trim struct{ startMs, endMs int64 }
 // source or cut and the poster, then finish the encode ladder under the same
 // lease.
 func (q *Queue) runMediaProcessing(ctx context.Context, claim *Claim, settings media.Settings) error {
-	if ct := claim.Row.SourceContentType; ct != nil && strings.HasPrefix(*ct, "image/") {
+	if claim.isImage() {
 		return q.runImageProcessing(ctx, claim)
 	}
 	return q.withRunWorkspace(ctx, claim, "media processing", func(w *runWorkspace) error {
@@ -31,7 +33,7 @@ func (q *Queue) runMediaProcessing(ctx context.Context, claim *Claim, settings m
 }
 
 func (q *Queue) runPipeline(ctx context.Context, claim *Claim, settings media.Settings, w *runWorkspace) error {
-	id, runID, row := claim.ID, claim.RunID, &claim.Row
+	id, row := claim.ID, &claim.Row
 	if row.SourceContentType == nil || *row.SourceContentType != "video/mp4" {
 		return errors.New("Recording is missing source content type")
 	}
@@ -41,13 +43,13 @@ func (q *Queue) runPipeline(ctx context.Context, claim *Claim, settings media.Se
 	if err != nil {
 		return err
 	}
-	if err := q.ensureStillPresent(ctx, id, runID); err != nil {
+	if err := q.ensureStillPresent(ctx, claim); err != nil {
 		return err
 	}
-	if err := abortUnless(q.beginProcessing(ctx, id, runID)); err != nil {
+	if err := abortUnless(q.beginProcessing(ctx, claim)); err != nil {
 		return err
 	}
-	if err := abortUnless(q.commitStage(ctx, id, runID, "processing", nil)); err != nil {
+	if err := abortUnless(q.commitStage(ctx, claim, "processing", nil)); err != nil {
 		return err
 	}
 
@@ -68,7 +70,7 @@ func (q *Queue) runPipeline(ctx context.Context, claim *Claim, settings media.Se
 	if err != nil {
 		return err
 	}
-	if err := q.ensureStillPresent(ctx, id, runID); err != nil {
+	if err := q.ensureStillPresent(ctx, claim); err != nil {
 		return err
 	}
 
@@ -81,7 +83,7 @@ func (q *Queue) runPipeline(ctx context.Context, claim *Claim, settings media.Se
 	ladder := media.ExpectedLadder(settings, facts)
 
 	writer := &progressWriter{
-		commit:      func(pct int) (bool, error) { return q.commitProgress(ctx, id, runID, pct) },
+		commit:      func(pct int) (bool, error) { return q.commitProgress(ctx, claim, pct) },
 		onCommitted: func(pct int) { q.hub.PublishProgress(row.AuthorID, id, pct) },
 		onError: func(err error) {
 			if ctx.Err() == nil {
@@ -110,28 +112,26 @@ func (q *Queue) runPipeline(ctx context.Context, claim *Claim, settings media.Se
 	source := &sourcePatch{
 		SourceKey:         sourceKey,
 		SourceContentType: contentType,
-		SourceVideoCodec:  ptr(probe.VideoCodec),
-		SourceAudioCodec:  optional(probe.AudioCodec),
-		SourceCodecs:      optional(probe.SourceCodecs()),
-		SourceFPS:         ptr(sourceFPS),
+		SourceVideoCodec:  new(probe.VideoCodec),
+		SourceAudioCodec:  db.NullIfEmpty(probe.AudioCodec),
+		SourceCodecs:      db.NullIfEmpty(probe.SourceCodecs()),
+		SourceFPS:         new(sourceFPS),
 		SourceSizeBytes:   sourceSize,
-		SourceDurationMs:  ptr(probe.DurationMs),
+		SourceDurationMs:  new(probe.DurationMs),
 		WaveformKey:       waveformKey,
 		CutKey:            cut.key,
 		CutCodecs:         cut.codecs,
-		DurationMs:        ptr(durationMs),
+		DurationMs:        new(durationMs),
 		Width:             probe.Width,
 		Height:            probe.Height,
 	}
-	if err := abortUnless(q.commitSource(ctx, id, runID, source)); err != nil {
+	if err := abortUnless(q.commitSource(ctx, claim, source)); err != nil {
 		return err
 	}
-	w.retain(&sourceKey)
-	w.retain(waveformKey)
-	w.retain(cut.key)
+	w.retain(&sourceKey, waveformKey, cut.key)
 	progress.complete(sourcePhaseCost)
 
-	if err := q.ensureStillPresent(ctx, id, runID); err != nil {
+	if err := q.ensureStillPresent(ctx, claim); err != nil {
 		return err
 	}
 	// Publish the poster before the encode ladder so viewers see a real
@@ -162,15 +162,15 @@ func (q *Queue) runPipeline(ctx context.Context, claim *Claim, settings media.Se
 	// reset it, and the backfill would otherwise repeat the same grabs after
 	// every full run.
 	if outcome == posterPermanentEmpty {
-		thumb.ThumbFailedAt = ptr(time.Now())
+		thumb.ThumbFailedAt = new(time.Now())
 	}
-	if err := abortUnless(q.commitThumb(ctx, id, runID, thumb)); err != nil {
+	if err := abortUnless(q.commitThumb(ctx, claim, thumb)); err != nil {
 		return err
 	}
 	// A reprocess run keeps the old renditions until the ready commit swaps
 	// them.
 	if row.SourceKey == nil {
-		if err := abortUnless(q.commitPlayable(ctx, id, runID)); err != nil {
+		if err := abortUnless(q.commitPlayable(ctx, claim)); err != nil {
 			return err
 		}
 	}
@@ -183,14 +183,14 @@ func (q *Queue) runPipeline(ctx context.Context, claim *Claim, settings media.Se
 		return err
 	}
 
-	if err := q.ensureStillPresent(ctx, id, runID); err != nil {
+	if err := q.ensureStillPresent(ctx, claim); err != nil {
 		return err
 	}
-	if err := abortUnless(q.commitStage(ctx, id, runID, "finalizing", nil)); err != nil {
+	if err := abortUnless(q.commitStage(ctx, claim, "finalizing", nil)); err != nil {
 		return err
 	}
 	ready := &readyPatch{sourcePatch: *source, thumbPatch: *thumb, EncodeFingerprint: media.EncodeFingerprint(settings, facts)}
-	if err := abortUnless(q.commitClipMediaReady(ctx, id, runID, ready, renditions, claim.completion())); err != nil {
+	if err := abortUnless(q.commitClipMediaReady(ctx, claim, ready, renditions)); err != nil {
 		return err
 	}
 	progress.complete(finalizePhaseCost)
@@ -245,25 +245,31 @@ func previousAutomaticPoster(row *MediaRow) *thumbPatch {
 	return &thumbPatch{}
 }
 
+// downloadStaged copies the most recent upload to the run workspace.
+func (q *Queue) downloadStaged(ctx context.Context, clipID, path, kind string) error {
+	ticket, err := uploads.SelectVideoTicket(ctx, q.pool, clipID, "")
+	if err != nil {
+		return err
+	}
+	if ticket == nil || ticket.StorageKey == "" {
+		return fmt.Errorf("Uploaded %s is missing", kind)
+	}
+	key := ticket.StorageKey
+	return q.storage.ForClipKey(key).DownloadToFile(key, path)
+}
+
 // acquireSourceFile materializes the committed or staged source in the work
 // dir. Committed sources were normalized at first ingest; only a fresh
 // upload needs the faststart check.
 func (q *Queue) acquireSourceFile(ctx context.Context, claim *Claim, contentType, workDir string) (string, error) {
 	rawPath := filepath.Join(workDir, "source")
-	if err := abortUnless(q.commitStage(ctx, claim.ID, claim.RunID, "downloading", nil)); err != nil {
+	if err := abortUnless(q.commitStage(ctx, claim, "downloading", nil)); err != nil {
 		return "", err
 	}
 	if key := claim.Row.SourceKey; key != nil {
 		return rawPath, q.storage.Clips.DownloadToFile(*key, rawPath)
 	}
-	uploadKey, err := selectVideoTicketKey(ctx, q.pool, claim.ID)
-	if err != nil {
-		return "", err
-	}
-	if uploadKey == "" {
-		return "", errors.New("Uploaded source is missing")
-	}
-	if err := q.storage.ForClipKey(uploadKey).DownloadToFile(uploadKey, rawPath); err != nil {
+	if err := q.downloadStaged(ctx, claim.ID, rawPath, "source"); err != nil {
 		return "", err
 	}
 	return q.tools.FaststartPath(ctx, rawPath, filepath.Join(workDir, "source-faststart.mp4"), contentType)
@@ -284,12 +290,7 @@ func (q *Queue) resolveSourceAsset(ctx context.Context, claim *Claim, w *runWork
 		return *row.SourceKey, info.Size(), nil
 	}
 	key := storage.RunScopedSourceKey(claim.ID, claim.RunID)
-	// Reserve before any IO, so a failing write cannot leave an untracked
-	// partial object. Deleting a key that was never created is harmless.
-	if err := w.uploads.reserve(ctx, key); err != nil {
-		return "", 0, err
-	}
-	size, err := q.storage.Clips.UploadFromFile(sourcePath, key)
+	size, err := w.upload(ctx, sourcePath, key)
 	if err != nil {
 		return "", 0, err
 	}
@@ -304,10 +305,7 @@ func (q *Queue) publishWaveform(ctx context.Context, claim *Claim, w *runWorkspa
 		return "", err
 	}
 	key := storage.RunScopedWaveformKey(claim.ID, claim.RunID)
-	if err := w.uploads.reserve(ctx, key); err != nil {
-		return "", err
-	}
-	if _, err := q.storage.Clips.UploadFromFile(out, key); err != nil {
+	if _, err := w.upload(ctx, out, key); err != nil {
 		return "", err
 	}
 	return key, nil
@@ -344,17 +342,14 @@ func (q *Queue) encodeAndPublishCut(ctx context.Context, claim *Claim, w *runWor
 		return nil, err
 	}
 	key := storage.RunScopedCutKey(claim.ID, claim.RunID)
-	if err := w.uploads.reserve(ctx, key); err != nil {
-		return nil, err
-	}
-	if _, err := q.storage.Clips.UploadFromFile(cut.Path, key); err != nil {
+	if _, err := w.upload(ctx, cut.Path, key); err != nil {
 		return nil, err
 	}
 	return &cutResult{
 		key:        &key,
-		durationMs: ptr(cut.DurationMs),
+		durationMs: new(cut.DurationMs),
 		// Probe-derived; nil when the codec string could not be built.
-		codecs:          optional(cut.Codecs),
+		codecs:          db.NullIfEmpty(cut.Codecs),
 		posterMediaPath: cut.Path,
 	}, nil
 }
@@ -369,12 +364,12 @@ func (q *Queue) encodeAndUploadRenditions(ctx context.Context, claim *Claim, w *
 	}
 	renditions := make([]renditionRecord, 0, len(ladder))
 	for _, step := range ladder {
-		if err := q.ensureStillPresent(ctx, claim.ID, claim.RunID); err != nil {
+		if err := q.ensureStillPresent(ctx, claim); err != nil {
 			return nil, err
 		}
 		cost := tierCost(step.Height, step.FPS)
 		tier := &stageTier{Name: step.Name, Index: len(renditions) + 1, Count: len(ladder)}
-		if err := abortUnless(q.commitStage(ctx, claim.ID, claim.RunID, "encoding", tier)); err != nil {
+		if err := abortUnless(q.commitStage(ctx, claim, "encoding", tier)); err != nil {
 			return nil, err
 		}
 		encodeSettings := settings
@@ -395,10 +390,7 @@ func (q *Queue) encodeAndUploadRenditions(ctx context.Context, claim *Claim, w *
 			return nil, err
 		}
 		key := storage.RunScopedRenditionKey(claim.ID, claim.RunID, step.Name)
-		if err := w.uploads.reserve(ctx, key); err != nil {
-			return nil, err
-		}
-		if _, err := q.storage.Clips.UploadFromFile(encoded.Path, key); err != nil {
+		if _, err := w.upload(ctx, encoded.Path, key); err != nil {
 			return nil, err
 		}
 		_ = os.Remove(encoded.Path)
@@ -448,47 +440,11 @@ func (q *Queue) extractPosterBestEffort(ctx context.Context, mediaPath, workDir 
 // publishRunThumbnail publishes a poster under a run-scoped key.
 func (q *Queue) publishRunThumbnail(ctx context.Context, claim *Claim, w *runWorkspace, poster *media.Poster) (*thumbPatch, error) {
 	key := storage.RunScopedThumbKey(claim.ID, claim.RunID)
-	if err := w.uploads.reserve(ctx, key); err != nil {
+	if err := w.reserve(ctx, key); err != nil {
 		return nil, err
 	}
-	if err := q.putClipThumbnail(ctx, key, poster.JPEGPath, w.workDir); err != nil {
+	if err := q.storage.PutClipThumbnail(ctx, q.tools, q.log, key, poster.JPEGPath); err != nil {
 		return nil, err
 	}
-	return &thumbPatch{ThumbKey: &key, ThumbBlurHash: ptr(poster.BlurHash)}, nil
-}
-
-// putClipThumbnail stores a clip thumbnail and its WebP variants. The
-// caller reserves the JPEG key; the deletion worker treats every variant as
-// part of its thumbnail, so that reservation covers them too. Variants are
-// best effort: the thumbnail route serves the JPEG for a missing one, so a
-// failure only costs bandwidth.
-func (q *Queue) putClipThumbnail(ctx context.Context, thumbKey, jpegPath, workDir string) error {
-	if _, err := q.storage.Thumbnails.UploadFromFile(jpegPath, thumbKey); err != nil {
-		return err
-	}
-	outDir, err := os.MkdirTemp(workDir, "variants-")
-	if err == nil {
-		var variants []media.ThumbnailVariant
-		variants, err = q.tools.ThumbnailVariants(ctx, jpegPath, outDir)
-		for _, v := range variants {
-			if err != nil {
-				break
-			}
-			_, err = q.storage.Thumbnails.UploadFromFile(v.Path, media.ThumbnailVariantKey(thumbKey, v.Width))
-		}
-	}
-	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		q.log.Warn("could not write thumbnail variants", "key", thumbKey, "err", err)
-	}
-	return nil
-}
-
-func optional(s string) *string {
-	if s == "" {
-		return nil
-	}
-	return &s
+	return &thumbPatch{ThumbKey: &key, ThumbBlurHash: new(poster.BlurHash)}, nil
 }

@@ -8,7 +8,7 @@ import { toast } from "@/ui/lib/toast"
 
 import { clipHref, gameHref } from "./app-paths"
 import { getClip } from "./clip-queries"
-import { clipKeys } from "./clip-query-keys"
+import { queryPrefix } from "./query-keys"
 import type { SettingsHistoryState } from "./settings-location"
 
 interface OpenClipDialogOptions {
@@ -65,5 +65,5 @@ export const getClipForPermalink = query(
       throw error
     }
   },
-  clipKeys.permalink,
+  `${queryPrefix.clips}permalink`,
 )

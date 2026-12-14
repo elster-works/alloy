@@ -2,6 +2,7 @@ import type { ComponentProps, JSX } from "@solidjs/web"
 import { omit, Show } from "solid-js"
 
 import { ChevronRightIcon } from "@/ui/icons"
+import { styledProps } from "@/ui/lib/styled"
 import { cn } from "@/ui/lib/utils"
 
 const listRowClassName = "flex min-h-14 items-center gap-3 px-3.5 py-2.5"
@@ -12,17 +13,14 @@ const listRowClassName = "flex min-h-14 items-center gap-3 px-3.5 py-2.5"
  * Pair with {@link ListItem} or {@link ListItemButton}.
  */
 function List(props: ComponentProps<"ul">) {
-  const rest = omit(props, "class")
   return (
     <ul
       data-slot="list"
-      class={cn(
-        // shrink-0: clipping its corners would otherwise let a full flex
+      {...styledProps(
+        props, // shrink-0: clipping its corners would otherwise let a full flex
         // column squash the block instead of scrolling.
         "divide-border border-border bg-surface flex shrink-0 flex-col divide-y overflow-hidden rounded-lg border",
-        props.class,
       )}
-      {...rest}
     />
   )
 }
@@ -32,14 +30,7 @@ function List(props: ComponentProps<"ul">) {
  * followed by `shrink-0` trailing controls and they space apart automatically.
  */
 function ListItem(props: ComponentProps<"li">) {
-  const rest = omit(props, "class")
-  return (
-    <li
-      data-slot="list-item"
-      class={cn(listRowClassName, props.class)}
-      {...rest}
-    />
-  )
+  return <li data-slot="list-item" {...styledProps(props, listRowClassName)} />
 }
 
 /**

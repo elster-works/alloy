@@ -3,7 +3,10 @@ import { createSignal, Show } from "solid-js"
 import { MediaStage } from "@/components/clip-editor/media-stage"
 import { TrimElapsed } from "@/components/clip-editor/transport-controls"
 import { TrimTimeline } from "@/components/clip-editor/trim-timeline"
-import type { TrimRange } from "@/components/clip-editor/use-trim-playback"
+import type {
+  TrimRange,
+  TrimPlayback,
+} from "@/components/clip-editor/use-trim-playback"
 import { useExternalVideoVolume } from "@/components/video/video-player"
 import { useInertOutside } from "@/hooks/use-inert-outside"
 import { t } from "@/i18n"
@@ -29,35 +32,22 @@ import {
 import {
   ClipEditorPreviewPlaceholder,
   type ClipEditorMediaState,
-  type ClipEditorPlaybackState,
   ClipEditorVideo,
   ClipProcessingNotice,
   EditorVolumeControl,
   SetPosterButton,
 } from "./library-clip-editor-media"
-import { LibraryEntryNavButton } from "./library-entry-navigation"
-
-export type MobileClipEditorDetails = Omit<
-  ClipDetailsProps,
-  "row" | "onSaveMedia"
-> & {
-  /** Resolves true only when the trim was persisted. */
-  onSaveMedia: () => Promise<boolean>
-}
+import { LibraryEntryButtons } from "./library-entry-navigation"
 
 interface MobileClipEditorProps {
-  row: ClipRow
   media: ClipEditorMediaState
-  playback: ClipEditorPlaybackState
+  playback: TrimPlayback
   processing: boolean
-  canManage: boolean
   /** True when the viewer owns a ready clip, so the trim view is reachable. */
   canTrim: boolean
   /** Persisted trim bounds; the trim view reverts to these on cancel. */
   initialTrim: TrimRange | undefined
-  prevEntry: ClipRow | null
-  nextEntry: ClipRow | null
-  details: MobileClipEditorDetails
+  details: ClipDetailsProps
 }
 
 /** Caps the stage on the details view, so the sheet below stays in reach. */
@@ -111,7 +101,7 @@ export function MobileClipEditor(props: MobileClipEditorProps) {
             fallback={<ClipEditorPreviewPlaceholder media={props.media} />}
           >
             <MobileClipVideo
-              row={props.row}
+              row={props.details.row}
               media={props.media}
               playback={props.playback}
               trimming={trimView()}
@@ -119,8 +109,7 @@ export function MobileClipEditor(props: MobileClipEditorProps) {
           </Show>
           {/* Navigating to the next entry would drop unsaved handles. */}
           <Show when={!trimView()}>
-            <LibraryEntryNavButton side="left" target={props.prevEntry} />
-            <LibraryEntryNavButton side="right" target={props.nextEntry} />
+            <LibraryEntryButtons navigation={props.details.navigation} />
           </Show>
         </MediaStage>
       </div>
@@ -130,7 +119,7 @@ export function MobileClipEditor(props: MobileClipEditorProps) {
         fallback={
           <>
             <Show when={props.processing}>
-              <ClipProcessingNotice row={props.row} />
+              <ClipProcessingNotice row={props.details.row} />
             </Show>
             <Show when={!props.processing && props.canTrim}>
               <Button
@@ -149,26 +138,16 @@ export function MobileClipEditor(props: MobileClipEditorProps) {
             </Show>
 
             <Card role="complementary" class="min-w-0">
-              <ClipEditorDetails
-                row={props.row}
-                canManage={props.details.canManage}
-                onRequestDelete={props.details.onRequestDelete}
-                deleting={props.details.deleting}
-                canSaveMedia={props.details.canSaveMedia}
-                mediaPending={props.details.mediaPending}
-                mediaError={props.details.mediaError}
-                onSaveMedia={() => void props.details.onSaveMedia()}
-                metadata={props.details.metadata}
-              />
+              <ClipEditorDetails {...props.details} />
             </Card>
           </>
         }
       >
         <MobileTrimControls
-          row={props.row}
+          row={props.details.row}
           media={props.media}
           playback={props.playback}
-          canManage={props.canManage}
+          canManage={props.details.canManage}
           canSaveTrim={props.details.canSaveMedia}
           trimPending={props.details.mediaPending}
           trimError={props.details.mediaError}
@@ -203,7 +182,7 @@ export function MobileClipEditor(props: MobileClipEditorProps) {
 function MobileTrimControls(props: {
   row: ClipRow
   media: ClipEditorMediaState
-  playback: ClipEditorPlaybackState
+  playback: TrimPlayback
   canManage: boolean
   canSaveTrim: boolean
   trimPending: boolean
@@ -228,17 +207,7 @@ function MobileTrimControls(props: {
         framesUnavailable={
           filmstrip().status === "error" || filmstrip().status === "idle"
         }
-        durationMs={props.playback.durationMs()}
-        startMs={props.playback.trim().startMs}
-        endMs={props.playback.trim().endMs}
-        subscribeCurrentMs={props.playback.subscribeCurrentMs}
-        getCurrentMs={props.playback.getCurrentMs}
-        onScrub={(sourceMs) => {
-          props.playback.player()?.pause()
-          props.playback.seek(sourceMs)
-        }}
-        onStartChange={props.playback.handleTrimStartChange}
-        onEndChange={props.playback.handleTrimEndChange}
+        playback={props.playback}
       />
 
       <div class="flex items-center gap-1">
@@ -343,7 +312,7 @@ function MobileTrimControls(props: {
 function MobileClipVideo(props: {
   row: ClipRow
   media: ClipEditorMediaState
-  playback: ClipEditorPlaybackState
+  playback: TrimPlayback
   trimming: boolean
 }) {
   return (

@@ -1,3 +1,4 @@
+import { fieldValues } from "../lib/field-values"
 import { DE_MESSAGES } from "./catalogs/de"
 
 export type { TranslationCatalog } from "./catalogs/catalog"
@@ -13,9 +14,9 @@ export type Locale = keyof typeof LOCALES
 // SAFETY: Object.keys returns exactly the keys of this locally declared registry.
 const SUPPORTED_LOCALES = Object.freeze(Object.keys(LOCALES) as Locale[])
 
-// SAFETY: Every supported locale contributes its label, without filtering.
-const LOCALE_LABELS = Object.fromEntries(
-  SUPPORTED_LOCALES.map((locale) => [locale, LOCALES[locale].label]),
-) as Record<Locale, string>
+const LOCALE_LABELS = fieldValues(
+  SUPPORTED_LOCALES,
+  (locale) => LOCALES[locale].label,
+)
 
 export { LOCALE_LABELS, SUPPORTED_LOCALES }

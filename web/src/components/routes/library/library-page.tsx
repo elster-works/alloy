@@ -7,15 +7,16 @@ import {
   FilterChipRail,
   type FilterChipOption,
 } from "@/components/clip/filter-chip-rail"
-import { MediaFilterControl } from "@/components/clip/media-filter-control"
 import {
+  MediaFilterControl,
   SortDropdown,
   type SortDropdownOption,
-} from "@/components/clip/sort-dropdown"
-import { ToolbarChipButton } from "@/components/clip/toolbar-controls"
+  ToolbarChipButton,
+  ToolbarMenu,
+} from "@/components/clip/toolbar-controls"
 import { EmptyState } from "@/components/feedback/empty-state"
 import { ListFooter } from "@/components/feedback/list-footer"
-import { useUploadQueue } from "@/components/upload/upload-flow-context"
+import { useUploadQueue } from "@/components/upload/upload-flow-queue-items"
 import type { QueueItem } from "@/components/upload/upload-queue-types"
 import { t } from "@/i18n"
 import { type ClipRow, warmClipDetailCache } from "@/lib/clip-queries"
@@ -28,7 +29,16 @@ import { AppMainColumn, AppMainScroll } from "@/ui/components/app-shell"
 import { GameIcon } from "@/ui/components/game-icon"
 import { LoadingState } from "@/ui/components/loading-state"
 import { PageToolbar } from "@/ui/components/page-toolbar"
-import { BanIcon, LayersIcon, SearchXIcon, SquareCheckIcon } from "@/ui/icons"
+import {
+  EyeIcon,
+  GlobeIcon,
+  Link2Icon,
+  LockIcon,
+  BanIcon,
+  LayersIcon,
+  SearchXIcon,
+  SquareCheckIcon,
+} from "@/ui/icons"
 
 import { buildLibraryGroups, type LibraryGroupView } from "./library-data"
 import { useLibraryEntries } from "./library-entries"
@@ -40,7 +50,13 @@ import {
   useLibrarySelection,
   type LibrarySelection,
 } from "./library-selection"
-import { LibraryVisibilityFilter } from "./library-visibility-filter"
+
+const VISIBILITY_OPTIONS = [
+  { key: "any", label: t("Any visibility"), icon: EyeIcon },
+  { key: "public", label: t("Public"), icon: GlobeIcon },
+  { key: "unlisted", label: t("Unlisted"), icon: Link2Icon },
+  { key: "private", label: t("Private"), icon: LockIcon },
+] as const
 
 const LIBRARY_SORT_OPTIONS: ReadonlyArray<SortDropdownOption<LibrarySort>> = [
   { key: "recent", label: t("Newest") },
@@ -55,7 +71,7 @@ export function LibraryPage(props: { search: LibrarySearch }) {
   const href = (changes: Partial<LibrarySearch>) =>
     librarySearchHref("/library", { ...props.search, ...changes })
   const transferByClipId = createMemo(
-    () => new Map(uploadQueue.queue.map((item) => [item.id, item])),
+    () => new Map(uploadQueue().map((item) => [item.id, item])),
   )
   const selection = useLibrarySelection(rows)
 
@@ -67,7 +83,9 @@ export function LibraryPage(props: { search: LibrarySearch }) {
         value={props.search.media}
         onChange={(media) => navigate(href({ media }))}
       />
-      <LibraryVisibilityFilter
+      <ToolbarMenu
+        options={VISIBILITY_OPTIONS}
+        label={t("Visibility")}
         value={props.search.visibility}
         onChange={(visibility) => navigate(href({ visibility }))}
       />
@@ -75,13 +93,7 @@ export function LibraryPage(props: { search: LibrarySearch }) {
       <SortDropdown
         value={props.search.sort}
         options={LIBRARY_SORT_OPTIONS}
-        renderOptionLink={(opt, active) => (linkProps) => (
-          <a
-            {...linkProps}
-            href={href({ sort: opt.key })}
-            data-active={active ? "true" : undefined}
-          />
-        )}
+        href={(sort) => href({ sort })}
       />
     </div>
   )
@@ -154,15 +166,13 @@ export function LibraryPage(props: { search: LibrarySearch }) {
   )
 }
 
-const ALL_GAMES = "__all"
-
 function LibraryToolbar(props: {
   groups: LibraryGroupView[]
   groupKey: string | null
   onGroupChange: (groupKey: string | null) => void
 }) {
-  const options = (): FilterChipOption<string>[] => [
-    { key: ALL_GAMES, label: t("All games") },
+  const options = (): FilterChipOption[] => [
+    { key: null, label: t("All games") },
     ...props.groups.map((group) => ({
       key: group.key,
       label: group.label,
@@ -178,8 +188,8 @@ function LibraryToolbar(props: {
   return (
     <FilterChipRail
       options={options()}
-      activeKey={props.groupKey ?? ALL_GAMES}
-      onSelect={(key) => props.onGroupChange(key === ALL_GAMES ? null : key)}
+      activeKey={props.groupKey}
+      onSelect={props.onGroupChange}
     />
   )
 }

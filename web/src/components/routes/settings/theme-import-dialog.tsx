@@ -3,7 +3,6 @@ import { createSignal, For, Show } from "solid-js"
 import { t, tp } from "@/i18n"
 import { saveAccountTheme } from "@/lib/account-themes"
 import { errorMessage } from "@/lib/error-message"
-import { createForm } from "@/lib/form"
 import { Button } from "@/ui/components/button"
 import {
   ResponsiveDialog,
@@ -22,7 +21,6 @@ import {
   importThemeSources,
   newCustomThemeId,
   uniqueThemeName,
-  type ThemeSource,
 } from "@/ui/lib/theme-custom"
 import { toast } from "@/ui/lib/toast"
 import { cn } from "@/ui/lib/utils"
@@ -37,11 +35,6 @@ const THEME_JSON_PLACEHOLDER = `{
       "colors": { "background": "#10131a", "accent": "#7dd3fc" } }
   ]
 }`
-
-type ImportResult = {
-  added: string[]
-  errors: string[]
-}
 
 /**
  * Adds themes from Alloy theme files, chosen as files or pasted as JSON.
@@ -62,106 +55,75 @@ export function ThemeImportDialog(props: {
   )
 }
 
-/** Saves each readable theme to the account, stopping at the first failure. */
-async function importThemes(
-  sources: readonly ThemeSource[],
-): Promise<ImportResult> {
-  const result = importThemeSources(sources)
-  if (result.themes.length === 0) {
-    return { added: [], errors: result.errors }
-  }
-
-  const errors = [...result.errors]
-  const names = getThemeState().customThemes.map((theme) => theme.name)
-  const added: string[] = []
-  for (const draft of result.themes) {
-    const name = uniqueThemeName(draft.name, names)
-    try {
-      const saved = await saveAccountTheme({
-        ...draft,
-        id: newCustomThemeId(),
-        name,
-        guided: false,
-      })
-      names.push(saved.name)
-      added.push(saved.id)
-    } catch (cause) {
-      // The rest would most likely fail the same way, at the theme limit
-      // or while offline.
-      errors.push(
-        t("{file}: {error}", {
-          file: name,
-          error: errorMessage(cause, t("Couldn't save theme")),
-        }),
-      )
-      break
-    }
-  }
-  return { added, errors }
-}
-
 function ThemeImportForm(props: { onDone: () => void }) {
+  const [text, setText] = createSignal("")
   const [dragging, setDragging] = createSignal(false)
   const [adding, setAdding] = createSignal(false)
   const [errors, setErrors] = createSignal<string[]>([])
   let fileInput: HTMLInputElement | undefined
 
-  async function importSources(
-    sources: readonly ThemeSource[],
-  ): Promise<ImportResult> {
+  async function add(input: string | FileList | null | undefined) {
+    if (!input?.length || adding()) return
     setAdding(true)
     try {
-      const result = await importThemes(sources)
-      setErrors(result.errors)
-      const [first] = result.added
-      if (first) {
-        selectThemeFamily(first)
-        toast.success(
-          tp(
-            result.added.length,
-            "Added {count} theme",
-            "Added {count} themes",
-          ),
-        )
-        if (result.errors.length === 0) props.onDone()
+      const sources =
+        typeof input === "string"
+          ? [{ text: input, name: null }]
+          : await Promise.all(
+              Array.from(input, async (file) => ({
+                name: file.name,
+                text: await file.text(),
+              })),
+            )
+      const { themes, errors: failures } = importThemeSources(sources)
+      const names = getThemeState().customThemes.map((theme) => theme.name)
+      const added: string[] = []
+      for (const draft of themes) {
+        const name = uniqueThemeName(draft.name, names)
+        try {
+          const saved = await saveAccountTheme({
+            ...draft,
+            id: newCustomThemeId(),
+            name,
+            guided: false,
+          })
+          names.push(saved.name)
+          added.push(saved.id)
+        } catch (cause) {
+          // A full account or offline server would also reject the rest.
+          failures.push(
+            t("{file}: {error}", {
+              file: name,
+              error: errorMessage(cause, t("Couldn't save theme")),
+            }),
+          )
+          break
+        }
       }
-      return result
+      setErrors(failures)
+      const [first] = added
+      if (!first) return
+      selectThemeFamily(first)
+      toast.success(
+        tp(added.length, "Added {count} theme", "Added {count} themes"),
+      )
+      if (!failures.length) {
+        setText("")
+        props.onDone()
+      }
+    } catch (cause) {
+      setErrors([errorMessage(cause, t("Couldn't save theme"))])
     } finally {
       setAdding(false)
     }
   }
 
-  const form = createForm({
-    defaultValues: { text: "" },
-    onSubmit: async (values, formApi) => {
-      if (!values.text.trim() || adding()) return
-      const { added } = await importSources([{ text: values.text, name: null }])
-      if (added.length > 0) formApi.reset()
-    },
-  })
-
-  async function addFiles(files: FileList | null) {
-    if (!files || files.length === 0) return
-    const sources = await Promise.all(
-      Array.from(files, async (file) => ({
-        text: await file.text(),
-        name: file.name,
-      })),
-    )
-    void importSources(sources)
-  }
-
-  function drop(event: DragEvent) {
-    event.preventDefault()
-    setDragging(false)
-    void addFiles(event.dataTransfer?.files ?? null)
-  }
-
   return (
     <form
       onSubmit={(event) => {
+        event.preventDefault()
         event.stopPropagation()
-        void form.handleSubmit(event)
+        if (text().trim()) void add(text())
       }}
     >
       <ResponsiveDialogHeader>
@@ -177,7 +139,11 @@ function ThemeImportForm(props: { onDone: () => void }) {
             setDragging(true)
           }}
           onDragLeave={() => setDragging(false)}
-          onDrop={drop}
+          onDrop={(event) => {
+            event.preventDefault()
+            setDragging(false)
+            void add(event.dataTransfer?.files)
+          }}
           class={cn(
             "flex items-center gap-3 rounded-lg border border-dashed p-3 transition-colors",
             dragging() ? "border-accent bg-accent-soft" : "border-border",
@@ -206,7 +172,7 @@ function ThemeImportForm(props: { onDone: () => void }) {
             multiple
             hidden
             onChange={(event) => {
-              void addFiles(event.currentTarget.files)
+              void add(event.currentTarget.files)
               event.currentTarget.value = ""
             }}
           />
@@ -218,13 +184,11 @@ function ThemeImportForm(props: { onDone: () => void }) {
           </label>
           <Textarea
             id="theme-import-json"
-            value={form.values.text}
+            value={text()}
             spellcheck={false}
             placeholder={THEME_JSON_PLACEHOLDER}
             class="min-h-48 font-mono text-xs"
-            onInput={(event) =>
-              form.setValue("text", event.currentTarget.value)
-            }
+            onInput={(event) => setText(event.currentTarget.value)}
           />
           <p class="text-foreground-dim text-xs">
             {t(
@@ -257,7 +221,7 @@ function ThemeImportForm(props: { onDone: () => void }) {
         <Button
           type="submit"
           variant="primary"
-          disabled={!form.values.text.trim() || adding()}
+          disabled={!text().trim() || adding()}
         >
           <PlusIcon />
           {t("Add theme")}

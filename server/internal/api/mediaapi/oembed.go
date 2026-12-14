@@ -22,10 +22,7 @@ type oEmbedLink struct {
 // permalink page's Open Graph tags supply the title link and the media.
 func (a *API) getOEmbed(w http.ResponseWriter, r *http.Request) error {
 	q := httpx.NewQuery(r)
-	if !q.Has("url") {
-		q.Validator().Add("url", "Required")
-	}
-	value := q.String("url", "")
+	value := q.Required("url")
 	q.Enum("format", "", "json")
 	// Accepted per the oEmbed spec and ignored, but still validated.
 	q.Int("maxwidth", 0, 1, math.MaxInt32)
@@ -36,11 +33,11 @@ func (a *API) getOEmbed(w http.ResponseWriter, r *http.Request) error {
 
 	// The url comes from an untrusted caller: only a permalink on our own
 	// origin may resolve to one of our clips.
-	clipID := linkpreview.ClipIDFromPermalink(value, a.publicURL)
+	clipID := linkpreview.ClipIDFromPermalink(value, a.PublicServerURL)
 	if clipID == "" {
 		return httpx.BadRequest("Unsupported url")
 	}
-	clip, err := a.clips.Embeddable(r.Context(), clipID)
+	clip, err := a.Clips.PreviewClip(r.Context(), clipID)
 	if err != nil {
 		return err
 	}

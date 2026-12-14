@@ -1,4 +1,4 @@
-import { revalidate, useNavigate } from "@solidjs/router"
+import { revalidate } from "@solidjs/router"
 import type { JSX } from "@solidjs/web"
 import { createMemo, Errored, For, Loading, Show } from "solid-js"
 
@@ -6,21 +6,13 @@ import { isApiError } from "@/api/client"
 import { ContentEmptyState } from "@/components/feedback/empty-state"
 import { t } from "@/i18n"
 import { clipHref } from "@/lib/app-paths"
-import { clipGameLabel } from "@/lib/clip-format"
 import type { ClipRow } from "@/lib/clip-queries"
-import { formatRelativeTime } from "@/lib/date-format"
 import { getMoreClips } from "@/lib/feed-queries"
-import { formatCount } from "@/lib/number-format"
 import { currentSession } from "@/lib/session"
-import { userAvatar } from "@/lib/user-display"
 import { Button } from "@/ui/components/button"
 import { Spinner } from "@/ui/components/spinner"
 
 import { ClipCardTrigger } from "./clip-card-trigger"
-import {
-  clipBrowserDownloadActionSupported,
-  ClipBrowserDownloadMenuItem,
-} from "./clip-download-button"
 import { ClipListProvider } from "./clip-list-context"
 import { ClipMeta } from "./clip-meta"
 
@@ -37,7 +29,6 @@ export function ClipDetailsPanel(props: {
    */
   media: JSX.Element
 }) {
-  const navigate = useNavigate()
   const viewerId = () => currentSession()?.user.id ?? null
   const isScreenshot = () => props.row.mediaKind === "image"
   const moreLabel = () =>
@@ -64,34 +55,7 @@ export function ClipDetailsPanel(props: {
       <aside class="border-border flex min-h-0 [scrollbar-width:thin] [scrollbar-color:var(--border-strong)_transparent] flex-col overflow-y-auto overscroll-contain border-l max-lg:border-t max-lg:border-l-0 lg:[contain:size]">
         <div class="border-border border-b px-5 pt-4 pb-5">
           <ClipMeta
-            clipId={props.row.id}
-            status={props.row.status}
-            encodeActive={props.row.encodeActive}
-            authorId={props.row.authorId}
-            title={props.row.title}
-            game={clipGameLabel(props.row)}
-            gameRef={props.row.gameRef}
-            views={formatCount(props.row.viewCount)}
-            viewCount={props.row.viewCount}
-            postedAt={formatRelativeTime(
-              props.row.publishedAt ?? props.row.createdAt,
-            )}
-            privacy={props.row.privacy}
-            description={props.row.description}
-            mentions={props.row.mentions ?? []}
-            tags={props.row.tags}
-            uploader={{
-              handle: props.row.authorUsername,
-              name: props.row.authorUsername,
-              avatar: userAvatar({
-                id: props.row.authorId,
-                username: props.row.authorUsername,
-                image: props.row.authorImage,
-              }),
-            }}
-            canDownload={clipBrowserDownloadActionSupported(props.row)}
-            downloadAction={<ClipBrowserDownloadMenuItem row={props.row} />}
-            onEdit={() => navigate(`/library/clips/${props.row.id}`)}
+            row={props.row}
             closeAction={props.closeAction}
             onRequestDelete={props.onRequestDelete}
             deletePending={props.deletePending}

@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, type Accessor } from "solid-js"
 
-import { mediaEvent } from "./video-events"
+import { createMediaCache } from "./media-cache"
+import { mediaEvent, withLoadedVideo } from "./video-events"
 
 /** Frames sampled across the whole source. */
 const FRAME_COUNT = 14
@@ -29,7 +30,9 @@ interface MediaFilmstripState {
 type FilmstripRequest = { url: string; key: string; durationMs: number }
 
 const IDLE_FILMSTRIP: MediaFilmstripState = { status: "idle", frames: [] }
-const filmstripCache = new Map<string, FilmstripFrame[]>()
+const filmstripCache = createMediaCache<FilmstripFrame[]>(
+  MAX_FILMSTRIP_CACHE_ENTRIES,
+)
 
 /**
  * Loads a strip of video frames for a trimmer. A hidden video element seeks
@@ -65,37 +68,26 @@ export function useMediaFilmstrip(
   } | null>(null)
 
   createEffect(request, (next) => {
-    if (!next || filmstripCache.has(next.key)) return
+    if (!next || filmstripCache.get(next.key)) return
     const { key } = next
     const controller = new AbortController()
     const frames: FilmstripFrame[] = []
+    const publish = (status: MediaFilmstripStatus) => {
+      if (controller.signal.aborted) return
+      if (status === "ready") filmstripCache.set(key, frames)
+      setLoaded({ key, filmstrip: { status, frames: frames.slice() } })
+    }
     void loadFilmstrip(
       next.url,
       next.durationMs,
       controller.signal,
       (frame) => {
         frames.push(frame)
-        setLoaded({
-          key,
-          filmstrip: { status: "loading", frames: frames.slice() },
-        })
+        publish("loading")
       },
     ).then(
-      () => {
-        if (controller.signal.aborted) return
-        cacheFilmstrip(key, frames)
-        setLoaded({
-          key,
-          filmstrip: { status: "ready", frames: frames.slice() },
-        })
-      },
-      () => {
-        if (controller.signal.aborted) return
-        setLoaded({
-          key,
-          filmstrip: { status: "error", frames: frames.slice() },
-        })
-      },
+      () => publish("ready"),
+      () => publish("error"),
     )
     return () => controller.abort()
   })
@@ -113,62 +105,40 @@ export function useMediaFilmstrip(
   })
 }
 
-function cacheFilmstrip(key: string, frames: FilmstripFrame[]) {
-  filmstripCache.delete(key)
-  filmstripCache.set(key, frames)
-  while (filmstripCache.size > MAX_FILMSTRIP_CACHE_ENTRIES) {
-    const oldest = filmstripCache.keys().next().value
-    if (oldest === undefined) break
-    filmstripCache.delete(oldest)
-  }
-}
-
 async function loadFilmstrip(
   mediaUrl: string,
   durationMs: number,
   signal: AbortSignal,
   onFrame: (frame: FilmstripFrame) => void,
 ): Promise<void> {
-  const video = document.createElement("video")
-  video.muted = true
-  video.playsInline = true
-  video.preload = "auto"
-  // A canvas only reads back frames it may see: a cross-origin source has
-  // to be fetched with CORS (and the session cookie), or the canvas taints.
-  if (isCrossOriginHttp(mediaUrl)) video.crossOrigin = "use-credentials"
-  const canvas = document.createElement("canvas")
+  return withLoadedVideo(
+    mediaUrl,
+    { signal, timeoutMs: SEEK_TIMEOUT_MS },
+    async (video) => {
+      const width = video.videoWidth
+      const height = video.videoHeight
+      if (!width || !height) throw new Error("Source has no video track")
+      const canvas = document.createElement("canvas")
+      try {
+        canvas.height = FRAME_HEIGHT_PX
+        canvas.width = Math.max(
+          1,
+          Math.round((FRAME_HEIGHT_PX * width) / height),
+        )
+        const context = canvas.getContext("2d")
+        if (!context) throw new Error("Canvas is unavailable")
 
-  try {
-    video.src = mediaUrl
-    await mediaEvent(video, "loadedmetadata", SEEK_TIMEOUT_MS, signal)
-    const width = video.videoWidth
-    const height = video.videoHeight
-    if (!width || !height) throw new Error("Source has no video track")
-    canvas.height = FRAME_HEIGHT_PX
-    canvas.width = Math.max(1, Math.round((FRAME_HEIGHT_PX * width) / height))
-    const context = canvas.getContext("2d")
-    if (!context) throw new Error("Canvas is unavailable")
-
-    const stepMs = durationMs / FRAME_COUNT
-    for (let index = 0; index < FRAME_COUNT; index++) {
-      const timeMs = (index + 0.5) * stepMs
-      video.currentTime = timeMs / 1000
-      await mediaEvent(video, "seeked", SEEK_TIMEOUT_MS, signal)
-      context.drawImage(video, 0, 0, canvas.width, canvas.height)
-      onFrame({ timeMs, url: canvas.toDataURL("image/jpeg", 0.72) })
-    }
-  } finally {
-    // Dropping the source stops the element's downloads at once.
-    video.removeAttribute("src")
-    video.load()
-    canvas.width = canvas.height = 0
-  }
-}
-
-function isCrossOriginHttp(mediaUrl: string): boolean {
-  const url = new URL(mediaUrl, window.location.href)
-  return (
-    (url.protocol === "http:" || url.protocol === "https:") &&
-    url.origin !== window.location.origin
+        const stepMs = durationMs / FRAME_COUNT
+        for (let index = 0; index < FRAME_COUNT; index++) {
+          const timeMs = (index + 0.5) * stepMs
+          video.currentTime = timeMs / 1000
+          await mediaEvent(video, "seeked", SEEK_TIMEOUT_MS, signal)
+          context.drawImage(video, 0, 0, canvas.width, canvas.height)
+          onFrame({ timeMs, url: canvas.toDataURL("image/jpeg", 0.72) })
+        }
+      } finally {
+        canvas.width = canvas.height = 0
+      }
+    },
   )
 }

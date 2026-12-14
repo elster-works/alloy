@@ -1,116 +1,31 @@
 import type { ComponentProps, JSX } from "@solidjs/web"
 import {
   Combobox as ComboboxPrimitive,
-  ComboboxClear as ComboboxClearPrimitive,
   ComboboxContent as ComboboxContentPrimitive,
   ComboboxEmpty as ComboboxEmptyPrimitive,
   ComboboxInput as ComboboxInputPrimitive,
   ComboboxItem as ComboboxItemPrimitive,
   ComboboxItemIndicator,
   ComboboxList as ComboboxListPrimitive,
-  ComboboxTrigger as ComboboxTriggerPrimitive,
-  type ListItem,
 } from "@ui-sdk/solid/combobox"
-import { createMemo, omit, Show } from "solid-js"
+import { omit } from "solid-js"
 
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupButton,
-  InputGroupInput,
-} from "@/ui/components/input-group"
+import { InputGroup, InputGroupInput } from "@/ui/components/input-group"
 import {
   POPUP_MOTION_CLASS_NAME,
   resolveAnchor,
   type PopupAnchor,
 } from "@/ui/components/popover"
-import { CheckIcon, ChevronDownIcon, XIcon } from "@/ui/icons"
-import { cn } from "@/ui/lib/utils"
+import { CheckIcon } from "@/ui/icons"
+import { styledProps } from "@/ui/lib/styled"
+import { cn, type WithClass } from "@/ui/lib/utils"
 
-type ClassProp = { class?: string }
-
-type DistributiveOmit<T, K extends PropertyKey> = T extends unknown
-  ? Omit<T, K>
-  : never
-
-type ComboboxRootProps<
-  T,
-  Multiple extends boolean | undefined = false,
-> = DistributiveOmit<
-  ComponentProps<typeof ComboboxPrimitive<T, Multiple>>,
-  "items"
-> & {
-  /**
-   * Every option's value. Labels come from `itemToLabel`, so the input shows
-   * the chosen option's name.
-   */
-  items?: readonly T[]
-}
-
-function ComboboxRoot<T, Multiple extends boolean | undefined = false>(
-  props: ComboboxRootProps<T, Multiple>,
-) {
-  const rest = omit(props, "items", "itemToLabel")
-  const toLabel = (item: T) =>
-    props.itemToLabel ? props.itemToLabel(item) : String(item)
-  const items = createMemo(() =>
-    props.items?.map((value): ListItem<T> => ({
-      value,
-      label: toLabel(value),
-    })),
-  )
-  return (
-    <ComboboxPrimitive<T, Multiple>
-      // SAFETY: `rest` is these props without the keys this wrapper reads,
-      // which it passes again below.
-      {...(rest as ComponentProps<typeof ComboboxPrimitive<T, Multiple>>)}
-      items={items()}
-      itemToLabel={toLabel}
-    />
-  )
-}
-
-function ComboboxClear(props: ComponentProps<typeof ComboboxClearPrimitive>) {
-  return (
-    <ComboboxClearPrimitive
-      render={(clearProps) => (
-        <InputGroupButton
-          {...clearProps}
-          // Button stamps its own `data-slot`, so the trigger finds the clear
-          // button by this name to hide itself while a value can be cleared.
-          data-name="combobox-clear"
-          variant="ghost"
-          size="icon-xs"
-        />
-      )}
-      {...props}
-    >
-      <XIcon class="pointer-events-none" />
-    </ComboboxClearPrimitive>
-  )
-}
-
-/**
- * The text field in an input group, with the open button and an optional
- * clear button at its end. `children` go inside the group too, like an icon
- * addon at its start.
- */
 function ComboboxInput(
-  props: Omit<ComponentProps<typeof ComboboxInputPrimitive>, "class"> &
-    ClassProp & {
-      children?: JSX.Element
-      showTrigger?: boolean
-      showClear?: boolean
-    },
+  props: WithClass<ComponentProps<typeof ComboboxInputPrimitive>> & {
+    children?: JSX.Element
+  },
 ) {
-  const rest = omit(
-    props,
-    "class",
-    "children",
-    "disabled",
-    "showTrigger",
-    "showClear",
-  )
+  const rest = omit(props, "class", "children", "disabled")
   return (
     <InputGroup
       class={cn(
@@ -127,38 +42,15 @@ function ComboboxInput(
         )}
         {...rest}
       />
-      <InputGroupAddon align="inline-end">
-        <Show when={props.showTrigger ?? true}>
-          <ComboboxTriggerPrimitive
-            disabled={props.disabled ?? false}
-            render={(triggerProps) => (
-              <InputGroupButton
-                {...triggerProps}
-                size="icon-xs"
-                variant="ghost"
-                data-name="input-group-button"
-                class="group-has-data-[name=combobox-clear]/input-group:hidden data-pressed:bg-transparent [&_svg:not([class*='size-'])]:size-4"
-              >
-                <ChevronDownIcon class="text-muted-foreground pointer-events-none size-4" />
-              </InputGroupButton>
-            )}
-          />
-        </Show>
-        <Show when={props.showClear}>
-          <ComboboxClear disabled={props.disabled ?? false} />
-        </Show>
-      </InputGroupAddon>
       {props.children}
     </InputGroup>
   )
 }
 
 function ComboboxContent(
-  props: Omit<
-    ComponentProps<typeof ComboboxContentPrimitive>,
-    "class" | "anchor"
-  > &
-    ClassProp & { anchor?: PopupAnchor },
+  props: WithClass<
+    Omit<ComponentProps<typeof ComboboxContentPrimitive>, "anchor">
+  > & { anchor?: PopupAnchor },
 ) {
   const rest = omit(
     props,
@@ -190,24 +82,20 @@ function ComboboxContent(
 }
 
 function ComboboxList(
-  props: Omit<ComponentProps<typeof ComboboxListPrimitive>, "class"> &
-    ClassProp,
+  props: WithClass<ComponentProps<typeof ComboboxListPrimitive>>,
 ) {
-  const rest = omit(props, "class")
   return (
     <ComboboxListPrimitive
-      class={cn(
+      {...styledProps(
+        props,
         "max-h-[min(calc(--spacing(72)---spacing(9)),calc(var(--list-height)---spacing(9)))] scroll-py-1 overflow-y-auto overscroll-contain p-1 has-data-empty:p-0",
-        props.class,
       )}
-      {...rest}
     />
   )
 }
 
 function ComboboxItem<T>(
-  props: Omit<ComponentProps<typeof ComboboxItemPrimitive<T>>, "class"> &
-    ClassProp,
+  props: WithClass<ComponentProps<typeof ComboboxItemPrimitive<T>>>,
 ) {
   const rest = omit(props, "class", "children")
   return (
@@ -228,23 +116,20 @@ function ComboboxItem<T>(
 
 /** Shown while no option matches; UI SDK sets `data-empty` on it then. */
 function ComboboxEmpty(
-  props: Omit<ComponentProps<typeof ComboboxEmptyPrimitive>, "class"> &
-    ClassProp,
+  props: WithClass<ComponentProps<typeof ComboboxEmptyPrimitive>>,
 ) {
-  const rest = omit(props, "class")
   return (
     <ComboboxEmptyPrimitive
-      class={cn(
+      {...styledProps(
+        props,
         "hidden w-full justify-center py-2 text-center text-sm text-muted-foreground data-empty:flex",
-        props.class,
       )}
-      {...rest}
     />
   )
 }
 
 export {
-  ComboboxRoot as Combobox,
+  ComboboxPrimitive as Combobox,
   ComboboxContent,
   ComboboxEmpty,
   ComboboxInput,

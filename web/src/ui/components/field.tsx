@@ -4,6 +4,7 @@ import { children, createMemo, For, omit, Show } from "solid-js"
 import { t } from "@/i18n"
 import { messageFromUnknown } from "@/lib/error-message"
 import { Label } from "@/ui/components/label"
+import { styledProps } from "@/ui/lib/styled"
 import { cn } from "@/ui/lib/utils"
 
 function FieldRequiredMarker() {
@@ -26,19 +27,17 @@ function FieldRequiredMarker() {
  * with `data-invalid="true"`.
  */
 function Field(props: ComponentProps<"div">) {
-  const rest = omit(props, "class")
   return (
     <div
       role="group"
       data-slot="field"
-      class={cn(
+      {...styledProps(
+        props,
         "group/field flex w-full flex-col gap-2 data-[invalid=true]:text-destructive [&>.sr-only]:w-auto",
         // Not a popup: a select's list renders in place, in the top layer, and
         // would stretch to the viewport.
         "[&>:where(:not([popover]))]:w-full",
-        props.class,
       )}
-      {...rest}
     />
   )
 }
@@ -70,17 +69,15 @@ function FieldLabel(
 }
 
 function FieldDescription(props: ComponentProps<"p">) {
-  const rest = omit(props, "class")
   return (
     <p
       data-slot="field-description"
-      class={cn(
+      {...styledProps(
+        props,
         "text-left text-sm leading-relaxed font-normal text-foreground-muted group-has-data-horizontal/field:text-balance [[data-variant=legend]+&]:-mt-1.5",
         "last:mt-0 nth-last-2:-mt-1",
         "[&>a]:underline [&>a]:underline-offset-4 [&>a:hover]:text-primary",
-        props.class,
       )}
-      {...rest}
     />
   )
 }

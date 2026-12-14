@@ -9,11 +9,11 @@
 package linkpreview
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"net/url"
 	"strconv"
 	"strings"
+
+	"github.com/zekurio/alloy/server/internal/httpx"
 )
 
 // UncategorisedSlug is the game segment of the permalink of a clip without a
@@ -35,16 +35,13 @@ type Clip struct {
 	// MediaKind is "video" or "image".
 	MediaKind string
 	// Width and Height are the clip's dimensions; 0 when unknown.
-	Width  int
-	Height int
-	// The storage keys below only feed the URL versions (see AssetVersion).
-	ThumbKey          string
-	SourceKey         string
-	SourceContentType string
-	SourceCodecs      string
-	CutKey            string
-	CutCodecs         string
-	Renditions        []Rendition
+	Width               int
+	Height              int
+	ThumbVersion        string
+	PlaybackVersion     string
+	PlaybackContentType string
+	PlaybackCodecs      string
+	Rendition           *Rendition
 }
 
 // Game is the linked game of a clip.
@@ -53,14 +50,12 @@ type Game struct {
 	Name string
 }
 
-// Rendition is one encoded rendition of a clip.
+// Rendition is the encoded tier selected for social embeds, if any.
 type Rendition struct {
-	Name string
-	// OG marks the rendition tier meant for social embeds.
-	OG     bool
-	Width  int
-	Height int
-	Key    string
+	Name    string
+	Width   int
+	Height  int
+	Version string
 }
 
 // Video is the file a crawler should embed.
@@ -83,14 +78,6 @@ func Origin(publicURL string) string {
 	return u.Scheme + "://" + u.Host
 }
 
-// AssetVersion is the cache-busting version of a clip asset URL: the first 16
-// hex characters of the SHA-256 of the storage key. Published assets live
-// under run-scoped keys, so a key change is exactly a byte change.
-func AssetVersion(key string) string {
-	sum := sha256.Sum256([]byte(key))
-	return hex.EncodeToString(sum[:8])
-}
-
 // Permalink is the canonical share URL of a clip: game-scoped, with the
 // uncategorised group standing in for clips without a game.
 func Permalink(c *Clip, origin string) string {
@@ -98,28 +85,28 @@ func Permalink(c *Clip, origin string) string {
 	if c.Game != nil {
 		slug = c.Game.Slug
 	}
-	return origin + "/games/" + encodeURIComponent(slug) + "/clips/" + encodeURIComponent(c.ID)
+	return origin + "/games/" + httpx.EncodeURIComponent(slug) + "/clips/" + httpx.EncodeURIComponent(c.ID)
 }
 
 // OEmbedURL is the oEmbed endpoint address for a permalink, as advertised by
 // the discovery <link>.
 func OEmbedURL(permalink, origin string) string {
-	return origin + "/api/v1/oembed?url=" + formEncode(permalink)
+	return origin + "/api/v1/oembed?url=" + httpx.EncodeFormValue(permalink)
 }
 
 // Provider is the small "username on alloy" line above an embed's title,
 // linking to the uploader's profile. og:site_name and the oEmbed
 // provider_name are the same string.
 func Provider(username, origin string) (name, profileURL string) {
-	return username + " on alloy", origin + "/u/" + encodeURIComponent(username)
+	return username + " on alloy", origin + "/u/" + httpx.EncodeURIComponent(username)
 }
 
 // PosterURL is the full thumbnail JPEG of a clip, or "" without one.
 func PosterURL(c *Clip, origin string) string {
-	if c.ThumbKey == "" {
+	if c.ThumbVersion == "" {
 		return ""
 	}
-	return origin + "/api/v1/clips/" + c.ID + "/media/thumbnail?v=" + AssetVersion(c.ThumbKey)
+	return origin + "/api/v1/clips/" + c.ID + "/media/thumbnail?v=" + c.ThumbVersion
 }
 
 // VideoOf picks the file a social crawler should embed, or nil.
@@ -133,34 +120,22 @@ func PosterURL(c *Clip, origin string) string {
 //
 // It does not look at MediaKind; callers skip it for images.
 func VideoOf(c *Clip, origin string) *Video {
-	for i := range c.Renditions {
-		r := &c.Renditions[i]
-		if !r.OG {
-			continue
-		}
+	if r := c.Rendition; r != nil {
 		return &Video{
-			URL:    origin + "/api/v1/clips/" + c.ID + "/media/renditions/" + url.PathEscape(r.Name) + "?v=" + AssetVersion(r.Key),
+			URL:    origin + "/api/v1/clips/" + c.ID + "/media/renditions/" + url.PathEscape(r.Name) + "?v=" + r.Version,
 			Type:   "video/mp4",
 			Width:  r.Width,
 			Height: r.Height,
 		}
 	}
 
-	playbackKey, playbackCodecs := c.SourceKey, c.SourceCodecs
-	if c.CutKey != "" {
-		playbackKey, playbackCodecs = c.CutKey, c.CutCodecs
-	}
-	embeddableSource := c.SourceContentType == "video/mp4" || c.SourceContentType == "video/webm"
-	if playbackKey == "" || !BroadlyDecodable(playbackCodecs) || (c.CutKey == "" && !embeddableSource) {
+	embeddable := c.PlaybackContentType == "video/mp4" || c.PlaybackContentType == "video/webm"
+	if c.PlaybackVersion == "" || !embeddable || !BroadlyDecodable(c.PlaybackCodecs) {
 		return nil
 	}
-	contentType := "video/mp4"
-	if c.CutKey == "" && c.SourceContentType != "" {
-		contentType = c.SourceContentType
-	}
 	return &Video{
-		URL:    origin + "/api/v1/clips/" + c.ID + "/media/source?v=" + AssetVersion(playbackKey),
-		Type:   contentType,
+		URL:    origin + "/api/v1/clips/" + c.ID + "/media/source?v=" + c.PlaybackVersion,
+		Type:   c.PlaybackContentType,
 		Width:  c.Width,
 		Height: c.Height,
 	}
@@ -323,54 +298,4 @@ func originOf(u *url.URL) string {
 		host += ":" + port
 	}
 	return scheme + "://" + host
-}
-
-// encodeURIComponent matches JavaScript's: everything but A-Z a-z 0-9 and
-// -_.!~*'() is percent-encoded as UTF-8.
-func encodeURIComponent(s string) string {
-	return percentEncode(s, func(c byte) bool {
-		return isAlnum(c) || strings.IndexByte("-_.!~*'()", c) >= 0
-	}, false)
-}
-
-// formEncode matches URLSearchParams (application/x-www-form-urlencoded):
-// A-Z a-z 0-9 and *-._ stay, a space becomes '+', the rest is
-// percent-encoded. url.QueryEscape differs on '*' and '~'.
-func formEncode(s string) string {
-	return percentEncode(s, func(c byte) bool {
-		return isAlnum(c) || strings.IndexByte("*-._", c) >= 0
-	}, true)
-}
-
-func isAlnum(c byte) bool {
-	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9'
-}
-
-func percentEncode(s string, keep func(byte) bool, spaceAsPlus bool) string {
-	const hexDigits = "0123456789ABCDEF"
-	n := 0
-	for i := 0; i < len(s); i++ {
-		if !keep(s[i]) && !(spaceAsPlus && s[i] == ' ') {
-			n++
-		}
-	}
-	if n == 0 {
-		return s
-	}
-	var b strings.Builder
-	b.Grow(len(s) + 2*n)
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		switch {
-		case keep(c):
-			b.WriteByte(c)
-		case spaceAsPlus && c == ' ':
-			b.WriteByte('+')
-		default:
-			b.WriteByte('%')
-			b.WriteByte(hexDigits[c>>4])
-			b.WriteByte(hexDigits[c&15])
-		}
-	}
-	return b.String()
 }

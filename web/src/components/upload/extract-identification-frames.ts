@@ -1,5 +1,4 @@
-import { requireObjectUrl, revokeObjectUrl } from "@/lib/object-url"
-import { mediaEvent, teardownVideoElement } from "@/lib/video-events"
+import { mediaEvent, withLoadedVideo } from "@/lib/video-events"
 
 const MAX_FRAME_DIMENSION = 512
 const FRAME_JPEG_QUALITY = 0.85
@@ -27,43 +26,30 @@ export async function extractIdentificationFrames(
       bitmap.close()
     }
   }
-  return extractVideoFrames(file, signal)
-}
+  return withLoadedVideo(
+    file,
+    { signal, timeoutMs: METADATA_TIMEOUT_MS },
+    async (video) => {
+      const width = video.videoWidth
+      const height = video.videoHeight
+      if (!width || !height) return []
 
-async function extractVideoFrames(
-  file: File,
-  signal: AbortSignal,
-): Promise<Blob[]> {
-  const url = requireObjectUrl(file, "game identification video URL")
-  const video = document.createElement("video")
-  video.preload = "auto"
-  video.muted = true
-  video.playsInline = true
-  try {
-    video.src = url
-    await mediaEvent(video, "loadedmetadata", METADATA_TIMEOUT_MS, signal)
-    const width = video.videoWidth
-    const height = video.videoHeight
-    if (!width || !height) return []
-
-    const frames: Blob[] = []
-    for (const seconds of sampleTimes(video.duration)) {
-      // Seeking to the current position fires no `seeked`.
-      if (Math.abs(video.currentTime - seconds) > 0.01) {
-        const seeked = mediaEvent(video, "seeked", SEEK_TIMEOUT_MS, signal)
-        video.currentTime = seconds
-        await seeked
-      } else if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
-        await mediaEvent(video, "loadeddata", SEEK_TIMEOUT_MS, signal)
+      const frames: Blob[] = []
+      for (const seconds of sampleTimes(video.duration)) {
+        // Seeking to the current position fires no `seeked`.
+        if (Math.abs(video.currentTime - seconds) > 0.01) {
+          const seeked = mediaEvent(video, "seeked", SEEK_TIMEOUT_MS, signal)
+          video.currentTime = seconds
+          await seeked
+        } else if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
+          await mediaEvent(video, "loadeddata", SEEK_TIMEOUT_MS, signal)
+        }
+        signal.throwIfAborted()
+        frames.push(await renderJpeg(video, width, height))
       }
-      signal.throwIfAborted()
-      frames.push(await renderJpeg(video, width, height))
-    }
-    return frames
-  } finally {
-    revokeObjectUrl(url, "game identification video URL")
-    teardownVideoElement(video)
-  }
+      return frames
+    },
+  )
 }
 
 function sampleTimes(durationSeconds: number): number[] {

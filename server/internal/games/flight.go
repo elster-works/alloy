@@ -35,9 +35,7 @@ func (f *flight[K, V]) do(ctx context.Context, key K, fn func(context.Context) (
 		call = &flightCall[V]{done: make(chan struct{})}
 		f.pending[key] = call
 		detached := context.WithoutCancel(ctx)
-		f.running.Add(1)
-		go func() {
-			defer f.running.Done()
+		f.running.Go(func() {
 			defer func() {
 				f.mu.Lock()
 				delete(f.pending, key)
@@ -45,7 +43,7 @@ func (f *flight[K, V]) do(ctx context.Context, key K, fn func(context.Context) (
 				close(call.done)
 			}()
 			call.value, call.err = fn(detached)
-		}()
+		})
 	}
 	f.mu.Unlock()
 
@@ -57,6 +55,3 @@ func (f *flight[K, V]) do(ctx context.Context, key K, fn func(context.Context) (
 		return zero, ctx.Err()
 	}
 }
-
-// wait blocks until every running call has returned.
-func (f *flight[K, V]) wait() { f.running.Wait() }

@@ -27,8 +27,6 @@ type VideoFrameProps = {
   aspectRatio?: number
   placeholderVisible: boolean
   posterVisible: boolean
-  autoPlay: boolean
-  loop: boolean
   onPointerDown: VideoHandler<PointerEvent>
   onClick?: (event: VideoMouseEvent) => void
   onLoadedMetadata: VideoHandler
@@ -112,8 +110,6 @@ export function VideoFrame(props: VideoFrameProps) {
           props.videoRef(element)
         }}
         src={props.mediaUrl ?? undefined}
-        autoplay={props.autoPlay}
-        loop={props.loop}
         playsinline
         preload="metadata"
         onPointerDown={(event) => props.onPointerDown(event)}

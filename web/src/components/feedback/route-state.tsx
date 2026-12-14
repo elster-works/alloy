@@ -83,10 +83,7 @@ function RouteErrorState(props: RouteErrorStateProps): JSX.Element {
             pendingLabel={t("Copying…")}
             successLabel={t("Copied")}
             errorLabel={t("Try again")}
-            title={(() => {
-              const feedback = copyFeedback.feedback()
-              return feedback.state === "error" ? feedback.message : undefined
-            })()}
+            title={copyFeedback.feedback().message}
             onClick={copyErrorDetails}
           >
             {t("Copy error")}

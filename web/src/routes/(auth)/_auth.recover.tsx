@@ -4,6 +4,7 @@ import { createSignal, onSettled, Show } from "solid-js"
 import { isApiError } from "@/api/client"
 import type { AccountRecovery } from "@/api/schema.gen"
 import { AuthStep } from "@/components/auth/auth-step"
+import { PasskeyField, PasskeyForm } from "@/components/auth/passkey-form"
 import { SignInReactivationPrompt } from "@/components/auth/reactivate-account-prompt"
 import { RecoveryKeyDisplay } from "@/components/auth/recovery-key-display"
 import { message, t } from "@/i18n"
@@ -14,18 +15,7 @@ import { AUTH_ERROR_CODES } from "@/lib/contracts"
 import { createForm } from "@/lib/form"
 import { passkeysSupported } from "@/lib/passkey-support"
 import { Button } from "@/ui/components/button"
-import { Field, FieldError, FieldLabel } from "@/ui/components/field"
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupInput,
-} from "@/ui/components/input-group"
-import {
-  ArrowRightIcon,
-  KeyRoundIcon,
-  KeySquareIcon,
-  UserIcon,
-} from "@/ui/icons"
+import { ArrowRightIcon } from "@/ui/icons"
 
 /**
  * `/recover` (guards: signed-out unless showing a recovered key, passkeys
@@ -151,90 +141,16 @@ function RecoverForm(props: {
       }
     },
   })
-  const invalid = (name: "username" | "recoveryKey") =>
-    (form.shownErrors(name)?.length ?? 0) > 0
 
   return (
-    <form onSubmit={form.handleSubmit} class="flex flex-col gap-5">
-      <Field>
-        <FieldLabel for="username" required>
-          {t("Username")}
-        </FieldLabel>
-        <InputGroup>
-          <InputGroupAddon>
-            <UserIcon />
-          </InputGroupAddon>
-          <InputGroupInput
-            id="username"
-            type="text"
-            autocapitalize="none"
-            autocomplete="username"
-            autocorrect="off"
-            spellcheck={false}
-            value={form.values.username}
-            onInput={(e) => form.setValue("username", e.currentTarget.value)}
-            onBlur={() => form.blur("username")}
-            aria-invalid={invalid("username") ? "true" : undefined}
-            aria-describedby={
-              invalid("username") ? "username-error" : undefined
-            }
-            aria-required="true"
-            disabled={form.isSubmitting()}
-          />
-        </InputGroup>
-        <FieldError id="username-error" errors={form.shownErrors("username")} />
-      </Field>
-
-      <Field>
-        <FieldLabel for="recoveryKey" required>
-          {t("Recovery key")}
-        </FieldLabel>
-        <InputGroup>
-          <InputGroupAddon>
-            <KeySquareIcon />
-          </InputGroupAddon>
-          <InputGroupInput
-            id="recoveryKey"
-            type="text"
-            autocapitalize="none"
-            autocomplete="off"
-            autocorrect="off"
-            spellcheck={false}
-            placeholder="XXXX-XXXX-XXXX-XXXX-…"
-            class="font-mono"
-            value={form.values.recoveryKey}
-            onInput={(e) => form.setValue("recoveryKey", e.currentTarget.value)}
-            onBlur={() => form.blur("recoveryKey")}
-            aria-invalid={invalid("recoveryKey") ? "true" : undefined}
-            aria-describedby={
-              invalid("recoveryKey") ? "recoveryKey-error" : undefined
-            }
-            aria-required="true"
-            disabled={form.isSubmitting()}
-          />
-        </InputGroup>
-        <FieldError
-          id="recoveryKey-error"
-          errors={form.shownErrors("recoveryKey")}
-        />
-      </Field>
-
-      <Button
-        type="submit"
-        variant="primary"
-        size="lg"
-        class="w-full"
-        disabled={!form.canSubmit()}
-      >
-        <Show
-          when={!form.isSubmitting()}
-          fallback={t("Waiting for authenticator…")}
-        >
-          <KeyRoundIcon class="size-4" />
-          {t("Create passkey and sign in")}
-        </Show>
-      </Button>
-    </form>
+    <PasskeyForm form={form} submit={t("Create passkey and sign in")}>
+      <PasskeyField form={form} name="username" />
+      <PasskeyField
+        form={form}
+        name="recoveryKey"
+        placeholder="XXXX-XXXX-XXXX-XXXX-…"
+      />
+    </PasskeyForm>
   )
 }
 

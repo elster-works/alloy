@@ -1,18 +1,11 @@
-import {
-  createEffect,
-  createMemo,
-  createSignal,
-  For,
-  onSettled,
-  Show,
-  type Accessor,
-} from "solid-js"
+import { createMemo, createSignal, For, onSettled, Show } from "solid-js"
 
 import type { CatalogGameSearchResult, GameRef } from "@/api/schema.gen"
 import { t, tp } from "@/i18n"
 import { errorMessage } from "@/lib/error-message"
 import { resolveGame, searchGames, searchLocalGames } from "@/lib/game-queries"
 import { useDebouncedValue } from "@/lib/use-debounced-value"
+import { useSearchResults } from "@/lib/use-search-results"
 import {
   Combobox,
   ComboboxContent,
@@ -27,138 +20,39 @@ import { SearchIcon } from "@/ui/icons"
 import { toast } from "@/ui/lib/toast"
 import { cn } from "@/ui/lib/utils"
 
-type SearchState<T> = {
-  /** The query `items` and `error` answer. */
-  query: string
-  items: readonly T[]
-  error: unknown
-}
+const INLINE_PICKER_INPUT_CLASS = cn(
+  // Same shape, padding and type as the display Chip, so opening the picker
+  // swaps the label for a caret without the control changing size or weight.
+  "h-8! rounded-full border-border bg-surface text-sm leading-4 font-medium sm:h-8!",
+  "[&_[data-slot=input-group-addon]]:py-0",
+  "[&_[data-slot=input-group-addon][data-align=inline-start]]:pl-3",
+  "[&_[data-slot=combobox-input]]:text-sm",
+  "[&_[data-slot=combobox-input]]:leading-4",
+  "[&_[data-slot=combobox-input]]:font-medium",
+  // Center the input's line box with flex like the display chip's text span.
+  // A stretched (h-full) native input centers text by font ascent/descent,
+  // which Chromium rounds differently from the chip's line-box centering,
+  // so the game name jumps a pixel when the picker opens.
+  "[&_[data-slot=combobox-input]]:h-auto",
+  "[&_[data-slot=combobox-input]]:pl-2!",
+  "[&_[data-slot=combobox-input]]:pr-3.5!",
+  "[&_[data-slot=combobox-input]]:placeholder:text-foreground-muted",
+  "[&_svg:not([class*='size-'])]:size-4",
+)
 
-type SearchResults<T> = {
-  /** Results for the current query, or the last settled ones (see `keepPrevious`). */
-  items: Accessor<readonly T[]>
-  /** Why the current query failed, or null. */
-  error: Accessor<unknown>
-  /** A request for the current query is in flight. */
-  fetching: Accessor<boolean>
-}
+type GameOption = GameRef | CatalogGameSearchResult
 
-/**
- * Runs `search` (a router `query`, so repeats come from its cache) for every
- * value of `query`, and keeps the answer in signals rather than an async
- * memo: a search box must not hand its pending state to a `<Loading>`
- * boundary, which would swap the input for a fallback on every keystroke.
- * Answers to superseded queries are dropped. With `keepPrevious`, the last
- * results stay while the next query loads.
- */
-export function useSearchResults<T>(
-  query: Accessor<string>,
-  search: (query: string) => Promise<readonly T[]>,
-  options: { keepPrevious?: boolean } = {},
-): SearchResults<T> {
-  const [state, setState] = createSignal<SearchState<T>>({
-    query: "",
-    items: [],
-    error: null,
-  })
-  const [pending, setPending] = createSignal<string | null>(null)
-  let latest = 0
-
-  createEffect(query, (q) => {
-    const request = ++latest
-    setPending(q)
-    search(q).then(
-      (items) => {
-        if (request !== latest) return
-        setState({ query: q, items, error: null })
-        setPending(null)
-      },
-      (error: unknown) => {
-        if (request !== latest) return
-        setState({ query: q, items: [], error })
-        setPending(null)
-      },
-    )
-  })
-
-  const current = () => {
-    const value = state()
-    if (value.query === query()) return value
-    return options.keepPrevious && query().trim()
-      ? { ...value, error: null }
-      : null
-  }
-
-  return {
-    items: () => current()?.items ?? [],
-    error: () => current()?.error ?? null,
-    fetching: () => pending() !== null,
-  }
-}
-
-type GameComboboxItem = {
-  /** List key + equality id: a game uuid, or `sgdb:<id>` for remote-only rows. */
-  id: string
-  name: string
-  releaseDate?: string | null
-  types?: string[] | null
-  verified?: boolean | null
-  iconUrl?: string | null
-  logoUrl?: string | null
-  /** Set when the game already exists locally — picking is instant. */
-  game?: GameRef
-  /** SteamGridDB id for remote-only results that still need resolving. */
-  steamgriddbId?: number
+function isLocal(item: GameOption): item is GameRef {
+  return typeof item.id === "string"
 }
 
 const PAGE_SIZE = 6
 
-interface GameComboboxProps {
-  /** Currently picked game, or null when unset. */
+export function GameCombobox(props: {
   value: GameRef | null
-  onChange: (next: GameRef | null) => void
-  /** Visually dim + block interaction. Used while the parent is saving. */
-  disabled?: boolean
-  /** Optional placeholder for the unpicked state. */
-  placeholder?: string
-  allowClear?: boolean
-  invalid?: boolean
-  focusOnMount?: boolean
-  /**
-   * Extra classes on the wrapping element so callers can size the input
-   * to match their form layout without overriding the combobox internals.
-   */
-  class?: string
-  inputClassName?: string
-}
-
-function itemFromGame(game: GameRef): GameComboboxItem {
-  return {
-    id: game.id,
-    name: game.name,
-    releaseDate: game.releaseDate,
-    iconUrl: game.iconUrl,
-    logoUrl: game.logoUrl,
-    game,
-  }
-}
-
-function itemFromCatalog(result: CatalogGameSearchResult): GameComboboxItem {
-  return {
-    id: `sgdb:${result.id}`,
-    name: result.name,
-    releaseDate: result.releaseDate,
-    types: result.types,
-    verified: result.verified,
-    iconUrl: result.iconUrl,
-    logoUrl: result.logoUrl,
-    steamgriddbId: result.id,
-  }
-}
-
-export function GameCombobox(props: GameComboboxProps) {
-  const allowClear = () => props.allowClear ?? true
-
+  onChange: (next: GameRef) => void
+  disabled: boolean
+}) {
   // Input text is controlled so a picked value can show the game name. A new
   // name from the parent replaces the text; the memo keeps an unchanged name
   // (a refetched but equal game) from overwriting what is being typed.
@@ -173,24 +67,14 @@ export function GameCombobox(props: GameComboboxProps) {
     keepPrevious: true,
   })
 
-  const [resolving, setResolving] = createSignal(false)
-
-  // What the input shows instead of `value`: a remote pick still resolving, or
-  // an emptied input when clearing isn't allowed. The clear holds until the
-  // parent passes a different value.
+  // Clearing edits the query without detaching the saved game. A remote
+  // choice stands in for the saved game while the server resolves it.
   const [override, setOverride] = createSignal<
-    | { kind: "pending"; item: GameComboboxItem }
+    | { kind: "pending"; item: CatalogGameSearchResult }
     | { kind: "cleared"; from: GameRef | null }
     | null
   >(null)
-  const pendingItem = () => {
-    const current = override()
-    return current?.kind === "pending" ? current.item : null
-  }
-  const cleared = () => {
-    const current = override()
-    return current?.kind === "cleared" && current.from === props.value
-  }
+  const resolving = () => override()?.kind === "pending"
 
   // Paging restarts with every new query.
   const [page, setPage] = createSignal({ query: "", count: PAGE_SIZE })
@@ -199,106 +83,76 @@ export function GameCombobox(props: GameComboboxProps) {
 
   let anchor: HTMLDivElement | undefined
   onSettled(() => {
-    if (props.focusOnMount) anchor?.querySelector("input")?.focus()
+    anchor?.querySelector("input")?.focus()
   })
 
-  const handlePick = (picked: GameComboboxItem | null) => {
-    if (picked === null) {
-      if (!allowClear()) {
-        setOverride({ kind: "cleared", from: props.value })
-        setInputValue("")
-        return
-      }
-      setOverride(null)
+  const handlePick = (picked: GameOption | null) => {
+    if (!picked) {
+      setOverride({ kind: "cleared", from: props.value })
       setInputValue("")
-      props.onChange(null)
       return
     }
+
     setInputValue(picked.name)
-    // Local/custom games are already resolved — attach them directly. Only
-    // remote-only SteamGridDB results need a resolve round-trip to mint a row.
-    if (picked.game) {
+    if (isLocal(picked)) {
       setOverride(null)
-      props.onChange(picked.game)
-      return
-    }
-    const steamgriddbId = picked.steamgriddbId
-    if (steamgriddbId == null) {
-      setOverride(null)
+      props.onChange(picked)
       return
     }
     setOverride({ kind: "pending", item: picked })
-    setResolving(true)
-    resolveGame(steamgriddbId).then(
+    resolveGame(picked.id).then(
       (row) => {
-        setResolving(false)
         setOverride(null)
         props.onChange(row)
       },
       (cause: unknown) => {
-        setResolving(false)
         setOverride(null)
-        // Roll the input back to whatever the parent still thinks is
-        // selected — we couldn't finish the handshake.
-        setInputValue(props.value?.name ?? "")
+        setInputValue(externalName())
         toast.error(errorMessage(cause, t("Couldn't add game")))
       },
     )
   }
 
-  const effectiveItems = createMemo<GameComboboxItem[]>(() => {
+  const effectiveItems = createMemo(() => {
     const q = normalizeGameSearchText(debouncedQuery())
-    const inputQuery = normalizeGameSearchText(inputValue())
-    const steamgriddbResults = inputQuery === q ? catalogSearch.items() : []
-    const value = props.value
-    const currentMatch: GameComboboxItem[] =
-      q.length > 0 &&
-      value !== null &&
-      normalizeGameSearchText(value.name).includes(q)
-        ? [itemFromGame(value)]
+    const local = new Map<string, GameRef>()
+    const selected = props.value
+    if (q && selected && normalizeGameSearchText(selected.name).includes(q))
+      local.set(selected.id, selected)
+    for (const game of localSearch.items()) {
+      if (!local.has(game.id)) local.set(game.id, game)
+    }
+
+    // Only offer remote games that don't already have a local row.
+    const known = [...local.values()]
+    const catalogIds = new Set(known.map((game) => game.steamgriddbId))
+    const remote =
+      normalizeGameSearchText(inputValue()) === q
+        ? catalogSearch.items().filter((game) => !catalogIds.has(game.id))
         : []
-
-    // Local catalogue rows (custom + SteamGridDB) are already resolved.
-    const localMatches = localSearch.items().map(itemFromGame)
-
-    const knownMatches = [...currentMatch, ...localMatches].filter(
-      (item, index, items) =>
-        items.findIndex((candidate) => candidate.id === item.id) === index,
-    )
-    // Drop remote results already covered by a local row (same SteamGridDB id),
-    // then rank the combined set locally so local rows interleave correctly.
-    const knownSteamGridDBIds = new Set(
-      knownMatches
-        .map((m) => m.game?.steamgriddbId)
-        .filter((id): id is number => id != null),
-    )
-    const steamgriddbOnly = steamgriddbResults
-      .filter((r) => !knownSteamGridDBIds.has(r.id))
-      .map(itemFromCatalog)
-
-    return rankGameComboboxItems([...knownMatches, ...steamgriddbOnly], q)
+    return rankGameComboboxItems([...known, ...remote], q)
   })
 
   const visibleItems = createMemo(() =>
     effectiveItems().slice(0, visibleCount()),
   )
-
-  // One object per committed game, so the combobox sees a stable value.
-  const committedValue = createMemo(() =>
-    props.value ? itemFromGame(props.value) : null,
+  const options = createMemo(() =>
+    visibleItems().map((value) => ({ value, label: value.name })),
   )
 
-  const controlledValue = createMemo<GameComboboxItem | null>(() => {
-    const selectedName = pendingItem()?.name ?? committedValue()?.name ?? ""
-    const editingSelectedName =
-      selectedName.length > 0 &&
-      inputValue().trim().toLowerCase() !== selectedName.trim().toLowerCase()
-    return cleared() || editingSelectedName
-      ? null
-      : (pendingItem() ?? committedValue())
+  const controlledValue = createMemo(() => {
+    const current = override()
+    if (current?.kind === "cleared" && current.from === props.value) return null
+    const selected = current?.kind === "pending" ? current.item : props.value
+    if (
+      selected?.name &&
+      inputValue().trim().toLowerCase() !== selected.name.trim().toLowerCase()
+    )
+      return null
+    return selected
   })
 
-  const isDisabled = () => (props.disabled ?? false) || resolving()
+  const isDisabled = () => props.disabled || resolving()
 
   const emptyMessage = () => {
     if (localSearch.error()) return t("Couldn't load games")
@@ -308,15 +162,15 @@ export function GameCombobox(props: GameComboboxProps) {
   }
 
   return (
-    <div ref={(el) => (anchor = el)} class={cn("relative", props.class)}>
-      <Combobox<GameComboboxItem>
-        items={visibleItems()}
+    <div ref={(el) => (anchor = el)} class="relative w-full">
+      <Combobox<GameOption>
+        items={options()}
         value={controlledValue()}
         onValueChange={handlePick}
         query={inputValue()}
         onQueryChange={(query) => setInputValue(query)}
         itemToLabel={(item) => item.name}
-        itemToValue={(item) => item.id}
+        itemToValue={(item) => (isLocal(item) ? item.id : `sgdb:${item.id}`)}
         isItemEqualToValue={(a, b) => a.id === b.id}
         // The server already narrowed the list.
         filter={false}
@@ -324,10 +178,8 @@ export function GameCombobox(props: GameComboboxProps) {
         autoHighlight
       >
         <ComboboxInput
-          class={props.inputClassName}
-          placeholder={props.placeholder ?? t("Search games")}
-          showTrigger={false}
-          showClear={allowClear() && controlledValue() !== null}
+          class={INLINE_PICKER_INPUT_CLASS}
+          placeholder={t("Search game...")}
           disabled={isDisabled()}
           aria-label={t("Game")}
           aria-busy={
@@ -335,7 +187,6 @@ export function GameCombobox(props: GameComboboxProps) {
               ? "true"
               : undefined
           }
-          aria-invalid={props.invalid ? "true" : undefined}
         >
           <Show
             when={controlledValue()}
@@ -418,7 +269,7 @@ export function GameCombobox(props: GameComboboxProps) {
   )
 }
 
-function GameSearchResultYear(props: { item: GameComboboxItem }) {
+function GameSearchResultYear(props: { item: GameOption }) {
   return (
     <Show when={releaseYearFromDateString(props.item.releaseDate)}>
       {(year) => (
@@ -442,31 +293,33 @@ function normalizeGameSearchText(value: string): string {
 }
 
 function rankGameComboboxItems(
-  items: GameComboboxItem[],
+  items: GameOption[],
   normalizedQuery: string,
-): GameComboboxItem[] {
+): GameOption[] {
   if (!normalizedQuery) return items
 
   return items
-    .map((item, index) => {
+    .map((item) => {
       const name = normalizeGameSearchText(item.name)
-      const types = item.types?.map((type) => type.toLowerCase()) ?? []
       let score = 0
 
       if (name === normalizedQuery) score += 1000
       else if (name.startsWith(normalizedQuery)) score += 600
       else if (name.includes(normalizedQuery)) score += 250
 
-      if (item.game) score += 140
-      if (item.verified) score += 80
-      if (types.includes("game")) score += 40
-      if (types.some((type) => ["dlc", "demo", "mod"].includes(type))) {
-        score -= 160
+      if (isLocal(item)) {
+        score += 140
+      } else {
+        const types = item.types?.map((type) => type.toLowerCase()) ?? []
+        if (item.verified) score += 80
+        if (types.includes("game")) score += 40
+        if (types.some((type) => ["dlc", "demo", "mod"].includes(type)))
+          score -= 160
       }
 
-      return { item, index, score }
+      return { item, score }
     })
-    .sort((a, b) => b.score - a.score || a.index - b.index)
+    .sort((a, b) => b.score - a.score)
     .map(({ item }) => item)
 }
 

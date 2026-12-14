@@ -1,5 +1,7 @@
 import { createEffect, createMemo, createSignal, type Accessor } from "solid-js"
 
+import { createMediaCache } from "./media-cache"
+
 /** Number of min/max samples kept for one source. */
 const PEAK_COUNT = 1_200
 /**
@@ -78,7 +80,7 @@ export function useMediaWaveform(
   const [outcome, setOutcome] = createSignal<WaveformOutcome | null>(null)
 
   createEffect(request, (next) => {
-    if (!next || finishedWaveforms.has(next.key)) return
+    if (!next || finishedWaveforms.get(next.key)) return
     return subscribeWaveform(next, setOutcome)
   })
 
@@ -105,70 +107,46 @@ export function useMediaWaveform(
   })
 }
 
-const finishedWaveforms = new Map<string, MediaWaveformData>()
+const finishedWaveforms = createMediaCache<MediaWaveformData>(
+  MAX_WAVEFORM_CACHE_ENTRIES,
+)
+type WaveformListener = (outcome: WaveformOutcome) => void
 const pendingWaveforms = new Map<
   string,
   {
-    promise: Promise<MediaWaveformData>
     controller: AbortController
-    users: number
+    listeners: Set<WaveformListener>
   }
 >()
 
-function rememberWaveform(key: string, data: MediaWaveformData) {
-  finishedWaveforms.delete(key)
-  finishedWaveforms.set(key, data)
-  while (finishedWaveforms.size > MAX_WAVEFORM_CACHE_ENTRIES) {
-    const oldest = finishedWaveforms.keys().next().value
-    if (oldest === undefined) break
-    finishedWaveforms.delete(oldest)
-  }
-}
-
-/** Editors showing the same source share one decode. */
+/** Editors showing the same source share one decode until the last one leaves. */
 function subscribeWaveform(
   request: WaveformRequest,
-  onOutcome: (outcome: WaveformOutcome) => void,
+  onOutcome: WaveformListener,
 ): () => void {
-  const { key } = request
+  const { key, source, durationMs } = request
   let entry = pendingWaveforms.get(key)
   if (!entry) {
     const controller = new AbortController()
-    const promise = loadMediaWaveform(
-      request.source,
-      request.durationMs,
-      controller.signal,
-    )
-    const created = { promise, controller, users: 0 }
-    entry = created
-    pendingWaveforms.set(key, created)
-    promise.then(
-      (data) => {
-        if (pendingWaveforms.get(key) === created) pendingWaveforms.delete(key)
-        rememberWaveform(key, data)
-      },
-      () => {
-        if (pendingWaveforms.get(key) === created) pendingWaveforms.delete(key)
-      },
-    )
+    const listeners = new Set<WaveformListener>()
+    entry = { controller, listeners }
+    pendingWaveforms.set(key, entry)
+    void loadMediaWaveform(source, durationMs, controller.signal)
+      .catch(() => null)
+      .then((data) => {
+        if (controller.signal.aborted) return
+        pendingWaveforms.delete(key)
+        if (data) finishedWaveforms.set(key, data)
+        for (const listener of listeners) listener({ key, data })
+      })
   }
-  const shared = entry
-  shared.users += 1
-  let active = true
-  shared.promise.then(
-    (data) => {
-      if (active) onOutcome({ key, data })
-    },
-    () => {
-      if (active) onOutcome({ key, data: null })
-    },
-  )
+  const { controller, listeners } = entry
+  listeners.add(onOutcome)
   return () => {
-    active = false
-    shared.users -= 1
-    if (shared.users > 0 || pendingWaveforms.get(key) !== shared) return
+    listeners.delete(onOutcome)
+    if (listeners.size > 0 || pendingWaveforms.get(key) !== entry) return
     pendingWaveforms.delete(key)
-    shared.controller.abort()
+    controller.abort()
   }
 }
 
@@ -297,6 +275,12 @@ async function decodeAudio(bytes: ArrayBuffer): Promise<AudioBuffer> {
   throw new Error("Audio decoding is unavailable")
 }
 
+// Read four-byte MP4 box types directly, without allocating a string for every byte of moov.
+const FTYP = 0x66747970
+const MOOV = 0x6d6f6f76
+const HDLR = 0x68646c72
+const SOUN = 0x736f756e
+
 /**
  * Whether an MP4 file declares a sound track: walks the top-level boxes to
  * `moov` and looks for a `soun` handler inside it. Null when the bytes are
@@ -304,11 +288,11 @@ async function decodeAudio(bytes: ArrayBuffer): Promise<AudioBuffer> {
  */
 function mp4HasAudioTrack(bytes: ArrayBuffer): boolean | null {
   const view = new DataView(bytes)
-  if (view.byteLength < 12 || boxType(view, 4) !== "ftyp") return null
+  if (view.byteLength < 12 || view.getUint32(4) !== FTYP) return null
   let offset = 0
   while (offset + 8 <= view.byteLength) {
     let size = view.getUint32(offset)
-    const type = boxType(view, offset + 4)
+    const type = view.getUint32(offset + 4)
     let header = 8
     if (size === 1 && offset + 16 <= view.byteLength) {
       size = Number(view.getBigUint64(offset + 8))
@@ -317,12 +301,12 @@ function mp4HasAudioTrack(bytes: ArrayBuffer): boolean | null {
       size = view.byteLength - offset
     }
     if (size < header) return null
-    if (type === "moov") {
+    if (type === MOOV) {
       const end = Math.min(view.byteLength, offset + size)
       // `hdlr` box: type, 4 bytes version/flags, 4 bytes pre_defined, then
       // the handler type.
       for (let at = offset + header; at + 16 <= end; at++) {
-        if (boxType(view, at) === "hdlr" && boxType(view, at + 12) === "soun") {
+        if (view.getUint32(at) === HDLR && view.getUint32(at + 12) === SOUN) {
           return true
         }
       }
@@ -331,15 +315,6 @@ function mp4HasAudioTrack(bytes: ArrayBuffer): boolean | null {
     offset += size
   }
   return null
-}
-
-function boxType(view: DataView, offset: number): string {
-  return String.fromCharCode(
-    view.getUint8(offset),
-    view.getUint8(offset + 1),
-    view.getUint8(offset + 2),
-    view.getUint8(offset + 3),
-  )
 }
 
 /** Server clips need the session cookie; blob previews take no credentials. */

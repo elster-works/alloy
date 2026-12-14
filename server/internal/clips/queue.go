@@ -3,7 +3,6 @@ package clips
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"github.com/zekurio/alloy/server/internal/blurhash"
 	"github.com/zekurio/alloy/server/internal/db"
@@ -29,33 +28,17 @@ const queueColumns = `c.id, c.title, c.status,
 	c.encode_progress, c.encode_stage, c.encode_tier, c.encode_tier_index, c.encode_tier_count,
 	c.failure_reason, c.thumb_key, c.thumb_blur_hash, c.created_at, c.updated_at, c.game_id, g.slug`
 
-type queueRow struct {
-	clip      QueueClip
-	thumbKey  *string
-	blurHash  *string
-	createdAt time.Time
-	updatedAt time.Time
-	targets   []any
-}
-
-func newQueueRow() *queueRow {
-	r := &queueRow{}
-	c := &r.clip
-	r.targets = []any{
-		&c.ID, &c.Title, &c.Status, &c.EncodeActive,
-		&c.EncodeProgress, &c.EncodeStage, &c.EncodeTier, &c.EncodeTierIndex, &c.EncodeTierCount,
-		&c.FailureReason, &r.thumbKey, &r.blurHash, &r.createdAt, &r.updatedAt, &c.GameID, &c.GameSlug,
+func decodeQueueClip(r *rowReader) QueueClip {
+	c := QueueClip{
+		ID: r.uuid(), Title: r.text(), Status: r.text(),
+		EncodeActive: r.bool(), EncodeProgress: r.int4(), EncodeStage: r.textPtr(),
+		EncodeTier: r.textPtr(), EncodeTierIndex: r.int4Ptr(), EncodeTierCount: r.int4Ptr(),
+		FailureReason: r.textPtr(),
+		ThumbVersion:  r.versionPtr(r.textBytes()), ThumbBlurHash: blurhash.Normalize(r.textPtr()),
+		CreatedAt: httpx.Time(r.timestamptz()), UpdatedAt: httpx.Time(r.timestamptz()),
+		GameID: r.uuidPtr(), GameSlug: r.textPtr(),
 	}
-	return r
-}
-
-func (r *queueRow) value() QueueClip {
-	c := r.clip
-	c.HasThumb = r.thumbKey != nil
-	c.ThumbVersion = assetVersionPtr(r.thumbKey)
-	c.ThumbBlurHash = blurhash.Normalize(r.blurHash)
-	c.CreatedAt = httpx.Time(r.createdAt)
-	c.UpdatedAt = httpx.Time(r.updatedAt)
+	c.HasThumb = c.ThumbVersion != nil
 	return c
 }
 
@@ -67,7 +50,7 @@ func (r *queueRow) value() QueueClip {
 func QueueSnapshot(ctx context.Context, q db.Querier, authorID string) ([]QueueClip, error) {
 	// Active rows count toward the 50 recent rows before they are dropped
 	// from that part as repeats.
-	rows, err := q.Query(ctx, `
+	out, err := db.Collect(ctx, q, readRows(0, decodeQueueClip), `
 		select `+queueColumns+` from (
 			select c.id, 0 as part from clip c
 			where c.author_id = $1 and `+queueActive+`
@@ -84,20 +67,8 @@ func QueueSnapshot(ctx context.Context, q db.Querier, authorID string) ([]QueueC
 		order by q.part,
 			case when q.part = 0 then c.updated_at end desc,
 			case when q.part = 1 then c.created_at end desc,
-			c.id`, authorID)
+			c.id`, binaryResults, authorID)
 	if err != nil {
-		return nil, fmt.Errorf("queue snapshot: %w", err)
-	}
-	defer rows.Close()
-	r := newQueueRow()
-	out := []QueueClip{}
-	for rows.Next() {
-		if err := rows.Scan(r.targets...); err != nil {
-			return nil, fmt.Errorf("scan queue clip: %w", err)
-		}
-		out = append(out, r.value())
-	}
-	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("queue snapshot: %w", err)
 	}
 	return out, nil
@@ -106,17 +77,55 @@ func QueueSnapshot(ctx context.Context, q db.Querier, authorID string) ([]QueueC
 // QueueClipByID returns the clip as the queue shows it, or nil when the
 // queue does not show it (missing, or dismissed and idle).
 func QueueClipByID(ctx context.Context, q db.Querier, clipID string) (*QueueClip, error) {
-	r := newQueueRow()
-	err := q.QueryRow(ctx, `select `+queueColumns+`
+	return loadByID(ctx, q, clipID, `select `+queueColumns+`
 		from clip c left join game g on g.id = c.game_id
-		where c.id = $1 and `+queueVisible, clipID,
-	).Scan(r.targets...)
-	if db.IsNoRows(err) {
-		return nil, nil
-	}
+		where c.id = $1 and `+queueVisible, func(r *rowReader) *QueueClip {
+		c := decodeQueueClip(r)
+		return &c
+	})
+}
+
+// requestPriority puts requests from an owner or admin waiting on the result
+// ahead of background reconciliation (priority 90).
+const requestPriority = 10
+
+// MediaOptions controls how a request interacts with queued or running work.
+type MediaOptions struct {
+	Force       bool // Reprocess even when the committed media is current.
+	RequireIdle bool // Skip clips with a pending request or a running lease.
+}
+
+// RequestMedia records work in the caller's transaction. Wake the worker after
+// commit. It returns false for a missing clip, or a busy one with RequireIdle.
+//
+// A request made while a run holds the clip leaves that run's attempt count
+// and progress alone; the run sees the new request id when it finishes and
+// leaves the request queued. Otherwise queue state and progress reset
+// together, so a ready clip never relies on a later progress reset that
+// could race the worker's commit.
+func RequestMedia(ctx context.Context, q db.Querier, clipID string, opts MediaOptions) (bool, error) {
+	tag, err := q.Exec(ctx, `
+		update clip set
+			encode_request_id = gen_random_uuid(),
+			encode_request_force = case when encode_request_id is null then $2 else encode_request_force or $2 end,
+			encode_requested_at = coalesce(encode_requested_at, now()),
+			encode_run_after = now(),
+			encode_priority = case when encode_request_id is null then $3::int else least(encode_priority, $3::int) end,
+			encode_claimed_request_id = case when encode_run_id is null then null else encode_claimed_request_id end,
+			encode_attempt = case when encode_run_id is null then 0 else encode_attempt end,
+			encode_progress = case when encode_run_id is null then 0 else encode_progress end,
+			encode_stage = case when encode_run_id is null then null else encode_stage end,
+			encode_tier = case when encode_run_id is null then null else encode_tier end,
+			encode_tier_index = case when encode_run_id is null then null else encode_tier_index end,
+			encode_tier_count = case when encode_run_id is null then null else encode_tier_count end,
+			failure_reason = null,
+			encode_failed_fingerprint = null,
+			encode_failed_generation = null,
+			updated_at = now()
+		where id = $1 and (not $4::bool or (encode_request_id is null and encode_run_id is null))`,
+		clipID, opts.Force, requestPriority, opts.RequireIdle)
 	if err != nil {
-		return nil, fmt.Errorf("load queue clip %s: %w", clipID, err)
+		return false, fmt.Errorf("request clip media: %w", err)
 	}
-	c := r.value()
-	return &c, nil
+	return tag.RowsAffected() > 0, nil
 }

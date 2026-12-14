@@ -1,33 +1,19 @@
-import { createSignal } from "solid-js"
-
 import type { PublicOidcConfig } from "@/api/schema.gen"
 import { OAuthButton } from "@/components/auth/oauth-button"
 import { message, t } from "@/i18n"
 import { startOAuthSignIn } from "@/lib/auth-client"
-import { authCallbackUrl, toastAuthAttemptFailure } from "@/lib/auth-flow"
+import { useAuthAttempt } from "@/lib/auth-hooks"
 
 export function OAuthSignIn(props: {
   provider: PublicOidcConfig
   /** Same-origin return target after sign-in. */
   redirectTo?: string
 }) {
-  // Stays true once the browser is on its way to the provider.
-  const [pending, setPending] = createSignal(false)
-
-  async function signIn() {
-    if (pending()) return
-    setPending(true)
-    try {
-      await startOAuthSignIn(authCallbackUrl(props.redirectTo ?? "/"))
-    } catch (cause) {
-      setPending(false)
-      toastAuthAttemptFailure(
-        "OAuth sign-in",
-        message("OAuth sign-in failed"),
-        cause,
-      )
-    }
-  }
+  const { pending, run } = useAuthAttempt(
+    "OAuth sign-in",
+    message("OAuth sign-in failed"),
+  )
+  const signIn = () => startOAuthSignIn(props.redirectTo ?? "/")
 
   return (
     <OAuthButton
@@ -35,7 +21,7 @@ export function OAuthSignIn(props: {
       pendingLabel={pending() ? t("Redirecting…") : undefined}
       class="w-full"
       disabled={pending()}
-      onClick={() => void signIn()}
+      onClick={() => void run(signIn)}
     />
   )
 }

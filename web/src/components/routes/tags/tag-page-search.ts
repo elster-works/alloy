@@ -1,16 +1,15 @@
 import { sanitizeTag } from "@/lib/contracts"
+import { parseFeedSearch, type FeedSearch } from "@/lib/feed-search"
 import { parseSearch } from "@/lib/route-search"
-import { getTagClipsPage, getTagSummary } from "@/lib/tag-queries"
-import { parseTagSearch, tagFilters, type TagSearch } from "@/lib/tag-search"
+import {
+  getTagClipsPage,
+  getTagSummary,
+  type TagClipsFilters,
+} from "@/lib/tag-queries"
 
-/** `/tags/<tag>` with `search` in its query string; defaults stay out. */
-export function tagPageHref(tag: string, search: TagSearch): string {
-  const params = new URLSearchParams()
-  if (search.sort) params.set("sort", search.sort)
-  if (search.game) params.set("game", search.game)
-  const query = params.toString()
-  const path = `/tags/${encodeURIComponent(tag)}`
-  return query ? `${path}?${query}` : path
+export function tagFilters(search: FeedSearch): TagClipsFilters {
+  const sort = search.sort ?? "top"
+  return search.game ? { sort, gameId: search.game } : { sort }
 }
 
 /**
@@ -23,7 +22,7 @@ export function preloadTagPage(
 ): void {
   if (!rawTag) return
   const tag = sanitizeTag(rawTag)
-  const filters = tagFilters(parseTagSearch(parseSearch(locationSearch)))
+  const filters = tagFilters(parseFeedSearch(parseSearch(locationSearch)))
   getTagSummary(tag).catch(() => {
     // The page reads it again and shows the failure.
   })

@@ -9,8 +9,6 @@ import {
 } from "solid-js"
 
 import { isApiError } from "@/api/client"
-import { mediaAspectRatio } from "@/components/clip-editor/media-stage"
-import { DeleteClipDialog } from "@/components/routes/library/library-delete-dialog"
 import { ownsKeyboardInput } from "@/components/video/video-keyboard"
 import { t } from "@/i18n"
 import {
@@ -20,8 +18,7 @@ import {
   warmClipDetailCache,
   type ClipRow,
 } from "@/lib/clip-queries"
-import { clipThumbnailUrl } from "@/lib/clip-urls"
-import { recordClipViewBestEffort } from "@/lib/clip-view-tracking"
+import { clipThumbnail } from "@/lib/clip-urls"
 import { errorMessage } from "@/lib/error-message"
 import { Button } from "@/ui/components/button"
 import {
@@ -30,23 +27,23 @@ import {
   DialogViewportContent,
 } from "@/ui/components/dialog"
 import { Spinner } from "@/ui/components/spinner"
+import { useEventListener } from "@/ui/hooks/use-event-listener"
 import { useMediaQuery } from "@/ui/hooks/use-media-query"
-import { useWindowEvent } from "@/ui/hooks/use-window-event"
 import { ChevronLeftIcon, ChevronRightIcon, XIcon } from "@/ui/icons"
 import { cssVariables } from "@/ui/lib/css-properties"
 import { toast } from "@/ui/lib/toast"
 import { cn } from "@/ui/lib/utils"
 
+import { DeleteClipDialog, useClipDelete } from "./clip-delete"
 import { ClipDetailsPanel } from "./clip-details-panel"
 import {
   setActiveClipList,
   useActiveClipList,
   type ClipListContextValue,
 } from "./clip-list-context"
-import { ClipPlayer } from "./clip-player"
+import { ClipPlayer, clipPageAspectRatio } from "./clip-player"
 import { MobileClipViewerBody } from "./clip-viewer-mobile"
 import { useClipRetry } from "./use-clip-retry"
-import { useClipViewerDelete } from "./use-clip-viewer-delete"
 
 /**
  * The clip and the list on screen. They outlive `clipId` so the viewer keeps
@@ -60,7 +57,7 @@ type ShownClip = {
 }
 
 interface ClipViewerDialogProps {
-  /** Current dialog target. `null` keeps the viewer open. */
+  /** The target clip, or null while closing or closed. */
   clipId: string | null
   /** How to dismiss — typically clears the search param or navigates back. */
   onClose: () => void
@@ -133,7 +130,7 @@ export function ClipViewerDialog(props: ClipViewerDialogProps) {
       navigateTo(following)
     }
   }
-  useWindowEvent("keydown", onKey, true, open)
+  useEventListener(window, "keydown", onKey, true, open)
 
   // Neighbours load ahead, so stepping to one renders at once. Compared by
   // id: a list refresh hands out new entry objects for the same clips.
@@ -221,11 +218,11 @@ function isEditableKeyTarget(target: EventTarget | null): boolean {
   return ownsKeyboardInput(target) || tag === "BUTTON" || tag === "A"
 }
 
-interface ClipViewerBodyProps {
+export interface ClipViewerBodyProps {
   /** Fires after the clip is deleted — used to dismiss the dialog. */
-  onDeleted?: () => void
-  prev?: ClipRow | null
-  next?: ClipRow | null
+  onDeleted: () => void
+  prev: ClipRow | null
+  next: ClipRow | null
   onNavigate: (row: ClipRow) => void
 }
 
@@ -252,43 +249,46 @@ function ClipViewerContent(
   return (
     <Show
       when={props.isDesktop}
-      fallback={
-        <MobileClipViewerBody
-          row={clip()}
-          onDeleted={props.onDeleted}
-          prev={props.prev}
-          next={props.next}
-          onNavigate={props.onNavigate}
-        />
-      }
+      fallback={<MobileClipViewerBody {...props} row={clip()} />}
     >
-      <ClipViewerDialogBody
-        row={clip()}
-        onDeleted={props.onDeleted}
-        prev={props.prev}
-        next={props.next}
-        onNavigate={props.onNavigate}
-      />
+      <ClipViewerDialogBody {...props} row={clip()} />
     </Show>
   )
 }
 
 function ClipViewerDialogBody(props: ClipViewerBodyProps & { row: ClipRow }) {
-  const thumbnail = () =>
-    props.row.thumbKey
-      ? clipThumbnailUrl(props.row.id, props.row.thumbVersion)
-      : null
   let initialFocus: HTMLDivElement | undefined
-  const deleteFlow = useClipViewerDelete({
+  const deleteFlow = useClipDelete({
     row: () => props.row,
-    onDeleted: () => props.onDeleted?.(),
+    onDeleted: () => props.onDeleted(),
   })
   const retry = useClipRetry(() => props.row)
 
-  const aspectRatio = () =>
-    props.row.mediaKind === "image"
-      ? mediaAspectRatio(props.row.width, props.row.height)
-      : 16 / 9
+  const aspectRatio = () => clipPageAspectRatio(props.row)
+  const arrow = (direction: "prev" | "next") => {
+    const previous = direction === "prev"
+    return (
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        onClick={() => {
+          const row = props[direction]
+          if (row) props.onNavigate(row)
+        }}
+        aria-label={previous ? t("Previous clip") : t("Next clip")}
+        disabled={!props[direction]}
+        class={cn(
+          "absolute top-1/2 z-40 -translate-y-1/2",
+          previous ? "right-full mr-3" : "left-full ml-3",
+          BACKDROP_ARROW_CLASS,
+          "hidden disabled:invisible lg:inline-flex",
+        )}
+      >
+        {previous ? <ChevronLeftIcon /> : <ChevronRightIcon />}
+      </Button>
+    )
+  }
 
   return (
     <DialogViewportContent
@@ -315,40 +315,8 @@ function ClipViewerDialogBody(props: ClipViewerBodyProps & { row: ClipRow }) {
         "lg:w-[min(calc(100dvw-var(--clip-modal-margin-x)*2-var(--clip-modal-nav-gutter)*2),calc(var(--clip-modal-media-height)*16/9+var(--clip-modal-sidebar)))]",
       )}
     >
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        onClick={() => {
-          if (props.prev) props.onNavigate(props.prev)
-        }}
-        aria-label={t("Previous clip")}
-        disabled={!props.prev}
-        class={cn(
-          "absolute top-1/2 right-full z-40 mr-3 -translate-y-1/2",
-          BACKDROP_ARROW_CLASS,
-          "hidden disabled:invisible lg:inline-flex",
-        )}
-      >
-        <ChevronLeftIcon />
-      </Button>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        onClick={() => {
-          if (props.next) props.onNavigate(props.next)
-        }}
-        aria-label={t("Next clip")}
-        disabled={!props.next}
-        class={cn(
-          "absolute top-1/2 left-full z-40 ml-3 -translate-y-1/2",
-          BACKDROP_ARROW_CLASS,
-          "hidden disabled:invisible lg:inline-flex",
-        )}
-      >
-        <ChevronRightIcon />
-      </Button>
+      {arrow("prev")}
+      {arrow("next")}
       <div class="bg-surface flex h-full min-h-0 flex-col overflow-hidden rounded-xl lg:max-h-[calc(100dvh-var(--clip-modal-margin-y)*2)]">
         {/* Each clip gets its own panel and player. */}
         <Show when={props.row.id} keyed>
@@ -358,7 +326,7 @@ function ClipViewerDialogBody(props: ClipViewerBodyProps & { row: ClipRow }) {
                 {/* A blurred wash of the clip's own still fills the bands a
                     taller dialog leaves around the video, instead of flat
                     black. */}
-                <Show when={thumbnail()}>
+                <Show when={clipThumbnail(props.row)}>
                   {(src) => (
                     <img
                       src={src()}
@@ -380,25 +348,8 @@ function ClipViewerDialogBody(props: ClipViewerBodyProps & { row: ClipRow }) {
                   style={{ "aspect-ratio": aspectRatio() }}
                 >
                   <ClipPlayer
-                    clipId={props.row.id}
-                    playbackContentType={props.row.playbackContentType}
-                    sourceCodecs={props.row.sourceCodecs}
-                    sourceVersion={props.row.sourceVersion}
-                    renditions={props.row.renditions}
-                    durationMs={props.row.durationMs}
-                    thumbnail={thumbnail()}
-                    thumbnailBlurHash={props.row.thumbBlurHash}
-                    fallbackSeed={props.row.gameId ?? props.row.id}
-                    status={props.row.status}
-                    encodeProgress={props.row.encodeProgress}
-                    encodeStage={props.row.encodeStage}
-                    encodeTier={props.row.encodeTier}
-                    encodeTierIndex={props.row.encodeTierIndex}
-                    encodeTierCount={props.row.encodeTierCount}
-                    failureReason={props.row.failureReason}
-                    canRetry={retry.canRetry()}
-                    onRetry={retry.onRetry}
-                    retryPending={retry.retryPending()}
+                    row={props.row}
+                    retry={retry}
                     aspectRatio={aspectRatio()}
                     maxDisplayHeight={
                       props.row.mediaKind === "image"
@@ -406,11 +357,6 @@ function ClipViewerDialogBody(props: ClipViewerBodyProps & { row: ClipRow }) {
                         : "100%"
                     }
                     class="h-full w-full overflow-hidden rounded-lg shadow-[0_30px_90px_-42px_rgba(0,0,0,0.92)] ring-1 ring-white/10 ring-inset lg:rounded-none lg:shadow-none lg:ring-0"
-                    onPlayThreshold={() =>
-                      recordClipViewBestEffort(props.row.id)
-                    }
-                    autoPlay
-                    enableHorizontalSeekShortcuts={false}
                   />
                 </div>
               </div>
@@ -437,14 +383,7 @@ function ClipViewerDialogBody(props: ClipViewerBodyProps & { row: ClipRow }) {
           />
         </Show>
       </div>
-      <DeleteClipDialog
-        open={deleteFlow.open()}
-        onOpenChange={deleteFlow.setOpen}
-        pending={deleteFlow.pending()}
-        error={deleteFlow.error()}
-        title={props.row.title}
-        onConfirm={deleteFlow.confirm}
-      />
+      <DeleteClipDialog flow={deleteFlow} />
     </DialogViewportContent>
   )
 }

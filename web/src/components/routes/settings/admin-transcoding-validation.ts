@@ -1,10 +1,11 @@
 import type {
   HardwareAcceleration,
+  RenditionTierConfig,
   TranscodingCapabilities,
   TranscodingConfig,
   VideoCodec,
 } from "@/api/schema.gen"
-import { t } from "@/i18n"
+import { message, t } from "@/i18n"
 import { compareRenditions } from "@/lib/contracts"
 
 // The enum values in spec order, for the codec and backend pickers.
@@ -25,23 +26,43 @@ export const HARDWARE_ACCELERATIONS = [
 // A tier keeps config-shaped numeric fields while edited; blank inputs become
 // NaN so the row can flag "required" without ever leaving a config-shaped hole.
 // `codec` is null when the tier follows the global default codec.
-export type LadderTier = {
+export type LadderTier = Omit<RenditionTierConfig, "codec" | "og"> & {
   id: string
-  height: number
-  maxFps: number
-  maxrateKbps: number
   codec: VideoCodec | null
   og: boolean
 }
 
-export type TranscodingForm = {
-  videoCodec: VideoCodec
-  hardwareAcceleration: HardwareAcceleration
-  vaapiDevice: string
-  quality: number
-  audioBitrateKbps: number
+export type TranscodingForm = Omit<TranscodingConfig, "tiers"> & {
   tiers: LadderTier[]
 }
+
+/** The inputs and row validator use the same bounds. */
+export const TIER_FIELDS = [
+  {
+    key: "height",
+    label: message("Height"),
+    unit: message("px"),
+    min: 144,
+    max: 4320,
+    error: message("Height must be an even number from 144 to 4320."),
+  },
+  {
+    key: "maxFps",
+    label: message("Max FPS"),
+    unit: message("fps"),
+    min: 1,
+    max: 240,
+    error: message("Max FPS must be from 1 to 240."),
+  },
+  {
+    key: "maxrateKbps",
+    label: message("Max bitrate"),
+    unit: message("kbps"),
+    min: 100,
+    max: 100000,
+    error: message("Max bitrate must be from 100 to 100000 kbps."),
+  },
+] as const
 
 export const VIDEO_CODEC_LABELS = {
   h264: t("H.264 (AVC)"),
@@ -81,18 +102,12 @@ export function formFromConfig(
   transcoding: TranscodingConfig,
 ): TranscodingForm {
   return {
-    videoCodec: transcoding.videoCodec,
-    hardwareAcceleration: transcoding.hardwareAcceleration,
-    vaapiDevice: transcoding.vaapiDevice,
-    quality: transcoding.quality,
-    audioBitrateKbps: transcoding.audioBitrateKbps,
+    ...transcoding,
     // Position keys stay stable across saves, so rows don't remount every
     // time the server hands back the config.
     tiers: sortTiers(transcoding.tiers).map((tier, index) => ({
       id: `saved-${index}`,
-      height: tier.height,
-      maxFps: tier.maxFps,
-      maxrateKbps: tier.maxrateKbps,
+      ...tier,
       codec: tier.codec ?? null,
       og: tier.og ?? false,
     })),
@@ -174,71 +189,65 @@ export function findProbe(
   )
 }
 
-type RowErrors = {
-  height?: string
-  maxFps?: string
-  maxrateKbps?: string
-  codec?: string
+/** An absent probe leaves the form usable while detection is running. */
+export function encoderUnavailable(
+  capabilities: TranscodingCapabilities | null,
+  codec: VideoCodec,
+  acceleration: HardwareAcceleration,
+): boolean {
+  return (
+    acceleration !== "none" &&
+    capabilities !== null &&
+    findProbe(capabilities, codec, acceleration)?.status !== "ok"
+  )
 }
+
+type RowErrors = Partial<
+  Record<(typeof TIER_FIELDS)[number]["key"] | "codec", string>
+>
 
 export function validateForm(
   form: TranscodingForm,
   capabilities: TranscodingCapabilities | null,
 ) {
-  const rows = form.tiers.map((tier) => validateTier(tier, form, capabilities))
+  const first = new Map<string, RowErrors>()
+  let duplicateMessage: string | null = null
+  const rows = form.tiers.map((tier) => {
+    const errors = validateTier(tier, form, capabilities)
+    if (!Number.isFinite(tier.height) || !Number.isFinite(tier.maxFps))
+      return errors
 
-  const tierKey = (tier: LadderTier) =>
-    `${tier.height}:${tier.maxFps}:${tier.codec ?? "default"}`
-  const seen = new Set<string>()
-  const duplicates = new Set<string>()
-  for (const tier of form.tiers) {
-    if (!Number.isFinite(tier.height) || !Number.isFinite(tier.maxFps)) continue
-    if (seen.has(tierKey(tier))) duplicates.add(tierKey(tier))
-    seen.add(tierKey(tier))
-  }
-  form.tiers.forEach((tier, index) => {
-    if (duplicates.has(tierKey(tier)) && !rows[index].height) {
-      rows[index].height = t("Tiers must differ in height, max FPS, or codec.")
+    // Mark both rows without masking a more specific height error.
+    const key = `${tier.height}:${tier.maxFps}:${tier.codec ?? "default"}`
+    const previous = first.get(key)
+    if (previous) {
+      duplicateMessage = t("Tiers must differ in height, max FPS, or codec.")
+      previous.height ??= duplicateMessage
+      errors.height ??= duplicateMessage
+    } else {
+      first.set(key, errors)
     }
+    return errors
   })
 
-  const countMessage =
-    form.tiers.length < 1 || form.tiers.length > 6
+  const formMessage =
+    rows.length < 1 || rows.length > 6
       ? t("Keep between 1 and 6 rendition tiers.")
-      : null
-  const duplicateMessage =
-    duplicates.size > 0
-      ? t("Tiers must differ in height, max FPS, or codec.")
-      : null
-
-  const accelerationMessage = validateAcceleration(form, capabilities)
+      : duplicateMessage
   const vaapiDeviceMessage =
     form.hardwareAcceleration === "vaapi" && form.vaapiDevice.trim() === ""
       ? t("Enter a VA-API render node path.")
       : null
-
-  const rowsValid = rows.every(
-    (row) => !row.height && !row.maxFps && !row.maxrateKbps && !row.codec,
-  )
-  const valid =
-    rowsValid &&
-    !countMessage &&
-    !duplicateMessage &&
-    !accelerationMessage &&
-    !vaapiDeviceMessage
-  const message =
-    accelerationMessage ??
+  const summary =
+    validateAcceleration(form, capabilities) ??
     vaapiDeviceMessage ??
-    countMessage ??
-    duplicateMessage ??
-    firstRowMessage(rows)
-
+    formMessage
   return {
     rows,
-    formMessage: countMessage ?? duplicateMessage,
+    formMessage,
     vaapiDeviceMessage,
-    valid,
-    message,
+    valid: !summary && !rows.some(firstTierError),
+    message: summary ?? firstRowMessage(rows),
   }
 }
 
@@ -246,50 +255,42 @@ function validateTier(
   tier: LadderTier,
   form: TranscodingForm,
   capabilities: TranscodingCapabilities | null,
-): RowErrors {
+) {
   const errors: RowErrors = {}
-  if (!isIntInRange(tier.height, 144, 4320) || tier.height % 2 !== 0) {
-    errors.height = t("Height must be an even number from 144 to 4320.")
-  }
-  if (!isIntInRange(tier.maxFps, 1, 240)) {
-    errors.maxFps = t("Max FPS must be from 1 to 240.")
-  }
-  if (!isIntInRange(tier.maxrateKbps, 100, 100000)) {
-    errors.maxrateKbps = t("Max bitrate must be from 100 to 100000 kbps.")
-  }
-  // A tier codec override must work with the globally selected backend; the
-  // global codec is already covered by validateAcceleration.
-  if (tier.codec && form.hardwareAcceleration !== "none" && capabilities) {
-    const probe = findProbe(capabilities, tier.codec, form.hardwareAcceleration)
-    if (!probe || probe.status !== "ok") {
-      errors.codec = t(
-        "{codec} isn't available with {backend} on this server.",
-        {
-          codec: VIDEO_CODEC_LABELS[tier.codec],
-          backend: HARDWARE_ACCELERATION_LABELS[form.hardwareAcceleration],
-        },
-      )
+  for (const { key, min, max, error } of TIER_FIELDS) {
+    const value = tier[key]
+    if (
+      !Number.isInteger(value) ||
+      value < min ||
+      value > max ||
+      (key === "height" && value % 2 !== 0)
+    ) {
+      errors[key] = t(error)
     }
+  }
+  if (
+    tier.codec &&
+    encoderUnavailable(capabilities, tier.codec, form.hardwareAcceleration)
+  ) {
+    errors.codec = t("{codec} isn't available with {backend} on this server.", {
+      codec: VIDEO_CODEC_LABELS[tier.codec],
+      backend: HARDWARE_ACCELERATION_LABELS[form.hardwareAcceleration],
+    })
   }
   return errors
 }
 
 function validateAcceleration(
-  form: TranscodingForm,
+  { videoCodec, hardwareAcceleration }: TranscodingForm,
   capabilities: TranscodingCapabilities | null,
 ): string | null {
-  if (form.hardwareAcceleration === "none" || !capabilities) return null
-  const probe = findProbe(
-    capabilities,
-    form.videoCodec,
-    form.hardwareAcceleration,
-  )
-  if (probe && probe.status === "ok") return null
+  if (!encoderUnavailable(capabilities, videoCodec, hardwareAcceleration))
+    return null
   return t(
     "The selected {backend} encoder isn't available for {codec} on this server.",
     {
-      backend: HARDWARE_ACCELERATION_LABELS[form.hardwareAcceleration],
-      codec: VIDEO_CODEC_LABELS[form.videoCodec],
+      backend: HARDWARE_ACCELERATION_LABELS[hardwareAcceleration],
+      codec: VIDEO_CODEC_LABELS[videoCodec],
     },
   )
 }
@@ -300,10 +301,6 @@ function firstRowMessage(rows: RowErrors[]): string | null {
     if (message) return message
   }
   return null
-}
-
-function isIntInRange(value: number, min: number, max: number): boolean {
-  return Number.isInteger(value) && value >= min && value <= max
 }
 
 export function parseNumberInput(value: string): number {

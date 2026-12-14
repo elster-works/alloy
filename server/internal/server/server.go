@@ -157,11 +157,8 @@ func (a *App) build(ctx context.Context) error {
 		BlurHash: func(ctx context.Context, imageURL string) (string, error) {
 			return a.Media.RemoteImageBlurHash(ctx, imageURL, "game artwork")
 		},
-		Deletions: games.DeletionQueueFuncs{
-			EnqueueFunc: a.enqueueGameAssetDeletions,
-			WakeFunc:    a.Storage.Deletions.Wake,
-		},
-		Logger: a.scoped("games"),
+		Storage: a.Storage,
+		Logger:  a.scoped("games"),
 	})
 
 	a.Webhooks = webhooks.New(webhooks.Options{
@@ -171,10 +168,12 @@ func (a *App) build(ctx context.Context) error {
 	})
 
 	authLog := a.scoped("auth")
-	a.challengeExpiry = webauthn.NewChallengeExpiryWorker(pool, func(err error) {
+	a.challengeExpiry = work.NewExpiryWorker(pool, "auth_challenge", 10*time.Minute, func(err error) {
 		authLog.Error("challenge expiry failed", "error", err)
 	})
-	a.sessionExpiry = auth.NewSessionExpiryWorker(pool, func(err error) {
+	// A new session expires in 90 days. Only the short-lived challenges
+	// need to wake their worker on insert.
+	a.sessionExpiry = work.NewExpiryWorker(pool, "auth_session", time.Hour, func(err error) {
 		authLog.Error("session expiry failed", "error", err)
 	})
 	challenges := webauthn.NewChallenges(a.challengeExpiry.Wake)
@@ -191,38 +190,37 @@ func (a *App) build(ctx context.Context) error {
 		// The account service is built later (it needs identity); by the
 		// time anyone signs in it exists.
 		SyncAvatar: func(ctx context.Context, userID, avatarURL string) {
-			a.Accounts.AvatarSyncer()(ctx, userID, avatarURL)
+			a.Accounts.SyncAvatar(ctx, userID, avatarURL)
 		},
 	})
 
-	// The upload service and the media queue need each other: uploads ask
-	// the queue to process a finalized clip, and the queue pauses a clip's
-	// uploads while it commits. The adapter is filled once both exist.
-	queue := &uploadQueue{}
-	a.Uploads = uploads.New(uploads.Options{
-		Pool:     pool,
-		Storage:  a.Storage,
-		Config:   a.Config,
-		Games:    a.Games,
-		Hub:      a.Hub,
-		Tools:    a.Media,
-		Media:    queue,
-		Accounts: deletionState{app: a},
-		Logger:   a.scoped("uploads"),
-	})
+	// The worker commits staged uploads under the same per-clip gate
+	// as the handlers that write, finalize or cancel them.
+	activity := new(uploads.Activity)
 	a.Queue = mediaqueue.New(mediaqueue.Deps{
 		Pool:     pool,
 		Storage:  a.Storage,
 		Tools:    a.Media,
 		Config:   a.Config,
 		Hub:      a.Hub,
-		Uploads:  a.Uploads,
+		Uploads:  activity,
 		Webhooks: a.Webhooks,
 		Log:      a.scoped("media"),
 	})
-	queue.queue = a.Queue
+	a.Uploads = uploads.New(uploads.Options{
+		Pool:      pool,
+		Storage:   a.Storage,
+		Config:    a.Config,
+		Games:     a.Games,
+		Hub:       a.Hub,
+		Tools:     a.Media,
+		Media:     a.Queue,
+		Activity:  activity,
+		Deletions: a.Identity.Deletions(),
+		Logger:    a.scoped("uploads"),
+	})
 
-	a.ClipOps = clipops.New(clipops.Deps{
+	a.ClipOps = &clipops.Service{
 		Pool:     pool,
 		Storage:  a.Storage,
 		Games:    a.Games,
@@ -230,27 +228,19 @@ func (a *App) build(ctx context.Context) error {
 		Media:    a.Queue,
 		Uploads:  a.Uploads,
 		Webhooks: a.Webhooks,
-		Log:      a.scoped("clips"),
-	})
+	}
 	a.Accounts = accounts.New(accounts.Options{
 		Pool:     pool,
 		Settings: a.Config,
 		Storage:  a.Storage,
 		Media:    a.Media,
 		Identity: a.Identity,
-		Clips: accounts.ClipDeleterFunc(func(ctx context.Context, clipID string) (bool, error) {
-			return a.Uploads.DeleteClipRowAndAssets(ctx, clipID, uploads.DeleteOptions{})
-		}),
-		Avatars: oidc.NewAvatarFetcher(e.OAuthAvatarAllowPrivateURLs),
-		Log:     a.scoped("accounts"),
+		Uploads:  a.Uploads,
+		Avatars:  oidc.NewAvatarFetcher(e.OAuthAvatarAllowPrivateURLs),
+		Log:      a.scoped("accounts"),
 	})
 	a.accountDeletions = a.Accounts.DeletionWorker()
-	a.Profiles = profiles.New(profiles.Options{
-		Pool:   pool,
-		Clips:  a.Clips,
-		Games:  a.Games,
-		Logger: a.scoped("discovery"),
-	})
+	a.Profiles = profiles.New(pool, a.Games, a.scoped("discovery"))
 
 	a.Router = httpx.NewRouter(APIPrefix)
 	a.Router.Mount("GET /health", func(w http.ResponseWriter, r *http.Request) error {
@@ -260,40 +250,38 @@ func (a *App) build(ctx context.Context) error {
 	// One client for the process: the classifier's URL and model are admin
 	// settings each request reads for itself.
 	classifier := ml.NewClient(ml.Options{PredictTimeout: e.MLTimeout})
-	adminapi.New(adminapi.Deps{
-		Pool:             pool,
+	adminapi.API{
+		Clips:            a.Clips,
 		Config:           a.Config,
 		Sessions:         a.Sessions,
 		Games:            a.Games,
-		Storage:          a.Storage,
 		Media:            a.Media,
 		Classifier:       classifier,
 		Logger:           a.scoped("admin"),
 		Version:          Version,
 		PublicServerURL:  e.PublicServerURL,
 		WithAdminAccess:  a.Identity.WithAdminAccess,
-		Lockout:          a.Identity.LockoutCheck(),
+		Lockout:          a.Identity.LockoutCheck,
 		TranscodingHook:  mediaqueue.TranscodingHook,
-		PublicAuthConfig: func() any { return a.Identity.PublicAuthConfig() },
-	}).Register(a.Router)
+		PublicAuthConfig: a.Identity.PublicAuthConfig,
+	}.Register(a.Router)
 
-	webhooksapi.New(webhooksapi.Deps{Sessions: a.Sessions, Webhooks: a.Webhooks}).Register(a.Router)
-	discoveryapi.New(discoveryapi.Deps{
+	webhooksapi.API{Sessions: a.Sessions, Webhooks: a.Webhooks}.Register(a.Router)
+	discoveryapi.API{
 		Config:     a.Config,
 		Sessions:   a.Sessions,
 		Games:      a.Games,
 		Profiles:   a.Profiles,
 		Classifier: classifier,
-		Logger:     a.scoped("discovery"),
-	}).Register(a.Router)
-	mediaapi.New(mediaapi.Deps{
+	}.Register(a.Router)
+	mediaapi.API{
 		Clips:           a.Clips,
 		Storage:         a.Storage,
 		Sessions:        a.Sessions,
 		Config:          a.Config,
 		PublicServerURL: e.PublicServerURL,
-	}).Register(a.Router)
-	clipsapi.New(clipsapi.Deps{
+	}.Register(a.Router)
+	clipsapi.API{
 		Pool:     pool,
 		Sessions: a.Sessions,
 		Clips:    a.Clips,
@@ -301,34 +289,33 @@ func (a *App) build(ctx context.Context) error {
 		Ops:      a.ClipOps,
 		Shutdown: a.shutdown,
 		Log:      a.scoped("clips"),
-	}).Register(a.Router)
-	uploadsapi.New(uploadsapi.Deps{Sessions: a.Sessions, Uploads: a.Uploads}).Register(a.Router)
-	authapi.New(authapi.Deps{
+	}.Register(a.Router)
+	uploadsapi.API{Sessions: a.Sessions, Uploads: a.Uploads}.Register(a.Router)
+	authapi.API{
 		Pool:            pool,
 		Sessions:        a.Sessions,
 		RateLimits:      rateLimits,
 		Identity:        a.Identity,
 		Settings:        a.Config,
 		Challenges:      challenges,
-		AccountDeletion: deletionState{app: a},
 		PublicServerURL: e.PublicServerURL,
 		TrustedOrigins:  e.TrustedOrigins,
 		Log:             authLog,
-	}).Register(a.Router)
-	meapi.New(meapi.Deps{
+	}.Register(a.Router)
+	meapi.API{
 		Sessions:   a.Sessions,
 		RateLimits: rateLimits,
 		Identity:   a.Identity,
 		Accounts:   a.Accounts,
 		Log:        a.scoped("accounts"),
-	}).Register(a.Router)
-	adminusersapi.New(adminusersapi.Deps{
+	}.Register(a.Router)
+	adminusersapi.API{
 		Pool:     pool,
 		Sessions: a.Sessions,
 		Identity: a.Identity,
-		Accounts: deletionState{app: a},
-	}).Register(a.Router)
-	securityapi.New(securityapi.Deps{
+		Accounts: a.Accounts,
+	}.Register(a.Router)
+	securityapi.API{
 		Pool:            pool,
 		Sessions:        a.Sessions,
 		RateLimits:      rateLimits,
@@ -336,15 +323,15 @@ func (a *App) build(ctx context.Context) error {
 		Challenges:      challenges,
 		PublicServerURL: e.PublicServerURL,
 		TrustedOrigins:  e.TrustedOrigins,
-	}).Register(a.Router)
+	}.Register(a.Router)
 
 	site, err := web.New(web.Options{
-		Dir:             e.WebDistDir,
-		Production:      e.Production,
-		PublicServerURL: e.PublicServerURL,
-		Clips:           a.Clips,
-		Instance:        webInstance{config: a.Config, identity: a.Identity},
-		Sessions:        a.Sessions,
+		Dir:              e.WebDistDir,
+		Production:       e.Production,
+		PublicServerURL:  e.PublicServerURL,
+		Clips:            a.Clips,
+		PublicAuthConfig: a.Identity.PublicAuthConfig,
+		Sessions:         a.Sessions,
 	})
 	if err != nil {
 		return err

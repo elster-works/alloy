@@ -1,10 +1,10 @@
 package identity
 
 import (
-	"sync"
 	"testing"
 
 	"github.com/zekurio/alloy/server/internal/config"
+	"github.com/zekurio/alloy/server/internal/identity/identitytest"
 	"github.com/zekurio/alloy/server/internal/testutil"
 )
 
@@ -24,7 +24,7 @@ func TestDeletePasskeyKeepsASignInMethod(t *testing.T) {
 	// A linked account counts only while OIDC is usable.
 	f.link(user.ID, "sub-1")
 	expectCode(t, "OIDC off", f.svc.DeletePasskey(f.ctx, user.ID, b.ID), "last_sign_in_method")
-	f.settings.set(func(s *fakeSettings) { s.oidcUsable = true })
+	f.settings.Update(func(s *identitytest.Values) { s.OIDC.Enabled = true })
 	expectCode(t, "with a linked account", f.svc.DeletePasskey(f.ctx, user.ID, b.ID), "")
 
 	expectCode(t, "unlink the last account", f.svc.UnlinkOAuthAccount(f.ctx, user.ID, "sub-1"), "last_sign_in_method")
@@ -34,12 +34,12 @@ func TestDeletePasskeyKeepsASignInMethod(t *testing.T) {
 
 	// Passkeys count only while passkeys are on.
 	f.passkey(user.ID)
-	f.settings.set(func(s *fakeSettings) { s.passkeyEnabled = false })
+	f.settings.SetPasskeys(false)
 	expectCode(t, "passkeys off", f.svc.UnlinkOAuthAccount(f.ctx, user.ID, "sub-2"), "last_sign_in_method")
 
 	// With no usable method at all, the method check runs before the
 	// existence check, so even an unknown id is refused.
-	f.settings.set(func(s *fakeSettings) { s.oidcUsable = false })
+	f.settings.Update(func(s *identitytest.Values) { s.OIDC.Enabled = false })
 	expectCode(t, "unknown id without a method", f.svc.DeletePasskey(f.ctx, user.ID, a.ID), "last_sign_in_method")
 }
 
@@ -50,28 +50,10 @@ func TestDeletePasskeyConcurrent(t *testing.T) {
 	for round := 0; round < 10; round++ {
 		user := f.user(testutil.UserOptions{})
 		ids := []string{f.passkey(user.ID).ID, f.passkey(user.ID).ID}
-		var wg sync.WaitGroup
-		errs := make([]error, 2)
-		start := make(chan struct{})
-		for i := range ids {
-			wg.Add(1)
-			go func(i int) {
-				defer wg.Done()
-				<-start
-				errs[i] = f.svc.DeletePasskey(f.ctx, user.ID, ids[i])
-			}(i)
-		}
-		close(start)
-		wg.Wait()
-		codes := map[string]int{}
-		for _, err := range errs {
-			codes[errCode(err)]++
-		}
-		if codes[""] != 1 || codes["last_sign_in_method"] != 1 {
-			t.Fatalf("round %d: outcomes %v, want one success and one last_sign_in_method", round, codes)
-		}
-		var left int
-		f.pool.QueryRow(f.ctx, `select count(*) from user_passkey where user_id = $1`, user.ID).Scan(&left)
+		expectOneWinner(t, "last_sign_in_method", func(i int) error {
+			return f.svc.DeletePasskey(f.ctx, user.ID, ids[i])
+		})
+		left := testutil.Value[int](t, f.pool, `select count(*) from user_passkey where user_id = $1`, user.ID)
 		if left != 1 {
 			t.Fatalf("round %d: %d passkeys left, want 1", round, left)
 		}
@@ -86,23 +68,23 @@ func TestLastAdminRules(t *testing.T) {
 
 	// The only admin with a method cannot be demoted, disabled or
 	// self-disabled; the admin without one can.
-	_, err := f.svc.UpdateUserAsAdmin(f.ctx, admin.ID, AdminUserPatch{Role: ptr(RoleUser)})
+	_, err := f.svc.UpdateUserAsAdmin(f.ctx, admin.ID, AdminUserPatch{Role: new(RoleUser)})
 	expectCode(t, "demote last admin", err, "last_admin_sign_in")
-	_, err = f.svc.UpdateUserAsAdmin(f.ctx, admin.ID, AdminUserPatch{Status: ptr(StatusDisabled)})
+	_, err = f.svc.UpdateUserAsAdmin(f.ctx, admin.ID, AdminUserPatch{Status: new(StatusDisabled)})
 	expectCode(t, "suspend last admin", err, "last_admin_sign_in")
 	_, err = f.svc.DisableSelf(f.ctx, admin.ID)
 	expectCode(t, "self-disable last admin", err, "last_admin_sign_in")
-	found, err := f.svc.UpdateUserAsAdmin(f.ctx, keyless.ID, AdminUserPatch{Role: ptr(RoleUser)})
+	found, err := f.svc.UpdateUserAsAdmin(f.ctx, keyless.ID, AdminUserPatch{Role: new(RoleUser)})
 	if err != nil || !found {
 		t.Fatalf("demote keyless admin: %v, %v", found, err)
 	}
-	found, err = f.svc.UpdateUserAsAdmin(f.ctx, "00000000-0000-0000-0000-000000000000", AdminUserPatch{Role: ptr(RoleUser)})
+	found, err = f.svc.UpdateUserAsAdmin(f.ctx, "00000000-0000-0000-0000-000000000000", AdminUserPatch{Role: new(RoleUser)})
 	if err != nil || found {
 		t.Fatalf("unknown user: %v, %v", found, err)
 	}
 
 	// The lockout check refuses turning off the only method the admins have.
-	check := f.svc.LockoutCheck()
+	check := f.svc.LockoutCheck
 	expectCode(t, "passkeys off", check(f.ctx, config.SignInMethods{OIDCUsable: true}), "admin_sign_in_method_required")
 	expectCode(t, "passkeys on", check(f.ctx, config.SignInMethods{PasskeyEnabled: true}), "")
 	expectCode(t, "startup", f.svc.CheckSignInConfig(f.ctx), "")
@@ -113,8 +95,7 @@ func TestLastAdminRules(t *testing.T) {
 	if _, err := f.svc.UpdateUserAsAdmin(f.ctx, admin.ID, quota); err != nil {
 		t.Fatalf("quota: %v", err)
 	}
-	var stored *int64
-	f.pool.QueryRow(f.ctx, `select storage_quota_bytes from "user" where id = $1`, admin.ID).Scan(&stored)
+	stored := testutil.Value[*int64](t, f.pool, `select storage_quota_bytes from "user" where id = $1`, admin.ID)
 	if stored == nil || *stored != 1<<30 {
 		t.Fatalf("quota stored %v", stored)
 	}
@@ -125,9 +106,7 @@ func TestLastAdminRules(t *testing.T) {
 func TestLastAdminConcurrent(t *testing.T) {
 	f := newFixture(t)
 	for round := 0; round < 10; round++ {
-		if _, err := f.pool.Exec(f.ctx, `update "user" set role = 'user' where role = 'admin'`); err != nil {
-			t.Fatal(err)
-		}
+		testutil.Exec(t, f.pool, `update "user" set role = 'user' where role = 'admin'`)
 		admins := []string{
 			f.user(testutil.UserOptions{Role: RoleAdmin}).ID,
 			f.user(testutil.UserOptions{Role: RoleAdmin}).ID,
@@ -136,32 +115,15 @@ func TestLastAdminConcurrent(t *testing.T) {
 			f.passkey(id)
 			testutil.SessionCookie(t, f.pool, id)
 		}
-		var wg sync.WaitGroup
-		errs := make([]error, 2)
-		start := make(chan struct{})
-		for i := range admins {
-			wg.Add(1)
-			go func(i int) {
-				defer wg.Done()
-				<-start
-				if i == 0 {
-					_, errs[i] = f.svc.UpdateUserAsAdmin(f.ctx, admins[i], AdminUserPatch{Status: ptr(StatusDisabled)})
-				} else {
-					_, _, errs[i] = f.svc.DisableUser(f.ctx, admins[i], DisabledBySelf)
-				}
-			}(i)
-		}
-		close(start)
-		wg.Wait()
-		codes := map[string]int{}
-		for _, err := range errs {
-			codes[errCode(err)]++
-		}
-		if codes[""] != 1 || codes["last_admin_sign_in"] != 1 {
-			t.Fatalf("round %d: outcomes %v, want one success and one last_admin_sign_in", round, codes)
-		}
-		var active int
-		f.pool.QueryRow(f.ctx, `select count(*) from "user" where role = 'admin' and status = 'active'`).Scan(&active)
+		expectOneWinner(t, "last_admin_sign_in", func(i int) error {
+			if i == 0 {
+				_, err := f.svc.UpdateUserAsAdmin(f.ctx, admins[i], AdminUserPatch{Status: new(StatusDisabled)})
+				return err
+			}
+			_, _, err := f.svc.DisableUser(f.ctx, admins[i], DisabledBySelf)
+			return err
+		})
+		active := testutil.Value[int](t, f.pool, `select count(*) from "user" where role = 'admin' and status = 'active'`)
 		if active != 1 {
 			t.Fatalf("round %d: %d active admins, want 1", round, active)
 		}
@@ -178,8 +140,7 @@ func TestAccountStates(t *testing.T) {
 	if err != nil || disabledAt.IsZero() {
 		t.Fatalf("disable self: %v", err)
 	}
-	var sessions int
-	f.pool.QueryRow(f.ctx, `select count(*) from auth_session where user_id = $1`, user.ID).Scan(&sessions)
+	sessions := testutil.Value[int](t, f.pool, `select count(*) from auth_session where user_id = $1`, user.ID)
 	if sessions != 0 {
 		t.Fatalf("%d sessions after self-disable", sessions)
 	}
@@ -191,13 +152,13 @@ func TestAccountStates(t *testing.T) {
 	token := signIn.ReactivationToken
 
 	// The token reactivates and signs in once.
-	signIn, err = f.svc.ReactivateAccount(f.ctx, request(), token, nil)
+	signIn, err = f.svc.ReactivateAccount(f.ctx, request(), token)
 	if err != nil || signIn.Kind != SignInSession || signIn.Session.User.Status != StatusActive {
 		t.Fatalf("reactivate: %+v, %v", signIn, err)
 	}
-	_, err = f.svc.ReactivateAccount(f.ctx, request(), token, nil)
+	_, err = f.svc.ReactivateAccount(f.ctx, request(), token)
 	expectCode(t, "reused reactivation token", err, "bad_request")
-	_, err = f.svc.ReactivateAccount(f.ctx, request(), "", nil)
+	_, err = f.svc.ReactivateAccount(f.ctx, request(), "")
 	expectCode(t, "no reactivation cookie", err, "bad_request")
 
 	// An expired token is refused.
@@ -209,12 +170,12 @@ func TestAccountStates(t *testing.T) {
 		t.Fatalf("second sign-in: %+v, %v", signIn, err)
 	}
 	f.advance(reactivationTTL + 1)
-	_, err = f.svc.ReactivateAccount(f.ctx, request(), signIn.ReactivationToken, nil)
+	_, err = f.svc.ReactivateAccount(f.ctx, request(), signIn.ReactivationToken)
 	expectCode(t, "expired reactivation token", err, "bad_request")
 	f.svc.now = timeNow
 
 	// An administrator's disable is a suspension: no reactivation.
-	if _, err := f.svc.UpdateUserAsAdmin(f.ctx, user.ID, AdminUserPatch{Status: ptr(StatusDisabled)}); err != nil {
+	if _, err := f.svc.UpdateUserAsAdmin(f.ctx, user.ID, AdminUserPatch{Status: new(StatusDisabled)}); err != nil {
 		t.Fatal(err)
 	}
 	signIn, err = f.svc.CompleteSignIn(f.ctx, request(), user.ID)
@@ -224,12 +185,12 @@ func TestAccountStates(t *testing.T) {
 	expectCode(t, "reactivate suspended", f.svc.ReactivateMe(f.ctx, user.ID), "account_banned")
 
 	// An administrator reactivates.
-	if _, err := f.svc.UpdateUserAsAdmin(f.ctx, user.ID, AdminUserPatch{Status: ptr(StatusActive)}); err != nil {
+	if _, err := f.svc.UpdateUserAsAdmin(f.ctx, user.ID, AdminUserPatch{Status: new(StatusActive)}); err != nil {
 		t.Fatal(err)
 	}
 	var state AccountState
-	f.pool.QueryRow(f.ctx, `select status, disabled_at, admin_suspended_at from "user" where id = $1`, user.ID).
-		Scan(&state.Status, &state.DisabledAt, &state.AdminSuspendedAt)
+	testutil.NoError(t, f.pool.QueryRow(f.ctx, `select status, disabled_at, admin_suspended_at from "user" where id = $1`, user.ID).
+		Scan(&state.Status, &state.DisabledAt, &state.AdminSuspendedAt))
 	if state.SignInState() != SignInActive || state.DisabledAt != nil || state.AdminSuspendedAt != nil {
 		t.Fatalf("after admin reactivation: %+v", state)
 	}
@@ -241,16 +202,12 @@ func TestBeginDeletionRevokesSessionsAtomically(t *testing.T) {
 	other := f.user(testutil.UserOptions{})
 	testutil.SessionCookie(t, f.pool, user.ID)
 	testutil.SessionCookie(t, f.pool, other.ID)
-	if _, err := f.pool.Exec(f.ctx, `insert into auth_session (token_hash, user_id, client_kind, expires_at)
-  values ('device', $1, 'device', now() + interval '1 day')`, user.ID); err != nil {
-		t.Fatal(err)
-	}
+	testutil.Exec(t, f.pool, `insert into auth_session (token_hash, user_id, client_kind, expires_at)
+  values ('device', $1, 'device', now() + interval '1 day')`, user.ID)
 
 	// Make revocation fail. Neither the disable nor the request may commit.
-	if _, err := f.pool.Exec(f.ctx, `create table retained_session (id uuid references auth_session);
- insert into retained_session select id from auth_session where client_kind='device'`); err != nil {
-		t.Fatal(err)
-	}
+	testutil.Exec(t, f.pool, `create table retained_session (id uuid references auth_session);
+ insert into retained_session select id from auth_session where client_kind='device'`)
 	if _, err := f.svc.BeginDeletion(f.ctx, user.ID, DisabledBySelf); err == nil {
 		t.Fatal("deletion committed despite session revocation failure")
 	}
@@ -266,9 +223,7 @@ func TestBeginDeletionRevokesSessionsAtomically(t *testing.T) {
 		}
 	}
 	check(false, 2)
-	if _, err := f.pool.Exec(f.ctx, "drop table retained_session"); err != nil {
-		t.Fatal(err)
-	}
+	testutil.Exec(t, f.pool, "drop table retained_session")
 	if found, err := f.svc.BeginDeletion(f.ctx, user.ID, DisabledByAdministrator); err != nil || !found {
 		t.Fatalf("begin deletion: %v", err)
 	}

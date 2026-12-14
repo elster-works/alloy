@@ -2,7 +2,8 @@ import type { ComponentProps, JSX } from "@solidjs/web"
 import { omit, Show } from "solid-js"
 
 import { tp } from "@/i18n"
-import { Avatar, AvatarFallback, AvatarImage } from "@/ui/components/avatar"
+import type { UserChipData } from "@/lib/user-display"
+import { TintedAvatar } from "@/ui/components/avatar"
 import { ClipCardThumb } from "@/ui/components/clip-card-thumb"
 import { GameIcon } from "@/ui/components/game-icon"
 import { isPlainPrimaryClick } from "@/ui/lib/link-click"
@@ -29,10 +30,7 @@ type ClipCardProps = ComponentProps<"article"> &
     title: string
     titleContent?: JSX.Element
     /** Omit for cards without an owner, such as local library entries. */
-    author?: string
-    authorImage?: string | null
-    authorAvatarBg?: string
-    authorAvatarFg?: string
+    author?: UserChipData
     authorHref?: string | null
     game: string
     gameIcon?: string | null
@@ -93,9 +91,6 @@ const OWN_PROPS = [
   "title",
   "titleContent",
   "author",
-  "authorImage",
-  "authorAvatarBg",
-  "authorAvatarFg",
   "authorHref",
   "game",
   "gameIcon",
@@ -142,20 +137,6 @@ function ClipCard(props: ClipCardProps) {
       {props.titleContent ?? props.title}
     </ClipCardTitleButton>
   )
-  const avatar = () => (
-    <ClipCardAvatar
-      author={props.author ?? ""}
-      authorImage={props.authorImage}
-      authorAvatarBg={props.authorAvatarBg}
-      authorAvatarFg={props.authorAvatarFg}
-      href={props.authorHref}
-      size="sm"
-      class="flex size-5 shrink-0"
-    />
-  )
-  const authorLabel = () => (
-    <AuthorLabel author={props.author ?? ""} href={props.authorHref} />
-  )
   const gameLabel = () => (
     <GameLabel
       game={props.game}
@@ -167,15 +148,28 @@ function ClipCard(props: ClipCardProps) {
   const attributionContent = () => (
     <>
       <Show when={props.author}>
-        <span class="flex min-w-0 shrink items-center gap-1.5 overflow-hidden">
-          {avatar()}
-          {authorLabel()}
-        </span>
+        {(author) => (
+          <span
+            class={
+              compact()
+                ? "text-foreground-muted flex max-w-[50%] shrink-0 items-center gap-1.5 overflow-hidden"
+                : "flex min-w-0 shrink items-center gap-1.5 overflow-hidden"
+            }
+          >
+            <ClipCardAuthor author={author()} href={props.authorHref} />
+          </span>
+        )}
       </Show>
       <Show when={props.author && props.game}>
         <MetaSeparator class="text-foreground-faint" />
       </Show>
-      <Show when={props.game}>{gameLabel()}</Show>
+      <Show when={props.game}>
+        <Show when={compact()} fallback={gameLabel()}>
+          <span class="flex min-w-0 shrink items-center overflow-hidden">
+            {gameLabel()}
+          </span>
+        </Show>
+      </Show>
     </>
   )
 
@@ -258,20 +252,7 @@ function ClipCard(props: ClipCardProps) {
               lines up: who and which game. The narrow column leaves the date
               to the clip itself rather than cutting the game short. */}
           <div class="text-foreground-dim flex min-w-0 items-center gap-1.5 overflow-hidden text-xs leading-4 whitespace-nowrap">
-            <Show when={props.author}>
-              <span class="text-foreground-muted flex max-w-[50%] shrink-0 items-center gap-1.5 overflow-hidden">
-                {avatar()}
-                {authorLabel()}
-              </span>
-            </Show>
-            <Show when={props.author && props.game}>
-              <MetaSeparator class="text-foreground-faint" />
-            </Show>
-            <Show when={props.game}>
-              <span class="flex min-w-0 shrink items-center overflow-hidden">
-                {gameLabel()}
-              </span>
-            </Show>
+            {attributionContent()}
           </div>
         </div>
       </Show>
@@ -344,67 +325,42 @@ function LabelLink(props: {
   )
 }
 
-function AuthorLabel(props: {
-  author: string
+function ClipCardAuthor(props: {
+  author: UserChipData
   href: string | null | undefined
 }) {
-  const className = () =>
+  const avatar = () => (
+    <TintedAvatar
+      aria-hidden="true"
+      size="sm"
+      class="flex size-5 shrink-0"
+      avatar={props.author.avatar}
+    />
+  )
+  const labelClass = () =>
     cn(
       "min-w-0 shrink truncate leading-5 font-medium text-foreground-muted",
       props.href &&
         "hover:underline focus-visible:underline focus-visible:outline-none",
     )
   return (
-    <LabelLink
-      href={props.href}
-      class={className()}
-      fallback={<span class={className()}>{props.author}</span>}
-    >
-      {props.author}
-    </LabelLink>
-  )
-}
-
-function ClipCardAvatar(props: {
-  author: string
-  authorImage: string | null | undefined
-  authorAvatarBg: string | undefined
-  authorAvatarFg: string | undefined
-  href: string | null | undefined
-  class?: string
-  size?: "sm" | "lg"
-}) {
-  const avatarStyle = () => ({
-    background: props.authorAvatarBg,
-    color: props.authorAvatarFg,
-  })
-
-  const avatar = () => (
-    <Avatar
-      aria-hidden="true"
-      size={props.size ?? "lg"}
-      class={props.class}
-      style={avatarStyle()}
-    >
-      <Show when={props.authorImage}>
-        {(src) => <AvatarImage src={src()} alt="" />}
-      </Show>
-      <AvatarFallback style={avatarStyle()} />
-    </Avatar>
-  )
-
-  return (
-    <LabelLink
-      href={props.href}
-      class={cn(
-        props.class,
-        "rounded-full focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none",
-      )}
-      ariaLabel={props.author}
-      fallback={avatar()}
-    >
-      {avatar()}
-    </LabelLink>
+    <>
+      <LabelLink
+        href={props.href}
+        class="focus-visible:ring-ring focus-visible:ring-offset-background flex size-5 shrink-0 rounded-full focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none"
+        ariaLabel={props.author.name}
+        fallback={avatar()}
+      >
+        {avatar()}
+      </LabelLink>
+      <LabelLink
+        href={props.href}
+        class={labelClass()}
+        fallback={<span class={labelClass()}>{props.author.name}</span>}
+      >
+        {props.author.name}
+      </LabelLink>
+    </>
   )
 }
 

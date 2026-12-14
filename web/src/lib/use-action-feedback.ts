@@ -3,11 +3,12 @@ import { createSignal, onSettled, type Accessor } from "solid-js"
 import { errorMessage } from "./error-message"
 
 type ActionFeedback =
-  | { state: "idle" | "pending" | "success" }
+  | { state: "idle" | "pending" | "success"; message?: never }
   | { state: "error"; message: string }
 
 interface ActionFeedbackControls {
   feedback: Accessor<ActionFeedback>
+  reset: () => void
   /**
    * Runs `action`, showing pending, then success (for `successDuration` ms)
    * or the error. An action that returns false was cancelled and goes back
@@ -36,7 +37,7 @@ export function useActionFeedback(
     resetTimer = null
   }
 
-  onSettled(() => clearTimer)
+  if (successDuration > 0) onSettled(() => clearTimer)
 
   const reset = () => {
     clearTimer()
@@ -48,9 +49,9 @@ export function useActionFeedback(
     setFeedback({ state: "pending" })
     try {
       const completed = await action()
-      if (completed === false) {
+      if (completed === false || successDuration === 0) {
         reset()
-        return false
+        return completed !== false
       }
       setFeedback({ state: "success" })
       resetTimer = window.setTimeout(reset, successDuration)
@@ -64,7 +65,32 @@ export function useActionFeedback(
     }
   }
 
-  return { feedback, run }
+  return { feedback, reset, run }
 }
 
-export type { ActionFeedback }
+/** Dialogs close on success and keep an error visible until retry or dismissal. */
+export function useDialogAction() {
+  const { feedback, run, reset } = useActionFeedback(0)
+  const pending = () => feedback().state === "pending"
+  const error = () => feedback().message ?? null
+
+  // Signal writes flush after the handler. Lock synchronously for repeat submits.
+  let running = false
+  function submit(
+    action: () => Promise<void>,
+    fallback: string,
+    after?: () => void,
+  ) {
+    if (running) return
+    running = true
+    void run(action, fallback).finally(() => {
+      running = false
+      after?.()
+    })
+  }
+
+  const clearError = () => {
+    if (!running) reset()
+  }
+  return { pending, error, submit, clearError }
+}

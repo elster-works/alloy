@@ -6,82 +6,64 @@ import (
 	"context"
 	"log/slog"
 	"sync"
+	"testing"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/zekurio/alloy/server/internal/clips"
 	"github.com/zekurio/alloy/server/internal/db"
 	"github.com/zekurio/alloy/server/internal/storage"
+	"github.com/zekurio/alloy/server/internal/testutil"
 	"github.com/zekurio/alloy/server/internal/uploads"
 )
 
-// MediaRequest is one RequestClipMedia call.
-type MediaRequest struct {
-	ClipID             string
-	Force, RequireIdle bool
-}
-
-// Media is a MediaQueue that records a request on the clip row the way the
-// media queue does (request id set, progress and stage reset when no run
-// holds the clip), and counts wakes and stops.
+// Media tracks worker wake-ups and cancellations without starting a worker.
 type Media struct {
-	mu       sync.Mutex
-	Requests []MediaRequest
-	Wakes    int
-	Stopped  []string
+	mu      sync.Mutex
+	wakes   int
+	stopped []string
+	// BeforeStop may pause a deletion to inspect its committed state.
+	BeforeStop func(context.Context, string) error
 }
 
-func (m *Media) RequestClipMedia(ctx context.Context, q db.Querier, clipID string, force, requireIdle bool) (bool, error) {
-	tag, err := q.Exec(ctx, `
-		update clip set encode_request_id = gen_random_uuid(),
-			encode_request_force = case when encode_request_id is null then $2 else encode_request_force or $2 end,
-			encode_requested_at = coalesce(encode_requested_at, now()),
-			encode_progress = case when encode_run_id is null then 0 else encode_progress end,
-			encode_stage = case when encode_run_id is null then null else encode_stage end,
-			failure_reason = null, updated_at = now()
-		where id = $1 and (not $3 or (encode_request_id is null and encode_run_id is null))`,
-		clipID, force, requireIdle)
-	if err != nil {
-		return false, err
+func (m *Media) Wake() {
+	m.mu.Lock()
+	m.wakes++
+	m.mu.Unlock()
+}
+
+func (m *Media) WithClipMediaStopped(ctx context.Context, clipID string, fn func() error) error {
+	if m.BeforeStop != nil {
+		if err := m.BeforeStop(ctx, clipID); err != nil {
+			return err
+		}
 	}
 	m.mu.Lock()
-	m.Requests = append(m.Requests, MediaRequest{ClipID: clipID, Force: force, RequireIdle: requireIdle})
-	m.mu.Unlock()
-	return tag.RowsAffected() > 0, nil
-}
-
-func (m *Media) WakeClipMediaWorker() {
-	m.mu.Lock()
-	m.Wakes++
-	m.mu.Unlock()
-}
-
-func (m *Media) WithClipMediaStopped(_ context.Context, clipID string, fn func() error) error {
-	m.mu.Lock()
-	m.Stopped = append(m.Stopped, clipID)
+	m.stopped = append(m.stopped, clipID)
 	m.mu.Unlock()
 	return fn()
 }
 
-// Snapshot returns copies of the recorded calls.
-func (m *Media) Snapshot() (requests []MediaRequest, wakes int, stopped []string) {
+// Snapshot returns the wake count and the clips stopped so far.
+func (m *Media) Snapshot() (wakes int, stopped []string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return append([]MediaRequest(nil), m.Requests...), m.Wakes, append([]string(nil), m.Stopped...)
+	return m.wakes, append([]string(nil), m.stopped...)
 }
 
-// NewUploads builds a real upload service, for the clip deletion clipops
-// delegates to it, whose media gate is m.
+// CheckQueued verifies the committed request as well as the worker wake-up.
+func (m *Media) CheckQueued(t testing.TB, q db.Querier, clipID string, force bool) {
+	t.Helper()
+	got := testutil.Value[bool](t, q, `select encode_request_force from clip
+		where id = $1 and encode_request_id is not null and encode_run_after is not null`, clipID)
+	if wakes, _ := m.Snapshot(); wakes == 0 || got != force {
+		t.Fatalf("clip %s: wakes %d, force %v, want force %v", clipID, wakes, got, force)
+	}
+}
+
+// NewUploads uses the real clip deletion path with m as the media gate.
 func NewUploads(pool *pgxpool.Pool, st *storage.Storage, hub *clips.Hub, m *Media, log *slog.Logger) *uploads.Service {
-	return uploads.New(uploads.Options{Pool: pool, Storage: st, Hub: hub, Media: uploadsMedia{m}, Logger: log})
-}
-
-// uploadsMedia adapts Media to uploads.MediaQueue.
-type uploadsMedia struct{ *Media }
-
-func (m uploadsMedia) RequestClipMedia(ctx context.Context, tx pgx.Tx, clipID string, force bool) (bool, error) {
-	return m.Media.RequestClipMedia(ctx, tx, clipID, force, false)
+	return uploads.New(uploads.Options{Pool: pool, Storage: st, Hub: hub, Media: m, Logger: log})
 }
 
 // Claim is one ClaimClipPublishedDeliveries call.
@@ -92,7 +74,7 @@ type Claim struct {
 	InTx bool
 }
 
-// Webhooks is a WebhookPublisher that claims Result deliveries per call.
+// Webhooks implements webhooks.Publisher and claims Result deliveries per call.
 type Webhooks struct {
 	mu     sync.Mutex
 	Result int

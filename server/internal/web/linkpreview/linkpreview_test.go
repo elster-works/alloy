@@ -8,20 +8,6 @@ import (
 
 const origin = "https://alloy.example"
 
-func TestHTMLEscape(t *testing.T) {
-	for in, want := range map[string]string{
-		"":                            "",
-		"plain":                       "plain",
-		`<a href="x">&'</a>`:          "&lt;a href=&quot;x&quot;&gt;&amp;'&lt;/a&gt;",
-		"&amp;":                       "&amp;amp;",
-		`"><script>alert(1)</script>`: "&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;",
-	} {
-		if got := string(AppendHTMLEscaped(nil, in)); got != want {
-			t.Errorf("AppendHTMLEscaped(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
 // Expected values come from the web app's stableHash and oklchToHex run in
 // Node (web/src/lib/contracts.ts).
 func TestAccentColorMatchesJavaScript(t *testing.T) {
@@ -101,11 +87,11 @@ func TestClipIDFromPermalink(t *testing.T) {
 }
 
 func TestEncoding(t *testing.T) {
-	if got := encodeURIComponent("a b/c?d=é!~*'()"); got != "a%20b%2Fc%3Fd%3D%C3%A9!~*'()" {
-		t.Errorf("encodeURIComponent = %q", got)
+	if _, got := Provider("a b/c?d=é!~*'()&+#", origin); got != origin+"/u/a%20b%2Fc%3Fd%3D%C3%A9!~*'()%26%2B%23" {
+		t.Errorf("profile URL = %q", got)
 	}
-	if got := formEncode("https://x.example/a b~*"); got != "https%3A%2F%2Fx.example%2Fa+b%7E*" {
-		t.Errorf("formEncode = %q", got)
+	if got := OEmbedURL("https://x.example/a b~*", origin); got != origin+"/api/v1/oembed?url=https%3A%2F%2Fx.example%2Fa+b%7E*" {
+		t.Errorf("oEmbed URL = %q", got)
 	}
 	if got := Origin("https://alloy.example:8443/base/path/"); got != "https://alloy.example:8443" {
 		t.Errorf("Origin = %q", got)
@@ -131,26 +117,21 @@ func TestBroadlyDecodable(t *testing.T) {
 func TestVideoOf(t *testing.T) {
 	base := func() *Clip {
 		return &Clip{ID: "c1", MediaKind: "video", Width: 1920, Height: 1080,
-			SourceKey: "src", SourceContentType: "video/mp4", SourceCodecs: "avc1.64002a,mp4a.40.2"}
+			PlaybackVersion: "src", PlaybackContentType: "video/mp4", PlaybackCodecs: "avc1.64002a,mp4a.40.2"}
 	}
 	cases := []struct {
 		name string
 		edit func(*Clip)
 		want *Video
 	}{
-		{"source", func(*Clip) {}, &Video{URL: origin + "/api/v1/clips/c1/media/source?v=" + AssetVersion("src"), Type: "video/mp4", Width: 1920, Height: 1080}},
-		{"webm source", func(c *Clip) { c.SourceContentType = "video/webm" }, &Video{URL: origin + "/api/v1/clips/c1/media/source?v=" + AssetVersion("src"), Type: "video/webm", Width: 1920, Height: 1080}},
-		{"mkv source", func(c *Clip) { c.SourceContentType = "video/x-matroska" }, nil},
-		{"hevc source", func(c *Clip) { c.SourceCodecs = "hvc1.1" }, nil},
-		{"no source", func(c *Clip) { c.SourceKey = "" }, nil},
-		{"cut wins over mkv source", func(c *Clip) {
-			c.SourceContentType = "video/x-matroska"
-			c.CutKey, c.CutCodecs = "cut", "avc1.4d401f"
-		}, &Video{URL: origin + "/api/v1/clips/c1/media/source?v=" + AssetVersion("cut"), Type: "video/mp4", Width: 1920, Height: 1080}},
-		{"undecodable cut", func(c *Clip) { c.CutKey, c.CutCodecs = "cut", "hvc1.1" }, nil},
+		{"source", func(*Clip) {}, &Video{URL: origin + "/api/v1/clips/c1/media/source?v=src", Type: "video/mp4", Width: 1920, Height: 1080}},
+		{"webm source", func(c *Clip) { c.PlaybackContentType = "video/webm" }, &Video{URL: origin + "/api/v1/clips/c1/media/source?v=src", Type: "video/webm", Width: 1920, Height: 1080}},
+		{"mkv source", func(c *Clip) { c.PlaybackContentType = "video/x-matroska" }, nil},
+		{"hevc source", func(c *Clip) { c.PlaybackCodecs = "hvc1.1" }, nil},
+		{"no source", func(c *Clip) { c.PlaybackVersion = "" }, nil},
 		{"og rendition", func(c *Clip) {
-			c.Renditions = []Rendition{{Name: "1080p", Width: 1920, Height: 1080, Key: "r1"}, {Name: "720p", OG: true, Width: 1280, Height: 720, Key: "r2"}}
-		}, &Video{URL: origin + "/api/v1/clips/c1/media/renditions/720p?v=" + AssetVersion("r2"), Type: "video/mp4", Width: 1280, Height: 720}},
+			c.Rendition = &Rendition{Name: "720p", Width: 1280, Height: 720, Version: "r2"}
+		}, &Video{URL: origin + "/api/v1/clips/c1/media/renditions/720p?v=r2", Type: "video/mp4", Width: 1280, Height: 720}},
 	}
 	for _, tc := range cases {
 		c := base()
@@ -162,30 +143,23 @@ func TestVideoOf(t *testing.T) {
 	}
 }
 
-func TestAssetVersion(t *testing.T) {
-	// sha256("abc"), first 16 hex characters.
-	if got := AssetVersion("abc"); got != "ba7816bf8f01cfea" {
-		t.Errorf("AssetVersion = %s", got)
-	}
-}
-
 func TestHead(t *testing.T) {
 	c := &Clip{
-		ID: "c1", Title: `Ace "clutch" <3 & more`, AuthorUsername: "zek",
+		ID: "c1", Title: `Ace "clutch" <3 & more > '&amp;'`, AuthorUsername: "zek",
 		Game: &Game{Slug: "counter-strike-2", Name: "Counter-Strike 2"}, GameText: "ignored",
-		MediaKind: "video", Width: 1920, Height: 1080, ThumbKey: "thumb",
-		Renditions: []Rendition{{Name: "720p", OG: true, Width: 1280, Height: 0, Key: "r"}},
+		MediaKind: "video", Width: 1920, Height: 1080, ThumbVersion: "thumb",
+		Rendition: &Rendition{Name: "720p", Width: 1280, Version: "r"},
 	}
-	poster := origin + "/api/v1/clips/c1/media/thumbnail?v=" + AssetVersion("thumb")
-	video := origin + "/api/v1/clips/c1/media/renditions/720p?v=" + AssetVersion("r")
+	poster := origin + "/api/v1/clips/c1/media/thumbnail?v=thumb"
+	video := origin + "/api/v1/clips/c1/media/renditions/720p?v=r"
 	want := strings.Join([]string{
-		`<title>Ace &quot;clutch&quot; &lt;3 &amp; more | alloy</title>`,
+		`<title>Ace &quot;clutch&quot; &lt;3 &amp; more &gt; '&amp;amp;' | alloy</title>`,
 		`<link rel="alternate" type="application/json+oembed" href="https://alloy.example/api/v1/oembed?url=https%3A%2F%2Falloy.example%2Fgames%2Fcounter-strike-2%2Fclips%2Fc1" />`,
 		`<meta name="theme-color" content="#968ff7" />`,
 		`<meta property="og:site_name" content="zek on alloy" />`,
 		`<meta property="og:type" content="video.other" />`,
 		`<meta property="og:url" content="https://alloy.example/games/counter-strike-2/clips/c1" />`,
-		`<meta property="og:title" content="Ace &quot;clutch&quot; &lt;3 &amp; more" />`,
+		`<meta property="og:title" content="Ace &quot;clutch&quot; &lt;3 &amp; more &gt; '&amp;amp;'" />`,
 		`<meta property="og:image" content="` + poster + `" />`,
 		`<meta property="og:video" content="` + video + `" />`,
 		`<meta property="og:video:url" content="` + video + `" />`,
@@ -193,7 +167,7 @@ func TestHead(t *testing.T) {
 		`<meta property="og:video:type" content="video/mp4" />`,
 		`<meta property="og:video:width" content="1280" />`,
 		`<meta name="twitter:card" content="summary_large_image" />`,
-		`<meta name="twitter:title" content="Ace &quot;clutch&quot; &lt;3 &amp; more" />`,
+		`<meta name="twitter:title" content="Ace &quot;clutch&quot; &lt;3 &amp; more &gt; '&amp;amp;'" />`,
 		`<meta name="twitter:image" content="` + poster + `" />`,
 	}, "\n    ")
 	if got := string(AppendHead(nil, c, origin)); got != want {
@@ -203,7 +177,7 @@ func TestHead(t *testing.T) {
 	// An image without a thumbnail, no game, plain http: website, summary,
 	// no media tags, uncategorised permalink, free-text game accent.
 	img := &Clip{ID: "c2", Title: "shot", AuthorUsername: "a b", GameText: "Elden Ring", MediaKind: "image",
-		SourceKey: "s", SourceContentType: "video/mp4", SourceCodecs: "avc1.1"}
+		PlaybackVersion: "s", PlaybackContentType: "video/mp4", PlaybackCodecs: "avc1.1"}
 	want = strings.Join([]string{
 		`<title>shot | alloy</title>`,
 		`<link rel="alternate" type="application/json+oembed" href="http://h/api/v1/oembed?url=http%3A%2F%2Fh%2Fgames%2Funcategorised%2Fclips%2Fc2" />`,

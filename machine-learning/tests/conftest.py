@@ -12,17 +12,18 @@ from tests.helpers import REPO_MODEL, FakeHub, write_bundle
 
 
 @pytest.fixture(autouse=True)
-def hub(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path_factory: pytest.TempPathFactory,
-) -> Iterator[FakeHub]:
-    """Replace `huggingface_hub.hf_hub_download` with a fake that holds one repository."""
+def offline_hub(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeHub]:
     fake = FakeHub()
-    fake.repos[REPO_MODEL] = write_bundle(tmp_path_factory.mktemp("hub") / "main")
     monkeypatch.setattr(huggingface_hub, "hf_hub_download", fake.hf_hub_download)
     yield fake
     # Let a download thread that a test left blocked run to its end.
     fake.gate.set()
+
+
+@pytest.fixture
+def hub(offline_hub: FakeHub, tmp_path: Path) -> FakeHub:
+    offline_hub.repos[REPO_MODEL] = write_bundle(tmp_path / "hub")
+    return offline_hub
 
 
 @pytest.fixture

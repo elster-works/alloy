@@ -13,6 +13,7 @@ import (
 
 	"github.com/zekurio/alloy/server/internal/db"
 	"github.com/zekurio/alloy/server/internal/httpx"
+	"github.com/zekurio/alloy/server/internal/storage"
 )
 
 const (
@@ -48,11 +49,9 @@ type Options struct {
 	// BlurHash computes hero and grid placeholders for SteamGridDB artwork
 	// and admin-supplied artwork URLs. Nil stores no placeholder.
 	BlurHash BlurHashFunc
-	// Deletions queues storage deletions for replaced or removed uploaded
-	// artwork. Required by the admin mutations (Update, Delete, RemoveAsset,
-	// SetUploadedAsset); the read paths never use it.
-	Deletions DeletionQueue
-	Logger    *slog.Logger
+	// Storage is used for admin-uploaded artwork and its deletion ledger.
+	Storage *storage.Storage
+	Logger  *slog.Logger
 	// Now is the clock for refresh deadlines and updated_at stamps.
 	Now func() time.Time
 }
@@ -60,12 +59,13 @@ type Options struct {
 // Service is the game catalogue. Create one per process with New and stop it
 // with Close, which waits for background refreshes and lazy loads.
 type Service struct {
-	pool      *pgxpool.Pool
-	sgdb      *Client
-	blurHash  BlurHashFunc
-	deletions DeletionQueue
-	log       *slog.Logger
-	now       func() time.Time
+	pool          *pgxpool.Pool
+	sgdb          *Client
+	blurHash      BlurHashFunc
+	storage       *storage.Storage
+	wakeDeletions func()
+	log           *slog.Logger
+	now           func() time.Time
 
 	// Concurrent first uses of one SteamGridDB id share one upstream load
 	// and one insert.
@@ -74,8 +74,7 @@ type Service struct {
 	background context.Context
 	stop       context.CancelFunc
 	refreshMu  sync.Mutex
-	refreshing map[string]struct{}
-	closed     bool
+	refreshing map[string]bool
 	refreshWG  sync.WaitGroup
 
 	assetLocks keyedMutex
@@ -90,28 +89,31 @@ func New(opts Options) *Service {
 		opts.Now = time.Now
 	}
 	background, stop := context.WithCancel(context.Background())
-	return &Service{
+	s := &Service{
 		pool:       opts.Pool,
 		sgdb:       opts.SteamGridDB,
 		blurHash:   opts.BlurHash,
-		deletions:  opts.Deletions,
+		storage:    opts.Storage,
 		log:        opts.Logger.With("scope", "games"),
 		now:        opts.Now,
 		background: background,
 		stop:       stop,
-		refreshing: make(map[string]struct{}),
+		refreshing: make(map[string]bool),
 	}
+	if opts.Storage != nil {
+		s.wakeDeletions = opts.Storage.Deletions.Wake
+	}
+	return s
 }
 
 // Close stops starting refreshes, cancels the running ones and waits for
 // them and for lazy loads in flight.
 func (s *Service) Close() {
 	s.refreshMu.Lock()
-	s.closed = true
-	s.refreshMu.Unlock()
 	s.stop()
+	s.refreshMu.Unlock()
 	s.refreshWG.Wait()
-	s.loads.wait()
+	s.loads.running.Wait()
 }
 
 // cachedRow is a game row with its refresh bookkeeping.
@@ -147,54 +149,22 @@ func (s *Service) GetByID(ctx context.Context, id string) (*Ref, error) {
 	if !httpx.IsUUID(id) {
 		return nil, nil
 	}
-	c, err := s.selectCached(ctx, `g.id = $1`, id)
-	if c == nil || err != nil {
+	return s.cachedRef(ctx, `g.id = $1`, id)
+}
+
+func (s *Service) cachedRef(ctx context.Context, where string, arg any) (*Ref, error) {
+	c, err := s.selectCached(ctx, where, arg)
+	if err != nil || c == nil {
 		return nil, err
 	}
 	s.maybeRefresh(c)
 	return c.row.Ref(), nil
-}
-
-// GetByIDs returns the games among ids, keyed by id, in one query.
-func (s *Service) GetByIDs(ctx context.Context, ids []string) (map[string]Ref, error) {
-	valid := make([]string, 0, len(ids))
-	for _, id := range ids {
-		if httpx.IsUUID(id) {
-			valid = append(valid, id)
-		}
-	}
-	refs := make(map[string]Ref, len(valid))
-	if len(valid) == 0 {
-		return refs, nil
-	}
-	rows, err := s.pool.Query(ctx, `select `+cachedColumns+` from game g where g.id = any($1::uuid[])`, valid)
-	if err != nil {
-		return nil, fmt.Errorf("load games: %w", err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var c cachedRow
-		if err := rows.Scan(c.scanTargets()...); err != nil {
-			return nil, fmt.Errorf("scan game: %w", err)
-		}
-		s.maybeRefresh(&c)
-		refs[*c.row.ID] = *c.row.Ref()
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("load games: %w", err)
-	}
-	return refs, nil
 }
 
 // GetBySlug returns the game with this slug, or nil. It never calls
 // SteamGridDB in the request.
 func (s *Service) GetBySlug(ctx context.Context, slug string) (*Ref, error) {
-	c, err := s.selectCached(ctx, `g.slug = $1`, slug)
-	if c == nil || err != nil {
-		return nil, err
-	}
-	s.maybeRefresh(c)
-	return c.row.Ref(), nil
+	return s.cachedRef(ctx, `g.slug = $1`, slug)
 }
 
 // ResolveSlug is GetBySlug for the public game pages: the slug
@@ -213,13 +183,9 @@ func (s *Service) ResolveSlug(ctx context.Context, slug string) (*Ref, error) {
 // name. Concurrent calls for one id share one load, and a lost insert race
 // returns the winner's row. Upstream failures are *UpstreamError.
 func (s *Service) GetBySteamGridDBID(ctx context.Context, steamgriddbID int32) (*Ref, error) {
-	c, err := s.selectCached(ctx, `g.steamgriddb_id = $1`, steamgriddbID)
-	if err != nil {
-		return nil, err
-	}
-	if c != nil {
-		s.maybeRefresh(c)
-		return c.row.Ref(), nil
+	ref, err := s.cachedRef(ctx, `g.steamgriddb_id = $1`, steamgriddbID)
+	if err != nil || ref != nil {
+		return ref, err
 	}
 	return s.loads.do(ctx, steamgriddbID, func(ctx context.Context) (*Ref, error) {
 		return s.insertFromSteamGridDB(ctx, steamgriddbID)
@@ -243,7 +209,6 @@ func (s *Service) insertFromSteamGridDB(ctx context.Context, steamgriddbID int32
 	}
 	var inserted *Ref
 	err = WithAvailableSlug(ctx, s.pool, snap.detail.Name, SlugExclude{SteamGridDBID: &steamgriddbID}, func(slug string) error {
-		cols := s.snapshotColumns(snap, slug, nil)
 		var row RefRow
 		err := s.pool.QueryRow(ctx,
 			`insert into game as g (steamgriddb_id, source, name, slug, release_date,
@@ -252,7 +217,7 @@ func (s *Service) insertFromSteamGridDB(ctx context.Context, steamgriddbID int32
 			 values ($1, 'steamgriddb', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 			 on conflict (steamgriddb_id) do nothing
 			 returning `+RefColumns,
-			cols.args()...,
+			s.snapshotArgs(snap, slug, nil)...,
 		).Scan(row.ScanTargets()...)
 		if db.IsNoRows(err) {
 			return nil
@@ -310,16 +275,14 @@ func (s *Service) fetchSnapshot(ctx context.Context, steamgriddbID int32, previo
 	}
 	wg.Wait()
 
-	var knownHero, knownHeroHash, knownGrid, knownGridHash *string
-	if previous != nil {
-		knownHero, knownHeroHash = previous.HeroURL, previous.HeroBlurHash
-		knownGrid, knownGridHash = previous.GridURL, previous.GridBlurHash
+	if previous == nil {
+		previous = &RefRow{}
 	}
 	wg.Go(func() {
-		snap.heroBlurHash = s.assetBlurHash(ctx, RoleHero, steamgriddbID, snap.hero.url(), knownHero, knownHeroHash)
+		snap.heroBlurHash = s.assetBlurHash(ctx, RoleHero, steamgriddbID, snap.hero.url, previous.HeroURL, previous.HeroBlurHash)
 	})
 	wg.Go(func() {
-		snap.gridBlurHash = s.assetBlurHash(ctx, RoleGrid, steamgriddbID, snap.grid.url(), knownGrid, knownGridHash)
+		snap.gridBlurHash = s.assetBlurHash(ctx, RoleGrid, steamgriddbID, snap.grid.url, previous.GridURL, previous.GridBlurHash)
 	})
 	wg.Wait()
 	return snap, nil
@@ -359,67 +322,25 @@ func isSteamGridDBAssetURL(value string) bool {
 	return host == "steamgriddb.com" || strings.HasSuffix(host, ".steamgriddb.com")
 }
 
-// gameColumns are the values a snapshot writes into a SteamGridDB row.
-type gameColumns struct {
-	steamgriddbID   int32
-	name, slug      string
-	releaseDate     *time.Time
-	heroURL         *string
-	heroBlurHash    *string
-	gridURL         *string
-	gridBlurHash    *string
-	logoURL         *string
-	iconURL         *string
-	updatedAt       time.Time
-	refreshAfter    time.Time
-	refreshFailures int32
-}
-
-// args lists the columns in the order the insert and update statements use.
-func (c *gameColumns) args() []any {
-	return []any{
-		c.steamgriddbID, c.name, c.slug, c.releaseDate,
-		c.heroURL, c.heroBlurHash, c.gridURL, c.gridBlurHash, c.logoURL, c.iconURL,
-		c.updatedAt, c.refreshAfter, c.refreshFailures,
+// snapshotArgs lists the columns shared by the SteamGridDB insert and update.
+func (s *Service) snapshotArgs(snap *snapshot, slug string, previous *cachedRow) []any {
+	if previous == nil {
+		previous = &cachedRow{}
 	}
-}
-
-func (s *Service) snapshotColumns(snap *snapshot, slug string, previous *cachedRow) gameColumns {
-	var prev *RefRow
-	var prevFailures int32
-	if previous != nil {
-		prev = &previous.row
-		prevFailures = previous.refreshFailures
+	prev := &previous.row
+	heroURL, gridURL := snap.hero.orPrevious(prev.HeroURL), snap.grid.orPrevious(prev.GridURL)
+	// A failed hash can reuse the previous one only while the URL is unchanged.
+	heroHash, gridHash := snap.heroBlurHash, snap.gridBlurHash
+	if heroHash == nil && equalPtr(heroURL, prev.HeroURL) {
+		heroHash = prev.HeroBlurHash
 	}
-	// A failed listing keeps the stored artwork; only "SteamGridDB lists
-	// nothing" clears it.
-	pick := func(fetched assetFetch, stored func(*RefRow) *string) *string {
-		if fetched.err != nil {
-			if prev == nil {
-				return nil
-			}
-			return stored(prev)
-		}
-		return fetched.url()
-	}
-	heroURL := pick(snap.hero, func(r *RefRow) *string { return r.HeroURL })
-	gridURL := pick(snap.grid, func(r *RefRow) *string { return r.GridURL })
-	logoURL := pick(snap.logo, func(r *RefRow) *string { return r.LogoURL })
-	iconURL := pick(snap.icon, func(r *RefRow) *string { return r.IconURL })
-
-	// While the URL is unchanged, a hash that could not be computed this time
-	// falls back to the stored one.
-	heroBlurHash, gridBlurHash := snap.heroBlurHash, snap.gridBlurHash
-	if prev != nil && equalPtr(heroURL, prev.HeroURL) && heroBlurHash == nil {
-		heroBlurHash = prev.HeroBlurHash
-	}
-	if prev != nil && equalPtr(gridURL, prev.GridURL) && gridBlurHash == nil {
-		gridBlurHash = prev.GridBlurHash
+	if gridHash == nil && equalPtr(gridURL, prev.GridURL) {
+		gridHash = prev.GridBlurHash
 	}
 
 	var failures int32
 	if snap.artworkFailed() {
-		failures = prevFailures + 1
+		failures = previous.refreshFailures + 1
 	}
 	now := s.now()
 	next := refreshInterval
@@ -428,66 +349,39 @@ func (s *Service) snapshotColumns(snap *snapshot, slug string, previous *cachedR
 	}
 	var releaseDate *time.Time
 	if snap.detail.ReleaseDate != nil {
-		t := time.Unix(*snap.detail.ReleaseDate, 0).UTC()
-		releaseDate = &t
+		releaseDate = new(time.Unix(*snap.detail.ReleaseDate, 0).UTC())
 	}
-	return gameColumns{
-		steamgriddbID:   snap.detail.ID,
-		name:            snap.detail.Name,
-		slug:            slug,
-		releaseDate:     releaseDate,
-		heroURL:         heroURL,
-		heroBlurHash:    heroBlurHash,
-		gridURL:         gridURL,
-		gridBlurHash:    gridBlurHash,
-		logoURL:         logoURL,
-		iconURL:         iconURL,
-		updatedAt:       now,
-		refreshAfter:    now.Add(next),
-		refreshFailures: failures,
+	return []any{
+		snap.detail.ID, snap.detail.Name, slug, releaseDate,
+		heroURL, heroHash, gridURL, gridHash, snap.logo.orPrevious(prev.LogoURL), snap.icon.orPrevious(prev.IconURL),
+		now, now.Add(next), failures,
 	}
 }
 
 func refreshBackoff(failures int32) time.Duration {
-	exponent := min(max(failures-1, 0), 30)
 	backoff := refreshFailureBackoff
-	for range exponent {
+	for failures > 1 && backoff < refreshFailureBackoffMax {
 		backoff *= 2
-		if backoff >= refreshFailureBackoffMax {
-			return refreshFailureBackoffMax
-		}
+		failures--
 	}
 	return min(backoff, refreshFailureBackoffMax)
-}
-
-func (s *Service) refreshDue(c *cachedRow) bool {
-	return c.refreshAfter != nil && !s.now().Before(*c.refreshAfter)
 }
 
 // maybeRefresh starts a background refresh of a due SteamGridDB row. Custom
 // rows are never refreshed.
 func (s *Service) maybeRefresh(c *cachedRow) {
-	if c.row.Source == nil || *c.row.Source != SourceSteamGridDB || c.row.SteamGridDBID == nil || !s.refreshDue(c) {
+	if c.row.Source == nil || *c.row.Source != SourceSteamGridDB || c.row.SteamGridDBID == nil ||
+		c.refreshAfter == nil || s.now().Before(*c.refreshAfter) || s.sgdb == nil || s.sgdb.apiKey == "" {
 		return
 	}
-	s.startRefresh(*c.row.ID, *c.row.SteamGridDBID)
-}
-
-func (s *Service) startRefresh(gameID string, steamgriddbID int32) {
-	if s.sgdb == nil || s.sgdb.apiKey == "" {
-		return
-	}
+	gameID, steamgriddbID := *c.row.ID, *c.row.SteamGridDBID
 	s.refreshMu.Lock()
-	if _, running := s.refreshing[gameID]; running || s.closed || len(s.refreshing) >= maxBackgroundRefreshes {
-		s.refreshMu.Unlock()
+	defer s.refreshMu.Unlock()
+	if s.refreshing[gameID] || len(s.refreshing) >= maxBackgroundRefreshes || s.background.Err() != nil {
 		return
 	}
-	s.refreshing[gameID] = struct{}{}
-	s.refreshWG.Add(1)
-	s.refreshMu.Unlock()
-
-	go func() {
-		defer s.refreshWG.Done()
+	s.refreshing[gameID] = true
+	s.refreshWG.Go(func() {
 		defer func() {
 			s.refreshMu.Lock()
 			delete(s.refreshing, gameID)
@@ -496,7 +390,7 @@ func (s *Service) startRefresh(gameID string, steamgriddbID int32) {
 		if err := s.refresh(s.background, gameID, steamgriddbID); err != nil && s.background.Err() == nil {
 			s.log.Warn("failed to refresh game", "gameId", gameID, "err", err)
 		}
-	}()
+	})
 }
 
 // refresh updates only the original row: an in-flight fetch must neither
@@ -521,14 +415,13 @@ func (s *Service) refresh(ctx context.Context, gameID string, steamgriddbID int3
 	return WithAvailableSlug(ctx, s.pool, snap.detail.Name,
 		SlugExclude{GameID: gameID, SteamGridDBID: &snap.detail.ID},
 		func(slug string) error {
-			cols := s.snapshotColumns(snap, slug, previous)
 			_, err := s.pool.Exec(ctx,
 				`update game set steamgriddb_id = $1, source = 'steamgriddb', name = $2, slug = $3,
 					release_date = $4, hero_url = $5, hero_blur_hash = $6, grid_url = $7,
 					grid_blur_hash = $8, logo_url = $9, icon_url = $10, updated_at = $11,
 					refresh_after = $12, refresh_failures = $13
 				 where id = $14 and source = 'steamgriddb'`,
-				append(cols.args(), gameID)...,
+				append(s.snapshotArgs(snap, slug, previous), gameID)...,
 			)
 			return err
 		})

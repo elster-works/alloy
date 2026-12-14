@@ -90,13 +90,17 @@ func Load(ctx context.Context, pool *pgxpool.Pool, e *env.Env, log *slog.Logger)
 		return nil, err
 	}
 
-	next := &snapshot{}
+	next := &snapshot{values: s.defaults.Clone()}
 	for _, section := range Sections {
-		overrides, err := s.loadSection(ctx, section, rows[string(section)], defaults.set[section])
+		row := rows[string(section)]
+		if row == nil {
+			continue
+		}
+		value, err := s.loadSection(ctx, section, row, defaults.set[section])
 		if err != nil {
 			return nil, err
 		}
-		s.applyResolved(&next.values, section, overrides)
+		next.values.setSection(value)
 	}
 
 	if raw, ok := rows[oidcClientSecretKey]; ok {
@@ -138,132 +142,62 @@ func (s *Store) readRows(ctx context.Context) (map[string]json.RawMessage, error
 	}
 	keys = append(keys, oidcClientSecretKey, setupKey)
 
-	rows, err := s.pool.Query(ctx, `select key, value from instance_setting where key = any($1)`, keys)
-	if err != nil {
-		return nil, fmt.Errorf("read instance settings: %w", err)
-	}
 	out := map[string]json.RawMessage{}
 	var key string
 	var value []byte
-	_, err = pgx.ForEachRow(rows, []any{&key, &value}, func() error {
-		out[key] = json.RawMessage(value)
-		return nil
-	})
+	err := db.ForEach(ctx, s.pool, []any{&key, &value}, func() {
+		out[key] = value
+	}, `select key, value from instance_setting where key = any($1)`, keys)
 	if err != nil {
 		return nil, fmt.Errorf("read instance settings: %w", err)
 	}
 	return out, nil
 }
 
-// loadSection returns a section's saved overrides, rewriting the row when
-// some of them now equal their default.
-func (s *Store) loadSection(ctx context.Context, section Section, row json.RawMessage, set []envSetting) (tree, error) {
-	stored := tree{}
-	if row != nil {
-		if parsed, err := decodeTree(row); err == nil {
-			if obj, ok := parsed.(tree); ok {
-				stored = obj
-			}
-		}
+// loadSection removes stale overrides. Invalid settings stay on disk since
+// a later environment change can make them valid again.
+func (s *Store) loadSection(ctx context.Context, section Section, row json.RawMessage, set []envSetting) (sectionValue, error) {
+	parsed, _ := decodeTree(row)
+	stored, _ := parsed.(tree)
+	value, valid := s.resolveSection(section, stored)
+	if !valid {
+		return value, nil
 	}
-
-	value, problems := s.resolveSection(section, stored)
-	if len(problems) > 0 {
-		// Kept as stored: resolving logs and falls back to the defaults, and
-		// a later environment change may make the saved values valid again.
-		return stored, nil
-	}
-	overrides := sectionOverrides(value, s.defaultOf(section))
-	if row != nil && (len(overrides) == 0 || !reflect.DeepEqual(any(overrides), any(stored))) {
+	overrides := sectionOverrides(value, s.defaults.section(section))
+	if len(overrides) == 0 || !reflect.DeepEqual(overrides, stored) {
 		if err := writeOverrides(ctx, s.pool, section, overrides); err != nil {
 			return nil, err
 		}
+		// Dropping an omitted field, e.g. an empty OIDC URL, can restore
+		// its environment value. Use the same settings a restart would see.
+		value, _ = s.resolveSection(section, overrides)
 	}
 	for _, setting := range set {
 		if hasPath(overrides, setting.path) {
 			s.log.Info(setting.name + " is set, but a value saved in the admin settings overrides it.")
 		}
 	}
-	return overrides, nil
+	return value, nil
 }
 
-// resolveSection lays overrides over a section's defaults and returns the
-// resolved value (any of the section structs) and its problems.
-func (s *Store) resolveSection(section Section, overrides tree) (any, issues) {
-	d := s.defaults
-	switch section {
-	case SectionAuth:
-		v, is := resolve(d.Auth, overrides)
-		return v, is
-	case SectionOIDC:
-		v, is := resolve(d.OIDC, overrides)
-		return v, is
-	case SectionAppearance:
-		v, is := resolve(d.Appearance, overrides)
-		return v, is
-	case SectionTranscoding:
-		v, is := resolve(d.Transcoding, overrides)
-		return v, is
-	case SectionUploadLimits:
-		v, is := resolve(d.UploadLimits, overrides)
-		return v, is
-	case SectionLimits:
-		v, is := resolve(d.Limits, overrides)
-		return v, is
-	case SectionGameIdentification:
-		v, is := resolve(d.GameIdentification, overrides)
-		return v, is
+// Decode into a fresh section so map entries from the last snapshot cannot
+// survive a reset. On invalid input use the entire section's defaults.
+func (s *Store) resolveSection(section Section, overrides tree) (sectionValue, bool) {
+	value := new(Values).section(section)
+	merged := sectionTree(s.defaults.section(section))
+	mergeTree(merged, overrides)
+	var problems issues
+	if err := json.Unmarshal(marshalJSON(merged), value); err != nil {
+		problems.add(jsonErrorPath(err), "Invalid value: "+err.Error())
+	} else {
+		value.normalizeAndValidate(&problems)
 	}
-	panic("config: unknown section " + string(section))
-}
-
-func (s *Store) defaultOf(section Section) any {
-	d := s.defaults
-	switch section {
-	case SectionAuth:
-		return d.Auth
-	case SectionOIDC:
-		return d.OIDC
-	case SectionAppearance:
-		return d.Appearance
-	case SectionTranscoding:
-		return d.Transcoding
-	case SectionUploadLimits:
-		return d.UploadLimits
-	case SectionLimits:
-		return d.Limits
-	case SectionGameIdentification:
-		return d.GameIdentification
+	if len(problems) == 0 {
+		return value, true
 	}
-	panic("config: unknown section " + string(section))
-}
-
-// applyResolved sets one section of values to its defaults with overrides
-// on top. Saved values that no longer validate, say after an environment
-// change, are skipped rather than failing.
-func (s *Store) applyResolved(values *Values, section Section, overrides tree) {
-	resolved, problems := s.resolveSection(section, overrides)
-	if len(problems) > 0 {
-		s.log.Error(fmt.Sprintf("Ignoring the saved %s settings, which no longer validate: %s: %s",
-			section, problems[0].Path, problems[0].Message))
-		resolved = s.defaultOf(section)
-	}
-	switch v := resolved.(type) {
-	case Auth:
-		values.Auth = v
-	case OIDC:
-		values.OIDC = v.Clone()
-	case Appearance:
-		values.Appearance = v.Clone()
-	case Transcoding:
-		values.Transcoding = v.Clone()
-	case UploadLimits:
-		values.UploadLimits = v
-	case Limits:
-		values.Limits = v.Clone()
-	case GameIdentification:
-		values.GameIdentification = v.Clone()
-	}
+	s.log.Error(fmt.Sprintf("Ignoring the saved %s settings, which no longer validate: %s: %s",
+		section, problems[0].Path, problems[0].Message))
+	return s.defaults.section(section), false
 }
 
 // --- reads ---------------------------------------------------------------
@@ -378,10 +312,11 @@ func (s *Store) notify(section Section) {
 // differ from the section's defaults are stored, so saving a default hands
 // that setting back to the environment. The caller holds writeMu.
 func (s *Store) save(ctx context.Context, section Section, value any, secret *string, extra func(tx pgx.Tx, resolved Values) error) error {
-	overrides := sectionOverrides(value, s.defaultOf(section))
+	overrides := sectionOverrides(value, s.defaults.section(section))
 	prev := s.current()
 	next := &snapshot{values: prev.values.Clone(), savedSecret: prev.savedSecret}
-	s.applyResolved(&next.values, section, overrides)
+	resolved, _ := s.resolveSection(section, overrides)
+	next.values.setSection(resolved)
 	if secret != nil {
 		next.savedSecret = *secret
 	}

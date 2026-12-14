@@ -1,44 +1,32 @@
 import type { ComponentProps, JSX } from "@solidjs/web"
 import { omit, Show } from "solid-js"
 
+import { divSlot, styledProps } from "@/ui/lib/styled"
 import { cn } from "@/ui/lib/utils"
 
 function AppSidebar(props: ComponentProps<"aside">) {
-  const rest = omit(props, "class")
   return (
     <aside
       data-slot="app-sidebar"
-      class={cn(
+      {...styledProps(
+        props,
         "relative z-10 flex h-full flex-col gap-4 overflow-hidden",
         "w-[var(--sidebar-rail)] border-r border-border/60 bg-background pt-3 pb-3",
-        props.class,
       )}
-      {...rest}
     />
   )
 }
 
 const SIDEBAR_GROUP_CLASS = "flex flex-col gap-0.5 px-3"
 
-function AppSidebarGroup(props: ComponentProps<"div">) {
-  const rest = omit(props, "class")
-  return (
-    <div
-      data-slot="app-sidebar-group"
-      class={cn(SIDEBAR_GROUP_CLASS, props.class)}
-      {...rest}
-    />
-  )
-}
+const AppSidebarGroup = divSlot("app-sidebar-group", SIDEBAR_GROUP_CLASS)
 
 /** An {@link AppSidebarGroup} exposed as a navigation landmark. */
 function AppSidebarNav(props: ComponentProps<"nav">) {
-  const rest = omit(props, "class")
   return (
     <nav
       data-slot="app-sidebar-group"
-      class={cn(SIDEBAR_GROUP_CLASS, props.class)}
-      {...rest}
+      {...styledProps(props, SIDEBAR_GROUP_CLASS)}
     />
   )
 }
@@ -108,40 +96,34 @@ function AppSidebarItem(props: AppSidebarItemProps) {
 
 /** An item's glyph; it takes the accent for the current page. */
 function AppSidebarItemIcon(props: ComponentProps<"span">) {
-  const rest = omit(props, "class")
   return (
     <span
       data-slot="app-sidebar-item-icon"
-      class={cn(
+      {...styledProps(
+        props,
         "flex size-5 shrink-0 items-center justify-center",
         "group-data-active/app-sidebar-item:text-accent group-aria-[current=page]/app-sidebar-item:text-accent",
-        props.class,
       )}
-      {...rest}
     />
   )
 }
 
 function AppSidebarItemLabel(props: ComponentProps<"span">) {
-  const rest = omit(props, "class")
   return (
     <span
       data-slot="app-sidebar-item-label"
-      class={cn("min-w-0 flex-1 truncate leading-5", props.class)}
-      {...rest}
+      {...styledProps(props, "min-w-0 flex-1 truncate leading-5")}
     />
   )
 }
 
 /** A hairline between groups of items. */
 function AppSidebarSeparator(props: ComponentProps<"div">) {
-  const rest = omit(props, "class")
   return (
     <div
       role="separator"
       data-slot="app-sidebar-separator"
-      class={cn("mx-3 h-px shrink-0 bg-border/70", props.class)}
-      {...rest}
+      {...styledProps(props, "mx-3 h-px shrink-0 bg-border/70")}
     />
   )
 }

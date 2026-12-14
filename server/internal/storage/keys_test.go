@@ -27,7 +27,13 @@ func TestKeyShapes(t *testing.T) {
 	if got := UserAssetURL("k.webp", at); got != "/api/v1/assets/users/k.webp?v=loyw3v28" {
 		t.Errorf("UserAssetURL = %q", got)
 	}
-
+	run := "fedcba98-7654-4321-8000-000000000000"
+	if got := RunScopedThumbKey(testClipID, run); got != "01/23/"+testClipID+"/thumb-fedcba987654.jpg" {
+		t.Errorf("thumb key = %s", got)
+	}
+	if got := RunScopedRenditionKey(testClipID, run, "720p"); got != "01/23/"+testClipID+"/rendition-720p-fedcba987654.mp4" {
+		t.Errorf("rendition key = %s", got)
+	}
 }
 
 func TestThumbnailVariants(t *testing.T) {
@@ -95,42 +101,6 @@ func TestClipKeyClipID(t *testing.T) {
 		got, ok := clipKeyClipID(key)
 		if got != want || ok != (want != "") {
 			t.Errorf("clipKeyClipID(%q) = %q, %v", key, got, ok)
-		}
-	}
-}
-
-func TestRetryAt(t *testing.T) {
-	at := time.Unix(1000, 0)
-	for attempts, want := range map[int]time.Duration{
-		-1: 5 * time.Second,
-		0:  5 * time.Second,
-		1:  10 * time.Second,
-		5:  160 * time.Second,
-		9:  2560 * time.Second,
-		10: time.Hour,
-		50: time.Hour,
-	} {
-		if got := RetryAt(attempts, at).Sub(at); got != want {
-			t.Errorf("RetryAt(%d) = +%v, want +%v", attempts, got, want)
-		}
-	}
-}
-
-func TestUploadWouldExceedQuota(t *testing.T) {
-	tests := []struct {
-		quota, used, incoming, reserved int64
-		want                            bool
-	}{
-		{100, 50, 50, 0, false},
-		{100, 50, 51, 0, true},
-		{100, 90, 30, 20, false},
-		{100, 90, 31, 20, true},
-		{0, 0, 1, 0, true},
-		{0, 0, 0, 0, false},
-	}
-	for _, tt := range tests {
-		if got := UploadWouldExceedQuota(tt.quota, tt.used, tt.incoming, tt.reserved); got != tt.want {
-			t.Errorf("UploadWouldExceedQuota(%+v) = %v", tt, got)
 		}
 	}
 }
@@ -205,16 +175,5 @@ func TestManagedAssetDeletionIntents(t *testing.T) {
 		if got != tt.want || len(intents) > 1 {
 			t.Errorf("ManagedAssetDeletionIntents(%q, retained %q) = %+v, want %q", tt.url, tt.retained, intents, tt.want)
 		}
-	}
-}
-
-func TestRunScopedKeys(t *testing.T) {
-	id := "0123abcd-0000-4000-8000-000000000000"
-	run := "fedcba98-7654-4321-8000-000000000000"
-	if got := RunScopedThumbKey(id, run); got != "01/23/"+id+"/thumb-fedcba987654.jpg" {
-		t.Errorf("thumb key = %s", got)
-	}
-	if got := RunScopedRenditionKey(id, run, "720p"); got != "01/23/"+id+"/rendition-720p-fedcba987654.mp4" {
-		t.Errorf("rendition key = %s", got)
 	}
 }

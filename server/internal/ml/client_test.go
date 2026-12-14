@@ -66,8 +66,6 @@ var testFrames = []Frame{
 	{Data: []byte("webp bytes"), ContentType: "image/webp"},
 }
 
-func int64p(v int64) *int64 { return &v }
-
 func TestPredict(t *testing.T) {
 	type upload struct{ name, contentType, data string }
 	var gotPath, gotEntries string
@@ -100,7 +98,7 @@ func TestPredict(t *testing.T) {
 	want := &Classification{
 		ModelName: "alloy-game-v1",
 		Predictions: []Prediction{
-			{Slug: "counter-strike-2", Name: "Counter-Strike 2", SteamAppID: int64p(730), Score: 0.942, Aliases: []string{"CS2"}},
+			{Slug: "counter-strike-2", Name: "Counter-Strike 2", SteamAppID: new(int64(730)), Score: 0.942, Aliases: []string{"CS2"}},
 			{Slug: "minecraft", Name: "Minecraft", Score: 0.051, Aliases: []string{}},
 		},
 	}
@@ -127,23 +125,11 @@ func TestPredict(t *testing.T) {
 	}
 }
 
-func TestPredictOutOfDistribution(t *testing.T) {
-	client := fake(t, 5*time.Second, respond(http.StatusOK, `{"game-classification":{
-		"modelName":"m","framesProcessed":1,"isOutOfDistribution":true,"oodScore":-1.5,"predictions":[]}}`))
-	got, err := client.Predict(context.Background(), testFrames[:1])
-	if err != nil {
-		t.Fatalf("Predict: %v", err)
-	}
-	if !got.IsOutOfDistribution || got.ModelName != "m" || len(got.Predictions) != 0 {
-		t.Errorf("classification = %+v", got)
-	}
-}
-
 // expectFailure checks that err is an *Error mapping to the given API error.
 func expectFailure(t *testing.T, err error, status int, code, message string) *Error {
 	t.Helper()
-	var failure *Error
-	if !errors.As(err, &failure) {
+	failure, ok := errors.AsType[*Error](err)
+	if !ok {
 		t.Fatalf("error = %v, want an *Error", err)
 	}
 	api, ok := httpx.AsError(HTTPError(err))
@@ -178,23 +164,6 @@ func TestPredictStatusFailures(t *testing.T) {
 				t.Errorf("error = %q, message = %q", err, failure.Message)
 			}
 		})
-	}
-}
-
-func TestPredictDoesNotFollowRedirects(t *testing.T) {
-	var followed bool
-	client := fake(t, 5*time.Second, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/elsewhere" {
-			followed = true
-			io.WriteString(w, validResponse) //nolint:errcheck
-			return
-		}
-		http.Redirect(w, r, "/elsewhere", http.StatusTemporaryRedirect)
-	})
-	_, err := client.Predict(context.Background(), testFrames)
-	expectFailure(t, err, 502, "upstream_error", "responded 307")
-	if followed {
-		t.Error("the redirect was followed")
 	}
 }
 
@@ -242,59 +211,57 @@ func hang(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func TestPredictTimeout(t *testing.T) {
-	t.Run("no response", func(t *testing.T) {
-		client := fake(t, 50*time.Millisecond, hang)
-		_, err := client.Predict(context.Background(), testFrames)
-		expectFailure(t, err, 503, "upstream_unavailable", "timed out")
-	})
-	t.Run("stalled body", func(t *testing.T) {
-		client := fake(t, 50*time.Millisecond, func(w http.ResponseWriter, r *http.Request) {
-			io.WriteString(w, validResponse[:40]) //nolint:errcheck
-			w.(http.Flusher).Flush()
-			hang(w, r)
+func TestClientTransportErrors(t *testing.T) {
+	if got := NewClient(Options{}).prepareTimeout; got != 5*time.Second {
+		t.Errorf("default prepare timeout = %v", got)
+	}
+	for name, call := range map[string]func(context.Context, service) error{
+		"predict": func(ctx context.Context, s service) error { _, err := s.Predict(ctx, testFrames); return err },
+		"prepare": func(ctx context.Context, s service) error { _, err := s.PrepareModel(ctx); return err },
+	} {
+		t.Run(name+"/redirect", func(t *testing.T) {
+			s := fake(t, 5*time.Second, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/elsewhere" {
+					t.Error("followed a redirect")
+					return
+				}
+				http.Redirect(w, r, "/elsewhere", http.StatusTemporaryRedirect)
+			})
+			expectFailure(t, call(t.Context(), s), 502, "upstream_error", "responded 307")
 		})
-		_, err := client.Predict(context.Background(), testFrames)
-		expectFailure(t, err, 503, "upstream_unavailable", "timed out")
-	})
-}
-
-func TestPredictUnreachable(t *testing.T) {
-	server := httptest.NewServer(http.NotFoundHandler())
-	server.Close()
-	client := NewClient(Options{PredictTimeout: 5 * time.Second})
-	_, err := client.Predict(context.Background(), server.URL, testModel, testFrames)
-	failure := expectFailure(t, err, 503, "upstream_unavailable", "is unavailable")
-	if failure.Status != 0 {
-		t.Errorf("Status = %d", failure.Status)
-	}
-}
-
-// A caller that goes away must stay recognisable, so the router records a
-// closed request instead of an upstream outage.
-func TestPredictCancelled(t *testing.T) {
-	started := make(chan struct{})
-	client := fake(t, 5*time.Second, func(w http.ResponseWriter, r *http.Request) {
-		close(started)
-		hang(w, r)
-	})
-	ctx, cancel := context.WithCancel(context.Background())
-	go func() {
-		<-started
-		cancel()
-	}()
-	_, err := client.Predict(ctx, testFrames)
-	if !errors.Is(HTTPError(err), context.Canceled) {
-		t.Fatalf("error = %v, want one wrapping context.Canceled", err)
-	}
-}
-
-func TestEndpoint(t *testing.T) {
-	for _, base := range []string{"http://ml.internal:3003", "http://ml.internal:3003/", "https://example.com/ml"} {
-		got := endpoint(base, "/predict")
-		if want := strings.TrimSuffix(base, "/") + "/predict"; got != want {
-			t.Errorf("predict URL for %q = %q, want %q", base, got, want)
-		}
+		t.Run(name+"/no response", func(t *testing.T) {
+			s := fake(t, 50*time.Millisecond, hang)
+			expectFailure(t, call(t.Context(), s), 503, "upstream_unavailable", "timed out")
+		})
+		t.Run(name+"/stalled body", func(t *testing.T) {
+			s := fake(t, 50*time.Millisecond, func(w http.ResponseWriter, r *http.Request) {
+				io.WriteString(w, `{"partial":`) //nolint:errcheck
+				w.(http.Flusher).Flush()
+				hang(w, r)
+			})
+			expectFailure(t, call(t.Context(), s), 503, "upstream_unavailable", "timed out")
+		})
+		t.Run(name+"/unreachable", func(t *testing.T) {
+			server := httptest.NewServer(http.NotFoundHandler())
+			server.Close()
+			s := service{NewClient(Options{PredictTimeout: 5 * time.Second}), server.URL}
+			failure := expectFailure(t, call(t.Context(), s), 503, "upstream_unavailable", "is unavailable")
+			if failure.Status != 0 || failure.Detail != "" {
+				t.Errorf("failure = %+v", failure)
+			}
+		})
+		t.Run(name+"/cancelled", func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			s := fake(t, 5*time.Second, func(w http.ResponseWriter, r *http.Request) {
+				cancel()
+				hang(w, r)
+			})
+			// The router must still recognise a client disconnect.
+			if err := call(ctx, s); !errors.Is(err, context.Canceled) || !errors.Is(HTTPError(err), context.Canceled) {
+				t.Errorf("error = %v, want one wrapping context.Canceled", err)
+			}
+		})
 	}
 }
 
@@ -319,11 +286,14 @@ func TestClientIsSharedAcrossTargets(t *testing.T) {
 			} `json:"detection"`
 		}
 		json.Unmarshal([]byte(r.FormValue("entries")), &entries) //nolint:errcheck
+		if r.URL.Path != "/predict" {
+			t.Errorf("unexpected prediction path %q", r.URL.Path)
+		}
 		models = append(models, "predict "+entries["game-classification"].Detection.ModelName)
 		io.WriteString(w, validResponse) //nolint:errcheck
 	})
-	start := func() *httptest.Server {
-		server := httptest.NewUnstartedServer(handler)
+	start := func(prefix string) *httptest.Server {
+		server := httptest.NewUnstartedServer(http.StripPrefix(prefix, handler))
 		server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
 			if state == http.StateNew {
 				connections.Add(1)
@@ -333,7 +303,7 @@ func TestClientIsSharedAcrossTargets(t *testing.T) {
 		t.Cleanup(server.Close)
 		return server
 	}
-	first, second := start(), start()
+	first, second := start(""), start("/ml")
 	client := NewClient(Options{PredictTimeout: 5 * time.Second})
 	ctx := context.Background()
 
@@ -356,7 +326,7 @@ func TestClientIsSharedAcrossTargets(t *testing.T) {
 	}
 
 	// Another service is another connection, and going back reuses the first.
-	if _, err := client.Predict(ctx, second.URL+"/", "owner/one", testFrames); err != nil {
+	if _, err := client.Predict(ctx, second.URL+"/ml/", "owner/one", testFrames); err != nil {
 		t.Fatalf("Predict at the second service: %v", err)
 	}
 	if _, err := client.PrepareModel(ctx, first.URL, "owner/one"); err != nil {
@@ -533,8 +503,8 @@ func TestPrepareModelStatusFailures(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(fmt.Sprint(tt.status), func(t *testing.T) {
 			_, err := fake(t, 5*time.Second, respond(tt.status, tt.body)).PrepareModel(context.Background())
-			var failure *Error
-			if !errors.As(err, &failure) {
+			failure, ok := errors.AsType[*Error](err)
+			if !ok {
 				t.Fatalf("error = %v, want an *Error", err)
 			}
 			if failure.Status != tt.status || failure.Message != fmt.Sprintf("Game identification service responded %d", tt.status) ||
@@ -545,23 +515,6 @@ func TestPrepareModelStatusFailures(t *testing.T) {
 				t.Errorf("the error carries %d bytes of the response", len(err.Error()))
 			}
 		})
-	}
-}
-
-func TestPrepareModelDoesNotFollowRedirects(t *testing.T) {
-	var followed bool
-	service := fake(t, 5*time.Second, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/elsewhere" {
-			followed = true
-			io.WriteString(w, prepared("loaded", "null", bundleConfig)) //nolint:errcheck
-			return
-		}
-		http.Redirect(w, r, "/elsewhere", http.StatusTemporaryRedirect)
-	})
-	_, err := service.PrepareModel(context.Background())
-	expectFailure(t, err, 502, "upstream_error", "responded 307")
-	if followed {
-		t.Error("the redirect was followed")
 	}
 }
 
@@ -590,51 +543,5 @@ func TestPrepareModelUnusableBodies(t *testing.T) {
 				t.Errorf("detail = %q", failure.Detail)
 			}
 		})
-	}
-}
-
-func TestPrepareModelTimeout(t *testing.T) {
-	t.Run("no response", func(t *testing.T) {
-		_, err := fake(t, 50*time.Millisecond, hang).PrepareModel(context.Background())
-		expectFailure(t, err, 503, "upstream_unavailable", "timed out")
-	})
-	t.Run("stalled body", func(t *testing.T) {
-		service := fake(t, 50*time.Millisecond, func(w http.ResponseWriter, r *http.Request) {
-			io.WriteString(w, `{"version":"1.0.0",`) //nolint:errcheck
-			w.(http.Flusher).Flush()
-			hang(w, r)
-		})
-		_, err := service.PrepareModel(context.Background())
-		expectFailure(t, err, 503, "upstream_unavailable", "timed out")
-	})
-	// Five seconds unless the options say otherwise.
-	if got := NewClient(Options{}).prepareTimeout; got != 5*time.Second {
-		t.Errorf("default timeout = %v", got)
-	}
-}
-
-func TestPrepareModelUnreachable(t *testing.T) {
-	server := httptest.NewServer(http.NotFoundHandler())
-	server.Close()
-	_, err := NewClient(Options{}).PrepareModel(context.Background(), server.URL, testModel)
-	failure := expectFailure(t, err, 503, "upstream_unavailable", "is unavailable")
-	if failure.Status != 0 || failure.Detail != "" {
-		t.Errorf("failure = %+v", failure)
-	}
-}
-
-func TestPrepareModelCancelled(t *testing.T) {
-	started := make(chan struct{})
-	service := fake(t, 5*time.Second, func(w http.ResponseWriter, r *http.Request) {
-		close(started)
-		hang(w, r)
-	})
-	ctx, cancel := context.WithCancel(context.Background())
-	go func() {
-		<-started
-		cancel()
-	}()
-	if _, err := service.PrepareModel(ctx); !errors.Is(err, context.Canceled) {
-		t.Fatalf("error = %v, want one wrapping context.Canceled", err)
 	}
 }

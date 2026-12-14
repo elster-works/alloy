@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/zekurio/alloy/server/internal/auth"
 	"github.com/zekurio/alloy/server/internal/blurhash"
 	"github.com/zekurio/alloy/server/internal/db"
@@ -25,14 +27,12 @@ func NewStore(q db.Querier) *Store { return &Store{q: q} }
 // renditions are scalar subqueries in the select list rather than lateral
 // joins: Postgres postpones such costly output expressions past ORDER BY ...
 // LIMIT, so a page only aggregates the rows it returns even when the order
-// needs a sort. The rendition arrays share one ORDER BY (with name as a
-// total tie-break) so their elements line up, and one record keeps them to
-// a single index scan per clip. The game columns are those of games.Ref,
-// listed here because the decoder reads them by position.
+// needs a sort. Each rendition is one record, with name as a total
+// tie-break. The game columns follow games.Ref in decoder order.
 const clipColumns = `c.media_kind, c.id, c.author_id, c.title, c.description, c.game, c.game_id,
 	c.privacy, c.source_key, c.source_content_type, c.source_video_codec, c.source_audio_codec,
 	c.source_codecs, c.source_size_bytes, c.source_duration_ms, c.waveform_key, c.cut_key,
-	c.cut_codecs, c.duration_ms, c.width, c.height, c.thumb_key, c.thumb_blur_hash, c.view_count,
+	c.duration_ms, c.width, c.height, c.thumb_key, c.thumb_blur_hash, c.view_count,
 	c.trim_start_ms, c.trim_end_ms, c.status,
 	(c.encode_request_id is not null or c.encode_run_id is not null),
 	c.encode_progress, c.encode_stage, c.encode_tier, c.encode_tier_index, c.encode_tier_count,
@@ -41,25 +41,13 @@ const clipColumns = `c.media_kind, c.id, c.author_id, c.title, c.description, c.
 	g.id, g.steamgriddb_id, g.source, g.name, g.slug, g.release_date,
 	g.hero_url, g.hero_blur_hash, g.grid_url, g.grid_blur_hash, g.logo_url, g.icon_url,
 	array(select t.tag from clip_tag t where t.clip_id = c.id order by t.tag),
-	(select row(
-		array_agg(r.name order by r.height desc, r.fps desc, r.name),
-		array_agg(r.is_og order by r.height desc, r.fps desc, r.name),
-		array_agg(r.height order by r.height desc, r.fps desc, r.name),
-		array_agg(r.width order by r.height desc, r.fps desc, r.name),
-		array_agg(r.fps order by r.height desc, r.fps desc, r.name),
-		array_agg(r.storage_key order by r.height desc, r.fps desc, r.name),
-		array_agg(r.codecs order by r.height desc, r.fps desc, r.name))
-	 from clip_rendition r where r.clip_id = c.id)`
+	array(select row(r.name, r.height, r.width, r.fps, r.storage_key, r.codecs)
+		from clip_rendition r where r.clip_id = c.id order by r.height desc, r.fps desc, r.name)`
 
-// mentionColumns aggregates a clip's mentioned users, by username, as
-// parallel arrays. Only single-clip reads select it.
-const mentionColumns = `(select row(
-		array_agg(mu.id order by mu.username),
-		array_agg(mu.username order by mu.username),
-		array_agg(mu.display_name order by mu.username),
-		array_agg(mu.image order by mu.username))
-	 from clip_mention m join "user" mu on mu.id = m.mentioned_user_id
-	 where m.clip_id = c.id)`
+// Only single-clip reads select mentions.
+const mentionColumns = `array(select row(mu.id, mu.username, mu.display_name, mu.image)
+	from clip_mention m join "user" mu on mu.id = m.mentioned_user_id
+	where m.clip_id = c.id order by mu.username)`
 
 // clipFrom is the FROM clause every clip read shares. Listing conditions and
 // orders refer to its aliases: c (clip), u (author), g (game).
@@ -74,7 +62,7 @@ var (
 
 // decodeClip reads the current row of clipColumns, then mentionColumns
 // when withMentions.
-func decodeClip(r *rowReader, withMentions bool) (Clip, error) {
+func decodeClip(r *rowReader, withMentions bool) Clip {
 	c := Clip{
 		MediaKind:   r.text(),
 		ID:          r.uuid(),
@@ -85,26 +73,19 @@ func decodeClip(r *rowReader, withMentions bool) (Clip, error) {
 		GameID:      r.uuidPtr(),
 		Privacy:     r.text(),
 	}
-	sourceKey := r.textKey()
-	if sourceKey != nil {
-		c.sourceKey = r.strPtr(r.str(sourceKey))
-	}
+	sourceKey := r.textBytes()
 	c.SourceContentType = r.textPtr()
 	c.SourceVideoCodec = r.textPtr()
 	c.SourceAudioCodec = r.textPtr()
 	c.SourceCodecs = r.textPtr()
 	c.SourceSizeBytes = r.int8Ptr()
 	c.SourceDurationMs = r.int4Ptr()
-	c.WaveformVersion = r.versionPtr(r.textKey())
-	cutKey := r.textKey()
-	if cutKey != nil {
-		c.cutKey = r.strPtr(r.str(cutKey))
-	}
-	c.cutCodecs = r.textPtr()
+	c.WaveformVersion = r.versionPtr(r.textBytes())
+	cutKey := r.textBytes()
 	c.DurationMs = r.int4Ptr()
 	c.Width = r.int4Ptr()
 	c.Height = r.int4Ptr()
-	thumbKey := r.textKey()
+	thumbKey := r.textBytes()
 	thumbBlurHash := r.textPtr()
 	c.ViewCount = r.int4()
 	c.TrimStartMs = r.int4Ptr()
@@ -134,13 +115,6 @@ func decodeClip(r *rowReader, withMentions bool) (Clip, error) {
 		mentions := r.mentions()
 		c.Mentions = &mentions
 	}
-	if r.err == nil && r.i != len(r.vals) {
-		r.failf("row has %d columns, decoded %d", len(r.vals), r.i)
-	}
-	if r.err != nil {
-		return Clip{}, r.err
-	}
-
 	// The playback version derives from the storage key, so it changes
 	// exactly when a republish (trim, remux) swaps the bytes.
 	if cutKey != nil {
@@ -152,11 +126,10 @@ func decodeClip(r *rowReader, withMentions bool) (Clip, error) {
 	}
 	if thumbKey != nil {
 		c.ThumbKey = &thumbnailKey
-		c.thumbStorageKey = r.strPtr(r.str(thumbKey))
 		c.ThumbVersion = r.versionPtr(thumbKey)
 		c.ThumbBlurHash = blurhash.Normalize(thumbBlurHash)
 	}
-	return c, nil
+	return c
 }
 
 // Load reads one clip with its mentions, without any access check: for
@@ -167,29 +140,27 @@ func Load(ctx context.Context, q db.Querier, clipID string) (*Clip, error) {
 	if !httpx.IsUUID(clipID) {
 		return nil, nil
 	}
-	rows, err := q.Query(ctx,
-		`select `+clipColumns+`, `+mentionColumns+` `+clipFrom+` where c.id = $1`, binaryResults, clipID)
+	return loadByID(ctx, q, clipID, `select `+clipColumns+`, `+mentionColumns+` `+clipFrom+` where c.id = $1`,
+		func(r *rowReader) *Clip {
+			c := decodeClip(r, true)
+			return &c
+		})
+}
+
+// loadByID reads one binary row, returning nil for a missing clip.
+func loadByID[T any](ctx context.Context, q db.Querier, id, sql string, decode func(*rowReader) *T) (*T, error) {
+	rows, err := q.Query(ctx, sql, binaryResults, id)
 	if err != nil {
-		return nil, fmt.Errorf("load clip %s: %w", clipID, err)
+		return nil, fmt.Errorf("load clip %s: %w", id, err)
 	}
-	defer rows.Close()
-	if !rows.Next() {
-		if err := rows.Err(); err != nil {
-			return nil, fmt.Errorf("load clip %s: %w", clipID, err)
-		}
+	item, err := pgx.CollectOneRow(rows, readRows(1, decode))
+	if db.IsNoRows(err) {
 		return nil, nil
 	}
-	var r rowReader
-	r.reset(rows)
-	c, err := decodeClip(&r, true)
 	if err != nil {
-		return nil, fmt.Errorf("load clip %s: %w", clipID, err)
+		return nil, fmt.Errorf("load clip %s: %w", id, err)
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("load clip %s: %w", clipID, err)
-	}
-	return &c, nil
+	return item, nil
 }
 
 // Get reads one clip with its mentions as viewer (nil when signed out) may
@@ -208,22 +179,6 @@ func (s *Store) Get(ctx context.Context, clipID string, viewer *auth.User, polic
 		return nil, Decision{}, err
 	}
 	return c, decision, nil
-}
-
-// Embeddable reads a clip exactly as an anonymous visitor may see it, for
-// link previews, oEmbed and webhook announcements: ready, public or
-// unlisted, by an enabled author. It returns nil otherwise. The same Evaluate
-// backs the API, so embeds and the API cannot drift on who may see what.
-func (s *Store) Embeddable(ctx context.Context, clipID string) (*Clip, error) {
-	c, err := Load(ctx, s.q, clipID)
-	if err != nil || c == nil {
-		return nil, err
-	}
-	if _, err := Evaluate(PolicyEngagement, nil, c.subject()); err != nil {
-		return nil, nil
-	}
-	c.Mentions = nil
-	return c, nil
 }
 
 // Where is a conjunction of SQL conditions over the aliases c, u and g (and
@@ -302,22 +257,14 @@ func (s *Store) List(ctx context.Context, q *Query) ([]Clip, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list clips: %w", err)
 	}
-	defer rows.Close()
 	capacity := q.Limit
 	if capacity <= 0 || capacity > 256 {
 		capacity = 16
 	}
-	out := make([]Clip, 0, capacity)
-	r := rowReader{expect: capacity}
-	for rows.Next() {
-		r.reset(rows)
-		c, err := decodeClip(&r, false)
-		if err != nil {
-			return nil, fmt.Errorf("list clips: %w", err)
-		}
-		out = append(out, c)
-	}
-	if err := rows.Err(); err != nil {
+	out, err := pgx.AppendRows(make([]Clip, 0, capacity), rows, readRows(capacity, func(r *rowReader) Clip {
+		return decodeClip(r, false)
+	}))
+	if err != nil {
 		return nil, fmt.Errorf("list clips: %w", err)
 	}
 	return out, nil

@@ -1,40 +1,31 @@
 import { useNavigate } from "@solidjs/router"
 import { createMemo, Loading, Show } from "solid-js"
 
-import type { FeedSort, MediaFilter } from "@/api/schema.gen"
+import type { MediaFilter } from "@/api/schema.gen"
 import {
   FilterChipRail,
   type FilterChipOption,
 } from "@/components/clip/filter-chip-rail"
-import { MediaFilterControl } from "@/components/clip/media-filter-control"
-import { SortDropdown } from "@/components/clip/sort-dropdown"
+import {
+  MediaFilterControl,
+  SortDropdown,
+} from "@/components/clip/toolbar-controls"
 import { FeedSection } from "@/components/routes/home/feed-section"
 import { t } from "@/i18n"
-import { CLIP_SORT_OPTIONS } from "@/lib/clip-sort"
+import { gameHref } from "@/lib/app-paths"
 import { feedFilterId } from "@/lib/feed-queries"
+import { DEFAULT_CLIP_SORT, CLIP_SORT_OPTIONS } from "@/lib/feed-search"
 import { getGame, getGameCreators } from "@/lib/game-queries"
-import { parseGameSearch } from "@/lib/game-search"
-import { useRouteSearch } from "@/lib/route-search"
+import type { GameSearch } from "@/lib/game-search"
+import { searchHref } from "@/lib/route-search"
 import { currentUser } from "@/lib/session"
 import { userChipData } from "@/lib/user-display"
 import { AppMain } from "@/ui/components/app-shell"
-import { Avatar, AvatarFallback, AvatarImage } from "@/ui/components/avatar"
+import { TintedAvatar } from "@/ui/components/avatar"
 import { PageToolbar } from "@/ui/components/page-toolbar"
 
 import { GameHeader } from "./game-header"
-import {
-  gameFeedFilter,
-  gamePageHref,
-  gamePageSearch,
-} from "./game-page-search"
-
-const ALL_CREATORS = "__all"
-
-type GameDetailPageInnerProps = {
-  gameId: string
-  sort: FeedSort
-  creator: string | null
-}
+import { gameFeedFilter } from "./game-page-search"
 
 /**
  * The game's creators, or null when they could not be loaded: the rail and
@@ -49,21 +40,27 @@ function readCreators(slug: string, media: MediaFilter) {
  * A game's page. Reads the game itself: wrap it in `<Loading>` and an
  * `<Errored>` (the route module does, with the not-found state).
  */
-export function GameDetailPageInner(props: GameDetailPageInnerProps) {
-  // Opens on every kind of media, like Library and the route preload.
-  const search = useRouteSearch(parseGameSearch)
-  const media = () => search().media ?? "all"
+export function GameDetailPageInner(props: {
+  gameId: string
+  search: GameSearch
+}) {
   const navigate = useNavigate()
-  const viewerId = () => currentUser()?.id
+  const href = (changes: Partial<GameSearch>) => {
+    const { sort, creator, media } = { ...props.search, ...changes }
+    return searchHref(gameHref(props.gameId), {
+      sort: sort === DEFAULT_CLIP_SORT ? undefined : sort,
+      creator,
+      media: media === "all" ? undefined : media,
+    })
+  }
 
   const game = createMemo(() => getGame(props.gameId))
   // The search changes with every query-string change (`?clip=` when the
   // viewer opens); the filter keeps its identity while its contents match,
   // so the list keeps the pages it has loaded.
-  const filter = createMemo(
-    () => gameFeedFilter(game().id, props.creator, media()),
-    { equals: (a, b) => feedFilterId(a) === feedFilterId(b) },
-  )
+  const filter = createMemo(() => gameFeedFilter(game().id, props.search), {
+    equals: (a, b) => feedFilterId(a) === feedFilterId(b),
+  })
   // Creators across every media kind: when there are none the game has no
   // public posts at all, so there's nothing for the toolbar to filter.
   const allCreators = createMemo(() => readCreators(props.gameId, "all"))
@@ -74,38 +71,21 @@ export function GameDetailPageInner(props: GameDetailPageInnerProps) {
       <Loading fallback={null}>
         <GameCreatorChips
           gameId={props.gameId}
-          sort={props.sort}
-          creator={props.creator}
-          media={media()}
+          creator={props.search.creator}
+          media={props.search.media}
+          href={(creator) => href({ creator })}
         />
       </Loading>
       <div class="ml-auto flex shrink-0 items-center gap-2">
         <MediaFilterControl
-          value={media()}
-          onChange={(next) => {
-            navigate(
-              gamePageHref(
-                props.gameId,
-                gamePageSearch(props.sort, props.creator, next),
-              ),
-            )
-          }}
+          value={props.search.media}
+          onChange={(media) => navigate(href({ media }))}
         />
-
         <SortDropdown
-          value={props.sort}
+          value={props.search.sort}
           options={CLIP_SORT_OPTIONS}
           contentClassName="w-40"
-          renderOptionLink={(opt, active) => (linkProps) => (
-            <a
-              {...linkProps}
-              href={gamePageHref(
-                props.gameId,
-                gamePageSearch(opt.key, props.creator, media()),
-              )}
-              data-active={active ? "true" : undefined}
-            />
-          )}
+          href={(sort) => href({ sort })}
         />
       </div>
     </PageToolbar>
@@ -122,8 +102,8 @@ export function GameDetailPageInner(props: GameDetailPageInnerProps) {
           </Loading>
           <FeedSection
             filter={filter()}
-            sort={props.sort}
-            viewerId={viewerId()}
+            sort={props.search.sort}
+            viewerId={currentUser()?.id}
           />
         </div>
       </div>
@@ -138,7 +118,7 @@ export function GameDetailPageInner(props: GameDetailPageInnerProps) {
  */
 function GameCreatorChips(props: {
   gameId: string
-  sort: FeedSort
+  href: (creator: string | null) => string
   creator: string | null
   media: MediaFilter
 }) {
@@ -146,26 +126,14 @@ function GameCreatorChips(props: {
     async () => (await readCreators(props.gameId, props.media))?.items ?? [],
   )
 
-  const options = createMemo<FilterChipOption<string>[]>(() => [
-    { key: ALL_CREATORS, label: t("All users") },
+  const options = createMemo<FilterChipOption[]>(() => [
+    { key: null, label: t("All users") },
     ...creators().map((row) => {
       const chip = userChipData(row)
       return {
         key: row.id,
         label: chip.name,
-        icon: (
-          <Avatar size="sm">
-            <Show when={chip.avatar.src}>
-              {(src) => <AvatarImage src={src()} alt="" />}
-            </Show>
-            <AvatarFallback
-              style={{
-                "background-color": chip.avatar.bg,
-                color: chip.avatar.fg,
-              }}
-            />
-          </Avatar>
-        ),
+        icon: <TintedAvatar size="sm" avatar={chip.avatar} fallbackOnly />,
       }
     }),
   ])
@@ -174,20 +142,8 @@ function GameCreatorChips(props: {
     <Show when={creators().length > 0}>
       <FilterChipRail
         options={options()}
-        activeKey={props.creator ?? ALL_CREATORS}
-        renderOptionLink={(opt) => (linkProps) => (
-          <a
-            {...linkProps}
-            href={gamePageHref(
-              props.gameId,
-              gamePageSearch(
-                props.sort,
-                opt.key === ALL_CREATORS ? null : opt.key,
-                props.media,
-              ),
-            )}
-          />
-        )}
+        activeKey={props.creator}
+        href={props.href}
       />
     </Show>
   )

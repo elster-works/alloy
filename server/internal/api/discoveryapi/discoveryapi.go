@@ -6,7 +6,6 @@ package discoveryapi
 
 import (
 	"encoding/json"
-	"log/slog"
 	"math"
 	"net/http"
 	"regexp"
@@ -24,8 +23,8 @@ import (
 	"github.com/zekurio/alloy/server/internal/profiles"
 )
 
-// Deps are what the handlers need.
-type Deps struct {
+// API is the discovery handler set.
+type API struct {
 	Config   *config.Store
 	Sessions *auth.Sessions
 	Games    *games.Service
@@ -33,61 +32,26 @@ type Deps struct {
 	// Classifier calls alloy-ml for identifyGame, at the URL and for the
 	// model the config holds at that moment.
 	Classifier *ml.Client
-	Logger     *slog.Logger
-}
-
-// API is the discovery handler set.
-type API struct {
-	config     *config.Store
-	sessions   *auth.Sessions
-	games      *games.Service
-	profiles   *profiles.Service
-	classifier *ml.Client
-	log        *slog.Logger
-
-	// Creating catalogue rows costs several SteamGridDB calls each and is
-	// the only way signed-in users grow the game table, so resolveGame and
-	// lookupGames share one per-viewer bucket. Reads of existing rows are
-	// not metered.
-	gameCreateLimit *httpx.RateLimiter
-	// catalogLimit bounds SteamGridDB searches per user. Each new query
-	// costs one search plus up to a dozen artwork calls from a small shared
-	// window, so one user in a loop would starve everyone's game lookups.
-	catalogLimit *httpx.RateLimiter
-	// identifyLimit bounds classifier runs per user: each is an inference
-	// over up to five frames.
-	identifyLimit *httpx.RateLimiter
-}
-
-// New builds the handlers.
-func New(d Deps) *API {
-	if d.Logger == nil {
-		d.Logger = slog.Default()
-	}
-	return &API{
-		config:          d.Config,
-		sessions:        d.Sessions,
-		games:           d.Games,
-		profiles:        d.Profiles,
-		classifier:      d.Classifier,
-		log:             d.Logger.With("scope", "discovery"),
-		gameCreateLimit: httpx.NewRateLimiter(time.Minute, 30),
-		catalogLimit:    httpx.NewRateLimiter(time.Minute, 120),
-		identifyLimit:   httpx.NewRateLimiter(time.Minute, 20),
-	}
 }
 
 // Register adds every discovery operation to r.
-func (a *API) Register(r *httpx.Router) {
+func (a API) Register(r *httpx.Router) {
 	// The instance-wide browse gate runs before any session requirement, so
 	// a disabled session on a gated instance gets 401 from the gate.
-	gate := a.sessions.BrowseGate(a.config.RequireAuthToBrowse)
+	gate := a.Sessions.BrowseGate(a.Config.RequireAuthToBrowse)
 	public := httpx.Use(gate)
-	signedIn := httpx.Use(gate, a.sessions.Require())
-	byViewer := func(r *http.Request) string { return auth.ViewerID(r.Context()) }
-	creating := httpx.Use(gate, a.sessions.Require(), a.gameCreateLimit.Limit(byViewer))
-	catalog := httpx.Use(gate, a.sessions.Require(), a.catalogLimit.Limit(byViewer))
-	identifying := httpx.Use(gate, a.sessions.Require(), a.identifyLimit.Limit(byViewer))
+	require := a.Sessions.Require()
+	signedIn := httpx.Use(gate, require)
+	limited := func(perMinute int) httpx.RouteOption {
+		return httpx.Use(gate, require, httpx.NewRateLimiter(time.Minute, perMinute).Limit(auth.ViewerID))
+	}
+	// Creating catalogue rows costs several SteamGridDB calls per game.
+	// Resolve and lookup share one bucket. Existing rows cost nothing.
+	creating := limited(30)
+	// Each catalogue search can fetch up to a dozen artworks.
+	catalog := limited(120)
+	// Identification runs model inference over up to five frames.
+	identifying := limited(20)
 
 	r.Handle("listFeed", "GET", "/feed", a.listFeed, public)
 	r.Handle("listFeedChips", "GET", "/feed/chips", a.listFeedChips, public)
@@ -126,19 +90,16 @@ func (a *API) listFeed(w http.ResponseWriter, r *http.Request) error {
 		AuthorID:      uuidParam(q, "authorId"),
 		ExcludeClipID: uuidParam(q, "excludeClipId"),
 		Limit:         q.Limit(20, 50),
-		Cursor:        q.String("cursor", ""),
+		Cursor:        q.Get("cursor"),
 	}
-	if opts.Filter == profiles.FeedFilterGame && !q.Has("gameId") {
-		q.Validator().Add("gameId", "gameId is required when filter=game")
+	if opts.Filter == profiles.FeedFilterGame && q.Get("gameId") == "" {
+		q.Add("gameId", "gameId is required when filter=game")
 	}
 	if err := q.Err(); err != nil {
 		return err
 	}
-	page, err := a.profiles.Feed(r.Context(), opts)
-	if err != nil {
-		return err
-	}
-	return httpx.OK(w, page)
+	page, err := a.Profiles.Feed(r.Context(), opts)
+	return httpx.OKResult(w, page, err)
 }
 
 func (a *API) listFeedChips(w http.ResponseWriter, r *http.Request) error {
@@ -148,15 +109,12 @@ func (a *API) listFeedChips(w http.ResponseWriter, r *http.Request) error {
 	if err := q.Err(); err != nil {
 		return err
 	}
-	viewerID, err := a.sessions.ViewerID(r)
+	viewerID, err := a.Sessions.ViewerID(r)
 	if err != nil {
 		return err
 	}
-	chips, err := a.profiles.FeedChips(r.Context(), media, viewerID, limit)
-	if err != nil {
-		return err
-	}
-	return httpx.OK(w, httpx.NewItems(chips))
+	chips, err := a.Profiles.FeedChips(r.Context(), media, viewerID, limit)
+	return httpx.OKResult(w, httpx.NewItems(chips), err)
 }
 
 func (a *API) search(w http.ResponseWriter, r *http.Request) error {
@@ -166,47 +124,32 @@ func (a *API) search(w http.ResponseWriter, r *http.Request) error {
 	if err := q.Err(); err != nil {
 		return err
 	}
-	results, err := a.profiles.Search(r.Context(), text, limit)
-	if err != nil {
-		return err
-	}
-	return httpx.OK(w, results)
+	results, err := a.Profiles.Search(r.Context(), text, limit)
+	return httpx.OKResult(w, results, err)
 }
 
 func (a *API) listTagSuggestions(w http.ResponseWriter, r *http.Request) error {
 	q := httpx.NewQuery(r)
 	// Not trimmed: canonicalising drops everything but letters, digits and
 	// "_" anyway.
-	prefix := q.String("q", "")
-	v := q.Validator()
-	if !q.Has("q") {
-		v.Add("q", "Required")
-	} else if httpx.JSLength(prefix) > 64 {
-		v.Add("q", "Must be at most 64 characters")
-	}
+	prefix := q.Required("q")
+	q.Check(httpx.JSLength(prefix) <= 64, "q", "Must be at most 64 characters")
 	if err := q.Err(); err != nil {
 		return err
 	}
-	tags, err := a.profiles.TagSuggestions(r.Context(), prefix)
-	if err != nil {
-		return err
-	}
-	return httpx.OK(w, httpx.NewItems(tags))
+	tags, err := a.Profiles.TagSuggestions(r.Context(), prefix)
+	return httpx.OKResult(w, httpx.NewItems(tags), err)
 }
 
-func tagLength(raw string) error {
-	if n := httpx.JSLength(raw); n < 1 || n > 64 {
-		return httpx.ValidationFailed("path parameters", httpx.Issue{Path: "tag", Message: "Must be 1 to 64 characters"})
-	}
-	return nil
-}
-
-// tagParam validates the {tag} path parameter and canonicalises it. A value
-// with nothing usable left is a 404.
-func tagParam(r *http.Request) (string, error) {
+// Validate the path before the query. Only a valid request can get the
+// 404 for a tag with nothing usable left after canonicalisation.
+func tagParam(r *http.Request, queryErr error) (string, error) {
 	raw := r.PathValue("tag")
-	if err := tagLength(raw); err != nil {
-		return "", err
+	if n := httpx.JSLength(raw); n < 1 || n > 64 {
+		return "", httpx.ValidationFailed("path parameters", httpx.Issue{Path: "tag", Message: "Must be 1 to 64 characters"})
+	}
+	if queryErr != nil {
+		return "", queryErr
 	}
 	tag := clips.SanitizeTag(raw)
 	if tag == "" {
@@ -220,37 +163,22 @@ func (a *API) listTagClips(w http.ResponseWriter, r *http.Request) error {
 	sort := q.Enum("sort", string(clips.SortTop), string(clips.SortTop), string(clips.SortRecent))
 	gameID := uuidParam(q, "gameId")
 	limit := q.Limit(50, 100)
-	rawCursor := q.String("cursor", "")
-	// Path validation, then query validation, then the 404 for a tag with
-	// nothing usable left.
-	raw := r.PathValue("tag")
-	if err := tagLength(raw); err != nil {
-		return err
-	}
-	if err := q.Err(); err != nil {
-		return err
-	}
-	tag := clips.SanitizeTag(raw)
-	if tag == "" {
-		return httpx.NotFound()
-	}
-	page, err := a.profiles.TagClips(r.Context(), tag, gameID, clips.Sort(sort), rawCursor, limit)
+	rawCursor := q.Get("cursor")
+	tag, err := tagParam(r, q.Err())
 	if err != nil {
 		return err
 	}
-	return httpx.OK(w, page)
+	page, err := a.Profiles.TagClips(r.Context(), tag, gameID, clips.Sort(sort), rawCursor, limit)
+	return httpx.OKResult(w, page, err)
 }
 
 func (a *API) listTagGames(w http.ResponseWriter, r *http.Request) error {
-	tag, err := tagParam(r)
+	tag, err := tagParam(r, nil)
 	if err != nil {
 		return err
 	}
-	out, err := a.profiles.TagGames(r.Context(), tag)
-	if err != nil {
-		return err
-	}
-	return httpx.OK(w, out)
+	out, err := a.Profiles.TagGames(r.Context(), tag)
+	return httpx.OKResult(w, out, err)
 }
 
 // ---- games ----
@@ -259,7 +187,7 @@ func (a *API) listGames(w http.ResponseWriter, r *http.Request) error {
 	q := httpx.NewQuery(r)
 	media := mediaParam(q, clips.MediaVideo)
 	limit := q.Limit(100, 100)
-	rawCursor := q.String("cursor", "")
+	rawCursor := q.Get("cursor")
 	if err := q.Err(); err != nil {
 		return err
 	}
@@ -267,7 +195,7 @@ func (a *API) listGames(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	items, more, err := a.games.ListGames(r.Context(), media, offset, limit)
+	items, more, err := a.Games.ListGames(r.Context(), media, offset, limit)
 	if err != nil {
 		return err
 	}
@@ -284,7 +212,7 @@ func (a *API) searchGameCatalog(w http.ResponseWriter, r *http.Request) error {
 	if err := q.Err(); err != nil {
 		return err
 	}
-	results, err := a.games.SearchCatalog(r.Context(), text)
+	results, err := a.Games.SearchCatalog(r.Context(), text)
 	if err != nil {
 		return games.UpstreamHTTPError(err)
 	}
@@ -297,11 +225,8 @@ func (a *API) searchGames(w http.ResponseWriter, r *http.Request) error {
 	if err := q.Err(); err != nil {
 		return err
 	}
-	refs, err := a.games.SearchLocal(r.Context(), text)
-	if err != nil {
-		return err
-	}
-	return httpx.OK(w, httpx.NewItems(refs))
+	refs, err := a.Games.SearchLocal(r.Context(), text)
+	return httpx.OKResult(w, httpx.NewItems(refs), err)
 }
 
 func (a *API) resolveGame(w http.ResponseWriter, r *http.Request) error {
@@ -323,7 +248,7 @@ func (a *API) resolveGame(w http.ResponseWriter, r *http.Request) error {
 	if id > math.MaxInt32 {
 		return httpx.NotFound("Unknown SteamGridDB game id")
 	}
-	ref, err := a.games.GetBySteamGridDBID(r.Context(), int32(id))
+	ref, err := a.Games.GetBySteamGridDBID(r.Context(), int32(id))
 	if err != nil {
 		return games.UpstreamHTTPError(err)
 	}
@@ -367,35 +292,29 @@ func (a *API) lookupGames(w http.ResponseWriter, r *http.Request) error {
 	if err := v.Err(); err != nil {
 		return err
 	}
-	results, err := a.games.LookupByName(r.Context(), names, auth.ViewerID(r.Context()))
-	if err != nil {
-		return err
-	}
-	return httpx.OK(w, httpx.NewItems(results))
+	results, err := a.Games.LookupByName(r.Context(), names, auth.ViewerID(r))
+	return httpx.OKResult(w, httpx.NewItems(results), err)
 }
 
 var slugPattern = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
 
-func slugParam(r *http.Request) (string, error) {
+func slugParam(r *http.Request, queryErr error) (string, error) {
 	slug := r.PathValue("slug")
 	if !slugPattern.MatchString(slug) {
 		return "", httpx.ValidationFailed("path parameters",
 			httpx.Issue{Path: "slug", Message: "Must be 1 to 64 lowercase letters, digits or dashes"})
 	}
-	return slug, nil
+	return slug, queryErr
 }
 
 func (a *API) getGame(w http.ResponseWriter, r *http.Request) error {
-	slug, err := slugParam(r)
 	q := httpx.NewQuery(r)
 	media := mediaParam(q, clips.MediaVideo)
+	slug, err := slugParam(r, q.Err())
 	if err != nil {
 		return err
 	}
-	if err := q.Err(); err != nil {
-		return err
-	}
-	item, err := a.games.GameDetail(r.Context(), slug, media)
+	item, err := a.Games.GameDetail(r.Context(), slug, media)
 	if err != nil {
 		return err
 	}
@@ -406,28 +325,22 @@ func (a *API) getGame(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *API) listGameCreators(w http.ResponseWriter, r *http.Request) error {
-	slug, err := slugParam(r)
 	q := httpx.NewQuery(r)
 	media := mediaParam(q, clips.MediaVideo)
 	limit := q.Limit(12, 24)
+	slug, err := slugParam(r, q.Err())
 	if err != nil {
 		return err
 	}
-	if err := q.Err(); err != nil {
-		return err
-	}
-	ref, err := a.games.ResolveSlug(r.Context(), slug)
+	ref, err := a.Games.ResolveSlug(r.Context(), slug)
 	if err != nil {
 		return err
 	}
 	if ref == nil {
 		return httpx.NotFound("Unknown SteamGridDB game slug")
 	}
-	creators, err := a.games.ListCreators(r.Context(), ref.ID, media, limit)
-	if err != nil {
-		return err
-	}
-	return httpx.OK(w, httpx.NewItems(creators))
+	creators, err := a.Games.ListCreators(r.Context(), ref.ID, media, limit)
+	return httpx.OKResult(w, httpx.NewItems(creators), err)
 }
 
 // ---- users ----
@@ -439,35 +352,26 @@ func (a *API) listUsers(w http.ResponseWriter, r *http.Request) error {
 	if err := q.Err(); err != nil {
 		return err
 	}
-	viewerID, err := a.sessions.ViewerID(r)
+	viewerID, err := a.Sessions.ViewerID(r)
 	if err != nil {
 		return err
 	}
-	found, err := a.profiles.ListUsers(r.Context(), text, limit, viewerID)
-	if err != nil {
-		return err
-	}
-	return httpx.OK(w, httpx.NewItems(found))
+	found, err := a.Profiles.ListUsers(r.Context(), text, limit, viewerID)
+	return httpx.OKResult(w, httpx.NewItems(found), err)
 }
 
 func (a *API) getUserProfile(w http.ResponseWriter, r *http.Request) error {
-	profile, err := a.profiles.Profile(r.Context(), r.PathValue("username"))
-	if err != nil {
-		return err
-	}
-	return httpx.OK(w, profile)
+	profile, err := a.Profiles.Profile(r.Context(), r.PathValue("username"))
+	return httpx.OKResult(w, profile, err)
 }
 
 func (a *API) getUserRelationship(w http.ResponseWriter, r *http.Request) error {
-	viewer, err := a.sessions.ActiveUser(r)
+	viewer, err := a.Sessions.ActiveUser(r)
 	if err != nil {
 		return err
 	}
-	rel, err := a.profiles.Relationship(r.Context(), r.PathValue("username"), viewer)
-	if err != nil {
-		return err
-	}
-	return httpx.OK(w, rel)
+	rel, err := a.Profiles.Relationship(r.Context(), r.PathValue("username"), viewer)
+	return httpx.OKResult(w, rel, err)
 }
 
 func (a *API) listUserClips(w http.ResponseWriter, r *http.Request) error {
@@ -476,57 +380,45 @@ func (a *API) listUserClips(w http.ResponseWriter, r *http.Request) error {
 		Tab:    q.Enum("tab", profiles.TabAll, profiles.TabAll, profiles.TabTagged),
 		Media:  mediaParam(q, clips.MediaAll),
 		Sort:   q.Enum("sort", clips.ProfileSortRecent, clips.ProfileSortRecent, clips.ProfileSortOldest, clips.ProfileSortViews),
-		Game:   q.String("game", ""),
+		Game:   q.Get("game"),
 		Limit:  q.Limit(30, 50),
-		Cursor: q.String("cursor", ""),
+		Cursor: q.Get("cursor"),
 	}
 	if httpx.JSLength(opts.Game) > 200 {
-		q.Validator().Add("game", "Must be at most 200 characters")
+		q.Add("game", "Must be at most 200 characters")
 	}
 	if err := q.Err(); err != nil {
 		return err
 	}
-	viewer, err := a.sessions.ActiveUser(r)
+	viewer, err := a.Sessions.ActiveUser(r)
 	if err != nil {
 		return err
 	}
-	page, err := a.profiles.ListUserClips(r.Context(), r.PathValue("username"), viewer, opts)
-	if err != nil {
-		return err
-	}
-	return httpx.OK(w, page)
+	page, err := a.Profiles.ListUserClips(r.Context(), r.PathValue("username"), viewer, opts)
+	return httpx.OKResult(w, page, err)
 }
 
 func (a *API) listUserGames(w http.ResponseWriter, r *http.Request) error {
 	q := httpx.NewQuery(r)
 	limit := q.Limit(24, 48)
-	rawCursor := q.String("cursor", "")
+	rawCursor := q.Get("cursor")
 	if err := q.Err(); err != nil {
 		return err
 	}
-	viewer, err := a.sessions.ActiveUser(r)
+	viewer, err := a.Sessions.ActiveUser(r)
 	if err != nil {
 		return err
 	}
-	page, err := a.profiles.ListUserGames(r.Context(), r.PathValue("username"), viewer, rawCursor, limit)
-	if err != nil {
-		return err
-	}
-	return httpx.OK(w, page)
+	page, err := a.Profiles.ListUserGames(r.Context(), r.PathValue("username"), viewer, rawCursor, limit)
+	return httpx.OKResult(w, page, err)
 }
 
 func (a *API) blockUser(w http.ResponseWriter, r *http.Request) error {
-	if err := a.profiles.Block(r.Context(), auth.ViewerID(r.Context()), r.PathValue("username")); err != nil {
-		return err
-	}
-	return httpx.NoContent(w)
+	return httpx.NoContentResult(w, a.Profiles.Block(r.Context(), auth.ViewerID(r), r.PathValue("username")))
 }
 
 func (a *API) unblockUser(w http.ResponseWriter, r *http.Request) error {
-	if err := a.profiles.Unblock(r.Context(), auth.ViewerID(r.Context()), r.PathValue("username")); err != nil {
-		return err
-	}
-	return httpx.NoContent(w)
+	return httpx.NoContentResult(w, a.Profiles.Unblock(r.Context(), auth.ViewerID(r), r.PathValue("username")))
 }
 
 // ---- parameter helpers ----
@@ -537,12 +429,9 @@ func mediaParam(q *httpx.Query, fallback string) string {
 
 // uuidParam reads an optional uuid query parameter, lowercased, or "".
 func uuidParam(q *httpx.Query, name string) string {
-	if !q.Has(name) {
-		return ""
-	}
-	value := q.String(name, "")
-	if !httpx.IsUUID(value) {
-		q.Validator().Add(name, "Expected a UUID")
+	value := q.Get(name)
+	if value != "" && !httpx.IsUUID(value) {
+		q.Add(name, "Expected a UUID")
 		return ""
 	}
 	return strings.ToLower(value)
@@ -551,14 +440,16 @@ func uuidParam(q *httpx.Query, name string) string {
 // trimmedParam reads a required text parameter, trimmed like JavaScript's
 // String.prototype.trim, 1 to max UTF-16 code units after trimming.
 func trimmedParam(q *httpx.Query, name string, max int) string {
-	value := strings.TrimSpace(q.String(name, ""))
+	raw := q.Required(name)
+	if raw == "" {
+		return ""
+	}
+	value := strings.TrimSpace(raw)
 	switch n := httpx.JSLength(value); {
-	case !q.Has(name):
-		q.Validator().Add(name, "Required")
 	case n < 1:
-		q.Validator().Add(name, "Must not be blank")
+		q.Add(name, "Must not be blank")
 	case n > max:
-		q.Validator().Add(name, "Must be at most "+strconv.Itoa(max)+" characters")
+		q.Add(name, "Must be at most "+strconv.Itoa(max)+" characters")
 	}
 	return value
 }

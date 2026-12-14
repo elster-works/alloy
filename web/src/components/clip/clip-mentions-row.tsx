@@ -3,13 +3,8 @@ import { createMemo, createSignal, For, Show } from "solid-js"
 import type { UserSummary } from "@/api/schema.gen"
 import { t, tp } from "@/i18n"
 import { userProfileHref } from "@/lib/app-paths"
-import { userChipData } from "@/lib/user-display"
-import {
-  Avatar,
-  AvatarFallback,
-  AvatarGroup,
-  AvatarImage,
-} from "@/ui/components/avatar"
+import { displayName, userChipData } from "@/lib/user-display"
+import { AvatarGroup, TintedAvatar } from "@/ui/components/avatar"
 import {
   Dialog,
   DialogBody,
@@ -22,17 +17,12 @@ import { cn } from "@/ui/lib/utils"
 function UserAvatar(props: { user: UserSummary; size: "sm" | "md" }) {
   const chip = createMemo(() => userChipData(props.user))
   return (
-    <Avatar size={props.size}>
-      <Show when={chip().avatar.src}>
-        {(src) => <AvatarImage src={src()} alt={chip().name} />}
-      </Show>
-      <AvatarFallback
-        style={{
-          "background-color": chip().avatar.bg,
-          color: chip().avatar.fg,
-        }}
-      />
-    </Avatar>
+    <TintedAvatar
+      avatar={chip().avatar}
+      alt={chip().name}
+      size={props.size}
+      fallbackOnly
+    />
   )
 }
 
@@ -127,7 +117,7 @@ function MentionsListDialog(props: {
                     class="hover:bg-surface-raised flex items-center gap-3 rounded-md px-2 py-2 text-sm"
                   >
                     <UserAvatar user={user()} size="md" />
-                    <span>{userChipData(user()).name}</span>
+                    <span>{displayName(user())}</span>
                   </a>
                 </li>
               )}

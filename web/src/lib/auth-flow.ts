@@ -6,41 +6,22 @@ import { clientLogger } from "./client-log"
 import { errorMessage, messageFromUnknown } from "./error-message"
 import { setSession } from "./session"
 
-export function authCallbackUrl(path: string): string {
-  return new URL(path, window.location.origin).toString()
-}
-
-interface AuthFlowOptions {
-  /** Where to go once the session change is in place. */
-  navigate?: () => Promise<void> | void
-}
-
-async function leaveSignedInState(options: AuthFlowOptions): Promise<void> {
-  setSession(null)
-  await options.navigate?.()
-}
-
-export async function completeSignOutFlow(
-  options: AuthFlowOptions = {},
-): Promise<void> {
+// Navigate in the same turn as the session change, before the route guard runs.
+export async function signOut(navigate: () => void) {
   await api.signOut()
-  await leaveSignedInState(options)
+  setSession(null)
+  navigate()
 }
 
-/**
- * Signs out and clears client state after the account itself was disabled or
- * deleted. That change already succeeded and the server may have ended the
- * session with it, so a failed sign-out is logged rather than reported.
- */
-export async function completeAccountExitFlow(
-  options: AuthFlowOptions = {},
-): Promise<void> {
+/** The account was already disabled or deleted. Its session may have ended with it. */
+export async function signOutAfterAccountExit(navigate: () => void) {
   try {
     await api.signOut()
   } catch (cause) {
     clientLogger.warn("[auth] Sign-out after account exit failed.", cause)
   }
-  await leaveSignedInState(options)
+  setSession(null)
+  navigate()
 }
 
 export function reportAuthFlowFailure(

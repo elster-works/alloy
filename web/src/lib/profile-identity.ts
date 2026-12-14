@@ -1,11 +1,11 @@
-type ProfileIdentityFields = {
+export type ProfileIdentity = {
   username: string
   displayName: string
 }
 
 export function normalizeProfileIdentity(
-  value: ProfileIdentityFields,
-): ProfileIdentityFields {
+  value: ProfileIdentity,
+): ProfileIdentity {
   return {
     username: value.username.trim(),
     displayName: value.displayName.trim(),
@@ -13,28 +13,15 @@ export function normalizeProfileIdentity(
 }
 
 export function profileIdentityPatch(
-  current: ProfileIdentityFields,
-  initial: ProfileIdentityFields,
-): Partial<ProfileIdentityFields> {
-  const normalizedCurrent = normalizeProfileIdentity(current)
-  const normalizedInitial = normalizeProfileIdentity(initial)
-  const patch: Partial<ProfileIdentityFields> = {}
-
-  if (normalizedCurrent.username !== normalizedInitial.username) {
-    patch.username = normalizedCurrent.username
+  current: ProfileIdentity,
+  initial: ProfileIdentity,
+): Partial<ProfileIdentity> {
+  const next = normalizeProfileIdentity(current)
+  const previous = normalizeProfileIdentity(initial)
+  const patch: Partial<ProfileIdentity> = {}
+  // An empty display name clears it. Only omit unchanged fields.
+  for (const key of ["username", "displayName"] as const) {
+    if (next[key] !== previous[key]) patch[key] = next[key]
   }
-  // An empty string is a real value here — it is how the user clears their
-  // display name, so this must not be folded into "unchanged".
-  if (normalizedCurrent.displayName !== normalizedInitial.displayName) {
-    patch.displayName = normalizedCurrent.displayName
-  }
-
   return patch
-}
-
-export function profileIdentityChanged(
-  current: ProfileIdentityFields,
-  initial: ProfileIdentityFields,
-): boolean {
-  return Object.keys(profileIdentityPatch(current, initial)).length > 0
 }

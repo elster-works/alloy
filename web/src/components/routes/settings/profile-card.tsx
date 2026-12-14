@@ -1,5 +1,4 @@
-import type { JSX } from "@solidjs/web"
-import { createEffect, createMemo, For, onFlush, Show } from "solid-js"
+import { createEffect, createMemo, onFlush, Show } from "solid-js"
 
 import { api } from "@/api/client"
 import { t } from "@/i18n"
@@ -10,26 +9,22 @@ import { validateDisplayName, validateUsername } from "@/lib/form-validators"
 import { oidcUsernameNote } from "@/lib/oidc-managed"
 import {
   normalizeProfileIdentity,
-  profileIdentityChanged,
+  type ProfileIdentity,
   profileIdentityPatch,
 } from "@/lib/profile-identity"
 import { refreshAfterWrite } from "@/lib/refresh-after-write"
 import { setCurrentUser } from "@/lib/session"
 import { displayName, userAvatar, UserBanner } from "@/lib/user-display"
-import { Avatar, AvatarFallback, AvatarImage } from "@/ui/components/avatar"
+import { TintedAvatar } from "@/ui/components/avatar"
 import { Callout } from "@/ui/components/callout"
-import {
-  DropdownMenu,
-  DropdownMenuTrigger,
-} from "@/ui/components/dropdown-menu"
 import { Section, SectionContent } from "@/ui/components/section"
 import { CircleAlertIcon, ImageIcon } from "@/ui/icons"
 import { cn } from "@/ui/lib/utils"
 
-import { MediaEditOverlay, type MediaKind } from "./profile-media-controls"
+import { EditZone, MediaEditOverlay } from "./profile-media-controls"
 import { ProfileTextField } from "./profile-text-field"
-import { useSettingsSave, useSettingsSaveBar } from "./settings-save-context"
-import { useProfileMedia, type ClickAnchor } from "./use-profile-media"
+import { useSettingsSaveBar } from "./settings-save-context"
+import { useProfileMedia } from "./use-profile-media"
 
 type ProfileCardProps = {
   userId: string
@@ -40,51 +35,6 @@ type ProfileCardProps = {
   /** Set by the OIDC provider on sign-in, so shown read-only. */
   usernameManaged: boolean
   providerName: string | null
-}
-
-type ProfileIdentity = {
-  username: string
-  displayName: string
-}
-
-type IdentityTextFieldConfig = {
-  autoComplete: string
-  description?: JSX.Element
-  disabled?: boolean
-  label: string
-  name: keyof ProfileIdentity
-  onChangeValue?: (value: string) => string
-  placeholder?: string
-  required?: boolean
-}
-
-function ProfileAvatarPreview(props: {
-  avatar: ReturnType<typeof userAvatar>
-  previewName: string
-  showImage: boolean
-}) {
-  const style = () => ({
-    background: props.avatar.bg,
-    color: props.avatar.fg,
-  })
-
-  return (
-    // Fills the sized wrapper button so the preview avatar tracks the
-    // responsive size-16/size-24 zone.
-    <Avatar size="2xl" style={style()} class="!size-full">
-      <Show when={props.showImage && props.avatar.src}>
-        {(src) => (
-          <AvatarImage
-            src={src()}
-            alt={props.previewName}
-            fetchpriority="high"
-            loading="eager"
-          />
-        )}
-      </Show>
-      <AvatarFallback style={style()} />
-    </Avatar>
-  )
 }
 
 /** Hover overlay for the banner and avatar zones: a shade and what a click does. */
@@ -106,59 +56,6 @@ function BannerEditOverlay() {
       />
       <EditOverlay label={t("Edit banner")} />
     </>
-  )
-}
-
-type ProfileMedia = ReturnType<typeof useProfileMedia>
-
-// A clickable region in the live profile preview. When the element already
-// has an image, clicking opens the change/remove menu; otherwise it opens the
-// file picker directly. `children` is the rendered element, `overlay` the
-// hover affordance.
-function EditZone(zone: {
-  media: ProfileMedia
-  kind: MediaKind
-  hasImage: boolean
-  anchor: ClickAnchor
-  class: string
-  overlay: JSX.Element
-  children: JSX.Element
-}) {
-  const surface = () =>
-    cn(
-      "group focus-visible:outline-accent focus-visible:outline-2 focus-visible:outline-offset-2",
-      zone.class,
-    )
-  return (
-    <Show
-      when={zone.hasImage}
-      fallback={
-        <button
-          type="button"
-          disabled={zone.media.uploading()}
-          onClick={() => zone.media.openFilePicker(zone.kind)}
-          class={surface()}
-        >
-          {zone.children}
-          {zone.overlay}
-        </button>
-      }
-    >
-      <DropdownMenu
-        open={zone.anchor.open()}
-        onOpenChange={(open) => zone.anchor.onOpenChange(open)}
-      >
-        <DropdownMenuTrigger
-          disabled={zone.media.uploading()}
-          class={surface()}
-          onPointerDown={(event) => zone.anchor.onTriggerPointerDown(event)}
-        >
-          {zone.children}
-          {zone.overlay}
-        </DropdownMenuTrigger>
-        {zone.media.mediaMenu(zone.kind)}
-      </DropdownMenu>
-    </Show>
   )
 }
 
@@ -219,25 +116,14 @@ export function ProfileCard(props: ProfileCardProps) {
 
   // Media (avatar, banner) applies as soon as it uploads; only the identity
   // fields go through the dialog's unified save bar.
-  useSettingsSaveBar(form, {
+  const save = useSettingsSaveBar(() => form, {
     dirty: () =>
-      profileIdentityChanged(
-        {
-          username: form.values.username,
-          displayName: form.values.displayName,
-        },
-        initialIdentity(),
-      ),
-    saving: () => form.isSubmitting(),
-    valid: () => form.canSubmit(),
+      Object.keys(profileIdentityPatch(form.values, initialIdentity())).length >
+      0,
   })
-  const saveAll = useSettingsSave((state) => state.saveAll)
 
   const normalizedIdentity = createMemo(() =>
-    normalizeProfileIdentity({
-      username: form.values.username,
-      displayName: form.values.displayName,
-    }),
+    normalizeProfileIdentity(form.values),
   )
   const identityUser = createMemo(() => ({
     id: props.userId,
@@ -253,29 +139,6 @@ export function ProfileCard(props: ProfileCardProps) {
     banner: media.profileBanner() || null,
   }))
 
-  const identityTextFields = createMemo<ReadonlyArray<IdentityTextFieldConfig>>(
-    () => [
-      {
-        autoComplete: "nickname",
-        label: t("Display name"),
-        name: "displayName",
-        placeholder: t("Optional"),
-      },
-      {
-        autoComplete: "username",
-        label: t("Username"),
-        name: "username",
-        required: true,
-        description: props.usernameManaged
-          ? oidcUsernameNote(props.providerName)
-          : t("Your profile lives at /u/{username}.", {
-              username: props.initialUsername,
-            }),
-        disabled: props.usernameManaged,
-      },
-    ],
-  )
-
   return (
     <>
       {media.inputs()}
@@ -286,9 +149,14 @@ export function ProfileCard(props: ProfileCardProps) {
           e.stopPropagation()
           // Enter saves through the save bar, like its Save button, so a
           // rejection shows there instead of failing silently.
-          void saveAll()
+          void save.saveAll()
         }}
       >
+        {/* Two text inputs need a submit button for Enter. The visible save
+            bar is outside the form. */}
+        <button type="submit" hidden disabled={!save.dirty()}>
+          {t("Save changes")}
+        </button>
         <Section>
           <SectionContent class="flex flex-col gap-6 py-0">
             {/* Live profile preview — a miniature of the real profile header.
@@ -300,7 +168,6 @@ export function ProfileCard(props: ProfileCardProps) {
                   media={media}
                   kind="banner"
                   hasImage={media.hasBanner()}
-                  anchor={media.bannerAnchor}
                   class={cn(
                     "relative block w-full",
                     PROFILE_BANNER_ASPECT_CLASS,
@@ -328,14 +195,15 @@ export function ProfileCard(props: ProfileCardProps) {
                     media={media}
                     kind="avatar"
                     hasImage={!!avatar().src}
-                    anchor={media.avatarAnchor}
                     class="ring-background relative -mt-8 inline-flex size-16 shrink-0 overflow-hidden rounded-full ring-[3px] sm:-mt-12 sm:size-24 sm:ring-4"
                     overlay={<EditOverlay label={t("Edit avatar")} />}
                   >
-                    <ProfileAvatarPreview
+                    <TintedAvatar
                       avatar={avatar()}
-                      previewName={previewName()}
-                      showImage={!!avatar().src}
+                      alt={previewName()}
+                      size="2xl"
+                      class="!size-full"
+                      priority
                     />
                   </EditZone>
                   <div class="min-w-0 flex-1 pb-0.5 pl-1.5">
@@ -365,34 +233,28 @@ export function ProfileCard(props: ProfileCardProps) {
                 feed, instead of a narrow column with the panel empty
                 beside it. */}
             <div class="grid gap-6 sm:grid-cols-2">
-              <For each={identityTextFields()} keyed={(config) => config.name}>
-                {(config) => (
-                  <ProfileTextField
-                    field={{
-                      get name() {
-                        return config().name
-                      },
-                      get value() {
-                        return form.values[config().name]
-                      },
-                      get errors() {
-                        return form.shownErrors(config().name)
-                      },
-                      handleBlur: () => form.blur(config().name),
-                      handleChange: (value) =>
-                        form.setValue(config().name, value),
-                    }}
-                    label={config().label}
-                    autoComplete={config().autoComplete}
-                    isSubmitting={form.isSubmitting()}
-                    onChangeValue={config().onChangeValue}
-                    description={config().description}
-                    disabled={config().disabled}
-                    placeholder={config().placeholder}
-                    required={config().required}
-                  />
-                )}
-              </For>
+              <ProfileTextField
+                form={form}
+                name="displayName"
+                label={t("Display name")}
+                autoComplete="nickname"
+                placeholder={t("Optional")}
+              />
+              <ProfileTextField
+                form={form}
+                name="username"
+                label={t("Username")}
+                autoComplete="username"
+                required
+                disabled={props.usernameManaged}
+                description={
+                  props.usernameManaged
+                    ? oidcUsernameNote(props.providerName)
+                    : t("Your profile lives at /u/{username}.", {
+                        username: props.initialUsername,
+                      })
+                }
+              />
             </div>
           </SectionContent>
         </Section>

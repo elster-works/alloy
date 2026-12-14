@@ -12,34 +12,12 @@ import (
 	"github.com/zekurio/alloy/server/internal/auth"
 	"github.com/zekurio/alloy/server/internal/db"
 	"github.com/zekurio/alloy/server/internal/httpx"
+	"github.com/zekurio/alloy/server/internal/webauthn"
 )
 
 // PasskeyNameMaxLength bounds a passkey's display name, in UTF-16 code
 // units.
 const PasskeyNameMaxLength = 64
-
-// PasskeyCredential is a registration the webauthn package verified, in the
-// form it is stored. The handler converts the webauthn result into it.
-type PasskeyCredential struct {
-	// CredentialID is the unpadded base64url of the credential id from the
-	// authenticator data (webauthn.Registration.CredentialID), not the id the
-	// client posted.
-	// It is stored and looked up verbatim.
-	CredentialID string
-	// PublicKey is the COSE public key; it is stored base64url-encoded
-	// without padding.
-	PublicKey []byte
-	// Counter is the authenticator's signature counter at registration.
-	Counter int64
-	// DeviceType is "singleDevice" or "multiDevice".
-	DeviceType string
-	BackedUp   bool
-	// Transports are the authenticator transports the client reported;
-	// stored comma-joined, or NULL when empty.
-	Transports []string
-	// AAGUID is the authenticator model, as a UUID string, or "".
-	AAGUID string
-}
 
 // StoredPasskey is a user_passkey row as WebAuthn needs it: to exclude a
 // user's credentials from a new registration, and to verify a sign-in.
@@ -47,12 +25,8 @@ type StoredPasskey struct {
 	ID           string
 	UserID       string
 	CredentialID string
-	PublicKey    []byte
-	Counter      int64
-	DeviceType   string
-	BackedUp     bool
-	Transports   []string
-	AAGUID       *string
+	Transports   *string
+	webauthn.Credential
 }
 
 // Passkey is the Passkey schema.
@@ -93,50 +67,34 @@ func NormalizePasskeyName(name *string) (*string, error) {
 
 // ListPasskeys returns the user's passkeys, oldest first (listMyPasskeys).
 func (s *Service) ListPasskeys(ctx context.Context, userID string) ([]Passkey, error) {
-	rows, err := s.pool.Query(ctx,
+	return db.Collect(ctx, s.pool, func(row pgx.CollectableRow) (Passkey, error) { return scanPasskey(row) },
 		`select `+passkeyColumns+` from user_passkey where user_id = $1 order by created_at`, userID)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Passkey, error) { return scanPasskey(row) })
 }
 
-const storedPasskeyColumns = `id, user_id, credential_id, public_key, counter, device_type, backed_up, transports, aaguid`
+const storedPasskeyColumns = `id, user_id, credential_id, public_key, counter, transports`
 
 func scanStoredPasskey(row pgx.Row) (StoredPasskey, error) {
 	var p StoredPasskey
 	var publicKey string
-	var transports *string
-	err := row.Scan(&p.ID, &p.UserID, &p.CredentialID, &publicKey, &p.Counter, &p.DeviceType,
-		&p.BackedUp, &transports, &p.AAGUID)
+	err := row.Scan(&p.ID, &p.UserID, &p.CredentialID, &publicKey, &p.Counter, &p.Transports)
 	if err != nil {
 		return p, err
 	}
-	p.PublicKey, err = decodeBase64URL(publicKey)
+	// Older rows may include trailing base64url padding.
+	p.PublicKey, err = base64.RawURLEncoding.DecodeString(strings.TrimRight(publicKey, "="))
 	if err != nil {
 		return p, fmt.Errorf("passkey %s: public key: %w", p.ID, err)
-	}
-	if transports != nil && *transports != "" {
-		p.Transports = strings.Split(*transports, ",")
 	}
 	return p, nil
 }
 
-// decodeBase64URL reads the unpadded base64url user_passkey rows hold,
-// tolerating padding.
-func decodeBase64URL(s string) ([]byte, error) {
-	return base64.RawURLEncoding.DecodeString(strings.TrimRight(s, "="))
-}
-
-// PasskeyCredentials returns the user's full passkey rows, for the exclude
-// list of a new registration.
-func (s *Service) PasskeyCredentials(ctx context.Context, userID string) ([]StoredPasskey, error) {
-	rows, err := s.pool.Query(ctx,
-		`select `+storedPasskeyColumns+` from user_passkey where user_id = $1`, userID)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (StoredPasskey, error) { return scanStoredPasskey(row) })
+// PasskeyCredentials gives registration the credentials to exclude.
+// WebAuthn reads transports directly from their comma-separated storage form.
+func (s *Service) PasskeyCredentials(ctx context.Context, userID string) ([]webauthn.ExistingCredential, error) {
+	return db.Collect(ctx, s.pool, func(row pgx.CollectableRow) (webauthn.ExistingCredential, error) {
+		p, err := scanStoredPasskey(row)
+		return webauthn.ExistingCredential{ID: p.CredentialID, Transports: p.Transports}, err
+	}, `select `+storedPasskeyColumns+` from user_passkey where user_id = $1`, userID)
 }
 
 // FindPasskeyByCredentialID returns the passkey a sign-in assertion names,
@@ -163,28 +121,20 @@ func (s *Service) RecordPasskeyUse(ctx context.Context, passkeyID string, counte
 	return err
 }
 
-func insertPasskey(ctx context.Context, q db.Querier, userID string, c PasskeyCredential, name *string) (Passkey, error) {
-	var transports, aaguid *string
-	if len(c.Transports) > 0 {
-		joined := strings.Join(c.Transports, ",")
-		transports = &joined
-	}
-	if c.AAGUID != "" {
-		aaguid = &c.AAGUID
-	}
+func insertPasskey(ctx context.Context, q db.Querier, userID string, c webauthn.Registration, name *string) (Passkey, error) {
 	return scanPasskey(q.QueryRow(ctx,
 		`insert into user_passkey
 		   (user_id, credential_id, public_key, counter, device_type, backed_up, transports, aaguid, name)
 		 values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		 returning `+passkeyColumns,
-		userID, c.CredentialID, base64.RawURLEncoding.EncodeToString(c.PublicKey), c.Counter,
-		c.DeviceType, c.BackedUp, transports, aaguid, name))
+		userID, c.CredentialID, base64.RawURLEncoding.EncodeToString(c.PublicKey), int64(c.Counter),
+		c.DeviceType, c.BackedUp, db.NullIfEmpty(strings.Join(c.Transports, ",")), db.NullIfEmpty(c.AAGUID), name))
 }
 
 // AddPasskey stores a passkey the signed-in user registered
 // (createMyPasskey). name is normalized as NormalizePasskeyName does.
 // Whether passkeys are enabled is not checked.
-func (s *Service) AddPasskey(ctx context.Context, userID string, credential PasskeyCredential, name *string) (Passkey, error) {
+func (s *Service) AddPasskey(ctx context.Context, userID string, credential webauthn.Registration, name *string) (Passkey, error) {
 	name, err := NormalizePasskeyName(name)
 	if err != nil {
 		return Passkey{}, err
@@ -290,7 +240,7 @@ func (s *Service) PrepareSignUp(ctx context.Context, username, inviteToken strin
 //   - open sign-up: registrations and passkeys must still be on.
 //
 // The handler then creates the session with Sessions.Create.
-func (s *Service) CreatePasskeyAccount(ctx context.Context, plan SignUpPlan, credential PasskeyCredential) (*auth.User, error) {
+func (s *Service) CreatePasskeyAccount(ctx context.Context, plan SignUpPlan, credential webauthn.Registration) (*auth.User, error) {
 	role := RoleUser
 	if plan.FirstAdmin {
 		role = RoleAdmin
@@ -341,7 +291,7 @@ func (s *Service) CreatePasskeyAccount(ctx context.Context, plan SignUpPlan, cre
 // sign-in does (finishPasskeyEnroll). The passkey stays added when the
 // sign-in is refused. A link gone or expired since the options is 400
 // PasskeyLinkInvalid.
-func (s *Service) EnrollPasskey(ctx context.Context, r *http.Request, userID, linkID string, credential PasskeyCredential) (*SignIn, error) {
+func (s *Service) EnrollPasskey(ctx context.Context, r *http.Request, userID, linkID string, credential webauthn.Registration) (*SignIn, error) {
 	err := db.Tx(ctx, s.pool, func(tx pgx.Tx) error {
 		used, err := s.consumePasskeyLink(ctx, tx, linkID)
 		if err != nil {

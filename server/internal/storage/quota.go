@@ -37,7 +37,11 @@ func SourceStorageUsedBytesByUserIDs(ctx context.Context, q db.Querier, userIDs 
 	if len(userIDs) == 0 {
 		return usage, nil
 	}
-	rows, err := q.Query(ctx,
+	var id string
+	var used int64
+	err := db.ForEach(ctx, q, []any{&id, &used}, func() {
+		usage[id] += used
+	},
 		`select c.author_id, coalesce(sum(c.source_size_bytes), 0)::bigint
 		 from clip c
 		 where c.author_id = any($1::uuid[]) and `+clipHoldsStorage+`
@@ -45,20 +49,6 @@ func SourceStorageUsedBytesByUserIDs(ctx context.Context, q db.Querier, userIDs 
 		userIDs,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("select storage usage: %w", err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var (
-			id   string
-			used int64
-		)
-		if err := rows.Scan(&id, &used); err != nil {
-			return nil, fmt.Errorf("select storage usage: %w", err)
-		}
-		usage[id] += used
-	}
-	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("select storage usage: %w", err)
 	}
 	return usage, nil

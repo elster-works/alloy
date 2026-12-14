@@ -3,12 +3,9 @@ import { createMemo } from "solid-js"
 import {
   FilterChipRail,
   type FilterChipOption,
-  type FilterChipRender,
 } from "@/components/clip/filter-chip-rail"
 import { t } from "@/i18n"
 import { GameIcon } from "@/ui/components/game-icon"
-
-const ALL_GAMES = "__all"
 
 type GameChip = {
   name: string
@@ -25,11 +22,10 @@ export function GameFilterRail<G extends GameChip>(props: {
   /** The value the page's `game` search param uses for this game. */
   gameKey: (game: G) => string
   activeGame: string | null
-  /** Renders a chip as the link for `game` (see `FilterChipRender`). */
-  renderLink: (game: string | undefined) => FilterChipRender
+  href: (game: string | null) => string
 }) {
-  const options = createMemo<FilterChipOption<string>[]>(() => [
-    { key: ALL_GAMES, label: t("All games") },
+  const options = createMemo<FilterChipOption[]>(() => [
+    { key: null, label: t("All games") },
     ...props.games.map((game) => ({
       key: props.gameKey(game),
       label: game.name,
@@ -40,10 +36,8 @@ export function GameFilterRail<G extends GameChip>(props: {
   return (
     <FilterChipRail
       options={options()}
-      activeKey={props.activeGame ?? ALL_GAMES}
-      renderOptionLink={(option) =>
-        props.renderLink(option.key === ALL_GAMES ? undefined : option.key)
-      }
+      activeKey={props.activeGame}
+      href={props.href}
     />
   )
 }

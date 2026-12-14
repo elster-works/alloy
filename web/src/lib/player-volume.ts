@@ -14,84 +14,64 @@ const storage = createLocalStorageDriver(
   (value): PlayerVolumeState =>
     isPlayerVolume(value)
       ? normalizePlayerVolume(value)
-      : defaultPlayerVolume(),
+      : { volume: 1, muted: false },
 )
 
-// `state` is the source of truth for handlers, which must see a write at
-// once; the signal carries it to rendering, which sees it after the flush.
-let state: PlayerVolumeState | null = null
-const [volumeSignal, setVolumeSignal] =
-  createSignal<PlayerVolumeState>(readPlayerVolume())
-let pendingPersistence: PlayerVolumeState | null = null
+// Event handlers see changes immediately. Rendering follows the signal.
+let state = storage.read()
+const [volumeSignal, setVolumeSignal] = createSignal(state)
 let persistTimer: number | null = null
 let lastPersistedAt = 0
 let listeningToWindow = false
 
 /** The shared volume preference, following other players and tabs. */
 export function usePlayerVolume(): Accessor<PlayerVolumeState> {
-  ensureWindowListeners()
+  if (!listeningToWindow) {
+    listeningToWindow = true
+    window.addEventListener("pagehide", flushPlayerVolume)
+    window.addEventListener("storage", (event) => {
+      if (event.key !== STORAGE_KEY) return
+      cancelPersistence()
+      update(storage.refresh())
+    })
+  }
   return volumeSignal
 }
 
-/** The current volume, for handlers that must not wait for a render. */
 export function readPlayerVolume(): PlayerVolumeState {
-  state ??= storage.read()
   return state
 }
 
+export function applyPlayerVolume(element: HTMLVideoElement, value = state) {
+  element.volume = value.volume
+  element.muted = value.muted
+}
+
+function update(next: PlayerVolumeState): boolean {
+  if (next.volume === state.volume && next.muted === state.muted) return false
+  state = next
+  setVolumeSignal(next)
+  return true
+}
+
 export function writePlayerVolume(next: PlayerVolumeState): void {
-  const normalized = normalizePlayerVolume(next)
-  const current = readPlayerVolume()
-  if (
-    normalized.volume === current.volume &&
-    normalized.muted === current.muted
-  ) {
-    return
-  }
-
-  state = normalized
-  pendingPersistence = normalized
-  schedulePersistence()
-  setVolumeSignal(normalized)
-}
-
-export function flushPlayerVolume(): void {
-  if (!pendingPersistence) return
-  if (persistTimer !== null) window.clearTimeout(persistTimer)
-  persistTimer = null
-  const pending = pendingPersistence
-  pendingPersistence = null
-  lastPersistedAt = Date.now()
-  storage.write(pending)
-}
-
-function schedulePersistence(): void {
-  if (persistTimer !== null) return
+  if (!update(normalizePlayerVolume(next)) || persistTimer !== null) return
   persistTimer = window.setTimeout(
     flushPlayerVolume,
     Math.max(0, PERSIST_INTERVAL_MS - (Date.now() - lastPersistedAt)),
   )
 }
 
-function ensureWindowListeners(): void {
-  if (listeningToWindow) return
-  listeningToWindow = true
-  window.addEventListener("storage", handleStorage)
-  window.addEventListener("pagehide", flushPlayerVolume)
-}
-
-function handleStorage(event: StorageEvent): void {
-  if (event.key !== STORAGE_KEY) return
+function cancelPersistence(): void {
   if (persistTimer !== null) window.clearTimeout(persistTimer)
   persistTimer = null
-  pendingPersistence = null
   lastPersistedAt = Date.now()
+}
 
-  const next = storage.refresh()
-  const current = readPlayerVolume()
-  if (next.volume === current.volume && next.muted === current.muted) return
-  state = next
-  setVolumeSignal(next)
+export function flushPlayerVolume(): void {
+  if (persistTimer === null) return
+  cancelPersistence()
+  storage.write(state)
 }
 
 function isPlayerVolume(value: unknown): value is PlayerVolumeState {
@@ -109,8 +89,4 @@ function normalizePlayerVolume(value: PlayerVolumeState): PlayerVolumeState {
     volume: Math.max(0, Math.min(1, value.volume)),
     muted: value.muted,
   }
-}
-
-function defaultPlayerVolume(): PlayerVolumeState {
-  return { volume: 1, muted: false }
 }

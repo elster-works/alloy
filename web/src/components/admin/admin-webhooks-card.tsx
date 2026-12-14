@@ -29,7 +29,6 @@ import { toast } from "@/ui/lib/toast"
 import { cn } from "@/ui/lib/utils"
 
 import { adminLoadError } from "./admin-load-error"
-import { createMutation } from "./admin-mutation"
 import {
   getAdminWebhooks,
   WEBHOOK_PROVIDER_LABELS,
@@ -69,7 +68,6 @@ export function AdminWebhooksCard() {
 const deleteWebhook = action(async function* (webhookId: string) {
   await api.deleteAdminWebhook({ path: { webhookId } })
   yield
-  // Dropping the row from the list unmounts it, and its dialogs with it.
   revalidate(getAdminWebhooks.key)
 })
 
@@ -114,12 +112,6 @@ function AdminWebhookListRow(props: { webhook: AdminWebhookRow }) {
       throw cause
     }
   }
-
-  const remove = createMutation(() => deleteWebhook(props.webhook.id))
-  const deleteError = () =>
-    remove.error()
-      ? errorMessage(remove.error(), t("Couldn't delete webhook"))
-      : null
 
   return (
     <>
@@ -186,19 +178,15 @@ function AdminWebhookListRow(props: { webhook: AdminWebhookRow }) {
       />
       <ConfirmDeleteDialog
         open={openDialog() === "delete"}
-        onOpenChange={(open) => {
-          setOpenDialog(open ? "delete" : null)
-          if (!open) remove.reset()
-        }}
+        onOpenChange={(open) => setOpenDialog(open ? "delete" : null)}
         title={t("Delete this webhook?")}
         description={t(
           "It stops receiving announcements. Clips it already received are not re-sent if you add it back.",
         )}
         confirmLabel={t("Delete")}
         pendingLabel={t("Deleting")}
-        pending={remove.pending()}
-        error={deleteError()}
-        onConfirm={() => remove.mutate()}
+        fallbackError={t("Couldn't delete webhook")}
+        onConfirm={() => deleteWebhook(props.webhook.id)}
       />
     </>
   )

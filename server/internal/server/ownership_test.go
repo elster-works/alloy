@@ -20,21 +20,15 @@ func TestExclusiveOwnership(t *testing.T) {
 	open := func(e *env.Env) *server.App {
 		t.Helper()
 		a, err := server.New(ctx, e, logx.Discard())
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, err)
 		return a
 	}
 	first := open(e)
 	func() {
 		defer first.Close()
-		if err := first.Start(ctx); err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, first.Start(ctx))
 		work := filepath.Join(e.Storage.ClipsPath, ".media-work", "running")
-		if err := os.MkdirAll(work, 0755); err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, os.MkdirAll(work, 0755))
 
 		refused := func(other *env.Env, reason string) {
 			t.Helper()
@@ -58,9 +52,7 @@ func TestExclusiveOwnership(t *testing.T) {
 			t.Fatalf("running job disturbed: %v", err)
 		}
 		conn, err := pgx.Connect(ctx, other.DatabaseURL)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, err)
 		defer conn.Close(ctx)
 		var untouched bool
 		if err := conn.QueryRow(ctx, "select to_regclass('public.alloy_migration') is null").Scan(&untouched); err != nil || !untouched {

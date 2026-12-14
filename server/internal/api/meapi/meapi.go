@@ -38,8 +38,8 @@ const MaxArchiveDownloadsPerUser = 2
 // minutes, so asking again within seconds would be refused again.
 const archiveRetryAfterSec = 60
 
-// Deps is what the handlers need.
-type Deps struct {
+// API holds the handlers.
+type API struct {
 	Sessions   *auth.Sessions
 	RateLimits auth.RateLimits
 	Identity   *identity.Service
@@ -47,54 +47,30 @@ type Deps struct {
 	Log        *slog.Logger
 }
 
-// API holds the handlers.
-type API struct {
-	sessions   *auth.Sessions
-	limits     auth.RateLimits
-	identity   *identity.Service
-	accounts   *accounts.Service
-	log        *slog.Logger
-	themeLimit httpx.Middleware
-	archives   *httpx.ConcurrencyLimiter
-}
-
-// New builds the handlers.
-func New(d Deps) *API {
-	log := d.Log
-	if log == nil {
-		log = slog.New(slog.DiscardHandler)
-	}
-	return &API{
-		sessions:   d.Sessions,
-		limits:     d.RateLimits,
-		identity:   d.Identity,
-		accounts:   d.Accounts,
-		log:        log.With("scope", "meapi"),
-		themeLimit: httpx.NewRateLimiter(themeWriteWindow, themeWriteMax).Limit(viewerID),
-		archives:   httpx.NewConcurrencyLimiter(MaxArchiveDownloadsPerUser, archiveRetryAfterSec),
-	}
-}
-
-func viewerID(r *http.Request) string { return auth.ViewerID(r.Context()) }
-
 // Register adds the routes.
-func (a *API) Register(r *httpx.Router) {
-	active := a.sessions.Require()
-	anySession := a.sessions.RequireAny()
-	standard := a.limits.Standard
+func (a API) Register(r *httpx.Router) {
+	if a.Log == nil {
+		a.Log = slog.New(slog.DiscardHandler)
+	}
+	a.Log = a.Log.With("scope", "meapi")
+	archives := httpx.NewConcurrencyLimiter(MaxArchiveDownloadsPerUser, archiveRetryAfterSec)
+	active := a.Sessions.Require()
+	anySession := a.Sessions.RequireAny()
+	standard := a.RateLimits.Standard
+	themeWrite := httpx.Use(active, httpx.NewRateLimiter(themeWriteWindow, themeWriteMax).Limit(auth.ViewerID))
 
 	r.Handle("updateMe", http.MethodPatch, "/me", a.updateMe, httpx.Use(standard, active))
 	r.Handle("deleteMe", http.MethodDelete, "/me", a.deleteMe, httpx.Use(standard, anySession))
-	r.Handle("updateMyThemePreferences", http.MethodPut, "/me/theme", a.updateThemePreferences, httpx.Use(active, a.themeLimit))
+	r.Handle("updateMyThemePreferences", http.MethodPut, "/me/theme", a.updateThemePreferences, themeWrite)
 	r.Handle("listMyThemes", http.MethodGet, "/me/themes", a.listThemes, httpx.Use(active))
-	r.Handle("saveMyTheme", http.MethodPut, "/me/themes/{themeId}", a.saveTheme, httpx.Use(active, a.themeLimit))
-	r.Handle("deleteMyTheme", http.MethodDelete, "/me/themes/{themeId}", a.deleteTheme, httpx.Use(active, a.themeLimit))
+	r.Handle("saveMyTheme", http.MethodPut, "/me/themes/{themeId}", a.saveTheme, themeWrite)
+	r.Handle("deleteMyTheme", http.MethodDelete, "/me/themes/{themeId}", a.deleteTheme, themeWrite)
 	r.Handle("getMyStorage", http.MethodGet, "/me/storage", a.getStorage, httpx.Use(active))
 	r.Handle("disableMe", http.MethodPost, "/me/disable", a.disableMe, httpx.Use(active))
 	r.Handle("reactivateMe", http.MethodPost, "/me/reactivate", a.reactivateMe, httpx.Use(anySession))
 	r.Handle("deleteMyClips", http.MethodDelete, "/me/clips", a.deleteClips, httpx.Use(active))
 	r.Handle("downloadMyClipsArchive", http.MethodGet, "/me/clips/archive", a.downloadArchive,
-		httpx.Use(active, a.archives.Limit(viewerID)))
+		httpx.Use(active, archives.Limit(auth.ViewerID)))
 	// Image bodies are bounded by the configurable role limit, which the
 	// handler enforces itself.
 	r.Handle("putMyAvatar", http.MethodPut, "/me/avatar", a.putAsset(storage.AssetAvatar), httpx.Use(active), httpx.MaxBody(0))
@@ -104,11 +80,8 @@ func (a *API) Register(r *httpx.Router) {
 }
 
 func (a *API) respondUser(w http.ResponseWriter, r *http.Request, user *auth.User) error {
-	out, err := a.identity.AuthUser(r.Context(), user)
-	if err != nil {
-		return err
-	}
-	return httpx.OK(w, out)
+	out, err := a.Identity.AuthUser(r.Context(), user)
+	return httpx.OKResult(w, out, err)
 }
 
 type updateMeRequest struct {
@@ -140,7 +113,7 @@ func (a *API) updateMe(w http.ResponseWriter, r *http.Request) error {
 	if err := v.Err(); err != nil {
 		return err
 	}
-	user, err := a.identity.UpdateProfile(r.Context(), auth.ViewerID(r.Context()), identity.ProfilePatch{
+	user, err := a.Identity.UpdateProfile(r.Context(), auth.ViewerID(r), identity.ProfilePatch{
 		Username:                 body.Username.Ptr(),
 		DisplayName:              body.DisplayName.Ptr(),
 		ClipAnnouncementsEnabled: body.ClipAnnouncementsEnabled.Ptr(),
@@ -154,10 +127,10 @@ func (a *API) updateMe(w http.ResponseWriter, r *http.Request) error {
 func (a *API) deleteMe(w http.ResponseWriter, r *http.Request) error {
 	// An account that is already gone (a concurrent delete finished first)
 	// answers like a deleted one.
-	if _, err := a.accounts.DeleteUserAccount(r.Context(), auth.ViewerID(r.Context()), identity.DisabledBySelf); err != nil {
+	if _, err := a.Accounts.DeleteUserAccount(r.Context(), auth.ViewerID(r), identity.DisabledBySelf); err != nil {
 		return err
 	}
-	a.sessions.Cookies().ClearSession(w)
+	a.Sessions.Cookies().ClearSession(w)
 	return httpx.NoContent(w)
 }
 
@@ -173,7 +146,7 @@ func (a *API) updateThemePreferences(w http.ResponseWriter, r *http.Request) err
 	if err != nil {
 		return err
 	}
-	user, err := a.identity.UpdateThemePreferences(r.Context(), auth.ViewerID(r.Context()), raw)
+	user, err := a.Identity.UpdateThemePreferences(r.Context(), auth.ViewerID(r), raw)
 	if err != nil {
 		return err
 	}
@@ -181,11 +154,8 @@ func (a *API) updateThemePreferences(w http.ResponseWriter, r *http.Request) err
 }
 
 func (a *API) listThemes(w http.ResponseWriter, r *http.Request) error {
-	themes, err := a.accounts.ListUserThemes(r.Context(), auth.ViewerID(r.Context()))
-	if err != nil {
-		return err
-	}
-	return httpx.OK(w, httpx.NewItems(themes))
+	themes, err := a.Accounts.ListUserThemes(r.Context(), auth.ViewerID(r))
+	return httpx.OKResult(w, httpx.NewItems(themes), err)
 }
 
 func pathThemeID(r *http.Request) (string, error) {
@@ -209,11 +179,8 @@ func (a *API) saveTheme(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	theme, err := a.accounts.SaveUserTheme(r.Context(), auth.ViewerID(r.Context()), id, input)
-	if err != nil {
-		return err
-	}
-	return httpx.OK(w, theme)
+	theme, err := a.Accounts.SaveUserTheme(r.Context(), auth.ViewerID(r), id, input)
+	return httpx.OKResult(w, theme, err)
 }
 
 func (a *API) deleteTheme(w http.ResponseWriter, r *http.Request) error {
@@ -221,39 +188,27 @@ func (a *API) deleteTheme(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if err := a.accounts.DeleteUserTheme(r.Context(), auth.ViewerID(r.Context()), id); err != nil {
-		return err
-	}
-	return httpx.NoContent(w)
+	return httpx.NoContentResult(w, a.Accounts.DeleteUserTheme(r.Context(), auth.ViewerID(r), id))
 }
 
 func (a *API) getStorage(w http.ResponseWriter, r *http.Request) error {
-	viewer := auth.Viewer(r.Context())
-	usage, err := a.accounts.StorageUsage(r.Context(), viewer.User.ID, viewer.User.StorageQuotaBytes)
-	if err != nil {
-		return err
-	}
-	return httpx.OK(w, usage)
+	viewer := auth.Viewer(r)
+	usage, err := a.Accounts.StorageUsage(r.Context(), viewer.User.ID, viewer.User.StorageQuotaBytes)
+	return httpx.OKResult(w, usage, err)
 }
 
 func (a *API) disableMe(w http.ResponseWriter, r *http.Request) error {
-	disabledAt, err := a.identity.DisableSelf(r.Context(), auth.ViewerID(r.Context()))
+	disabledAt, err := a.Identity.DisableSelf(r.Context(), auth.ViewerID(r))
 	if err != nil {
 		return err
 	}
-	a.sessions.Cookies().ClearSession(w)
+	a.Sessions.Cookies().ClearSession(w)
 	return httpx.OK(w, identity.DisableMeResponse{DisabledAt: httpx.Time(disabledAt)})
 }
 
 func (a *API) reactivateMe(w http.ResponseWriter, r *http.Request) error {
-	userID := auth.ViewerID(r.Context())
-	err := a.accounts.DeletionGuard(userID, func() error {
-		return a.identity.ReactivateMe(r.Context(), userID)
-	})
-	if err != nil {
-		return err
-	}
-	return httpx.NoContent(w)
+	err := a.Identity.ReactivateMe(r.Context(), auth.ViewerID(r))
+	return httpx.NoContentResult(w, err)
 }
 
 func (a *API) deleteClips(w http.ResponseWriter, r *http.Request) error {
@@ -262,11 +217,8 @@ func (a *API) deleteClips(w http.ResponseWriter, r *http.Request) error {
 	if err := q.Err(); err != nil {
 		return err
 	}
-	result, err := a.accounts.DeleteClips(r.Context(), auth.ViewerID(r.Context()), limit)
-	if err != nil {
-		return err
-	}
-	return httpx.OK(w, result)
+	result, err := a.Accounts.DeleteClips(r.Context(), auth.ViewerID(r), limit)
+	return httpx.OKResult(w, result, err)
 }
 
 func (a *API) downloadArchive(w http.ResponseWriter, r *http.Request) error {
@@ -280,9 +232,9 @@ func (a *API) downloadArchive(w http.ResponseWriter, r *http.Request) error {
 	// The status is out: from here a failure can only truncate the archive.
 	// Each write runs under the rolling write deadline, so a client that
 	// stops reading is cut off and the open source file released.
-	if err := a.accounts.WriteClipsArchive(r.Context(), auth.ViewerID(r.Context()), httpx.NewStream(w, r)); err != nil {
+	if err := a.Accounts.WriteClipsArchive(r.Context(), auth.ViewerID(r), httpx.NewStream(w, r)); err != nil {
 		if r.Context().Err() == nil && !httpx.IsTimeout(err) {
-			a.log.Warn("clips archive stopped", "err", err)
+			a.Log.Warn("clips archive stopped", "err", err)
 		}
 	}
 	return nil
@@ -290,24 +242,14 @@ func (a *API) downloadArchive(w http.ResponseWriter, r *http.Request) error {
 
 func (a *API) putAsset(role storage.AssetRole) httpx.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) error {
-		image, err := a.accounts.ReceiveAssetImage(r, role)
-		if err != nil {
-			return err
-		}
-		defer image.Remove()
-		user, err := a.accounts.UploadUserAsset(r.Context(), auth.ViewerID(r.Context()), role, image, nil)
-		if err != nil {
-			return err
-		}
-		return httpx.OK(w, user)
+		user, err := a.Accounts.PutUserAsset(r, auth.ViewerID(r), role)
+		return httpx.OKResult(w, user, err)
 	}
 }
 
 func (a *API) deleteAsset(role storage.AssetRole) httpx.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) error {
-		if _, err := a.accounts.RemoveUserAsset(r.Context(), auth.ViewerID(r.Context()), role); err != nil {
-			return err
-		}
-		return httpx.NoContent(w)
+		_, err := a.Accounts.RemoveUserAsset(r.Context(), auth.ViewerID(r), role)
+		return httpx.NoContentResult(w, err)
 	}
 }

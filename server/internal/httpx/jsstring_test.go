@@ -10,6 +10,7 @@ func TestJSLength(t *testing.T) {
 		{"empty", "", 0},
 		{"ascii", "alloy", 5},
 		{"latin-1 supplement", "é", 1},
+		{"Japanese", "日本", 2},
 		{"emoji", "😀", 2},
 		{"mixed", "aé😀", 4},
 		{"invalid utf-8 byte", "\xff", 1},

@@ -3,11 +3,11 @@ package authapi
 import (
 	"net/url"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/zekurio/alloy/server/internal/auth"
 	"github.com/zekurio/alloy/server/internal/identity"
+	"github.com/zekurio/alloy/server/internal/identity/identitytest"
 	"github.com/zekurio/alloy/server/internal/testutil"
 	"github.com/zekurio/alloy/server/internal/webauthn"
 )
@@ -23,18 +23,22 @@ const (
 
 func TestPasskeySignUpThenSignIn(t *testing.T) {
 	f := newFixture(t)
-	browser := f.newBrowser()
+	browser := f.NewBrowser()
 	a := newAuthenticator(t)
 
-	opts := ceremonyOf(t, f.call(browser, "startPasskeySignUp", "POST", signUpOptions,
+	opts := testutil.ReadCeremony(t, f.call(browser, "startPasskeySignUp", "POST", signUpOptions,
 		map[string]any{"username": "  Alice  "}).Expect(t, 200))
 	if opts.Options.RP.ID != rpID {
 		t.Fatalf("rp id %q", opts.Options.RP.ID)
 	}
 	// The client posts an id other than the authenticator's; what is stored
 	// is the credential id inside the authenticator data.
-	res := f.call(browser, "finishPasskeySignUp", "POST", signUpVerify, a.register(opts, b64([]byte("client-chosen-id")))).Expect(t, 200)
-	s := sessionOf(t, res)
+	registration := a.Register(opts)
+	response := registration["response"].(map[string]any)
+	postedID := b64([]byte("client-chosen-id"))
+	response["id"], response["rawId"] = postedID, postedID
+	res := f.call(browser, "finishPasskeySignUp", "POST", signUpVerify, registration).Expect(t, 200)
+	s := testutil.ReadJSON[identitytest.Session](t, res)
 	if s.User.Username != "Alice" || s.User.Role != "user" {
 		t.Fatalf("signed up as %+v", s.User)
 	}
@@ -42,54 +46,43 @@ func TestPasskeySignUpThenSignIn(t *testing.T) {
 	expectCookie(t, res, auth.AuthMarkerCookie, "/", 34560000, false)
 	expectCookie(t, res, auth.AccountReactivationCookie, "/api/v1/auth/reactivate", -1, true)
 	var storedID, name string
-	if err := f.pool.QueryRow(f.ctx, `select credential_id, name from user_passkey where user_id = $1`, s.User.ID).Scan(&storedID, &name); err != nil {
-		t.Fatal(err)
-	}
-	if storedID != a.id() || name != "Alice's passkey" {
-		t.Fatalf("stored credential %q named %q, want %q", storedID, name, a.id())
+	testutil.NoError(t, f.Pool.QueryRow(f.ctx, `select credential_id, name from user_passkey where user_id = $1`, s.User.ID).Scan(&storedID, &name))
+	if storedID != a.ID() || name != "Alice's passkey" {
+		t.Fatalf("stored credential %q named %q, want %q", storedID, name, a.ID())
 	}
 
 	// The row this flow wrote is the one a later sign-in finds.
 	f.call(browser, "signOut", "DELETE", "/api/v1/auth/session", nil).Expect(t, 204)
-	signIn := startSignIn(t, browser)
-	res = f.call(browser, "finishPasskeySignIn", "POST", signInVerify, a.assert(t, signIn)).Expect(t, 200)
-	if got := sessionOf(t, res); got.User.ID != s.User.ID {
+	signIn := identitytest.StartSignIn(t, browser)
+	res = f.call(browser, "finishPasskeySignIn", "POST", signInVerify, a.Assert(t, signIn)).Expect(t, 200)
+	if got := testutil.ReadJSON[identitytest.Session](t, res); got.User.ID != s.User.ID {
 		t.Fatalf("signed in as %q, want %q", got.User.ID, s.User.ID)
 	}
 	expectCookie(t, res, auth.SessionCookie, "/", 34560000, true)
 	var counter int64
 	var lastUsed *string
-	if err := f.pool.QueryRow(f.ctx, `select counter, last_used_at::text from user_passkey where user_id = $1`, s.User.ID).Scan(&counter, &lastUsed); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, f.Pool.QueryRow(f.ctx, `select counter, last_used_at::text from user_passkey where user_id = $1`, s.User.ID).Scan(&counter, &lastUsed))
 	if counter != 1 || lastUsed == nil {
 		t.Fatalf("counter %d, last used %v", counter, lastUsed)
 	}
 
 	// A taken username (case-insensitive) fails at verify.
-	other := f.newBrowser()
-	opts = ceremonyOf(t, f.call(other, "startPasskeySignUp", "POST", signUpOptions, map[string]any{"username": "alice"}).Expect(t, 200))
-	expectCode(t, f.call(other, "finishPasskeySignUp", "POST", signUpVerify, newAuthenticator(t).register(opts, "")), 409, "username_taken")
+	other := f.NewBrowser()
+	opts = testutil.ReadCeremony(t, f.call(other, "startPasskeySignUp", "POST", signUpOptions, map[string]any{"username": "alice"}).Expect(t, 200))
+	f.call(other, "finishPasskeySignUp", "POST", signUpVerify, newAuthenticator(t).Register(opts)).ExpectError(t, 409, "username_taken")
 }
 
 func TestPasskeyChallengeSingleUse(t *testing.T) {
 	f := newFixture(t)
 	a := newAuthenticator(t)
-	f.signUp(f.newBrowser(), a, "single")
+	f.signUp(f.NewBrowser(), a, "single")
 
 	// Two concurrent verifies of one assertion: exactly one wins.
-	opts := startSignIn(t, f.browser)
-	body := a.assert(t, opts)
-	var wg sync.WaitGroup
-	results := make([]*testutil.Response, 2)
-	for i := range results {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			results[i] = f.newBrowser().Do("POST", signInVerify, body)
-		}()
-	}
-	wg.Wait()
+	opts := identitytest.StartSignIn(t, f.Client)
+	body := a.Assert(t, opts)
+	results := testutil.ConcurrentRequests(t, 2, func(int) (*testutil.Response, error) {
+		return f.NewBrowser().Request("POST", signInVerify, body)
+	})
 	ok, expired := 0, 0
 	for _, res := range results {
 		switch {
@@ -106,83 +99,79 @@ func TestPasskeyChallengeSingleUse(t *testing.T) {
 	}
 
 	// Registration challenges too, and a failed verify uses the challenge up.
-	browser := f.newBrowser()
-	reg := ceremonyOf(t, f.call(browser, "startPasskeySignUp", "POST", signUpOptions, map[string]any{"username": "replay"}).Expect(t, 200))
+	browser := f.NewBrowser()
+	reg := testutil.ReadCeremony(t, f.call(browser, "startPasskeySignUp", "POST", signUpOptions, map[string]any{"username": "replay"}).Expect(t, 200))
 	b := newAuthenticator(t)
 	bad := reg
 	bad.Options.Challenge = b64([]byte("not the challenge"))
-	expectCode(t, f.call(browser, "finishPasskeySignUp", "POST", signUpVerify, b.register(bad, "")), 400, "passkey_verification_failed")
-	expectCode(t, f.call(browser, "finishPasskeySignUp", "POST", signUpVerify, b.register(reg, "")), 400, "passkey_challenge_expired")
+	f.call(browser, "finishPasskeySignUp", "POST", signUpVerify, b.Register(bad)).ExpectError(t, 400, "passkey_verification_failed")
+	f.call(browser, "finishPasskeySignUp", "POST", signUpVerify, b.Register(reg)).ExpectError(t, 400, "passkey_challenge_expired")
 }
 
 func TestStartPasskeySignUpErrors(t *testing.T) {
 	f := newFixture(t)
-	c := f.browser
-	expectCode(t, f.call(c, "startPasskeySignUp", "POST", signUpOptions, map[string]any{}), 400, "validation_failed")
-	expectCode(t, f.call(c, "startPasskeySignUp", "POST", signUpOptions, map[string]any{"username": "   "}), 400, "validation_failed")
-	expectCode(t, f.call(c, "startPasskeySignUp", "POST", signUpOptions, map[string]any{"username": "x", "invite": " "}), 400, "validation_failed")
-	expectCode(t, f.call(c, "startPasskeySignUp", "POST", signUpOptions, map[string]any{"username": "Search"}), 400, "invalid_username")
-	expectCode(t, f.call(c, "startPasskeySignUp", "POST", signUpOptions, map[string]any{"username": "ok", "invite": "nope"}), 404, "not_found")
+	c := f.Client
+	f.call(c, "startPasskeySignUp", "POST", signUpOptions, map[string]any{}).ExpectError(t, 400, "validation_failed")
+	f.call(c, "startPasskeySignUp", "POST", signUpOptions, map[string]any{"username": "   "}).ExpectError(t, 400, "validation_failed")
+	f.call(c, "startPasskeySignUp", "POST", signUpOptions, map[string]any{"username": "x", "invite": " "}).ExpectError(t, 400, "validation_failed")
+	f.call(c, "startPasskeySignUp", "POST", signUpOptions, map[string]any{"username": "Search"}).ExpectError(t, 400, "invalid_username")
+	f.call(c, "startPasskeySignUp", "POST", signUpOptions, map[string]any{"username": "ok", "invite": "nope"}).ExpectError(t, 404, "not_found")
 
-	f.settings.set(func(s *fakeSettings) { s.openRegistrations = false })
-	expectCode(t, f.call(c, "startPasskeySignUp", "POST", signUpOptions, map[string]any{"username": "closed"}), 400, "bad_request")
+	f.settings.Update(func(s *identitytest.Values) { s.OpenRegistrations = false })
+	f.call(c, "startPasskeySignUp", "POST", signUpOptions, map[string]any{"username": "closed"}).ExpectError(t, 400, "bad_request")
 
 	// During setup only a browser with setup access may sign up.
-	f.settings.set(func(s *fakeSettings) { s.setupComplete = false })
+	f.settings.Update(func(s *identitytest.Values) { s.SetupComplete = false })
 	res := f.call(c, "startPasskeySignUp", "POST", signUpOptions, map[string]any{"username": "admin"})
-	expectCode(t, res, 403, "forbidden")
-	if errorMessage(res) != identity.SetupAccessRequired {
-		t.Fatalf("message %q", errorMessage(res))
+	res.ExpectError(t, 403, "forbidden")
+	if res.ErrorMessage(t) != identity.SetupAccessRequired {
+		t.Fatalf("message %q", res.ErrorMessage(t))
 	}
 }
 
 func TestFinishPasskeySignUpErrors(t *testing.T) {
 	f := newFixture(t)
-	c := f.newBrowser()
+	c := f.NewBrowser()
 	a := newAuthenticator(t)
-	expectCode(t, f.call(c, "finishPasskeySignUp", "POST", signUpVerify, map[string]any{"challengeId": "x"}), 400, "validation_failed")
+	f.call(c, "finishPasskeySignUp", "POST", signUpVerify, map[string]any{"challengeId": "x"}).ExpectError(t, 400, "validation_failed")
 
-	unknown := ceremony{ChallengeID: "00000000-0000-4000-8000-000000000000"}
+	unknown := testutil.Ceremony{ChallengeID: "00000000-0000-4000-8000-000000000000"}
 	unknown.Options.Challenge = "abc"
 	unknown.Options.RP.ID = rpID
-	expectCode(t, f.call(c, "finishPasskeySignUp", "POST", signUpVerify, a.register(unknown, "")), 400, "passkey_challenge_expired")
+	f.call(c, "finishPasskeySignUp", "POST", signUpVerify, a.Register(unknown)).ExpectError(t, 400, "passkey_challenge_expired")
 
 	// Sign-up closed between options and verify.
-	opts := ceremonyOf(t, f.call(c, "startPasskeySignUp", "POST", signUpOptions, map[string]any{"username": "late"}).Expect(t, 200))
-	f.settings.set(func(s *fakeSettings) { s.openRegistrations = false })
-	expectCode(t, f.call(c, "finishPasskeySignUp", "POST", signUpVerify, a.register(opts, "")), 400, "bad_request")
-	f.settings.set(func(s *fakeSettings) { s.openRegistrations = true })
+	opts := testutil.ReadCeremony(t, f.call(c, "startPasskeySignUp", "POST", signUpOptions, map[string]any{"username": "late"}).Expect(t, 200))
+	f.settings.Update(func(s *identitytest.Values) { s.OpenRegistrations = false })
+	f.call(c, "finishPasskeySignUp", "POST", signUpVerify, a.Register(opts)).ExpectError(t, 400, "bad_request")
+	f.settings.Update(func(s *identitytest.Values) { s.OpenRegistrations = true })
 
 	// A challenge from another flow.
 	user := f.user(testutil.UserOptions{})
 	link, err := f.identity.CreateAccountPasskeyLink(f.ctx, user.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	enroll := ceremonyOf(t, f.call(c, "startPasskeyEnroll", "POST", enrollOptions, map[string]any{"token": linkToken(t, link.URL)}).Expect(t, 200))
-	expectCode(t, f.call(c, "finishPasskeySignUp", "POST", signUpVerify, a.register(enroll, "")), 400, "invalid_passkey_registration")
+	testutil.NoError(t, err)
+	enroll := testutil.ReadCeremony(t, f.call(c, "startPasskeyEnroll", "POST", enrollOptions, map[string]any{"token": linkToken(t, link.URL)}).Expect(t, 200))
+	f.call(c, "finishPasskeySignUp", "POST", signUpVerify, a.Register(enroll)).ExpectError(t, 400, "invalid_passkey_registration")
 
 	// A stored username that no longer passes the rules (a challenge written
 	// before they changed) fails at account creation.
 	wctx := webauthn.Context{Origin: publicOrigin, RPID: rpID}
 	bad := "a/b"
-	id, err := webauthn.NewChallenges(nil).Insert(f.ctx, f.pool, webauthn.NewChallengeRow{
+	id, err := webauthn.NewChallenges(nil).Insert(f.ctx, f.Pool, webauthn.NewChallengeRow{
 		Purpose: webauthn.PurposeRegistration, Identifier: bad, Challenge: "c2lnbg",
 		Payload: webauthn.RegistrationPayload{Username: &bad, FirstAdmin: new(bool), Context: wctx}, TTL: webauthn.RegistrationTTL,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	crafted := ceremony{ChallengeID: id}
+	testutil.NoError(t, err)
+	crafted := testutil.Ceremony{ChallengeID: id}
 	crafted.Options.Challenge = "c2lnbg"
 	crafted.Options.RP.ID = rpID
-	expectCode(t, f.call(c, "finishPasskeySignUp", "POST", signUpVerify, a.register(crafted, "")), 400, "invalid_username")
+	f.call(c, "finishPasskeySignUp", "POST", signUpVerify, a.Register(crafted)).ExpectError(t, 400, "invalid_username")
 }
 
 func TestPasskeySetupFirstAdmin(t *testing.T) {
 	f := newFixture(t)
-	f.settings.set(func(s *fakeSettings) { s.setupComplete = false })
-	browser := f.newBrowser()
+	f.settings.Update(func(s *identitytest.Values) { s.SetupComplete = false })
+	browser := f.NewBrowser()
 
 	var status struct {
 		Mode          *string `json:"mode"`
@@ -190,11 +179,11 @@ func TestPasskeySetupFirstAdmin(t *testing.T) {
 		TokenRequired bool    `json:"tokenRequired"`
 	}
 	f.call(browser, "getSetupStatus", "GET", "/api/v1/setup", nil).Expect(t, 200).JSON(t, &status)
-	if status.Mode == nil || *status.Mode != "passkey" || !status.TokenRequired {
+	if status.Mode == nil || *status.Mode != "passkey" || status.RoleClaim != nil || !status.TokenRequired {
 		t.Fatalf("setup status %+v", status)
 	}
-	expectCode(t, f.call(browser, "verifySetupToken", "POST", "/api/v1/setup/verify", map[string]any{"token": " "}), 400, "validation_failed")
-	expectCode(t, f.call(browser, "verifySetupToken", "POST", "/api/v1/setup/verify", map[string]any{"token": "wrong"}), 400, "bad_request")
+	f.call(browser, "verifySetupToken", "POST", "/api/v1/setup/verify", map[string]any{"token": " "}).ExpectError(t, 400, "validation_failed")
+	f.call(browser, "verifySetupToken", "POST", "/api/v1/setup/verify", map[string]any{"token": "wrong"}).ExpectError(t, 400, "bad_request")
 	res := f.call(browser, "verifySetupToken", "POST", "/api/v1/setup/verify", map[string]any{"token": " " + setupToken + " "}).Expect(t, 200)
 	expectCookie(t, res, identity.SetupAccessCookie, "/api", 3600, true)
 	f.call(browser, "getSetupStatus", "GET", "/api/v1/setup", nil).Expect(t, 200).JSON(t, &status)
@@ -203,13 +192,13 @@ func TestPasskeySetupFirstAdmin(t *testing.T) {
 	}
 
 	a := newAuthenticator(t)
-	opts := ceremonyOf(t, f.call(browser, "startPasskeySignUp", "POST", signUpOptions, map[string]any{"username": "root"}).Expect(t, 200))
+	opts := testutil.ReadCeremony(t, f.call(browser, "startPasskeySignUp", "POST", signUpOptions, map[string]any{"username": "root"}).Expect(t, 200))
 	// The verify needs setup access again.
-	expectCode(t, f.call(f.newBrowser(), "finishPasskeySignUp", "POST", signUpVerify, a.register(opts, "")), 403, "forbidden")
+	f.call(f.NewBrowser(), "finishPasskeySignUp", "POST", signUpVerify, a.Register(opts)).ExpectError(t, 403, "forbidden")
 
-	opts = ceremonyOf(t, f.call(browser, "startPasskeySignUp", "POST", signUpOptions, map[string]any{"username": "root"}).Expect(t, 200))
-	res = f.call(browser, "finishPasskeySignUp", "POST", signUpVerify, a.register(opts, "")).Expect(t, 200)
-	if s := sessionOf(t, res); s.User.Role != "admin" {
+	opts = testutil.ReadCeremony(t, f.call(browser, "startPasskeySignUp", "POST", signUpOptions, map[string]any{"username": "root"}).Expect(t, 200))
+	res = f.call(browser, "finishPasskeySignUp", "POST", signUpVerify, a.Register(opts)).Expect(t, 200)
+	if s := testutil.ReadJSON[identitytest.Session](t, res); s.User.Role != "admin" {
 		t.Fatalf("first account role %q", s.User.Role)
 	}
 	expectCookie(t, res, identity.SetupAccessCookie, "/api", -1, true)
@@ -220,46 +209,46 @@ func TestPasskeySetupFirstAdmin(t *testing.T) {
 	if status.Mode != nil {
 		t.Fatalf("setup status after setup %+v", status)
 	}
-	expectCode(t, f.call(browser, "verifySetupToken", "POST", "/api/v1/setup/verify", map[string]any{"token": setupToken}), 409, "conflict")
+	f.call(browser, "verifySetupToken", "POST", "/api/v1/setup/verify", map[string]any{"token": setupToken}).ExpectError(t, 409, "conflict")
 }
 
 func TestPasskeySignInErrors(t *testing.T) {
 	f := newFixture(t)
-	c := f.newBrowser()
+	c := f.NewBrowser()
 	a := newAuthenticator(t)
-	s := f.signUp(f.newBrowser(), a, "signer")
+	s := f.signUp(f.NewBrowser(), a, "signer")
 
-	expectCode(t, f.call(c, "finishPasskeySignIn", "POST", signInVerify, map[string]any{"challengeId": "x", "response": map[string]any{}}), 400, "validation_failed")
-	unknown := ceremony{ChallengeID: "00000000-0000-4000-8000-000000000000"}
+	f.call(c, "finishPasskeySignIn", "POST", signInVerify, map[string]any{"challengeId": "x", "response": map[string]any{}}).ExpectError(t, 400, "validation_failed")
+	unknown := testutil.Ceremony{ChallengeID: "00000000-0000-4000-8000-000000000000"}
 	unknown.Options.RPID = rpID
-	expectCode(t, f.call(c, "finishPasskeySignIn", "POST", signInVerify, a.assert(t, unknown)), 400, "passkey_challenge_expired")
+	f.call(c, "finishPasskeySignIn", "POST", signInVerify, a.Assert(t, unknown)).ExpectError(t, 400, "passkey_challenge_expired")
 
 	// An unknown credential.
-	res := f.call(c, "finishPasskeySignIn", "POST", signInVerify, newAuthenticator(t).assert(t, startSignIn(t, c)))
-	expectCode(t, res, 400, "bad_request")
-	if errorMessage(res) != msgPasskeyNotRegistered {
-		t.Fatalf("message %q", errorMessage(res))
+	res := f.call(c, "finishPasskeySignIn", "POST", signInVerify, newAuthenticator(t).Assert(t, identitytest.StartSignIn(t, c)))
+	res.ExpectError(t, 400, "bad_request")
+	if res.ErrorMessage(t) != msgPasskeyNotRegistered {
+		t.Fatalf("message %q", res.ErrorMessage(t))
 	}
 
 	// A signature from another key.
 	impostor := newAuthenticator(t)
-	impostor.credID = a.credID
-	expectCode(t, f.call(c, "finishPasskeySignIn", "POST", signInVerify, impostor.assert(t, startSignIn(t, c))), 400, "passkey_verification_failed")
+	impostor.CredentialID = a.CredentialID
+	f.call(c, "finishPasskeySignIn", "POST", signInVerify, impostor.Assert(t, identitytest.StartSignIn(t, c))).ExpectError(t, 400, "passkey_verification_failed")
 
 	// A suspended account never gets a session.
 	f.suspend(s.User.ID)
-	res = f.call(c, "finishPasskeySignIn", "POST", signInVerify, a.assert(t, startSignIn(t, c)))
-	expectCode(t, res, 403, "account_banned")
+	res = f.call(c, "finishPasskeySignIn", "POST", signInVerify, a.Assert(t, identitytest.StartSignIn(t, c)))
+	res.ExpectError(t, 403, "account_banned")
 	expectCookie(t, res, auth.AccountReactivationCookie, "/api/v1/auth/reactivate", -1, true)
-	if cookie(res, auth.SessionCookie) != nil {
+	if res.Cookie(auth.SessionCookie) != nil {
 		t.Fatal("banned account got a session cookie")
 	}
 
 	// Passkeys off.
-	opts := startSignIn(t, c)
-	f.settings.set(func(s *fakeSettings) { s.passkeyEnabled = false })
-	expectCode(t, f.call(c, "startPasskeySignIn", "POST", "/api/v1/auth/passkey/sign-in/options", nil), 400, "passkeys_disabled")
-	expectCode(t, f.call(c, "finishPasskeySignIn", "POST", signInVerify, a.assert(t, opts)), 400, "passkeys_disabled")
+	opts := identitytest.StartSignIn(t, c)
+	f.settings.SetPasskeys(false)
+	f.call(c, "startPasskeySignIn", "POST", "/api/v1/auth/passkey/sign-in/options", nil).ExpectError(t, 400, "passkeys_disabled")
+	f.call(c, "finishPasskeySignIn", "POST", signInVerify, a.Assert(t, opts)).ExpectError(t, 400, "passkeys_disabled")
 }
 
 // linkToken is the token in a passkey link's fragment.
@@ -274,13 +263,11 @@ func linkToken(t *testing.T, raw string) string {
 
 func TestPasskeyLinks(t *testing.T) {
 	f := newFixture(t)
-	c := f.newBrowser()
+	c := f.NewBrowser()
 
 	// Resolve.
 	invite, err := f.identity.CreateInvite(f.ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	var target struct {
 		Username *string `json:"username"`
 	}
@@ -288,126 +275,120 @@ func TestPasskeyLinks(t *testing.T) {
 	if target.Username != nil {
 		t.Fatalf("invite target %v", *target.Username)
 	}
-	expectCode(t, f.call(c, "resolvePasskeyLink", "POST", linkResolve, map[string]any{"token": "nope"}), 404, "not_found")
-	expectCode(t, f.call(c, "resolvePasskeyLink", "POST", linkResolve, map[string]any{}), 400, "validation_failed")
+	f.call(c, "resolvePasskeyLink", "POST", linkResolve, map[string]any{"token": "nope"}).ExpectError(t, 404, "not_found")
+	f.call(c, "resolvePasskeyLink", "POST", linkResolve, map[string]any{}).ExpectError(t, 400, "validation_failed")
 
 	// An invite signs up while registrations are closed, once.
-	f.settings.set(func(s *fakeSettings) { s.openRegistrations = false })
+	f.settings.Update(func(s *identitytest.Values) { s.OpenRegistrations = false })
 	a := newAuthenticator(t)
-	opts := ceremonyOf(t, f.call(c, "startPasskeySignUp", "POST", signUpOptions,
+	opts := testutil.ReadCeremony(t, f.call(c, "startPasskeySignUp", "POST", signUpOptions,
 		map[string]any{"username": "invited", "invite": linkToken(t, invite.URL)}).Expect(t, 200))
-	f.call(c, "finishPasskeySignUp", "POST", signUpVerify, a.register(opts, "")).Expect(t, 200)
-	expectCode(t, f.call(c, "resolvePasskeyLink", "POST", linkResolve, map[string]any{"token": linkToken(t, invite.URL)}), 404, "not_found")
+	f.call(c, "finishPasskeySignUp", "POST", signUpVerify, a.Register(opts)).Expect(t, 200)
+	f.call(c, "resolvePasskeyLink", "POST", linkResolve, map[string]any{"token": linkToken(t, invite.URL)}).ExpectError(t, 404, "not_found")
 
 	// An account link adds a passkey and signs in.
 	old := newAuthenticator(t)
 	owner := f.signUpWithSettings(old, "owner")
 	link, err := f.identity.CreateAccountPasskeyLink(f.ctx, owner)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	token := linkToken(t, link.URL)
 	f.call(c, "resolvePasskeyLink", "POST", linkResolve, map[string]any{"token": token}).Expect(t, 200).JSON(t, &target)
 	if target.Username == nil || *target.Username != "owner" {
 		t.Fatalf("account link target %v", target.Username)
 	}
-	expectCode(t, f.call(c, "startPasskeyEnroll", "POST", enrollOptions, map[string]any{"token": linkToken(t, invite.URL)}), 404, "not_found")
-	expectCode(t, f.call(c, "startPasskeyEnroll", "POST", enrollOptions, map[string]any{"token": ""}), 400, "validation_failed")
+	f.call(c, "startPasskeyEnroll", "POST", enrollOptions, map[string]any{"token": linkToken(t, invite.URL)}).ExpectError(t, 404, "not_found")
+	f.call(c, "startPasskeyEnroll", "POST", enrollOptions, map[string]any{"token": ""}).ExpectError(t, 400, "validation_failed")
 
-	browser := f.newBrowser()
-	enroll := ceremonyOf(t, f.call(browser, "startPasskeyEnroll", "POST", enrollOptions, map[string]any{"token": token}).Expect(t, 200))
-	if len(enroll.Options.ExcludeCredentials) != 1 || enroll.Options.ExcludeCredentials[0].ID != old.id() {
+	browser := f.NewBrowser()
+	enroll := testutil.ReadCeremony(t, f.call(browser, "startPasskeyEnroll", "POST", enrollOptions, map[string]any{"token": token}).Expect(t, 200))
+	if len(enroll.Options.ExcludeCredentials) != 1 || enroll.Options.ExcludeCredentials[0].ID != old.ID() {
 		t.Fatalf("exclude credentials %+v", enroll.Options.ExcludeCredentials)
 	}
 	// A sign-up challenge is refused here.
-	signUp := ceremonyOf(t, f.call(browser, "startPasskeySignUp", "POST", signUpOptions,
+	signUp := testutil.ReadCeremony(t, f.call(browser, "startPasskeySignUp", "POST", signUpOptions,
 		map[string]any{"username": "x", "invite": linkToken(t, mustInvite(t, f))}).Expect(t, 200))
-	expectCode(t, f.call(browser, "finishPasskeyEnroll", "POST", enrollVerify, newAuthenticator(t).register(signUp, "")), 400, "invalid_passkey_registration")
+	f.call(browser, "finishPasskeyEnroll", "POST", enrollVerify, newAuthenticator(t).Register(signUp)).ExpectError(t, 400, "invalid_passkey_registration")
 
 	fresh := newAuthenticator(t)
-	res := f.call(browser, "finishPasskeyEnroll", "POST", enrollVerify, fresh.register(enroll, "")).Expect(t, 200)
-	if s := sessionOf(t, res); s.User.ID != owner {
+	res := f.call(browser, "finishPasskeyEnroll", "POST", enrollVerify, fresh.Register(enroll)).Expect(t, 200)
+	if s := testutil.ReadJSON[identitytest.Session](t, res); s.User.ID != owner {
 		t.Fatalf("enrolled as %q", s.User.ID)
 	}
 	expectCookie(t, res, auth.SessionCookie, "/", 34560000, true)
-	if n := f.count(`select count(*) from user_passkey where user_id = $1`, owner); n != 2 {
+	if n := f.Count(`select count(*) from user_passkey where user_id = $1`, owner); n != 2 {
 		t.Fatalf("%d passkeys after enroll", n)
 	}
-	expectCode(t, f.call(browser, "startPasskeyEnroll", "POST", enrollOptions, map[string]any{"token": token}), 404, "not_found")
+	f.call(browser, "startPasskeyEnroll", "POST", enrollOptions, map[string]any{"token": token}).ExpectError(t, 404, "not_found")
 	// The new passkey signs in.
-	f.call(browser, "finishPasskeySignIn", "POST", signInVerify, fresh.assert(t, startSignIn(t, browser))).Expect(t, 200)
+	f.call(browser, "finishPasskeySignIn", "POST", signInVerify, fresh.Assert(t, identitytest.StartSignIn(t, browser))).Expect(t, 200)
 }
 
 func mustInvite(t *testing.T, f *fixture) string {
 	t.Helper()
 	invite, err := f.identity.CreateInvite(f.ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	return invite.URL
 }
 
 // signUpWithSettings signs up with registrations opened for the moment.
-func (f *fixture) signUpWithSettings(a *authenticator, username string) string {
-	f.t.Helper()
+func (f *fixture) signUpWithSettings(a *testutil.Authenticator, username string) string {
+	f.T.Helper()
 	var was bool
-	f.settings.set(func(s *fakeSettings) { was, s.openRegistrations = s.openRegistrations, true })
-	defer f.settings.set(func(s *fakeSettings) { s.openRegistrations = was })
-	return f.signUp(f.newBrowser(), a, username).User.ID
+	f.settings.Update(func(s *identitytest.Values) { was, s.OpenRegistrations = s.OpenRegistrations, true })
+	defer f.settings.Update(func(s *identitytest.Values) { s.OpenRegistrations = was })
+	return f.signUp(f.NewBrowser(), a, username).User.ID
 }
 
 func TestPasskeyEnrollErrors(t *testing.T) {
 	f := newFixture(t)
 	owner := f.signUpWithSettings(newAuthenticator(t), "enrollee")
-	start := func(c *testutil.Client) ceremony {
+	start := func(c *testutil.Client) testutil.Ceremony {
 		t.Helper()
 		link, err := f.identity.CreateAccountPasskeyLink(f.ctx, owner)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return ceremonyOf(t, f.call(c, "startPasskeyEnroll", "POST", enrollOptions, map[string]any{"token": linkToken(t, link.URL)}).Expect(t, 200))
+		testutil.NoError(t, err)
+		return testutil.ReadCeremony(t, f.call(c, "startPasskeyEnroll", "POST", enrollOptions, map[string]any{"token": linkToken(t, link.URL)}).Expect(t, 200))
 	}
-	c := f.newBrowser()
-	expectCode(t, f.call(c, "finishPasskeyEnroll", "POST", enrollVerify, map[string]any{}), 400, "validation_failed")
+	c := f.NewBrowser()
+	f.call(c, "finishPasskeyEnroll", "POST", enrollVerify, map[string]any{}).ExpectError(t, 400, "validation_failed")
 	bad := start(c)
 	bad.Options.Challenge = "d3Jvbmc"
-	expectCode(t, f.call(c, "finishPasskeyEnroll", "POST", enrollVerify, newAuthenticator(t).register(bad, "")), 400, "passkey_verification_failed")
-	expectCode(t, f.call(c, "finishPasskeyEnroll", "POST", enrollVerify, newAuthenticator(t).register(bad, "")), 400, "passkey_challenge_expired")
+	f.call(c, "finishPasskeyEnroll", "POST", enrollVerify, newAuthenticator(t).Register(bad)).ExpectError(t, 400, "passkey_verification_failed")
+	f.call(c, "finishPasskeyEnroll", "POST", enrollVerify, newAuthenticator(t).Register(bad)).ExpectError(t, 400, "passkey_challenge_expired")
 
 	// The link is gone by verify.
 	opts := start(c)
-	f.exec(`delete from auth_challenge where purpose = 'passkey-link'`)
-	res := f.call(c, "finishPasskeyEnroll", "POST", enrollVerify, newAuthenticator(t).register(opts, ""))
-	expectCode(t, res, 400, "bad_request")
-	if errorMessage(res) != identity.PasskeyLinkInvalid {
-		t.Fatalf("message %q", errorMessage(res))
+	f.Exec(`delete from auth_challenge where purpose = 'passkey-link'`)
+	res := f.call(c, "finishPasskeyEnroll", "POST", enrollVerify, newAuthenticator(t).Register(opts))
+	res.ExpectError(t, 400, "bad_request")
+	if res.ErrorMessage(t) != identity.PasskeyLinkInvalid {
+		t.Fatalf("message %q", res.ErrorMessage(t))
 	}
 
 	// Self-disabled: the passkey is added, sign-in asks to reactivate.
 	opts = start(c)
 	f.selfDisable(owner)
-	res = f.call(c, "finishPasskeyEnroll", "POST", enrollVerify, newAuthenticator(t).register(opts, ""))
-	expectCode(t, res, 409, "account_reactivation_required")
+	res = f.call(c, "finishPasskeyEnroll", "POST", enrollVerify, newAuthenticator(t).Register(opts))
+	res.ExpectError(t, 409, "account_reactivation_required")
 	expectCookie(t, res, auth.AccountReactivationCookie, "/api/v1/auth/reactivate", 600, true)
 
 	// Suspended: refused.
 	opts = start(c)
 	f.suspend(owner)
-	expectCode(t, f.call(c, "finishPasskeyEnroll", "POST", enrollVerify, newAuthenticator(t).register(opts, "")), 403, "account_banned")
+	f.call(c, "finishPasskeyEnroll", "POST", enrollVerify, newAuthenticator(t).Register(opts)).ExpectError(t, 403, "account_banned")
 
-	f.settings.set(func(s *fakeSettings) { s.passkeyEnabled = false })
-	expectCode(t, f.call(c, "startPasskeyEnroll", "POST", enrollOptions, map[string]any{"token": "anything"}), 400, "passkeys_disabled")
+	f.settings.SetPasskeys(false)
+	f.call(c, "startPasskeyEnroll", "POST", enrollOptions, map[string]any{"token": "anything"}).ExpectError(t, 400, "passkeys_disabled")
 }
 
 func TestPasskeyOriginFromTrustedOrigin(t *testing.T) {
 	f := newFixture(t)
-	res := f.browser.Do("POST", "/api/v1/auth/passkey/sign-in/options", nil, "Origin", "http://trusted.example")
-	opts := ceremonyOf(t, res.Expect(t, 200))
+	res := f.Client.Do("POST", "/api/v1/auth/passkey/sign-in/options", nil, "Origin", "http://trusted.example")
+	opts := testutil.ReadCeremony(t, res.Expect(t, 200))
 	if opts.Options.RPID != "trusted.example" {
 		t.Fatalf("rp id %q for a trusted origin", opts.Options.RPID)
 	}
-	res = f.browser.Do("POST", "/api/v1/auth/passkey/sign-in/options", nil, "Origin", "http://evil.example")
-	if opts := ceremonyOf(t, res.Expect(t, 200)); opts.Options.RPID != rpID {
+	res = f.Client.Do("POST", "/api/v1/auth/passkey/sign-in/options", nil, "Origin", "http://evil.example")
+	if opts := testutil.ReadCeremony(t, res.Expect(t, 200)); opts.Options.RPID != rpID {
 		t.Fatalf("rp id %q for an untrusted origin", opts.Options.RPID)
 	}
 }

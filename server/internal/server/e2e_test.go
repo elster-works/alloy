@@ -3,26 +3,27 @@ package server_test
 import (
 	"archive/zip"
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/zekurio/alloy/server/internal/identity/identitytest"
 	"github.com/zekurio/alloy/server/internal/spectest"
 	"github.com/zekurio/alloy/server/internal/testutil"
 )
 
 // account is a signed-in browser and the passkey it signs in with.
 type account struct {
-	c        *testutil.Client
-	auth     *authenticator
-	id       string
-	username string
+	c    *testutil.Client
+	auth *testutil.Authenticator
+	id   string
 }
 
 // transcodeTimeout bounds one media run on the tiny inputs, with headroom
@@ -52,7 +53,7 @@ func (x *e2e) setupAdmin(t *testing.T, username string) *account {
 
 	res := spectest.Check(t, b.Do("POST", "/api/v1/setup/verify",
 		map[string]any{"token": "  " + e2eSetupToken + " "}).Expect(t, 200), "verifySetupToken")
-	if c := cookieOf(res, "alloy_setup_access"); c == nil || c.Path != "/api" || !c.HttpOnly || c.MaxAge != 3600 {
+	if c := res.Cookie("alloy_setup_access"); c == nil || c.Path != "/api" || !c.HttpOnly || c.MaxAge != 3600 {
 		t.Fatalf("setup access cookie: %+v", c)
 	}
 	res.JSON(t, &status)
@@ -80,54 +81,39 @@ func (x *e2e) signUp(t *testing.T, username string) *account {
 	return x.signUpWith(t, x.browser(), username, nil)
 }
 
-func (x *e2e) signUpWith(t *testing.T, b *testutil.Client, username string, a *authenticator) *account {
+func (x *e2e) signUpWith(t *testing.T, b *testutil.Client, username string, a *testutil.Authenticator) *account {
 	t.Helper()
 	if a == nil {
-		a = newAuthenticator(t)
+		a = testutil.NewAuthenticator(t, e2ePublicURL)
 	}
-	opts := ceremonyOf(t, spectest.Check(t, b.Do("POST", "/api/v1/auth/passkey/sign-up/options",
-		map[string]any{"username": username}).Expect(t, 200), "startPasskeySignUp"))
-	res := spectest.Check(t, b.Do("POST", "/api/v1/auth/passkey/sign-up/verify",
-		spectest.Request(t, "finishPasskeySignUp", a.register(opts))).Expect(t, 200), "finishPasskeySignUp")
-	var s sessionBody
-	res.JSON(t, &s)
-	session := cookieOf(res, "alloy_session")
+	res := identitytest.SignUp(t, b, a, username)
+	s := testutil.ReadJSON[identitytest.Session](t, res)
+	session := res.Cookie("alloy_session")
 	if session == nil || !session.HttpOnly || session.Path != "/" || session.MaxAge != 34560000 || session.SameSite != http.SameSiteLaxMode {
 		t.Fatalf("session cookie: %+v", session)
 	}
-	if c := cookieOf(res, "alloy_is_authenticated"); c == nil || c.HttpOnly || c.Value != "true" {
+	if c := res.Cookie("alloy_is_authenticated"); c == nil || c.HttpOnly || c.Value != "true" {
 		t.Fatalf("is-authenticated cookie: %+v", c)
 	}
 	if s.User.Username != username || s.Session.UserID != s.User.ID {
 		t.Fatalf("sign-up session: %s", res.Body)
 	}
-	who := x.whoami(t, b)
+	who := identitytest.CurrentSession(t, b)
 	if who == nil || who.User.ID != s.User.ID {
 		t.Fatalf("session after sign-up: %+v", who)
 	}
-	return &account{c: b, auth: a, id: s.User.ID, username: username}
+	return &account{c: b, auth: a, id: s.User.ID}
 }
 
 // signIn runs a passkey sign-in on a new browser and returns the response
 // to the verify call.
-func (x *e2e) signIn(t *testing.T, a *authenticator) (*testutil.Client, *testutil.Response) {
+func (x *e2e) signIn(t *testing.T, a *testutil.Authenticator) (*testutil.Client, *testutil.Response) {
 	t.Helper()
 	b := x.browser()
-	opts := ceremonyOf(t, spectest.Check(t, b.Do("POST", "/api/v1/auth/passkey/sign-in/options", nil).Expect(t, 200), "startPasskeySignIn"))
-	res := b.Do("POST", "/api/v1/auth/passkey/sign-in/verify", a.assert(t, opts))
+	opts := identitytest.StartSignIn(t, b)
+	res := b.Do("POST", "/api/v1/auth/passkey/sign-in/verify", a.Assert(t, opts))
 	spectest.Check(t, res, "finishPasskeySignIn")
 	return b, res
-}
-
-func (x *e2e) whoami(t *testing.T, c *testutil.Client) *sessionBody {
-	t.Helper()
-	res := spectest.Check(t, c.Get("/api/v1/auth/session").Expect(t, 200), "getSession")
-	if strings.TrimSpace(string(res.Body)) == "null" {
-		return nil
-	}
-	var s sessionBody
-	res.JSON(t, &s)
-	return &s
 }
 
 // getClip reads a clip as c.
@@ -143,14 +129,11 @@ func getClip(t *testing.T, c *testutil.Client, id string) clipBody {
 func uploadClip(t *testing.T, c *testutil.Client, data []byte, contentType string, meta map[string]any) clipBody {
 	t.Helper()
 	body := map[string]any{"contentType": contentType, "sizeBytes": len(data), "title": "untitled"}
-	for k, v := range meta {
-		body[k] = v
-	}
+	maps.Copy(body, meta)
 	var created struct {
 		ClipID string `json:"clipId"`
 		Ticket struct {
-			ChunkSizeBytes int    `json:"chunkSizeBytes"`
-			ExpiresAt      string `json:"expiresAt"`
+			ChunkSizeBytes int `json:"chunkSizeBytes"`
 		} `json:"ticket"`
 	}
 	spectest.Check(t, c.Do("POST", "/api/v1/clips", spectest.Request(t, "createClip", body)).Expect(t, 201), "createClip").JSON(t, &created)
@@ -183,7 +166,7 @@ func uploadClip(t *testing.T, c *testutil.Client, data []byte, contentType strin
 func waitSettled(t *testing.T, c *testutil.Client, id string) clipBody {
 	t.Helper()
 	var clip clipBody
-	eventually(t, transcodeTimeout, "clip "+id+" to finish processing", func() (bool, string) {
+	testutil.Eventually(t, transcodeTimeout, "clip "+id+" to finish processing", func() (bool, string) {
 		clip = getClip(t, c, id)
 		if clip.Status == "failed" {
 			t.Fatalf("clip processing failed: %s", clip.state())
@@ -205,69 +188,30 @@ type queueEvent struct {
 	ID             string `json:"id"`
 	EncodeProgress int    `json:"encodeProgress"`
 	Clip           *struct {
-		ID             string  `json:"id"`
-		Status         string  `json:"status"`
-		EncodeActive   bool    `json:"encodeActive"`
-		EncodeProgress int     `json:"encodeProgress"`
-		HasThumb       bool    `json:"hasThumb"`
-		ThumbVersion   *string `json:"thumbVersion"`
-		GameSlug       *string `json:"gameSlug"`
+		ID           string  `json:"id"`
+		Status       string  `json:"status"`
+		EncodeActive bool    `json:"encodeActive"`
+		ThumbVersion *string `json:"thumbVersion"`
 	} `json:"clip"`
 }
 
-func decodeQueueEvent(t *testing.T, ev sseEvent) queueEvent {
-	t.Helper()
-	var q queueEvent
-	if err := json.Unmarshal([]byte(ev.Data), &q); err != nil {
-		t.Fatalf("decode %s event %q: %v", ev.Name, ev.Data, err)
-	}
-	if q.Type != ev.Name {
-		t.Fatalf("event %q carries type %q", ev.Name, q.Type)
-	}
-	if q.Type == "upsert" {
-		var raw struct {
-			Clip json.RawMessage `json:"clip"`
-		}
-		json.Unmarshal([]byte(ev.Data), &raw) //nolint:errcheck
-		requireKeys(t, "QueueClip", raw.Clip, queueClipKeys...)
-	}
-	return q
-}
-
-// queueClipKeys are the required properties of QueueClip in the spec.
-var queueClipKeys = []string{"id", "title", "status", "encodeActive", "encodeProgress", "encodeStage", "encodeTier",
-	"encodeTierIndex", "encodeTierCount", "failureReason", "hasThumb", "thumbVersion", "thumbBlurHash",
-	"createdAt", "updatedAt", "gameId", "gameSlug"}
-
-// requireKeys fails unless the JSON object raw has every key. It stands in
-// for a schema check where the spectest kit has no operation to check
-// against (event stream data, webhook bodies).
-func requireKeys(t *testing.T, what string, raw json.RawMessage, keys ...string) {
-	t.Helper()
-	var obj map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &obj); err != nil {
-		t.Fatalf("%s is not a JSON object: %s", what, raw)
-	}
-	for _, key := range keys {
-		if _, ok := obj[key]; !ok {
-			t.Errorf("%s lacks required %q: %s", what, key, raw)
-		}
-	}
-}
-
-// clipEvent matches queue events about clip id.
-func clipEvent(t *testing.T, id string, match func(queueEvent) bool) func(sseEvent) bool {
-	return func(ev sseEvent) bool {
-		switch ev.Name {
-		case "upsert", "progress", "remove":
-		default:
+// clipEvent validates each delta before filtering it to the requested clip.
+func clipEvent(t *testing.T, id string, match func(queueEvent) bool) func(testutil.Event) bool {
+	return func(ev testutil.Event) bool {
+		if ev.Name == "heartbeat" {
 			return false
 		}
-		q := decodeQueueEvent(t, ev)
-		if (q.Clip != nil && q.Clip.ID != id) || (q.Clip == nil && q.ID != id) {
-			return false
+		data := []byte(ev.Data)
+		spectest.CheckPayload(t, "QueueEvent", data)
+		var q queueEvent
+		testutil.NoError(t, json.Unmarshal(data, &q))
+		if q.Type != ev.Name {
+			t.Fatalf("event %q carries type %q", ev.Name, q.Type)
 		}
-		return match(q)
+		if q.Clip != nil {
+			q.ID = q.Clip.ID
+		}
+		return q.ID == id && match(q)
 	}
 }
 
@@ -292,11 +236,7 @@ func createGame(t *testing.T, admin *testutil.Client, name string) (id, slug str
 
 func (x *e2e) count(t *testing.T, sql string, args ...any) int {
 	t.Helper()
-	var n int
-	if err := x.app.DB.QueryRow(context.Background(), sql, args...).Scan(&n); err != nil {
-		t.Fatalf("count %q: %v", sql, err)
-	}
-	return n
+	return testutil.Value[int](t, x.app.DB, sql, args...)
 }
 
 // TestEndToEnd drives one instance from first-run setup through uploads,
@@ -314,10 +254,10 @@ func TestEndToEnd(t *testing.T) {
 		gameID, gameSlug  string
 		hook              = newWebhookReceiver(t)
 		hookSecret        = "e2e-webhook-secret"
-		queue             *sseStream
+		queue             *testutil.EventStream
 		clip              clipBody // alice's video
 		sourceBytes       []byte
-		daveAuth          *authenticator
+		daveAuth          *testutil.Authenticator
 	)
 	step := func(name string, fn func(t *testing.T)) {
 		if !t.Run(name, fn) {
@@ -327,7 +267,7 @@ func TestEndToEnd(t *testing.T) {
 
 	step("first-run setup creates the admin", func(t *testing.T) {
 		admin = x.setupAdmin(t, "root")
-		who := x.whoami(t, admin.c)
+		who := identitytest.CurrentSession(t, admin.c)
 		if who.User.Role != "admin" || who.User.Status != "active" {
 			t.Fatalf("first account: %+v", who.User)
 		}
@@ -335,15 +275,15 @@ func TestEndToEnd(t *testing.T) {
 	})
 
 	step("sign-up is closed until an admin opens it", func(t *testing.T) {
-		expectCode(t, spectest.Check(t, x.browser().Do("POST", "/api/v1/auth/passkey/sign-up/options",
-			map[string]any{"username": "alice"}), "startPasskeySignUp"), 400, "bad_request")
+		spectest.Check(t, x.browser().Do("POST", "/api/v1/auth/passkey/sign-up/options",
+			map[string]any{"username": "alice"}), "startPasskeySignUp").ExpectError(t, 400, "bad_request")
 
 		// State-changing requests must be same-origin.
 		body := map[string]any{"openRegistrations": true}
-		crossSite := admin.c.As(sessionCookieOf(t, admin.c))
+		crossSite := admin.c.NewBrowser(sessionCookieOf(t, admin.c))
 		crossSite.Header.Set("Sec-Fetch-Site", "cross-site")
 		spectest.Check(t, crossSite.Do("PATCH", "/api/v1/admin/config/auth", body).Expect(t, 403), "updateAdminAuthConfig")
-		foreign := admin.c.As(sessionCookieOf(t, admin.c))
+		foreign := admin.c.NewBrowser(sessionCookieOf(t, admin.c))
 		foreign.Header.Del("Sec-Fetch-Site")
 		spectest.Check(t, foreign.Do("PATCH", "/api/v1/admin/config/auth", body, "Origin", "https://evil.example").Expect(t, 403), "updateAdminAuthConfig")
 		// A plain non-browser client (no fetch metadata, no Origin) passes.
@@ -359,22 +299,21 @@ func TestEndToEnd(t *testing.T) {
 		// Signing out ends the session server-side, not just in the jar.
 		cookie := sessionCookieOf(t, alice.c)
 		res := spectest.Check(t, alice.c.Do("DELETE", "/api/v1/auth/session", nil).Expect(t, 204), "signOut")
-		if c := cookieOf(res, "alloy_session"); c == nil || c.MaxAge >= 0 {
+		if c := res.Cookie("alloy_session"); c == nil || c.MaxAge >= 0 {
 			t.Fatalf("sign-out did not clear the session cookie: %v", res.Header.Values("Set-Cookie"))
 		}
-		if who := x.whoami(t, alice.c.As(cookie)); who != nil {
+		if who := identitytest.CurrentSession(t, alice.c.NewBrowser(cookie)); who != nil {
 			t.Fatalf("signed-out session still answers: %+v", who)
 		}
 
 		b, res := x.signIn(t, alice.auth)
 		res.Expect(t, 200)
-		var s sessionBody
-		res.JSON(t, &s)
+		s := testutil.ReadJSON[identitytest.Session](t, res)
 		if s.User.ID != alice.id {
 			t.Fatalf("signed in as %s, want %s", s.User.ID, alice.id)
 		}
 		alice.c = b
-		if who := x.whoami(t, alice.c); who == nil || who.User.ID != alice.id {
+		if who := identitytest.CurrentSession(t, alice.c); who == nil || who.User.ID != alice.id {
 			t.Fatalf("session after sign-in: %+v", who)
 		}
 	})
@@ -414,14 +353,14 @@ func TestEndToEnd(t *testing.T) {
 
 	step("upload a video and watch it process", func(t *testing.T) {
 		// The stream outlives this step; later steps read it.
-		queue = openStream(outer, alice.c, "/api/v1/me/clip-queue/events")
-		if ct := queue.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/event-stream") {
+		queue = alice.c.OpenStream(outer, "/api/v1/me/clip-queue/events")
+		if ct := queue.Response.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/event-stream") {
 			t.Fatalf("event stream content type %q", ct)
 		}
-		if cc := queue.Header.Get("Cache-Control"); cc != "no-cache, no-transform" {
+		if cc := queue.Response.Header.Get("Cache-Control"); cc != "no-cache, no-transform" {
 			t.Fatalf("event stream Cache-Control %q", cc)
 		}
-		first, _ := queue.next(t, 10*time.Second)
+		first := queue.Next(t, 10*time.Second)
 		if first.Name != "snapshot" || strings.TrimSpace(first.Data) != "[]" {
 			t.Fatalf("first event: %s %q, want an empty snapshot", first.Name, first.Data)
 		}
@@ -444,7 +383,7 @@ func TestEndToEnd(t *testing.T) {
 		if clip.DurationMs == nil || *clip.DurationMs < 2800 || *clip.DurationMs > 3200 {
 			t.Fatalf("ready clip duration: %v", clip.DurationMs)
 		}
-		if clip.GameID == nil || *clip.GameID != gameID || !contains(clip.Tags, "e2e") || !contains(clip.Tags, "clutch") {
+		if clip.GameID == nil || *clip.GameID != gameID || !slices.Contains(clip.Tags, "e2e") || !slices.Contains(clip.Tags, "clutch") {
 			t.Fatalf("ready clip game/tags: %v %v", clip.GameID, clip.Tags)
 		}
 		for _, name := range []string{"144p10", "144p5"} {
@@ -458,28 +397,16 @@ func TestEndToEnd(t *testing.T) {
 	})
 
 	step("the queue stream reported the upload", func(t *testing.T) {
-		events := queue.waitFor(t, 10*time.Second, "a settled upsert", clipEvent(t, clip.ID, func(q queueEvent) bool {
-			return q.Type == "upsert" && q.Clip.Status == "ready" && !q.Clip.EncodeActive
-		}))
-		statuses := []string{}
+		var statuses []string
 		lastProgress := -1
-		for _, ev := range events {
-			if ev.Name == "heartbeat" {
-				continue
-			}
-			q := decodeQueueEvent(t, ev)
+		queue.WaitFor(t, 10*time.Second, "a settled upsert", clipEvent(t, clip.ID, func(q queueEvent) bool {
 			switch q.Type {
 			case "upsert":
-				if q.Clip.ID != clip.ID {
-					continue
-				}
 				if len(statuses) == 0 || statuses[len(statuses)-1] != q.Clip.Status {
 					statuses = append(statuses, q.Clip.Status)
 				}
+				return q.Clip.Status == "ready" && !q.Clip.EncodeActive
 			case "progress":
-				if q.ID != clip.ID {
-					continue
-				}
 				if q.EncodeProgress < lastProgress || q.EncodeProgress > 100 {
 					t.Errorf("progress went from %d to %d", lastProgress, q.EncodeProgress)
 				}
@@ -487,14 +414,15 @@ func TestEndToEnd(t *testing.T) {
 			case "remove":
 				t.Errorf("unexpected remove event for the clip")
 			}
-		}
+			return false
+		}))
 		want := []string{"pending", "processing", "ready"}
-		if strings.Join(statuses, ",") != strings.Join(want, ",") {
-			t.Errorf("queue statuses %v, want %v; events: %s", statuses, want, queue.history())
+		if !slices.Equal(statuses, want) {
+			t.Errorf("queue statuses %v, want %v; events: %s", statuses, want, queue.History())
 		}
 		// A new stream starts from a snapshot that holds the clip.
-		again := openStream(t, alice.c, "/api/v1/me/clip-queue/events")
-		snap, _ := again.next(t, 10*time.Second)
+		again := alice.c.OpenStream(t, "/api/v1/me/clip-queue/events")
+		snap := again.Next(t, 10*time.Second)
 		var items []struct {
 			ID     string `json:"id"`
 			Status string `json:"status"`
@@ -503,7 +431,7 @@ func TestEndToEnd(t *testing.T) {
 			items[0].ID != clip.ID || items[0].Status != "ready" {
 			t.Fatalf("snapshot: %s %s (%v)", snap.Name, snap.Data, err)
 		}
-		again.close()
+		again.Close()
 		// Other users cannot open someone's queue; anonymous callers get 401.
 		spectest.Check(t, x.browser().Get("/api/v1/me/clip-queue/events").Expect(t, 401), "streamClipQueueEvents")
 	})
@@ -572,22 +500,19 @@ func TestEndToEnd(t *testing.T) {
 
 	step("the clip is listed everywhere it belongs", func(t *testing.T) {
 		anon := x.browser()
-		if ids := listIDs(t, anon, "/api/v1/feed", "listFeed"); !contains(ids, clip.ID) {
+		if ids := listIDs(t, anon, "/api/v1/feed", "listFeed"); !slices.Contains(ids, clip.ID) {
 			t.Errorf("feed: %v", ids)
 		}
 		if ids := listIDs(t, anon, "/api/v1/feed?filter=game&gameId="+gameID, "listFeed"); len(ids) != 1 || ids[0] != clip.ID {
 			t.Errorf("game feed: %v", ids)
 		}
-		if ids := listIDs(t, anon, "/api/v1/users/alice/clips", "listUserClips"); !contains(ids, clip.ID) {
+		if ids := listIDs(t, anon, "/api/v1/users/alice/clips", "listUserClips"); !slices.Contains(ids, clip.ID) {
 			t.Errorf("profile clips: %v", ids)
 		}
-		if ids := listIDs(t, anon, "/api/v1/tags/e2e/clips", "listTagClips"); !contains(ids, clip.ID) {
+		if ids := listIDs(t, anon, "/api/v1/tags/e2e/clips", "listTagClips"); !slices.Contains(ids, clip.ID) {
 			t.Errorf("tag clips: %v", ids)
 		}
-		var profile struct {
-			Counts map[string]any `json:"counts"`
-		}
-		spectest.Check(t, anon.Get("/api/v1/users/alice").Expect(t, 200), "getUserProfile").JSON(t, &profile)
+		spectest.Check(t, anon.Get("/api/v1/users/alice").Expect(t, 200), "getUserProfile")
 
 		var game struct {
 			ID        string `json:"id"`
@@ -597,7 +522,7 @@ func TestEndToEnd(t *testing.T) {
 		if game.ID != gameID || game.ClipCount != 1 {
 			t.Errorf("game: %+v", game)
 		}
-		if ids := listIDs(t, anon, "/api/v1/games", "listGames"); !contains(ids, gameID) {
+		if ids := listIDs(t, anon, "/api/v1/games", "listGames"); !slices.Contains(ids, gameID) {
 			t.Errorf("games directory: %v", ids)
 		}
 
@@ -659,7 +584,7 @@ func TestEndToEnd(t *testing.T) {
 
 	step("the webhook announced the clip", func(t *testing.T) {
 		var published []delivery
-		eventually(t, 30*time.Second, "a retried clip.published delivery", func() (bool, string) {
+		testutil.Eventually(t, 30*time.Second, "a retried clip.published delivery", func() (bool, string) {
 			published = hook.byEvent("clip.published")
 			return len(published) >= 2, fmt.Sprintf("%d deliveries", len(hook.deliveries()))
 		})
@@ -677,7 +602,7 @@ func TestEndToEnd(t *testing.T) {
 				ConsecutiveFailures int     `json:"consecutiveFailures"`
 			} `json:"items"`
 		}
-		eventually(t, 10*time.Second, "the webhook to record the successful retry", func() (bool, string) {
+		testutil.Eventually(t, 10*time.Second, "the webhook to record the successful retry", func() (bool, string) {
 			spectest.Check(t, admin.c.Get("/api/v1/admin/webhooks").Expect(t, 200), "listAdminWebhooks").JSON(t, &hooks)
 			h := hooks.Items[0]
 			return h.LastDeliveryStatus != nil && *h.LastDeliveryStatus == 204 && h.ConsecutiveFailures == 0 && h.LastDeliveryError == nil,
@@ -711,15 +636,7 @@ func TestEndToEnd(t *testing.T) {
 		if err := json.Unmarshal(d.Body, &payload); err != nil {
 			t.Fatalf("payload %s: %v", d.Body, err)
 		}
-		var parts struct {
-			Clip   json.RawMessage `json:"clip"`
-			Author json.RawMessage `json:"author"`
-		}
-		json.Unmarshal(d.Body, &parts) //nolint:errcheck
-		requireKeys(t, "WebhookClipPublishedPayload", d.Body, "event", "deliveryId", "timestamp", "clip", "author")
-		requireKeys(t, "WebhookClipPublishedPayload.clip", parts.Clip, "id", "url", "title", "description", "game",
-			"durationMs", "thumbnailUrl", "videoUrl", "createdAt", "publishedAt")
-		requireKeys(t, "WebhookClipPublishedPayload.author", parts.Author, "id", "username", "displayName", "url")
+		spectest.CheckPayload(t, "WebhookClipPublishedPayload", d.Body)
 		og, _ := clip.rendition("144p10")
 		switch {
 		case payload.Event != "clip.published" || payload.DeliveryID != d.Header.Get("X-Alloy-Delivery"):
@@ -751,10 +668,10 @@ func TestEndToEnd(t *testing.T) {
 			t.Fatalf("screenshot source: %v, %d bytes", src.Header, len(src.Body))
 		}
 		fetch(t, x.browser(), "/api/v1/clips/"+shotClip.ID+"/media/thumbnail", "getClipThumbnail", 200)
-		if ids := listIDs(t, x.browser(), "/api/v1/feed?media=image", "listFeed"); !contains(ids, shotClip.ID) || contains(ids, clip.ID) {
+		if ids := listIDs(t, x.browser(), "/api/v1/feed?media=image", "listFeed"); !slices.Contains(ids, shotClip.ID) || slices.Contains(ids, clip.ID) {
 			t.Errorf("image feed: %v", ids)
 		}
-		if ids := listIDs(t, x.browser(), "/api/v1/feed", "listFeed"); contains(ids, shotClip.ID) {
+		if ids := listIDs(t, x.browser(), "/api/v1/feed", "listFeed"); slices.Contains(ids, shotClip.ID) {
 			t.Errorf("video feed lists the screenshot: %v", ids)
 		}
 	})
@@ -812,7 +729,7 @@ func TestEndToEnd(t *testing.T) {
 	step("a second user uploads a screenshot", func(t *testing.T) {
 		bobShot = uploadClip(t, bob.c, shot, "image/png", map[string]any{"title": "Bob's screenshot", "mentionedUserIds": []string{alice.id}})
 		bobShot = waitSettled(t, bob.c, bobShot.ID)
-		if ids := listIDs(t, x.browser(), "/api/v1/users/alice/clips?tab=tagged", "listUserClips"); !contains(ids, bobShot.ID) {
+		if ids := listIDs(t, x.browser(), "/api/v1/users/alice/clips?tab=tagged", "listUserClips"); !slices.Contains(ids, bobShot.ID) {
 			t.Errorf("tagged tab of the mentioned user: %v", ids)
 		}
 		// Another user's upload is not in alice's queue.
@@ -827,15 +744,13 @@ func TestEndToEnd(t *testing.T) {
 			broken = append(broken, byte(i*31))
 		}
 		failed := uploadClip(t, alice.c, broken, "video/mp4", map[string]any{"title": "Broken"})
-		eventually(t, transcodeTimeout, "the broken clip to fail", func() (bool, string) {
+		testutil.Eventually(t, transcodeTimeout, "the broken clip to fail", func() (bool, string) {
 			failed = getClip(t, alice.c, failed.ID)
 			// A failed attempt is retried after 30 s × attempt, up to three
 			// attempts. Pull each retry forward.
 			if failed.Status == "processing" && failed.FailureReason != nil {
-				if _, err := x.app.DB.Exec(context.Background(),
-					`update clip set encode_run_after = now() where id = $1 and encode_run_after > now()`, failed.ID); err != nil {
-					t.Fatal(err)
-				}
+				testutil.Exec(t, x.app.DB,
+					`update clip set encode_run_after = now() where id = $1 and encode_run_after > now()`, failed.ID)
 				x.app.Queue.Wake()
 			}
 			return failed.Status == "failed" && !failed.EncodeActive, failed.state()
@@ -843,20 +758,20 @@ func TestEndToEnd(t *testing.T) {
 		if failed.FailureReason == nil || *failed.FailureReason == "" {
 			t.Errorf("failed clip without a reason: %s", failed.state())
 		}
-		queue.waitFor(t, 10*time.Second, "the failed upsert", clipEvent(t, failed.ID, func(q queueEvent) bool {
+		queue.WaitFor(t, 10*time.Second, "the failed upsert", clipEvent(t, failed.ID, func(q queueEvent) bool {
 			return q.Type == "upsert" && q.Clip.Status == "failed"
 		}))
 		spectest.Check(t, bob.c.Get("/api/v1/clips/"+failed.ID).Expect(t, 404), "getClip")
 		fetch(t, alice.c, "/api/v1/clips/"+failed.ID+"/media/source", "getClipSource", 404)
-		if ids := listIDs(t, alice.c, "/api/v1/users/alice/clips", "listUserClips"); !contains(ids, failed.ID) {
+		if ids := listIDs(t, alice.c, "/api/v1/users/alice/clips", "listUserClips"); !slices.Contains(ids, failed.ID) {
 			t.Errorf("owner's profile hides their failed clip")
 		}
-		if ids := listIDs(t, x.browser(), "/api/v1/feed", "listFeed"); contains(ids, failed.ID) {
+		if ids := listIDs(t, x.browser(), "/api/v1/feed", "listFeed"); slices.Contains(ids, failed.ID) {
 			t.Errorf("feed lists a failed clip")
 		}
 		spectest.Check(t, alice.c.Do("DELETE", "/api/v1/clips/"+failed.ID, nil).Expect(t, 204), "deleteClip")
-		eventually(t, 30*time.Second, "the failed clip's files to be deleted", func() (bool, string) {
-			files := x.clipFiles(failed.ID)
+		testutil.Eventually(t, 30*time.Second, "the failed clip's files to be deleted", func() (bool, string) {
+			files := x.clipFiles(t, failed.ID)
 			return len(files) == 0, fmt.Sprint(files)
 		})
 		if n := x.count(t, `select count(*) from webhook_delivery where clip_id = $1`, failed.ID); n != 0 {
@@ -872,24 +787,20 @@ func TestEndToEnd(t *testing.T) {
 			"contentType": "image/png", "sizeBytes": len(shot), "title": "Abandoned",
 		}).Expect(t, 201), "createClip").JSON(t, &created)
 		spectest.Check(t, alice.c.Do("PUT", "/api/v1/clips/"+created.ClipID+"/upload/parts/1", shot).Expect(t, 204), "uploadClipPart")
-		if files := x.clipFiles(created.ClipID); len(files) == 0 {
+		if files := x.clipFiles(t, created.ClipID); len(files) == 0 {
 			t.Fatalf("no staged part on disk")
 		}
 		// Waiting out the shortest ticket (60 s) is too slow for a test;
 		// move the deadline instead and wake the worker.
-		if _, err := x.app.DB.Exec(context.Background(),
-			`update clip set upload_cleanup_at = now() - interval '1 second' where id = $1`, created.ClipID); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := x.app.DB.Exec(context.Background(),
-			`update upload_ticket set expires_at = now() - interval '1 second' where target_id = $1`, created.ClipID); err != nil {
-			t.Fatal(err)
-		}
+		testutil.Exec(t, x.app.DB,
+			`update clip set upload_cleanup_at = now() - interval '1 second' where id = $1`, created.ClipID)
+		testutil.Exec(t, x.app.DB,
+			`update upload_ticket set expires_at = now() - interval '1 second' where target_id = $1`, created.ClipID)
 		x.app.Uploads.WakeExpiry()
-		queue.waitFor(t, 30*time.Second, "the expired upload's remove event", clipEvent(t, created.ClipID, func(q queueEvent) bool { return q.Type == "remove" }))
+		queue.WaitFor(t, 30*time.Second, "the expired upload's remove event", clipEvent(t, created.ClipID, func(q queueEvent) bool { return q.Type == "remove" }))
 		spectest.Check(t, alice.c.Get("/api/v1/clips/"+created.ClipID).Expect(t, 404), "getClip")
-		eventually(t, 30*time.Second, "the staged part to be deleted", func() (bool, string) {
-			files := x.clipFiles(created.ClipID)
+		testutil.Eventually(t, 30*time.Second, "the staged part to be deleted", func() (bool, string) {
+			files := x.clipFiles(t, created.ClipID)
 			return len(files) == 0, fmt.Sprint(files)
 		})
 	})
@@ -904,12 +815,12 @@ func TestEndToEnd(t *testing.T) {
 
 		anon := x.browser()
 		res := spectest.Check(t, anon.Do("POST", "/api/v1/clips/"+clip.ID+"/views", nil).Expect(t, 204), "recordClipView")
-		viewer := cookieOf(res, "alloy_viewer")
+		viewer := res.Cookie("alloy_viewer")
 		if viewer == nil || viewer.MaxAge != 31536000 || !viewer.HttpOnly {
 			t.Fatalf("viewer cookie: %+v", viewer)
 		}
 		res = spectest.Check(t, anon.Do("POST", "/api/v1/clips/"+clip.ID+"/views", nil).Expect(t, 204), "recordClipView")
-		if cookieOf(res, "alloy_viewer") != nil {
+		if res.Cookie("alloy_viewer") != nil {
 			t.Errorf("viewer cookie re-issued to a viewer that has one")
 		}
 		if got := getClip(t, anon, clip.ID).ViewCount; got != before+2 {
@@ -948,7 +859,7 @@ func TestEndToEnd(t *testing.T) {
 		setPrivacy("unlisted")
 		getClip(t, bob.c, clip.ID)
 		fetch(t, anon, "/api/v1/clips/"+clip.ID+"/media/source", "getClipSource", 200)
-		if ids := listIDs(t, anon, "/api/v1/feed", "listFeed"); contains(ids, clip.ID) {
+		if ids := listIDs(t, anon, "/api/v1/feed", "listFeed"); slices.Contains(ids, clip.ID) {
 			t.Errorf("feed lists an unlisted clip")
 		}
 
@@ -959,10 +870,10 @@ func TestEndToEnd(t *testing.T) {
 				fetch(t, viewer, "/api/v1/clips/"+clip.ID+m.path, m.op, 404)
 			}
 			spectest.Check(t, viewer.Do("POST", "/api/v1/clips/"+clip.ID+"/views", nil).Expect(t, 404), "recordClipView")
-			if ids := listIDs(t, viewer, "/api/v1/users/alice/clips", "listUserClips"); contains(ids, clip.ID) {
+			if ids := listIDs(t, viewer, "/api/v1/users/alice/clips", "listUserClips"); slices.Contains(ids, clip.ID) {
 				t.Errorf("profile shows a private clip to another viewer")
 			}
-			if ids := listIDs(t, viewer, "/api/v1/tags/e2e/clips", "listTagClips"); contains(ids, clip.ID) {
+			if ids := listIDs(t, viewer, "/api/v1/tags/e2e/clips", "listTagClips"); slices.Contains(ids, clip.ID) {
 				t.Errorf("tag page shows a private clip")
 			}
 		}
@@ -995,7 +906,7 @@ func TestEndToEnd(t *testing.T) {
 				}
 			}
 		}
-		if ids := listIDs(t, alice.c, "/api/v1/users/alice/clips", "listUserClips"); !contains(ids, clip.ID) {
+		if ids := listIDs(t, alice.c, "/api/v1/users/alice/clips", "listUserClips"); !slices.Contains(ids, clip.ID) {
 			t.Errorf("owner's profile hides their private clip")
 		}
 
@@ -1022,7 +933,7 @@ func TestEndToEnd(t *testing.T) {
 		// While processing, the clip is the owner's alone again.
 		spectest.Check(t, bob.c.Get("/api/v1/clips/"+clip.ID).Expect(t, 404), "getClip")
 
-		queue.waitFor(t, transcodeTimeout, "the trimmed clip to settle on the stream", clipEvent(t, clip.ID, func(q queueEvent) bool {
+		queue.WaitFor(t, transcodeTimeout, "the trimmed clip to settle on the stream", clipEvent(t, clip.ID, func(q queueEvent) bool {
 			return q.Type == "upsert" && q.Clip.Status == "ready" && !q.Clip.EncodeActive
 		}))
 		after := waitSettled(t, alice.c, clip.ID)
@@ -1044,8 +955,8 @@ func TestEndToEnd(t *testing.T) {
 		if int64(len(orig.Body)) != *before.SourceSizeBytes {
 			t.Errorf("original changed by the trim: %d bytes, was %d", len(orig.Body), *before.SourceSizeBytes)
 		}
-		expectCode(t, spectest.Check(t, alice.c.Do("POST", "/api/v1/clips/"+clip.ID+"/trim",
-			map[string]any{"startMs": 500, "endMs": 2000}), "trimClip"), 400, "bad_request")
+		spectest.Check(t, alice.c.Do("POST", "/api/v1/clips/"+clip.ID+"/trim",
+			map[string]any{"startMs": 500, "endMs": 2000}), "trimClip").ExpectError(t, 400, "bad_request")
 		clip = after
 	})
 
@@ -1060,7 +971,7 @@ func TestEndToEnd(t *testing.T) {
 		if thumb.Header.Get("ETag") != `"thumb1-`+*posted.ThumbVersion+`"` {
 			t.Errorf("thumbnail ETag %q after the poster change", thumb.Header.Get("ETag"))
 		}
-		queue.waitFor(t, 10*time.Second, "the poster upsert", clipEvent(t, clip.ID, func(q queueEvent) bool {
+		queue.WaitFor(t, 10*time.Second, "the poster upsert", clipEvent(t, clip.ID, func(q queueEvent) bool {
 			return q.Type == "upsert" && q.Clip.ThumbVersion != nil && *q.Clip.ThumbVersion == *posted.ThumbVersion
 		}))
 
@@ -1088,7 +999,7 @@ func TestEndToEnd(t *testing.T) {
 			"tiers": []map[string]any{{"height": 144, "maxFps": 10, "maxrateKbps": 250, "og": true}},
 		})).Expect(t, 200), "updateAdminTranscodingConfig")
 		var after clipBody
-		eventually(t, transcodeTimeout, "the clip to move to the new ladder", func() (bool, string) {
+		testutil.Eventually(t, transcodeTimeout, "the clip to move to the new ladder", func() (bool, string) {
 			after = getClip(t, alice.c, clip.ID)
 			if after.Status != "ready" {
 				t.Fatalf("clip left ready during a background re-encode: %s", after.state())
@@ -1121,7 +1032,7 @@ func TestEndToEnd(t *testing.T) {
 		if ids := listIDs(t, anon, "/api/v1/games", "listGames"); len(ids) != 1 || ids[0] != uncategorised {
 			t.Errorf("games directory after detaching: %v", ids)
 		}
-		if ids := listIDs(t, anon, "/api/v1/feed?filter=game&gameId="+uncategorised, "listFeed"); !contains(ids, clip.ID) {
+		if ids := listIDs(t, anon, "/api/v1/feed?filter=game&gameId="+uncategorised, "listFeed"); !slices.Contains(ids, clip.ID) {
 			t.Errorf("uncategorised feed: %v", ids)
 		}
 		spectest.Check(t, alice.c.Do("PATCH", "/api/v1/clips/"+clip.ID, map[string]any{"gameId": gameID}).Expect(t, 200), "updateClip")
@@ -1167,24 +1078,24 @@ func TestEndToEnd(t *testing.T) {
 	})
 
 	step("deleting a clip removes its rows and files", func(t *testing.T) {
-		if files := x.clipFiles(shotClip.ID); len(files) == 0 {
+		if files := x.clipFiles(t, shotClip.ID); len(files) == 0 {
 			t.Fatalf("screenshot has no stored files before deletion")
 		}
 		spectest.Check(t, alice.c.Do("DELETE", "/api/v1/clips/"+shotClip.ID, nil).Expect(t, 204), "deleteClip")
 		spectest.Check(t, alice.c.Get("/api/v1/clips/"+shotClip.ID).Expect(t, 404), "getClip")
 		spectest.Check(t, alice.c.Do("DELETE", "/api/v1/clips/"+shotClip.ID, nil).Expect(t, 404), "deleteClip")
 		fetch(t, alice.c, "/api/v1/clips/"+shotClip.ID+"/media/source", "getClipSource", 404)
-		queue.waitFor(t, 10*time.Second, "a remove event", clipEvent(t, shotClip.ID, func(q queueEvent) bool { return q.Type == "remove" }))
+		queue.WaitFor(t, 10*time.Second, "a remove event", clipEvent(t, shotClip.ID, func(q queueEvent) bool { return q.Type == "remove" }))
 		for _, table := range []string{"clip where id", "clip_rendition where clip_id", "upload_ticket where target_id", "clip_tag where clip_id"} {
 			if n := x.count(t, `select count(*) from `+table+` = $1`, shotClip.ID); n != 0 {
 				t.Errorf("%d rows left in %s", n, table)
 			}
 		}
-		eventually(t, 30*time.Second, "the screenshot's files to be deleted", func() (bool, string) {
-			files := x.clipFiles(shotClip.ID)
+		testutil.Eventually(t, 30*time.Second, "the screenshot's files to be deleted", func() (bool, string) {
+			files := x.clipFiles(t, shotClip.ID)
 			return len(files) == 0, fmt.Sprint(files)
 		})
-		if ids := listIDs(t, x.browser(), "/api/v1/feed?media=image", "listFeed"); contains(ids, shotClip.ID) {
+		if ids := listIDs(t, x.browser(), "/api/v1/feed?media=image", "listFeed"); slices.Contains(ids, shotClip.ID) {
 			t.Errorf("feed lists a deleted clip")
 		}
 	})
@@ -1205,7 +1116,7 @@ func TestEndToEnd(t *testing.T) {
 		if img.Header.Get("Content-Type") != "image/webp" {
 			t.Errorf("avatar content type %q", img.Header.Get("Content-Type"))
 		}
-		if files := x.userFiles(alice.id); len(files) != 1 {
+		if files := x.userFiles(t, alice.id); len(files) != 1 {
 			t.Errorf("avatar files: %v", files)
 		}
 		spectest.Check(t, alice.c.Do("PUT", "/api/v1/me/avatar", []byte("not an image"), "Content-Type", "image/png").Expect(t, 400), "putMyAvatar")
@@ -1243,16 +1154,16 @@ func TestEndToEnd(t *testing.T) {
 		res := spectest.Check(t, alice.c.Do("POST", "/api/v1/clips", map[string]any{
 			"contentType": "image/png", "sizeBytes": len(shot), "title": "too big",
 		}), "createClip")
-		expectCode(t, res, 400, "validation_failed")
+		res.ExpectError(t, 400, "validation_failed")
 		spectest.Check(t, admin.c.Do("PUT", "/api/v1/admin/config/upload-limits", map[string]any{}).Expect(t, 200), "replaceAdminUploadLimits")
 
 		// A quota below usage + size refuses the next upload.
 		quota := usage.UsedBytes + int64(len(shot)) - 1
 		spectest.Check(t, admin.c.Do("PATCH", "/api/v1/admin/users/"+alice.id,
 			spectest.Request(t, "updateAdminUser", map[string]any{"storageQuotaBytes": quota})).Expect(t, 200), "updateAdminUser")
-		res = expectCode(t, spectest.Check(t, alice.c.Do("POST", "/api/v1/clips", map[string]any{
+		res = spectest.Check(t, alice.c.Do("POST", "/api/v1/clips", map[string]any{
 			"contentType": "image/png", "sizeBytes": len(shot), "title": "over quota",
-		}), "createClip"), 413, "storage_quota_exceeded")
+		}), "createClip").ExpectError(t, 413, "storage_quota_exceeded")
 		var quotaErr struct {
 			Error struct {
 				Details struct {
@@ -1286,7 +1197,7 @@ func TestEndToEnd(t *testing.T) {
 		spectest.Check(t, alice.c.Do("POST", "/api/v1/clips/"+pending.ClipID+"/upload/complete", nil).Expect(t, 204), "completeClipUpload")
 		spectest.Check(t, admin.c.Do("PATCH", "/api/v1/admin/users/"+alice.id,
 			map[string]any{"storageQuotaBytes": quota}).Expect(t, 200), "updateAdminUser")
-		expectCode(t, spectest.Check(t, alice.c.Do("POST", "/api/v1/clips/"+pending.ClipID+"/finalize", nil), "finalizeClip"), 413, "storage_quota_exceeded")
+		spectest.Check(t, alice.c.Do("POST", "/api/v1/clips/"+pending.ClipID+"/finalize", nil), "finalizeClip").ExpectError(t, 413, "storage_quota_exceeded")
 		if squeezed := getClip(t, alice.c, pending.ClipID); squeezed.Status != "failed" {
 			t.Errorf("clip refused at finalize: %s", squeezed.state())
 		}
@@ -1318,27 +1229,21 @@ func TestEndToEnd(t *testing.T) {
 	})
 
 	step("passkeys can be added and removed, never the last one", func(t *testing.T) {
-		var list struct {
-			Items []struct {
-				ID   string  `json:"id"`
-				Name *string `json:"name"`
-			} `json:"items"`
+		ids := listIDs(t, alice.c, "/api/v1/me/passkeys", "listMyPasskeys")
+		if len(ids) != 1 {
+			t.Fatalf("passkeys: %v", ids)
 		}
-		spectest.Check(t, alice.c.Get("/api/v1/me/passkeys").Expect(t, 200), "listMyPasskeys").JSON(t, &list)
-		if len(list.Items) != 1 {
-			t.Fatalf("passkeys: %+v", list.Items)
-		}
-		first := list.Items[0].ID
-		expectCode(t, spectest.Check(t, alice.c.Do("DELETE", "/api/v1/me/passkeys/"+first, nil), "deleteMyPasskey"), 400, "last_sign_in_method")
+		first := ids[0]
+		spectest.Check(t, alice.c.Do("DELETE", "/api/v1/me/passkeys/"+first, nil), "deleteMyPasskey").ExpectError(t, 400, "last_sign_in_method")
 
-		second := newAuthenticator(t)
-		opts := ceremonyOf(t, spectest.Check(t, alice.c.Do("POST", "/api/v1/me/passkeys/options", nil).Expect(t, 200), "startMyPasskeyRegistration"))
-		body := second.register(opts)
+		second := testutil.NewAuthenticator(t, e2ePublicURL)
+		opts := testutil.ReadCeremony(t, spectest.Check(t, alice.c.Do("POST", "/api/v1/me/passkeys/options", nil).Expect(t, 200), "startMyPasskeyRegistration"))
+		body := second.Register(opts)
 		body["name"] = "laptop"
 		spectest.Check(t, alice.c.Do("POST", "/api/v1/me/passkeys", spectest.Request(t, "createMyPasskey", body)).Expect(t, 201), "createMyPasskey")
-		spectest.Check(t, alice.c.Get("/api/v1/me/passkeys").Expect(t, 200), "listMyPasskeys").JSON(t, &list)
-		if len(list.Items) != 2 {
-			t.Fatalf("passkeys after adding: %+v", list.Items)
+		ids = listIDs(t, alice.c, "/api/v1/me/passkeys", "listMyPasskeys")
+		if len(ids) != 2 || ids[0] != first || ids[1] == first {
+			t.Fatalf("passkeys after adding: %v", ids)
 		}
 		spectest.Check(t, alice.c.Do("DELETE", "/api/v1/me/passkeys/"+first, nil).Expect(t, 204), "deleteMyPasskey")
 
@@ -1368,12 +1273,12 @@ func TestEndToEnd(t *testing.T) {
 
 		b := x.browser()
 		typed := strings.ToLower(strings.ReplaceAll(key.RecoveryKey, "-", " "))
-		opts := ceremonyOf(t, spectest.Check(t, b.Do("POST", "/api/v1/auth/recovery/options",
+		opts := testutil.ReadCeremony(t, spectest.Check(t, b.Do("POST", "/api/v1/auth/recovery/options",
 			spectest.Request(t, "startAccountRecovery", map[string]any{"username": " ALICE ", "recoveryKey": typed})).Expect(t, 200), "startAccountRecovery"))
-		third := newAuthenticator(t)
-		res := spectest.Check(t, b.Do("POST", "/api/v1/auth/recovery/verify", third.register(opts)).Expect(t, 200), "finishAccountRecovery")
+		third := testutil.NewAuthenticator(t, e2ePublicURL)
+		res := spectest.Check(t, b.Do("POST", "/api/v1/auth/recovery/verify", third.Register(opts)).Expect(t, 200), "finishAccountRecovery")
 		var recovered struct {
-			Session     sessionBody `json:"session"`
+			Session     identitytest.Session `json:"session"`
 			RecoveryKey struct {
 				RecoveryKey string `json:"recoveryKey"`
 			} `json:"recoveryKey"`
@@ -1382,7 +1287,7 @@ func TestEndToEnd(t *testing.T) {
 		if recovered.Session.User.ID != alice.id || recovered.RecoveryKey.RecoveryKey == "" || recovered.RecoveryKey.RecoveryKey == key.RecoveryKey {
 			t.Fatalf("recovery: %s", res.Body)
 		}
-		if who := x.whoami(t, oldSession); who != nil {
+		if who := identitytest.CurrentSession(t, oldSession); who != nil {
 			t.Errorf("session from before the recovery survived")
 		}
 		spectest.Check(t, oldSession.Get("/api/v1/me/storage").Expect(t, 401), "getMyStorage")
@@ -1404,26 +1309,26 @@ func TestEndToEnd(t *testing.T) {
 		if updated.Status != "disabled" {
 			t.Fatalf("status after suspension: %q", updated.Status)
 		}
-		if who := x.whoami(t, bob.c); who != nil {
+		if who := identitytest.CurrentSession(t, bob.c); who != nil {
 			t.Errorf("suspended user's session survived: %+v", who)
 		}
 		spectest.Check(t, bob.c.Get("/api/v1/me/storage").Expect(t, 401), "getMyStorage")
 		_, res := x.signIn(t, bob.auth)
-		expectCode(t, res, 403, "account_banned")
+		res.ExpectError(t, 403, "account_banned")
 		// A suspended author's clips are hidden from everyone but admins.
 		spectest.Check(t, x.browser().Get("/api/v1/clips/"+bobShot.ID).Expect(t, 404), "getClip")
 		fetch(t, alice.c, "/api/v1/clips/"+bobShot.ID+"/media/source", "getClipSource", 404)
-		if ids := listIDs(t, x.browser(), "/api/v1/feed?media=image", "listFeed"); contains(ids, bobShot.ID) {
+		if ids := listIDs(t, x.browser(), "/api/v1/feed?media=image", "listFeed"); slices.Contains(ids, bobShot.ID) {
 			t.Errorf("feed lists a suspended author's clip")
 		}
 		getClip(t, admin.c, bobShot.ID)
 		// The admin cannot suspend themselves out of the last admin seat.
-		expectCode(t, spectest.Check(t, admin.c.Do("PATCH", "/api/v1/admin/users/"+admin.id,
-			map[string]any{"status": "disabled"}), "updateAdminUser"), 400, "last_admin_sign_in")
+		spectest.Check(t, admin.c.Do("PATCH", "/api/v1/admin/users/"+admin.id,
+			map[string]any{"status": "disabled"}), "updateAdminUser").ExpectError(t, 400, "last_admin_sign_in")
 	})
 
 	step("an admin deletes a user with their clips", func(t *testing.T) {
-		if files := x.clipFiles(bobShot.ID); len(files) == 0 {
+		if files := x.clipFiles(t, bobShot.ID); len(files) == 0 {
 			t.Fatalf("bob's screenshot has no files")
 		}
 		views := getClip(t, alice.c, clip.ID).ViewCount
@@ -1440,8 +1345,8 @@ func TestEndToEnd(t *testing.T) {
 		if n := x.count(t, `select count(*) from "user" where id = $1`, bob.id); n != 0 {
 			t.Errorf("deleted user row survived")
 		}
-		eventually(t, 30*time.Second, "bob's files to be deleted", func() (bool, string) {
-			files := x.clipFiles(bobShot.ID)
+		testutil.Eventually(t, 30*time.Second, "bob's files to be deleted", func() (bool, string) {
+			files := x.clipFiles(t, bobShot.ID)
 			return len(files) == 0, fmt.Sprint(files)
 		})
 	})
@@ -1456,16 +1361,16 @@ func TestEndToEnd(t *testing.T) {
 		if disabled.DisabledAt == "" {
 			t.Fatalf("disable: %s", res.Body)
 		}
-		if who := x.whoami(t, dave); who != nil {
+		if who := identitytest.CurrentSession(t, dave); who != nil {
 			t.Fatalf("session survived disabling the account")
 		}
 		b, res := x.signIn(t, daveAuth)
-		expectCode(t, res, 409, "account_reactivation_required")
-		if c := cookieOf(res, "alloy_account_reactivation"); c == nil || c.Path != "/api/v1/auth/reactivate" || c.MaxAge != 600 {
+		res.ExpectError(t, 409, "account_reactivation_required")
+		if c := res.Cookie("alloy_account_reactivation"); c == nil || c.Path != "/api/v1/auth/reactivate" || c.MaxAge != 600 {
 			t.Fatalf("reactivation cookie: %+v", c)
 		}
 		spectest.Check(t, b.Do("POST", "/api/v1/auth/reactivate", nil).Expect(t, 200), "reactivateAccount")
-		if who := x.whoami(t, b); who == nil || who.User.Status != "active" {
+		if who := identitytest.CurrentSession(t, b); who == nil || who.User.Status != "active" {
 			t.Fatalf("session after reactivation: %+v", who)
 		}
 		spectest.Check(t, b.Do("POST", "/api/v1/auth/reactivate", nil).Expect(t, 400), "reactivateAccount")
@@ -1474,7 +1379,7 @@ func TestEndToEnd(t *testing.T) {
 	step("deleting an account removes its clips and files", func(t *testing.T) {
 		// Alice still owns the trimmed video, with renditions, a cut, a
 		// waveform and a thumbnail on disk.
-		if files := x.clipFiles(clip.ID); len(files) < 4 {
+		if files := x.clipFiles(t, clip.ID); len(files) < 4 {
 			t.Fatalf("video files before account deletion: %v", files)
 		}
 		// And an upload in progress.
@@ -1487,10 +1392,10 @@ func TestEndToEnd(t *testing.T) {
 		spectest.Check(t, alice.c.Do("PUT", "/api/v1/clips/"+pending.ClipID+"/upload/parts/1", video).Expect(t, 204), "uploadClipPart")
 
 		res := spectest.Check(t, alice.c.Do("DELETE", "/api/v1/me", nil).Expect(t, 204), "deleteMe")
-		if c := cookieOf(res, "alloy_session"); c == nil || c.MaxAge >= 0 {
+		if c := res.Cookie("alloy_session"); c == nil || c.MaxAge >= 0 {
 			t.Errorf("account deletion did not clear the session cookie: %v", res.Header.Values("Set-Cookie"))
 		}
-		queue.waitFor(t, 10*time.Second, "a remove event for the video", clipEvent(t, clip.ID, func(q queueEvent) bool { return q.Type == "remove" }))
+		queue.WaitFor(t, 10*time.Second, "a remove event for the video", clipEvent(t, clip.ID, func(q queueEvent) bool { return q.Type == "remove" }))
 		spectest.Check(t, admin.c.Get("/api/v1/clips/"+clip.ID).Expect(t, 404), "getClip")
 		spectest.Check(t, x.browser().Get("/api/v1/users/alice").Expect(t, 404), "getUserProfile")
 		if n := x.count(t, `select count(*) from "user" where id = $1`, alice.id); n != 0 {
@@ -1499,8 +1404,8 @@ func TestEndToEnd(t *testing.T) {
 		if n := x.count(t, `select count(*) from clip where author_id = $1`, alice.id); n != 0 {
 			t.Errorf("%d clips survived the account", n)
 		}
-		eventually(t, 30*time.Second, "the video's files and the avatar to be deleted", func() (bool, string) {
-			files := append(append(x.clipFiles(clip.ID), x.clipFiles(pending.ClipID)...), x.userFiles(alice.id)...)
+		testutil.Eventually(t, 30*time.Second, "the video's files and the avatar to be deleted", func() (bool, string) {
+			files := append(append(x.clipFiles(t, clip.ID), x.clipFiles(t, pending.ClipID)...), x.userFiles(t, alice.id)...)
 			return len(files) == 0, fmt.Sprint(files)
 		})
 		_, res = x.signIn(t, alice.auth)

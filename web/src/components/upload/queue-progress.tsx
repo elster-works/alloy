@@ -10,7 +10,7 @@ import {
 } from "@ui-sdk/solid/progress"
 import { Show } from "solid-js"
 
-import type { EncodeStage } from "@/api/schema.gen"
+import type { EncodeStage, QueueClip } from "@/api/schema.gen"
 import { t } from "@/i18n"
 import { useActionFeedback } from "@/lib/use-action-feedback"
 import { Button } from "@/ui/components/button"
@@ -29,31 +29,44 @@ import {
 } from "@/ui/lib/media-frame"
 import { cn } from "@/ui/lib/utils"
 
-import { isCompletedQueueStatus, type QueueItem } from "./upload-queue-types"
+import type { QueueItem } from "./upload-queue-types"
 
-/**
- * Localized stage label for an encode run, shared by the upload queue
- * mapping, the library cards, the clip editor's processing notice, and the
- * watch-page overlay so every surface reads the same wording. (The header
- * pill deliberately excludes encode runs — processing progress is contextual
- * to the clip and library views.) Tier metadata is only shown for the
- * per-tier encoding stage; everything else collapses to a single verb.
- */
+/** The queue and editor show the same stage, even on a background re-encode. */
+export function encodeProgress(
+  row: Pick<
+    QueueClip,
+    | "status"
+    | "encodeProgress"
+    | "encodeStage"
+    | "encodeTier"
+    | "encodeTierIndex"
+    | "encodeTierCount"
+  >,
+) {
+  return {
+    progress: Math.max(0, Math.min(100, Math.floor(row.encodeProgress))),
+    label:
+      row.status === "ready" && !row.encodeStage
+        ? t("Re-encoding")
+        : encodeStageLabel(row),
+  }
+}
+
 export function encodeStageLabel(input: {
-  stage: EncodeStage | null
-  tier?: string | null
-  tierIndex?: number | null
-  tierCount?: number | null
+  encodeStage: EncodeStage | null
+  encodeTier?: string | null
+  encodeTierIndex?: number | null
+  encodeTierCount?: number | null
 }): string {
-  switch (input.stage) {
+  switch (input.encodeStage) {
     case "downloading":
       return t("Downloading")
     case "encoding":
-      if (input.tier && input.tierIndex && input.tierCount) {
+      if (input.encodeTier && input.encodeTierIndex && input.encodeTierCount) {
         return t("Encoding {tier} ({index}/{count})", {
-          tier: input.tier,
-          index: input.tierIndex,
-          count: input.tierCount,
+          tier: input.encodeTier,
+          index: input.encodeTierIndex,
+          count: input.encodeTierCount,
         })
       }
       return t("Encoding")
@@ -116,9 +129,7 @@ export function QueueProgressBar(props: {
  */
 export function QueueItemRow(props: { item: QueueItem }) {
   const failed = () => props.item.status === "failed"
-  const done = () => isCompletedQueueStatus(props.item.status)
-  const inProgress = () => !failed() && !done()
-  const showBar = () => inProgress() && props.item.showProgress !== false
+  const showBar = () => props.item.status === "uploading"
   const tone = () => queueItemTone(props.item)
   return (
     <article class="group/row border-border hover:bg-surface-raised/60 relative flex flex-col gap-2 rounded-md border-b px-2 py-2.5 transition-colors last:border-b-0">
@@ -128,23 +139,16 @@ export function QueueItemRow(props: { item: QueueItem }) {
           <div class="text-foreground truncate text-sm leading-tight font-semibold tracking-[var(--tracking-tight)]">
             {props.item.title}
           </div>
-          <Show when={props.item.label}>
-            <div class="flex min-w-0 items-center gap-1.5 text-xs font-medium">
-              <span class={cn("truncate", tone().label)}>
-                {props.item.label}
+          <div class="flex min-w-0 items-center gap-1.5 text-xs font-medium">
+            <span class={cn("truncate", tone().label)}>{props.item.label}</span>
+            <Show when={showBar() && props.item.progress !== null}>
+              <span
+                class={cn("shrink-0 font-semibold tabular-nums", tone().label)}
+              >
+                {props.item.progress}%
               </span>
-              <Show when={showBar() && !props.item.indeterminate}>
-                <span
-                  class={cn(
-                    "shrink-0 font-semibold tabular-nums",
-                    tone().label,
-                  )}
-                >
-                  {Math.round(props.item.progress)}%
-                </span>
-              </Show>
-            </div>
-          </Show>
+            </Show>
+          </div>
           <Show when={failed() && props.item.detail}>
             <div class="text-destructive/90 line-clamp-2 text-xs leading-snug font-medium">
               {props.item.detail}
@@ -157,9 +161,9 @@ export function QueueItemRow(props: { item: QueueItem }) {
       </div>
       <Show when={showBar()}>
         <QueueProgressBar
-          value={props.item.progress}
-          indeterminate={props.item.indeterminate}
-          label={props.item.label ?? props.item.title}
+          value={props.item.progress ?? 0}
+          indeterminate={props.item.progress === null}
+          label={props.item.label}
           indicatorClassName={tone().bar}
         />
       </Show>
@@ -174,14 +178,13 @@ function queueItemTone(item: QueueItem) {
   if (item.phase === "processing") {
     return { label: "text-warning", bar: "bg-warning" }
   }
-  if (isCompletedQueueStatus(item.status)) {
+  if (item.status === "published") {
     return { label: "text-success", bar: "bg-success" }
   }
   return { label: "text-accent", bar: "bg-accent" }
 }
 
 function QueueThumb(props: { item: QueueItem }) {
-  const thumb = () => props.item.thumbUrl ?? props.item.thumbFallbackUrl ?? null
   return (
     <div
       class={cn(
@@ -193,20 +196,15 @@ function QueueThumb(props: { item: QueueItem }) {
         seed={props.item.hue}
         blurHash={props.item.thumbBlurHash}
       />
-      <Show when={thumb()}>
+      <Show when={props.item.thumbUrl}>
         {(src) => (
           <img
             src={src()}
-            srcset={
-              src() === props.item.thumbUrl
-                ? (props.item.thumbSrcSet ?? undefined)
-                : undefined
-            }
+            srcset={props.item.thumbSrcSet ?? undefined}
             sizes="72px"
             alt=""
             aria-hidden="true"
             class={CLIP_MEDIA_CLASS}
-            onLoad={() => props.item.onThumbLoad?.()}
           />
         )}
       </Show>
@@ -215,8 +213,6 @@ function QueueThumb(props: { item: QueueItem }) {
 }
 
 function QueueItemActions(props: { item: QueueItem }) {
-  const failed = () => props.item.status === "failed"
-  const completed = () => isCompletedQueueStatus(props.item.status)
   return (
     <>
       <Show when={props.item.onOpen}>
@@ -229,7 +225,7 @@ function QueueItemActions(props: { item: QueueItem }) {
       <Show when={props.item.onCopyLink}>
         {(onCopy) => <QueueCopyButton onCopy={() => onCopy()()} />}
       </Show>
-      <Show when={failed() && props.item.onRetry}>
+      <Show when={props.item.onRetry}>
         <QueueIconButton
           label={t("Retry")}
           onClick={() => props.item.onRetry?.()}
@@ -237,7 +233,7 @@ function QueueItemActions(props: { item: QueueItem }) {
           <RefreshCwIcon />
         </QueueIconButton>
       </Show>
-      <Show when={props.item.onCancel && !failed() && !completed()}>
+      <Show when={props.item.onCancel}>
         <QueueIconButton
           label={t("Cancel")}
           onClick={() => props.item.onCancel?.()}

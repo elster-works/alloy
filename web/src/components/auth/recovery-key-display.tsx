@@ -68,12 +68,8 @@ export function RecoveryKeyDisplay(props: {
         throw new Error(t("Couldn't save the recovery key"))
       }
     }, t("Couldn't save the recovery key"))
-  const error = () => {
-    const copied = copyFeedback.feedback()
-    if (copied.state === "error") return copied.message
-    const saved = saveFeedback.feedback()
-    return saved.state === "error" ? saved.message : null
-  }
+  const error = () =>
+    copyFeedback.feedback().message ?? saveFeedback.feedback().message
 
   return (
     <div class="flex flex-col gap-3">

@@ -34,20 +34,14 @@ func TestStatementsPerRead(t *testing.T) {
 	ctx := context.Background()
 	url := testutil.DatabaseURL(t)
 	cfg, err := pgxpool.ParseConfig(url)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	counter := &statementCounter{}
 	cfg.ConnConfig.Tracer = counter
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	t.Cleanup(pool.Close)
 	plain, err := db.Open(ctx, url, 2)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	t.Cleanup(plain.Close)
 
 	sgdb := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -60,33 +54,25 @@ func TestStatementsPerRead(t *testing.T) {
 		Logger:      logx.Discard(),
 	})
 	t.Cleanup(gameService.Close)
-	svc := New(Options{Pool: pool, Clips: clips.NewStore(pool), Games: gameService, Logger: logx.Discard()})
+	svc := New(pool, gameService, logx.Discard())
 
 	author := testutil.CreateUser(t, plain, testutil.UserOptions{Username: "author"})
 	viewer := testutil.CreateUser(t, plain, testutil.UserOptions{Username: "viewer"})
 	testutil.CreateUser(t, plain, testutil.UserOptions{Username: "empty"})
 	var gameID string
-	if err := plain.QueryRow(ctx,
+	testutil.NoError(t, plain.QueryRow(ctx,
 		`insert into game (steamgriddb_id, name, slug, refresh_after) values (101, 'Alpha', 'alpha', now() + interval '1 day') returning id`,
-	).Scan(&gameID); err != nil {
-		t.Fatal(err)
-	}
+	).Scan(&gameID))
 	for i := range 3 {
 		var clipID string
-		if err := plain.QueryRow(ctx,
+		testutil.NoError(t, plain.QueryRow(ctx,
 			`insert into clip (author_id, title, status, privacy, game_id, published_at, source_key)
 			 values ($1, $2, 'ready', 'public', $3, now() - make_interval(hours => $4), 'k')
 			 returning id`, author.ID, fmt.Sprintf("alpha clip %d", i), gameID, i+1,
-		).Scan(&clipID); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := plain.Exec(ctx, `insert into clip_tag (clip_id, tag) values ($1, 'ace')`, clipID); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := plain.Exec(ctx,
-			`insert into clip_view (clip_id, viewer_key, user_id) values ($1, 'v', $2)`, clipID, viewer.ID); err != nil {
-			t.Fatal(err)
-		}
+		).Scan(&clipID))
+		testutil.Exec(t, plain, `insert into clip_tag (clip_id, tag) values ($1, 'ace')`, clipID)
+		testutil.Exec(t, plain,
+			`insert into clip_view (clip_id, viewer_key, user_id) values ($1, 'v', $2)`, clipID, viewer.ID)
 	}
 
 	cases := []struct {
@@ -116,8 +102,8 @@ func TestStatementsPerRead(t *testing.T) {
 		}},
 		// Clips (here all four ranks, as three hits leave the page of eight
 		// short, then the page load), users and local games, plus the
-		// SteamGridDB hits' counts and their catalogue rows.
-		{"search", 9, func() (int, error) {
+		// SteamGridDB matches with their counts.
+		{"search", 8, func() (int, error) {
 			r, err := svc.Search(ctx, "alpha", 8)
 			if err != nil {
 				return 0, err

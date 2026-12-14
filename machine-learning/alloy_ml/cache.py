@@ -59,7 +59,7 @@ class ModelCache:
         self._preload_tasks: set[asyncio.Task[None]] = set()
 
     def loaded_models(self) -> list[str]:
-        return sorted(self._entries.keys())
+        return sorted(self._entries)
 
     async def start(self) -> None:
         """Clear interrupted downloads and start the TTL sweeper when TTL unloading is on."""
@@ -75,7 +75,7 @@ class ModelCache:
 
     async def stop(self) -> None:
         """Cancel downloads, stop the TTL sweeper, unload every model, close the worker pool."""
-        for task in list(self._preload_tasks):
+        for task in self._preload_tasks:
             task.cancel()
         await asyncio.gather(*self._preload_tasks, return_exceptions=True)
         await self._store.stop()
@@ -85,7 +85,7 @@ class ModelCache:
             await asyncio.gather(self._sweeper_task, return_exceptions=True)
             self._sweeper_task = None
 
-        self._executor.shutdown(wait=True, cancel_futures=False)
+        self._executor.shutdown()
         for name in list(self._entries):
             self._unload(name)
 
@@ -145,7 +145,9 @@ class ModelCache:
         the background and this raises ModelDownloadingError.
         """
         ref = parse_model_name(model_name)
-        entry = await self._acquire_entry(ref)
+        # No await between looking up the model and pinning it for the worker.
+        entry = self._entries.get(ref.name) or await self._load(ref)
+        entry.in_use += 1
         prediction = asyncio.get_running_loop().run_in_executor(
             self._executor,
             lambda: entry.model.predict(
@@ -160,10 +162,6 @@ class ModelCache:
         prediction.add_done_callback(lambda _: self._release_entry(entry))
         return await asyncio.shield(prediction)
 
-    async def _load(self, ref: ModelRef) -> None:
-        entry = await self._acquire_entry(ref)
-        self._release_entry(entry)
-
     async def _load_after_download(self, ref: ModelRef) -> None:
         await self._store.wait_for_download(ref)
         try:
@@ -173,14 +171,13 @@ class ModelCache:
         except Exception:
             logger.exception("Cannot preload model '%s'", ref.name)
 
-    async def _acquire_entry(self, ref: ModelRef) -> _CachedEntry:
+    async def _load(self, ref: ModelRef) -> _CachedEntry:
         model_name = ref.name
         # Only loading awaits work. Concurrent callers share the lock for
         # that load, then the weak reference lets it go.
         async with self._locks.setdefault(model_name, asyncio.Lock()):
             entry = self._entries.get(model_name)
             if entry is not None:
-                entry.in_use += 1
                 entry.last_used = time.monotonic()
                 return entry
 
@@ -194,11 +191,7 @@ class ModelCache:
                     intra_op_threads=self._settings.machine_learning_model_intra_op_threads,
                 ),
             )
-            entry = _CachedEntry(
-                model=classifier,
-                last_used=time.monotonic(),
-                in_use=1,
-            )
+            entry = _CachedEntry(classifier, time.monotonic())
             self._entries[model_name] = entry
             logger.info(
                 "Loaded model '%s' from %s with providers %s",

@@ -24,17 +24,28 @@ type Ticket struct {
 	ExpectedBytes int64
 	ExpiresAt     time.Time
 	UsedAt        *time.Time
-	CreatedAt     time.Time
 }
 
-func (t *Ticket) state() ticketState {
-	return ticketState{ExpiresAt: t.ExpiresAt, UsedAt: t.UsedAt}
+func (t *Ticket) matches(object storage.Info) bool {
+	return t.ExpectedBytes == object.Size && t.ContentType == object.ContentType
 }
 
-const ticketColumns = `id, owner_id, target_id, storage_key, content_type, expected_bytes, expires_at, used_at, created_at`
+func (t *Ticket) acceptsBytes(now time.Time) bool {
+	return t.UsedAt == nil && t.ExpiresAt.After(now)
+}
+
+// Completion replaces the original expiry with the clip's grace deadline.
+func (t *Ticket) canFinalize(deadline *time.Time, now time.Time) bool {
+	if t.UsedAt == nil {
+		return t.ExpiresAt.After(now)
+	}
+	return deadline != nil && deadline.After(now)
+}
+
+const ticketColumns = `id, owner_id, target_id, storage_key, content_type, expected_bytes, expires_at, used_at`
 
 func (t *Ticket) scanTargets() []any {
-	return []any{&t.ID, &t.OwnerID, &t.TargetID, &t.StorageKey, &t.ContentType, &t.ExpectedBytes, &t.ExpiresAt, &t.UsedAt, &t.CreatedAt}
+	return []any{&t.ID, &t.OwnerID, &t.TargetID, &t.StorageKey, &t.ContentType, &t.ExpectedBytes, &t.ExpiresAt, &t.UsedAt}
 }
 
 // SelectVideoTicket returns the clip's upload ticket, limited to ownerID's
@@ -47,7 +58,7 @@ func SelectVideoTicket(ctx context.Context, q db.Querier, clipID, ownerID string
 		 where target_id = $1 and ($2::uuid is null or owner_id = $2::uuid)
 		 order by created_at desc, id desc
 		 limit 1`,
-		clipID, nullableID(ownerID),
+		clipID, db.NullIfEmpty(ownerID),
 	).Scan(t.scanTargets()...)
 	if db.IsNoRows(err) {
 		return nil, nil
@@ -56,13 +67,6 @@ func SelectVideoTicket(ctx context.Context, q db.Querier, clipID, ownerID string
 		return nil, fmt.Errorf("select upload ticket: %w", err)
 	}
 	return &t, nil
-}
-
-func nullableID(id string) *string {
-	if id == "" {
-		return nil
-	}
-	return &id
 }
 
 // createUploadTicket inserts the clip's ticket inside the initiate
@@ -82,20 +86,20 @@ func createUploadTicket(ctx context.Context, tx pgx.Tx, t Ticket) error {
 // usableVideoTicket re-reads the ticket that exactly matches the clip's
 // declared source and reports whether it may still finalize.
 func usableVideoTicket(ctx context.Context, q db.Querier, clipID, storageKey, contentType string, expectedBytes int64, uploadCleanupAt *time.Time, now time.Time) (bool, error) {
-	var state ticketState
+	var ticket Ticket
 	err := q.QueryRow(ctx,
 		`select expires_at, used_at from upload_ticket
 		 where target_id = $1 and storage_key = $2 and content_type = $3 and expected_bytes = $4
 		 limit 1`,
 		clipID, storageKey, contentType, expectedBytes,
-	).Scan(&state.ExpiresAt, &state.UsedAt)
+	).Scan(&ticket.ExpiresAt, &ticket.UsedAt)
 	if db.IsNoRows(err) {
 		return false, nil
 	}
 	if err != nil {
 		return false, fmt.Errorf("select upload ticket: %w", err)
 	}
-	return uploadTicketCanFinalize(state, uploadCleanupAt, now), nil
+	return ticket.canFinalize(uploadCleanupAt, now), nil
 }
 
 // markUploadTicketUsed marks one accepted ticket used inside its caller's
@@ -117,7 +121,7 @@ func markUploadTicketUsed(ctx context.Context, tx pgx.Tx, ticketID string, usedA
 }
 
 // cleanupExpectation optionally pins the clip's upload deadline for
-// markUploadTicketUsedAndExtendDeadline: unchecked, null, or one instant.
+// adoptUpload: unchecked, null, or one instant.
 type cleanupExpectation struct {
 	check bool
 	at    *time.Time
@@ -129,17 +133,17 @@ func expectCleanupAt(at *time.Time) cleanupExpectation {
 
 var errUploadCompletionOwnershipChanged = errors.New("upload completion ownership changed")
 
-// markUploadTicketUsedAndExtendDeadline persists byte completion and the
+// adoptUpload persists byte completion and the
 // pending clip's grace deadline atomically. The upload gate the caller holds
 // keeps cleanup and finalize out until both changes are committed. It
 // reports false when the ticket was already used or gone, or when the clip
 // is no longer pending (with the expected deadline).
-func (s *Service) markUploadTicketUsedAndExtendDeadline(ctx context.Context, ticketID string, uploadTTLSec int, expected cleanupExpectation) (bool, error) {
+func (s *Service) adoptUpload(ctx context.Context, ticketID string, uploadTTLSec int, expected cleanupExpectation) (bool, error) {
 	// Millisecond stamps, so a deadline read back compares equal to the one
 	// computed here.
 	usedAt := time.Now().Truncate(time.Millisecond)
-	cleanupAt := completedUploadDeadline(usedAt, uploadTTLSec)
-	err := db.Tx(ctx, s.pool, func(tx pgx.Tx) error {
+	cleanupAt := usedAt.Add(time.Duration(uploadTTLSec) * time.Second)
+	err := db.Tx(ctx, s.deps.Pool, func(tx pgx.Tx) error {
 		targetID, err := markUploadTicketUsed(ctx, tx, ticketID, usedAt)
 		if err != nil {
 			return err
@@ -147,19 +151,16 @@ func (s *Service) markUploadTicketUsedAndExtendDeadline(ctx context.Context, tic
 		if targetID == "" {
 			return errUploadCompletionOwnershipChanged
 		}
-		var id string
-		err = tx.QueryRow(ctx,
+		changed, err := tx.Exec(ctx,
 			`update clip set upload_cleanup_at = greatest(upload_cleanup_at, $2)
 			 where id = $1 and status = 'pending'
-			   and (not $3::bool or upload_cleanup_at is not distinct from $4::timestamptz)
-			 returning id`,
-			targetID, cleanupAt, expected.check, expected.at,
-		).Scan(&id)
-		if db.IsNoRows(err) {
-			return errUploadCompletionOwnershipChanged
-		}
+			   and (not $3::bool or upload_cleanup_at is not distinct from $4::timestamptz)`,
+			targetID, cleanupAt, expected.check, expected.at)
 		if err != nil {
 			return fmt.Errorf("extend upload deadline: %w", err)
+		}
+		if changed.RowsAffected() == 0 {
+			return errUploadCompletionOwnershipChanged
 		}
 		return nil
 	})

@@ -16,6 +16,8 @@ import (
 	"math/big"
 	"testing"
 	"time"
+
+	"github.com/zekurio/alloy/server/internal/testutil"
 )
 
 // A software authenticator for tests: it makes registration and assertion
@@ -105,9 +107,7 @@ func newAuthenticator(t testing.TB, alg int) *softAuthenticator {
 	default:
 		t.Fatalf("unsupported alg %d", alg)
 	}
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	id := make([]byte, 16)
 	_, _ = rand.Read(id)
 	return &softAuthenticator{
@@ -136,8 +136,6 @@ func (a *softAuthenticator) coseKey() []byte {
 	}
 	panic("unreachable")
 }
-
-func (a *softAuthenticator) storedKey() string { return encodeBase64URL(a.coseKey()) }
 
 // sign signs data with the authenticator's algorithm, ECDSA in ASN.1 form.
 func (a *softAuthenticator) sign(data []byte) []byte {
@@ -251,9 +249,7 @@ func decodeRegistration(t testing.TB, body any) *RegistrationResponse {
 	t.Helper()
 	raw, _ := json.Marshal(body)
 	var resp RegistrationResponse
-	if err := json.Unmarshal(raw, &resp); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, json.Unmarshal(raw, &resp))
 	return &resp
 }
 
@@ -304,9 +300,7 @@ func decodeAuthentication(t testing.TB, body any) *AuthenticationResponse {
 	t.Helper()
 	raw, _ := json.Marshal(body)
 	var resp AuthenticationResponse
-	if err := json.Unmarshal(raw, &resp); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, json.Unmarshal(raw, &resp))
 	return &resp
 }
 
@@ -314,9 +308,7 @@ func decodeAuthentication(t testing.TB, body any) *AuthenticationResponse {
 func attestationCert(t testing.TB, mutate func(*x509.Certificate)) (*ecdsa.PrivateKey, []byte) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	tmpl := &x509.Certificate{
 		SerialNumber: big.NewInt(1),
 		Subject: pkix.Name{
@@ -331,9 +323,7 @@ func attestationCert(t testing.TB, mutate func(*x509.Certificate)) (*ecdsa.Priva
 		mutate(tmpl)
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	return key, der
 }
 

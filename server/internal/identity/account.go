@@ -183,13 +183,21 @@ type AdminUserPatch struct {
 // method. Disabling is a suspension, and every session of the user ends
 // after the commit. found is false when the account does not exist.
 //
-// The handler guards a status: active change against a running account
-// deletion (account_deletion_in_progress), then reads the AdminUser row.
+// During deletion, other changes may proceed but reactivation must fail.
 func (s *Service) UpdateUserAsAdmin(ctx context.Context, userID string, patch AdminUserPatch) (found bool, err error) {
+	activating := patch.Status != nil && *patch.Status == StatusActive
+	disabling := patch.Status != nil && *patch.Status == StatusDisabled
+	if activating {
+		done := s.deletions.BeginActivity(userID)
+		if done == nil {
+			return false, deletionPending()
+		}
+		defer done()
+	}
 	if patch.Role != nil && !validRole(*patch.Role) {
 		return false, fmt.Errorf("identity: invalid role %q", *patch.Role)
 	}
-	if patch.Status != nil && *patch.Status != StatusActive && *patch.Status != StatusDisabled {
+	if patch.Status != nil && !activating && !disabling {
 		return false, fmt.Errorf("identity: invalid status %q", *patch.Status)
 	}
 	err = s.adminAccessTx(ctx, func(tx pgx.Tx) error {
@@ -198,57 +206,39 @@ func (s *Service) UpdateUserAsAdmin(ctx context.Context, userID string, patch Ad
 			return err
 		}
 		found = true
-		nextRole, nextStatus := current.Role, current.Status
-		if patch.Role != nil {
-			nextRole = *patch.Role
+		if activating && current.Deleting {
+			return deletionPending()
 		}
-		if patch.Status != nil {
-			nextStatus = *patch.Status
-			if nextStatus == StatusActive && current.Deleting {
-				return deletionPending()
-			}
-		}
-		losesAdminAccess := current.Role == RoleAdmin && current.Status == StatusActive &&
-			(nextRole != RoleAdmin || nextStatus != StatusActive)
-		if losesAdminAccess {
+		demoting := patch.Role != nil && *patch.Role != RoleAdmin
+		if current.Role == RoleAdmin && current.Status == StatusActive && (demoting || disabling) {
 			if err := s.assertCanRemoveAdmin(ctx, tx, userID); err != nil {
 				return err
 			}
 		}
 
 		now := s.now()
-		sets := []string{"updated_at = $2"}
-		args := []any{userID, now}
-		add := func(column string, value any) {
-			args = append(args, value)
-			sets = append(sets, fmt.Sprintf("%s = $%d", column, len(args)))
+		next := current.AccountState
+		switch {
+		case activating:
+			next = activeState()
+		case disabling:
+			next = current.disabled(DisabledByAdministrator, now)
 		}
-		if patch.Role != nil {
-			add("role", *patch.Role)
-		}
-		if patch.Status != nil {
-			next := activeState()
-			if *patch.Status == StatusDisabled {
-				next = current.disabled(DisabledByAdministrator, now)
-			}
-			add("status", next.Status)
-			add("disabled_at", next.DisabledAt)
-			add("admin_suspended_at", next.AdminSuspendedAt)
-		}
-		if patch.StorageQuotaBytes.Set {
-			add("storage_quota_bytes", patch.StorageQuotaBytes.Ptr())
-		}
-		_, err = tx.Exec(ctx, `update "user" set `+strings.Join(sets, ", ")+` where id = $1`, args...)
+		_, err = tx.Exec(ctx, `
+			update "user" set updated_at = $2, role = coalesce($3, role),
+				status = $4, disabled_at = $5, admin_suspended_at = $6,
+				storage_quota_bytes = case when $7 then $8 else storage_quota_bytes end
+			where id = $1`,
+			userID, now, patch.Role, next.Status, next.DisabledAt, next.AdminSuspendedAt,
+			patch.StorageQuotaBytes.Set, patch.StorageQuotaBytes.Ptr())
 		return err
 	})
 	if err != nil || !found {
 		return found, err
 	}
 	// A disabled account must not keep live sessions.
-	if patch.Status != nil && *patch.Status == StatusDisabled {
-		if err := auth.DeleteAllForUser(ctx, s.pool, userID); err != nil {
-			return true, err
-		}
+	if disabling {
+		return true, auth.DeleteAllForUser(ctx, s.pool, userID)
 	}
 	return true, nil
 }
@@ -271,10 +261,12 @@ const (
 
 // ReactivateSelf sets a self-disabled account back to active. It rewrites
 // the row (and bumps updated_at) even for an account that is already active.
-//
-// Callers guard it against a running account deletion: reactivateMe
-// answers account_deletion_in_progress, reactivateAccount too.
 func (s *Service) ReactivateSelf(ctx context.Context, userID string) (ReactivationResult, error) {
+	done := s.deletions.BeginActivity(userID)
+	if done == nil {
+		return 0, deletionPending()
+	}
+	defer done()
 	return db.TxValue(ctx, s.pool, func(tx pgx.Tx) (ReactivationResult, error) {
 		row, err := lockAccountState(ctx, tx, userID)
 		if err != nil {
@@ -294,8 +286,7 @@ func (s *Service) ReactivateSelf(ctx context.Context, userID string) (Reactivati
 }
 
 // ReactivateMe is reactivateMe for a session still signed in to a disabled
-// account. A suspended account gets AccountBanned. The caller holds the
-// account-deletion guard around it.
+// account. A suspended account gets AccountBanned.
 func (s *Service) ReactivateMe(ctx context.Context, userID string) error {
 	result, err := s.ReactivateSelf(ctx, userID)
 	if err != nil {
@@ -336,7 +327,7 @@ func assertUsernameAvailable(ctx context.Context, q db.Querier, username, exclud
 	var taken bool
 	err := q.QueryRow(ctx,
 		`select exists (select 1 from "user" where lower(username) = $1 and ($2::uuid is null or id <> $2::uuid))`,
-		strings.ToLower(username), nullableID(excludeUserID),
+		strings.ToLower(username), db.NullIfEmpty(excludeUserID),
 	).Scan(&taken)
 	if err != nil {
 		return err
@@ -345,13 +336,6 @@ func assertUsernameAvailable(ctx context.Context, q db.Querier, username, exclud
 		return UsernameTaken()
 	}
 	return nil
-}
-
-func nullableID(id string) *string {
-	if id == "" {
-		return nil
-	}
-	return &id
 }
 
 // ProfilePatch is the updateMe body. Nil fields are left alone.
@@ -366,12 +350,8 @@ type ProfilePatch struct {
 // unchanged) and free; the display name is normalized, "" clearing it.
 // Every call bumps updated_at.
 func (s *Service) UpdateProfile(ctx context.Context, userID string, patch ProfilePatch) (*auth.User, error) {
-	sets := []string{"updated_at = $2"}
-	args := []any{userID, s.now()}
-	add := func(column string, value any) {
-		args = append(args, value)
-		sets = append(sets, fmt.Sprintf("%s = $%d", column, len(args)))
-	}
+	now := s.now()
+	var displayName *string
 	if patch.Username != nil {
 		username, err := NormalizeUsername(*patch.Username)
 		if err != nil {
@@ -383,22 +363,22 @@ func (s *Service) UpdateProfile(ctx context.Context, userID string, patch Profil
 		if err := assertUsernameAvailable(ctx, s.pool, username, userID); err != nil {
 			return nil, err
 		}
-		add("username", username)
+		patch.Username = &username
 	}
 	if patch.DisplayName != nil {
-		name, err := NormalizeDisplayName(*patch.DisplayName)
+		var err error
+		displayName, err = NormalizeDisplayName(*patch.DisplayName)
 		if err != nil {
 			return nil, err
 		}
-		add("display_name", name)
-	}
-	if patch.ClipAnnouncementsEnabled != nil {
-		add("clip_announcements_enabled", *patch.ClipAnnouncementsEnabled)
 	}
 	var user auth.User
-	err := s.pool.QueryRow(ctx,
-		`update "user" as u set `+strings.Join(sets, ", ")+` where u.id = $1 returning `+auth.UserColumns,
-		args...,
+	err := s.pool.QueryRow(ctx, `
+		update "user" as u set updated_at = $2, username = coalesce($3, username),
+			display_name = case when $4 then $5 else display_name end,
+			clip_announcements_enabled = coalesce($6, clip_announcements_enabled)
+		where u.id = $1 returning `+auth.UserColumns,
+		userID, now, patch.Username, patch.DisplayName != nil, displayName, patch.ClipAnnouncementsEnabled,
 	).Scan(auth.UserScanTargets(&user)...)
 	if db.IsUniqueViolation(err, "user_username_lower_unique") {
 		return nil, UsernameTaken()

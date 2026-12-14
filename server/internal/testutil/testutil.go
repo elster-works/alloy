@@ -13,19 +13,27 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/zekurio/alloy/server/internal/auth"
@@ -35,6 +43,124 @@ import (
 	"github.com/zekurio/alloy/server/internal/logx"
 	"github.com/zekurio/alloy/server/migrations"
 )
+
+// Eventually polls until check succeeds, reporting the last observation on
+// timeout. Space out repeated database and HTTP requests during longer waits.
+func Eventually(t testing.TB, timeout time.Duration, what string, check func() (bool, string)) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for delay := 10 * time.Millisecond; ; delay = min(delay*2, 100*time.Millisecond) {
+		done, state := check()
+		if done {
+			return
+		}
+		left := time.Until(deadline)
+		if left <= 0 {
+			t.Fatalf("timed out after %s waiting for %s: %s", timeout, what, state)
+		}
+		time.Sleep(min(left, delay))
+	}
+}
+
+// FilesUnder lists stored files, including links. A missing directory is empty.
+func FilesUnder(t testing.TB, root, dir string) []string {
+	t.Helper()
+	var files []string
+	err := filepath.WalkDir(filepath.Join(root, dir), func(path string, entry fs.DirEntry, err error) error {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !entry.IsDir() {
+			files = append(files, path)
+		}
+		return nil
+	})
+	NoError(t, err)
+	return files
+}
+
+// RequireTool resolves a test binary from PATH, skipping tests when it is unavailable.
+func RequireTool(t testing.TB, name string) string {
+	t.Helper()
+	p, err := exec.LookPath(name)
+	if err != nil {
+		t.Skipf("%s not on PATH (run the tests inside nix develop)", name)
+	}
+	return p
+}
+
+// FFmpegTools requires both the encoder and the probe.
+func FFmpegTools(t testing.TB) (ffmpeg, ffprobe string) {
+	t.Helper()
+	return RequireTool(t, "ffmpeg"), RequireTool(t, "ffprobe")
+}
+
+// Concurrent starts n calls together and collects results in index order.
+// Wait for every goroutine to arrive so setup cannot serialize the calls.
+func Concurrent[T any](n int, call func(int) T) []T {
+	results := make([]T, n)
+	var ready, done sync.WaitGroup
+	ready.Add(n)
+	for i := range n {
+		done.Go(func() {
+			ready.Done()
+			ready.Wait()
+			results[i] = call(i)
+		})
+	}
+	done.Wait()
+	return results
+}
+
+// NoError fails at the call site for an unexpected error.
+func NoError(t testing.TB, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// CountingQuerier counts the statements sent through it.
+type CountingQuerier struct {
+	db.Querier
+	Count atomic.Int64
+}
+
+func (c *CountingQuerier) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	c.Count.Add(1)
+	return c.Querier.Exec(ctx, sql, args...)
+}
+
+func (c *CountingQuerier) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	c.Count.Add(1)
+	return c.Querier.Query(ctx, sql, args...)
+}
+
+func (c *CountingQuerier) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	c.Count.Add(1)
+	return c.Querier.QueryRow(ctx, sql, args...)
+}
+
+// Exec runs a fixture statement and reports the SQL on failure.
+func Exec(t testing.TB, q db.Querier, sql string, args ...any) {
+	t.Helper()
+	if _, err := q.Exec(context.Background(), sql, args...); err != nil {
+		t.Fatalf("exec %q: %v", sql, err)
+	}
+}
+
+// Value reads the single value of a test query.
+func Value[T any](t testing.TB, q db.Querier, sql string, args ...any) T {
+	t.Helper()
+	var value T
+	if err := q.QueryRow(context.Background(), sql, args...).Scan(&value); err != nil {
+		t.Fatalf("query %q: %v", sql, err)
+	}
+	return value
+}
 
 func baseURL(t testing.TB) string {
 	t.Helper()
@@ -213,7 +339,13 @@ func databaseURL(t testing.TB, migrated bool) string {
 // DB creates an isolated, migrated database and returns a pool on it.
 func DB(t testing.TB) *pgxpool.Pool {
 	t.Helper()
-	pool, err := db.Open(context.Background(), DatabaseURL(t), 8)
+	return DBWithLimit(t, 8)
+}
+
+// DBWithLimit sets the pool size for tests that need more concurrent connections.
+func DBWithLimit(t testing.TB, maxConns int) *pgxpool.Pool {
+	t.Helper()
+	pool, err := db.Open(context.Background(), DatabaseURL(t), maxConns)
 	if err != nil {
 		t.Fatalf("open test database: %v", err)
 	}
@@ -234,9 +366,7 @@ func Env(t testing.TB, databaseURL string, overrides map[string]string) *env.Env
 		"ALLOY_STORAGE_FS_THUMBNAILS_PATH": dir + "/thumbnails",
 		"ALLOY_STORAGE_FS_ASSETS_PATH":     dir + "/assets",
 	}
-	for name, value := range overrides {
-		vars[name] = value
-	}
+	maps.Copy(vars, overrides)
 	parsed, err := env.Parse(func(name string) (string, bool) {
 		value, ok := vars[name]
 		return value, ok
@@ -315,7 +445,7 @@ func SessionCookie(t testing.TB, pool *pgxpool.Pool, userID string) *http.Cookie
 // requests like a browser, and sends same-origin fetch metadata so
 // state-changing requests pass the CSRF check.
 type Client struct {
-	t       testing.TB
+	T       testing.TB
 	BaseURL string
 	HTTP    *http.Client
 	// Header is added to every request.
@@ -329,7 +459,7 @@ func Serve(t testing.TB, handler http.Handler) *Client {
 	t.Cleanup(server.Close)
 	jar, _ := cookiejar.New(nil)
 	return &Client{
-		t:       t,
+		T:       t,
 		BaseURL: server.URL,
 		HTTP: &http.Client{
 			Jar: jar,
@@ -341,11 +471,11 @@ func Serve(t testing.TB, handler http.Handler) *Client {
 	}
 }
 
-// As returns a copy of the client with its own cookie jar holding cookie.
-func (c *Client) As(cookie *http.Cookie) *Client {
+// NewBrowser opens an independent cookie jar, optionally seeded with cookies.
+func (c *Client) NewBrowser(cookies ...*http.Cookie) *Client {
 	jar, _ := cookiejar.New(nil)
 	base, _ := url.Parse(c.BaseURL)
-	jar.SetCookies(base, []*http.Cookie{cookie})
+	jar.SetCookies(base, cookies)
 	clone := *c
 	httpClient := *c.HTTP
 	httpClient.Jar = jar
@@ -368,6 +498,42 @@ func (r *Response) JSON(t testing.TB, dst any) {
 	}
 }
 
+// ReadJSON decodes a typed response body.
+func ReadJSON[T any](t testing.TB, r *Response) T {
+	t.Helper()
+	var body T
+	r.JSON(t, &body)
+	return body
+}
+
+// ReadItems decodes a list response, with or without a cursor.
+func ReadItems[T any](t testing.TB, r *Response) []T {
+	t.Helper()
+	return ReadJSON[struct{ Items []T }](t, r).Items
+}
+
+// ItemIDs reads the ordered IDs from a list response.
+func ItemIDs(t testing.TB, r *Response) []string {
+	t.Helper()
+	items := ReadItems[struct{ ID string }](t, r)
+	ids := make([]string, len(items))
+	for i, item := range items {
+		ids[i] = item.ID
+	}
+	return ids
+}
+
+// Cookie returns the last Set-Cookie with this name, or nil.
+func (r *Response) Cookie(name string) *http.Cookie {
+	var found *http.Cookie
+	for _, c := range r.Cookies() {
+		if c.Name == name {
+			found = c
+		}
+	}
+	return found
+}
+
 // ErrorCode returns error.code of an API error body, or "".
 func (r *Response) ErrorCode() string {
 	var body struct {
@@ -379,10 +545,53 @@ func (r *Response) ErrorCode() string {
 	return body.Error.Code
 }
 
+// ErrorMessage returns the API error message.
+func (r *Response) ErrorMessage(t testing.TB) string {
+	t.Helper()
+	var body struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	r.JSON(t, &body)
+	return body.Error.Message
+}
+
+// IssuePaths returns the ordered paths of a validation_failed response.
+func (r *Response) IssuePaths(t testing.TB) []string {
+	t.Helper()
+	var body struct {
+		Error struct {
+			Code    string `json:"code"`
+			Details struct {
+				Issues []httpx.Issue `json:"issues"`
+			} `json:"details"`
+		} `json:"error"`
+	}
+	r.JSON(t, &body)
+	if body.Error.Code != "validation_failed" {
+		t.Fatalf("code %q, want validation_failed: %s", body.Error.Code, r.Body)
+	}
+	paths := make([]string, len(body.Error.Details.Issues))
+	for i, issue := range body.Error.Details.Issues {
+		paths[i] = issue.Path
+	}
+	return paths
+}
+
 // Do sends a request. body may be nil, an io.Reader (sent as is), or any
 // value (sent as JSON). headers are "Name", "value" pairs.
 func (c *Client) Do(method, path string, body any, headers ...string) *Response {
-	c.t.Helper()
+	c.T.Helper()
+	res, err := c.Request(method, path, body, headers...)
+	if err != nil {
+		c.T.Fatalf("%s %s: %v", method, path, err)
+	}
+	return res
+}
+
+// Request is Do without test assertions, for use from other goroutines.
+func (c *Client) Request(method, path string, body any, headers ...string) (*Response, error) {
 	var reader io.Reader
 	contentType := ""
 	switch value := body.(type) {
@@ -394,14 +603,14 @@ func (c *Client) Do(method, path string, body any, headers ...string) *Response 
 	default:
 		encoded, err := json.Marshal(value)
 		if err != nil {
-			c.t.Fatalf("encode request body: %v", err)
+			return nil, fmt.Errorf("encode request body: %w", err)
 		}
 		reader = bytes.NewReader(encoded)
 		contentType = "application/json"
 	}
 	req, err := http.NewRequest(method, c.BaseURL+path, reader)
 	if err != nil {
-		c.t.Fatalf("build request: %v", err)
+		return nil, err
 	}
 	for name, values := range c.Header {
 		req.Header[name] = values
@@ -410,26 +619,43 @@ func (c *Client) Do(method, path string, body any, headers ...string) *Response 
 		req.Header.Set("Content-Type", contentType)
 	}
 	if len(headers)%2 != 0 {
-		c.t.Fatalf("headers must be name/value pairs")
+		return nil, fmt.Errorf("headers must be name/value pairs")
 	}
 	for i := 0; i < len(headers); i += 2 {
 		req.Header.Set(headers[i], headers[i+1])
 	}
 	res, err := c.HTTP.Do(req)
 	if err != nil {
-		c.t.Fatalf("%s %s: %v", method, path, err)
+		return nil, err
 	}
 	defer res.Body.Close()
 	data, err := io.ReadAll(res.Body)
 	if err != nil {
-		c.t.Fatalf("read %s %s response: %v", method, path, err)
+		return nil, fmt.Errorf("read response: %w", err)
 	}
-	return &Response{Response: res, Body: data}
+	return &Response{Response: res, Body: data}, nil
+}
+
+// ConcurrentRequests reports transport errors on the test goroutine.
+func ConcurrentRequests(t testing.TB, n int, request func(int) (*Response, error)) []*Response {
+	t.Helper()
+	errs := make([]error, n)
+	results := Concurrent(n, func(i int) *Response {
+		res, err := request(i)
+		errs[i] = err
+		return res
+	})
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("request %d: %v", i, err)
+		}
+	}
+	return results
 }
 
 // Get sends a GET.
 func (c *Client) Get(path string, headers ...string) *Response {
-	c.t.Helper()
+	c.T.Helper()
 	return c.Do(http.MethodGet, path, nil, headers...)
 }
 
@@ -441,4 +667,23 @@ func (r *Response) Expect(t testing.TB, status int) *Response {
 			r.Request.Method, r.Request.URL.Path, r.StatusCode, status, strings.TrimSpace(string(r.Body)))
 	}
 	return r
+}
+
+// ExpectError checks both the HTTP status and API error code.
+func (r *Response) ExpectError(t testing.TB, status int, code string) *Response {
+	t.Helper()
+	r.Expect(t, status)
+	if got := r.ErrorCode(); got != code {
+		t.Fatalf("%s %s: error code %q, want %q (%s)", r.Request.Method, r.Request.URL.Path, got, code, r.Body)
+	}
+	return r
+}
+
+// ExpectIssue checks that a 400 response names the given validation path.
+func (r *Response) ExpectIssue(t testing.TB, path string) {
+	t.Helper()
+	r.Expect(t, http.StatusBadRequest)
+	if !slices.Contains(r.IssuePaths(t), path) {
+		t.Fatalf("%s %s: want validation_failed naming %q, got %s", r.Request.Method, r.Request.URL.Path, path, r.Body)
+	}
 }

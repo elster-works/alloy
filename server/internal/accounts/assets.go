@@ -5,17 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"mime"
 	"net/http"
 	"os"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/zekurio/alloy/server/internal/db"
 	"github.com/zekurio/alloy/server/internal/httpx"
+	"github.com/zekurio/alloy/server/internal/imageupload"
 	"github.com/zekurio/alloy/server/internal/media"
 	"github.com/zekurio/alloy/server/internal/storage"
 	"github.com/zekurio/alloy/server/internal/users"
@@ -36,111 +34,44 @@ func assetTransform(role storage.AssetRole) media.ImageTransform {
 	return media.UserAvatar
 }
 
-// AssetLimit is the upload limit of a role, with the label its errors use.
-func (s *Service) AssetLimit(role storage.AssetRole) (label string, maxBytes int64) {
-	limits := s.settings.UploadLimits()
+// assetLimit is the upload limit of a role, with the label its errors use.
+func (s *Service) assetLimit(role storage.AssetRole) (label string, maxBytes int64) {
+	limits := s.deps.Settings.UploadLimits()
 	if role == storage.AssetBanner {
 		return "Banner", limits.BannerMaxBytes
 	}
 	return "Avatar", limits.AvatarMaxBytes
 }
 
-func tooLarge(label string, maxBytes int64) *httpx.Error {
-	mb := strconv.FormatFloat(float64(maxBytes)/1024/1024, 'f', -1, 64)
-	return httpx.PayloadTooLarge(label + " too large. Max " + mb + " MB")
-}
-
-func emptyImage() *httpx.Error {
-	return httpx.BadRequest("Empty image data").WithCode("empty_image")
-}
-
-func invalidImage(message string) *httpx.Error {
-	return httpx.BadRequest(message).WithCode("invalid_image")
-}
-
-// imageContentTypes are the declared types an avatar or banner may have.
-var imageContentTypes = map[string]bool{
-	media.ContentTypeJPEG: true,
-	media.ContentTypePNG:  true,
-	media.ContentTypeWebP: true,
-}
-
-// SpooledImage is an uploaded image body on disk.
-type SpooledImage struct {
-	Path        string
-	Size        int64
-	ContentType string
-}
-
-// Remove deletes the file.
-func (i *SpooledImage) Remove() {
-	if i != nil && i.Path != "" {
-		os.Remove(i.Path) //nolint:errcheck
-	}
-}
-
-// ReceiveAssetImage takes a raw avatar or banner request body into a
-// temporary file, never into memory, checking in the order the spec gives:
-// the role's byte limit (413, from Content-Length before reading when it is
-// declared), an empty body (empty_image), then the declared type (415). The
-// caller removes the file.
-func (s *Service) ReceiveAssetImage(r *http.Request, role storage.AssetRole) (*SpooledImage, error) {
-	label, maxBytes := s.AssetLimit(role)
+// PutUserAsset reads a bounded avatar or banner upload. Reject a known
+// oversized body before reading and stop at the first excess byte otherwise.
+func (s *Service) PutUserAsset(r *http.Request, userID string, role storage.AssetRole) (*users.Public, error) {
+	label, maxBytes := s.assetLimit(role)
 	if r.ContentLength > maxBytes {
-		return nil, tooLarge(label, maxBytes)
+		return nil, imageupload.TooLarge(label, maxBytes)
 	}
-	file, err := os.CreateTemp(s.tempDir, "alloy-user-asset-*")
+	body := io.LimitReader(r.Body, maxBytes+1)
+	image, err := imageupload.Spool(s.deps.TempDir, body, r.Header.Get("Content-Type"), maxBytes)
 	if err != nil {
-		return nil, fmt.Errorf("create upload file: %w", err)
-	}
-	out := &SpooledImage{Path: file.Name()}
-	written, err := io.Copy(file, io.LimitReader(r.Body, maxBytes+1))
-	if closeErr := file.Close(); err == nil {
-		err = closeErr
-	}
-	if err == nil && written > maxBytes {
-		err = tooLarge(label, maxBytes)
-	}
-	if err == nil && written == 0 {
-		err = emptyImage()
-	}
-	if err == nil {
-		out.ContentType = mediaType(r.Header.Get("Content-Type"))
-		if !imageContentTypes[out.ContentType] {
-			err = httpx.UnsupportedMediaType("Unsupported image type")
-		}
-	}
-	if err != nil {
-		out.Remove()
-		if errors.Is(err, io.ErrUnexpectedEOF) {
-			return nil, httpx.BadRequest("Request body ended early").WithCause(err)
-		}
 		return nil, err
 	}
-	out.Size = written
-	return out, nil
-}
-
-func mediaType(header string) string {
-	parsed, _, err := mime.ParseMediaType(header)
-	if err != nil {
-		return ""
+	defer image.Remove()
+	if image.Size > maxBytes {
+		return nil, imageupload.TooLarge(label, maxBytes)
 	}
-	return strings.ToLower(parsed)
+	return s.uploadUserAsset(r.Context(), userID, role, image, nil)
 }
 
-// AssetExpectation makes an upload conditional: it only lands while the
+// assetExpectation makes an upload conditional: it only lands while the
 // role's URL and the row's revision (updated_at as Postgres prints it) are
 // still these.
-type AssetExpectation struct {
+type assetExpectation struct {
 	CurrentURL *string
 	Revision   string
 }
 
-// ConditionalUploadMatches reports whether an upload may proceed: an
-// unconditional upload always matches; a conditional one matches while
-// neither the URL nor the revision has moved.
-func ConditionalUploadMatches(currentURL *string, currentRevision string, expected *AssetExpectation) bool {
+// A conditional upload needs the same URL (including SQL NULL) and revision.
+func (expected *assetExpectation) matches(currentURL *string, currentRevision string) bool {
 	if expected == nil {
 		return true
 	}
@@ -153,7 +84,7 @@ func userAssetDeletionIntents(userID string, input storage.ManagedAssetDeletion)
 	return storage.ManagedAssetDeletionIntents(storage.UserAssetPathPrefix, userID, input)
 }
 
-// UploadUserAsset replaces the user's avatar or banner with the image at
+// uploadUserAsset replaces the user's avatar or banner with the image at
 // image.Path. The image is validated against its declared type, oriented,
 // resized to the role's exact size and encoded as WebP by ffmpeg, then
 // stored under a new key and swapped in.
@@ -167,48 +98,21 @@ func userAssetDeletionIntents(userID string, input storage.ManagedAssetDeletion)
 //
 // With expected set, the swap only happens while the row still matches it;
 // otherwise the current profile is returned unchanged.
-func (s *Service) UploadUserAsset(ctx context.Context, userID string, role storage.AssetRole, image *SpooledImage, expected *AssetExpectation) (*users.Public, error) {
-	label, maxBytes := s.AssetLimit(role)
-	if image.Size == 0 {
-		return nil, emptyImage()
-	}
+func (s *Service) uploadUserAsset(ctx context.Context, userID string, role storage.AssetRole, image *imageupload.File, expected *assetExpectation) (*users.Public, error) {
+	label, maxBytes := s.assetLimit(role)
 	if image.Size > maxBytes {
-		return nil, tooLarge(label, maxBytes)
+		return nil, imageupload.TooLarge(label, maxBytes)
 	}
-	header, err := media.ValidateImageFile(image.Path, image.ContentType, media.MaxImagePixels)
+	resizedPath, err := image.Transform(ctx, s.deps.Media, s.deps.TempDir, assetTransform(role), s.deps.Log.With("role", string(role)))
 	switch {
 	case errors.Is(err, media.ErrImageTooLarge):
-		return nil, httpx.BadRequest(err.Error()).WithCode("image_dimensions_too_large")
+		return nil, httpx.BadRequest(media.ErrImageTooLarge.Error()).WithCode("image_dimensions_too_large")
 	case errors.Is(err, media.ErrEmptyImage):
-		return nil, emptyImage()
-	case errors.Is(err, media.ErrUnsupportedImage), errors.Is(err, media.ErrImageTypeMismatch),
-		errors.Is(err, media.ErrImageDimensions):
-		return nil, invalidImage(err.Error())
+		return nil, httpx.BadRequest(media.ErrEmptyImage.Error()).WithCode("empty_image")
 	case err != nil:
-		return nil, fmt.Errorf("validate %s: %w", role, err)
+		return nil, err
 	}
-
-	resized, err := os.CreateTemp(s.tempDir, "alloy-user-asset-*.webp")
-	if err != nil {
-		return nil, fmt.Errorf("create %s output: %w", role, err)
-	}
-	resizedPath := resized.Name()
-	resized.Close()
 	defer os.Remove(resizedPath) //nolint:errcheck
-	if err := s.media.TransformImage(ctx, image.Path, header, resizedPath, assetTransform(role)); err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		// Image jobs share a few slots; a full queue is the server being
-		// busy, not a bad image.
-		if errors.Is(err, media.ErrBusy) {
-			busy := httpx.TooManyRequests(5)
-			busy.Message = "Too many images are being processed"
-			return nil, busy
-		}
-		s.log.Error("failed to process user asset upload", "role", string(role), "err", err)
-		return nil, invalidImage("Could not process image")
-	}
 
 	attemptID := httpx.NewUUID()
 	key, err := storage.VersionedAssetKey(userID, role, attemptID)
@@ -223,11 +127,11 @@ func (s *Service) UploadUserAsset(ctx context.Context, userID string, role stora
 	// Reserved before the write and fenced until the swap commits. If either
 	// fails, or the process dies in between, the reservation deletes the
 	// object unless a row points at it.
-	err = s.storage.WithReservedWrites(ctx, writes, attemptID, func() error {
-		if err := putFile(s.storage.Assets, key, resizedPath); err != nil {
+	err = s.deps.Storage.WithReservedWrites(ctx, writes, attemptID, func() error {
+		if _, err := s.deps.Storage.Assets.PutFile(key, resizedPath); err != nil {
 			return fmt.Errorf("store %s: %w", role, err)
 		}
-		return db.Tx(ctx, s.pool, func(tx pgx.Tx) error {
+		return db.Tx(ctx, s.deps.Pool, func(tx pgx.Tx) error {
 			var err error
 			user, queued, err = swapUserAsset(ctx, tx, userID, role, key, attemptID, expected)
 			return err
@@ -239,7 +143,7 @@ func (s *Service) UploadUserAsset(ctx context.Context, userID string, role stora
 	// Woken only once the fence is gone, which would otherwise just defer
 	// the deletions just queued.
 	if queued > 0 {
-		s.storage.Deletions.Wake()
+		s.deps.Storage.Deletions.Wake()
 	}
 	if user == nil {
 		return nil, errUserNotPersisted()
@@ -247,22 +151,13 @@ func (s *Service) UploadUserAsset(ctx context.Context, userID string, role stora
 	return user, nil
 }
 
-func putFile(store *storage.Store, key, path string) error {
-	file, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-	_, err = store.Put(key, file)
-	return err
-}
-
 func errUserNotPersisted() error {
 	return httpx.Internal(errors.New("user update did not persist"))
 }
 
-// swapUserAsset is the transaction of UploadUserAsset.
-func swapUserAsset(ctx context.Context, tx pgx.Tx, userID string, role storage.AssetRole, key, attemptID string, expected *AssetExpectation) (*users.Public, int, error) {
+// swapUserAsset replaces the asset and queues its predecessor in the same
+// transaction. An empty key clears the asset without adopting a new object.
+func swapUserAsset(ctx context.Context, tx pgx.Tx, userID string, role storage.AssetRole, key, attemptID string, expected *assetExpectation) (*users.Public, int, error) {
 	column := assetColumn(role)
 	reject := func(reason string) error {
 		_, err := storage.EnqueueDeletion(ctx, tx, storage.PrewriteAssetDeletionIntent(key, attemptID, reason))
@@ -277,6 +172,9 @@ func swapUserAsset(ctx context.Context, tx pgx.Tx, userID string, role storage.A
 		`select `+users.PublicColumns+`, u.updated_at::text from "user" as u where u.id = $1 for update`, userID,
 	).Scan(append(current.ScanTargets(), &revision)...)
 	if db.IsNoRows(err) {
+		if key == "" {
+			return nil, 0, errUserNotPersisted()
+		}
 		if err := reject("user row missing after asset upload"); err != nil {
 			return nil, 0, err
 		}
@@ -291,7 +189,7 @@ func swapUserAsset(ctx context.Context, tx pgx.Tx, userID string, role storage.A
 	if role == storage.AssetBanner {
 		previous = current.Banner
 	}
-	if !ConditionalUploadMatches(previous, revision, expected) {
+	if !expected.matches(previous, revision) {
 		if err := reject("conditional user asset upload rejected"); err != nil {
 			return nil, 0, err
 		}
@@ -299,25 +197,35 @@ func swapUserAsset(ctx context.Context, tx pgx.Tx, userID string, role storage.A
 	}
 
 	now := time.Now()
+	var url *string
+	reason := string(role) + " removed"
+	if key != "" {
+		url = new(storage.UserAssetURL(key, now))
+		reason = string(role) + " replaced"
+	}
 	var updated users.Public
 	err = tx.QueryRow(ctx,
 		`update "user" as u set `+column+` = $2, updated_at = $3 where u.id = $1 returning `+users.PublicColumns,
-		userID, storage.UserAssetURL(key, now), now,
+		userID, url, now,
 	).Scan(updated.ScanTargets()...)
 	if err != nil {
+		if key == "" {
+			return nil, 0, fmt.Errorf("clear user %s: %w", role, err)
+		}
 		return nil, 0, fmt.Errorf("update user %s: %w", role, err)
 	}
 
-	// The pointer and the reservation change atomically. An uncertain commit
-	// is still safe: the live reference blocks the re-enqueued deletion.
-	if err := storage.AdoptWrites(ctx, tx, []storage.ObjectRef{{Namespace: storage.NamespaceAssets, Key: key}}); err != nil {
-		return nil, 0, err
+	if key != "" {
+		// Commit the new URL and cancel its reservation atomically.
+		if err := storage.AdoptWrites(ctx, tx, []storage.ObjectRef{{Namespace: storage.NamespaceAssets, Key: key}}); err != nil {
+			return nil, 0, err
+		}
 	}
 	displaced := userAssetDeletionIntents(userID, storage.ManagedAssetDeletion{
 		Role:        role,
 		PreviousURL: deref(previous),
 		RetainedKey: key,
-		Reason:      string(role) + " replaced",
+		Reason:      reason,
 		Source:      storage.DeletionSource{Type: "user-asset", ID: userID},
 	})
 	if err := storage.EnqueueDeletions(ctx, tx, displaced); err != nil {
@@ -330,44 +238,17 @@ func swapUserAsset(ctx context.Context, tx pgx.Tx, userID string, role storage.A
 // queues the stored object for deletion, in one transaction. Clearing an
 // absent asset still bumps updated_at.
 func (s *Service) RemoveUserAsset(ctx context.Context, userID string, role storage.AssetRole) (*users.Public, error) {
-	column := assetColumn(role)
 	var queued int
-	user, err := db.TxValue(ctx, s.pool, func(tx pgx.Tx) (*users.Public, error) {
-		var previous *string
-		err := tx.QueryRow(ctx,
-			`select `+column+` from "user" where id = $1 for update`, userID,
-		).Scan(&previous)
-		if db.IsNoRows(err) {
-			return nil, errUserNotPersisted()
-		}
-		if err != nil {
-			return nil, fmt.Errorf("lock user: %w", err)
-		}
-		var updated users.Public
-		err = tx.QueryRow(ctx,
-			`update "user" as u set `+column+` = null, updated_at = $2 where u.id = $1 returning `+users.PublicColumns,
-			userID, time.Now(),
-		).Scan(updated.ScanTargets()...)
-		if err != nil {
-			return nil, fmt.Errorf("clear user %s: %w", role, err)
-		}
-		intents := userAssetDeletionIntents(userID, storage.ManagedAssetDeletion{
-			Role:        role,
-			PreviousURL: deref(previous),
-			Reason:      string(role) + " removed",
-			Source:      storage.DeletionSource{Type: "user-asset", ID: userID},
-		})
-		if err := storage.EnqueueDeletions(ctx, tx, intents); err != nil {
-			return nil, err
-		}
-		queued = len(intents)
-		return &updated, nil
+	user, err := db.TxValue(ctx, s.deps.Pool, func(tx pgx.Tx) (*users.Public, error) {
+		updated, n, err := swapUserAsset(ctx, tx, userID, role, "", "", nil)
+		queued = n
+		return updated, err
 	})
 	if err != nil {
 		return nil, err
 	}
 	if queued > 0 {
-		s.storage.Deletions.Wake()
+		s.deps.Storage.Deletions.Wake()
 	}
 	return user, nil
 }

@@ -180,31 +180,28 @@ export const WEBHOOK_PROVIDERS = ["discord", "fluxer", "generic"] as const
 export const THEME_MODES = ["system", "light", "dark"] as const
 export const THEME_APPEARANCES = ["light", "dark"] as const
 
-/** The roles a theme colors, in the order editors list them. */
-export const THEME_COLOR_ROLES = [
-  "background",
-  "surface",
-  "surfaceRaised",
-  "surfaceSunken",
-  "input",
-  "border",
-  "borderStrong",
-  "borderEmphasis",
-  "text",
-  "textMuted",
-  "textDim",
-  "textFaint",
-  "accent",
-  "accentForeground",
-  "accentHover",
-  "accentActive",
-  "accentDim",
-  "success",
-  "warning",
-  "danger",
-  "info",
-  "live",
-] as const satisfies readonly (keyof UserThemeColors)[]
+/** The editor and the color inspector rely on this order. */
+export const THEME_COLOR_GROUPS = {
+  surfaces: [
+    "background",
+    "surface",
+    "surfaceRaised",
+    "surfaceSunken",
+    "input",
+  ],
+  borders: ["border", "borderStrong", "borderEmphasis"],
+  text: ["text", "textMuted", "textDim", "textFaint"],
+  accent: [
+    "accent",
+    "accentForeground",
+    "accentHover",
+    "accentActive",
+    "accentDim",
+  ],
+  status: ["success", "warning", "danger", "info", "live"],
+} as const satisfies Record<string, readonly (keyof UserThemeColors)[]>
+
+export const THEME_COLOR_ROLES = Object.values(THEME_COLOR_GROUPS).flat()
 export type ThemeColorRole = (typeof THEME_COLOR_ROLES)[number]
 
 export const NO_THEME_ACCENTS: Readonly<AccentColors> = Object.freeze({

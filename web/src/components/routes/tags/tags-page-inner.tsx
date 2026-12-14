@@ -5,28 +5,29 @@ import { ClipCardList } from "@/components/clip/clip-card-list"
 import {
   SortDropdown,
   type SortDropdownOption,
-} from "@/components/clip/sort-dropdown"
+} from "@/components/clip/toolbar-controls"
 import { EmptyState } from "@/components/feedback/empty-state"
 import { ListFooter } from "@/components/feedback/list-footer"
 import { GameFilterRail } from "@/components/routes/game-filter-rail"
 import { LoadErrorState } from "@/components/routes/load-error"
 import { t, tp } from "@/i18n"
+import { createClipList } from "@/lib/clip-queries"
 import { sanitizeTag } from "@/lib/contracts"
+import { parseFeedSearch, type FeedSearch } from "@/lib/feed-search"
 import { formatCount } from "@/lib/number-format"
-import { useRouteSearch } from "@/lib/route-search"
+import { searchHref, useRouteSearch } from "@/lib/route-search"
 import { currentUser } from "@/lib/session"
 import {
-  createTagClipsList,
+  getTagClipsPage,
   getTagSummary,
   type TagClipsFilters,
 } from "@/lib/tag-queries"
-import { parseTagSearch, tagFilters, type TagSearch } from "@/lib/tag-search"
 import { AppMain } from "@/ui/components/app-shell"
 import { LoadingState } from "@/ui/components/loading-state"
 import { PageToolbar } from "@/ui/components/page-toolbar"
 import { HashIcon, TagIcon } from "@/ui/icons"
 
-import { tagPageHref } from "./tag-page-search"
+import { tagFilters } from "./tag-page-search"
 
 const SORTS: ReadonlyArray<SortDropdownOption<"top" | "recent">> = [
   { key: "top", label: t("Top") },
@@ -35,7 +36,7 @@ const SORTS: ReadonlyArray<SortDropdownOption<"top" | "recent">> = [
 
 export function TagsPageInner(props: { tag: string }) {
   const viewerId = () => currentUser()?.id
-  const search = useRouteSearch(parseTagSearch)
+  const search = useRouteSearch(parseFeedSearch)
   const tag = () => sanitizeTag(props.tag)
   // The search changes with every query-string change (`?clip=` when the
   // viewer opens); the filters keep their identity while their values
@@ -129,10 +130,10 @@ function TagHeader(props: {
 
 function TagFilterBar(props: {
   tag: string
-  search: TagSearch
+  search: FeedSearch
   games: readonly GameListItem[]
 }) {
-  const filters = () => tagFilters(props.search)
+  const path = () => `/tags/${encodeURIComponent(props.tag)}`
 
   return (
     <>
@@ -140,31 +141,22 @@ function TagFilterBar(props: {
         <GameFilterRail
           games={props.games}
           gameKey={(game) => game.id}
-          activeGame={filters().gameId ?? null}
-          renderLink={(game) => (linkProps) => (
-            <a
-              {...linkProps}
-              href={tagPageHref(props.tag, { ...props.search, game })}
-            />
-          )}
+          activeGame={props.search.game ?? null}
+          href={(game) => searchHref(path(), { sort: props.search.sort, game })}
         />
       </Show>
 
       <div class="shrink-0">
         <SortDropdown
-          value={filters().sort}
+          value={props.search.sort ?? "top"}
           options={SORTS}
           contentClassName="w-40"
-          renderOptionLink={(opt, active) => (linkProps) => (
-            <a
-              {...linkProps}
-              href={tagPageHref(props.tag, {
-                ...props.search,
-                sort: opt.key === "top" ? undefined : opt.key,
-              })}
-              data-active={active ? "true" : undefined}
-            />
-          )}
+          href={(sort) =>
+            searchHref(path(), {
+              sort: sort === "top" ? undefined : sort,
+              game: props.search.game,
+            })
+          }
         />
       </div>
     </>
@@ -199,10 +191,9 @@ function TagClipsSection(props: TagClipsSectionProps) {
 }
 
 function TagClipsList(props: TagClipsSectionProps) {
-  const list = createTagClipsList(() => ({
-    tag: props.tag,
-    filters: props.filters,
-  }))
+  const list = createClipList((cursor) =>
+    getTagClipsPage(props.tag, props.filters, cursor),
+  )
   return (
     <Show
       when={list.items().length > 0 || list.hasMore()}

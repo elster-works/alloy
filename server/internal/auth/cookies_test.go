@@ -1,8 +1,6 @@
 package auth
 
 import (
-	"crypto/sha256"
-	"encoding/base64"
 	"net/http"
 	"strings"
 	"testing"
@@ -58,15 +56,6 @@ func BenchmarkSessionToken(b *testing.B) {
 	for b.Loop() {
 		if c.SessionToken(r) == "" {
 			b.Fatal("no token")
-		}
-	}
-}
-
-func TestHashTokenMatchesEncodeToString(t *testing.T) {
-	for _, token := range []string{"", "a", RandomToken(32)} {
-		sum := sha256.Sum256([]byte(token))
-		if got, want := HashToken(token), base64.RawURLEncoding.EncodeToString(sum[:]); got != want {
-			t.Errorf("HashToken(%q) = %q, want %q", token, got, want)
 		}
 	}
 }

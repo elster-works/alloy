@@ -1,17 +1,15 @@
 package authapi
 
 import (
-	"bytes"
-	"encoding/json"
 	"net/http"
 	"net/url"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/zekurio/alloy/server/internal/auth"
 	"github.com/zekurio/alloy/server/internal/httpx"
+	"github.com/zekurio/alloy/server/internal/identity/identitytest"
 	"github.com/zekurio/alloy/server/internal/spectest"
 	"github.com/zekurio/alloy/server/internal/testutil"
 )
@@ -33,7 +31,7 @@ func deviceRequest(verifier string) url.Values {
 }
 
 func nativeClient(f *fixture) *testutil.Client {
-	c := *f.browser
+	c := *f.Client
 	c.Header = http.Header{"User-Agent": {"Alloy-Desktop/0.1.3 (linux; x86_64)"}}
 	return &c
 }
@@ -43,9 +41,7 @@ func confirmDevice(t *testing.T, browser *testutil.Client, params url.Values) st
 	params.Set("decision", "approve")
 	res := spectest.Check(t, browser.Do("POST", deviceAuthorize, strings.NewReader(params.Encode()), "Content-Type", deviceForm).Expect(t, 302), "authorizeDevice")
 	callback, err := res.Location()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	values := callback.Query()
 	callback.RawQuery = ""
 	if callback.String() != callbackURL || values.Get("state") != params.Get("state") ||
@@ -64,7 +60,7 @@ func confirmDevice(t *testing.T, browser *testutil.Client, params url.Values) st
 func TestDeviceSignIn(t *testing.T) {
 	f := newFixture(t)
 	user := f.user(testutil.UserOptions{})
-	browser, native := f.signedIn(user.ID), nativeClient(f)
+	browser, native := f.SignedIn(user.ID), nativeClient(f)
 	verifier := auth.RandomToken(32)
 	params := deviceRequest(verifier)
 	target := "/device/authorize?" + params.Encode()
@@ -72,13 +68,13 @@ func TestDeviceSignIn(t *testing.T) {
 	if got := start.Header.Get("Location"); got != target {
 		t.Fatalf("confirmation redirect: %s", got)
 	}
-	if n := f.count("select count(*) from auth_challenge"); n != 0 {
+	if n := f.Count("select count(*) from auth_challenge"); n != 0 {
 		t.Fatal("GET issued a code")
 	}
 	params.Set("locale", "de")
 	params.Set("userId", user.ID)
 	code := confirmDevice(t, browser, params)
-	if f.count(`select count(*) from auth_challenge where user_id=$1 and identifier=$2 and challenge=$3
+	if f.Count(`select count(*) from auth_challenge where user_id=$1 and identifier=$2 and challenge=$3
 		and expires_at > now() and expires_at <= now() + interval '2 minutes'`, user.ID, deviceCodeID(code, callbackURL), auth.HashToken(verifier)) != 1 {
 		t.Fatal("expected a short-lived hashed challenge")
 	}
@@ -107,7 +103,7 @@ func TestDeviceSignIn(t *testing.T) {
 		t.Fatal("invalid device session response")
 	}
 	f.call(native, "exchangeDeviceCode", "POST", deviceToken, body).Expect(t, 400)
-	device := f.browser.As(&http.Cookie{Name: auth.SessionCookie, Value: credentials.SessionToken, Path: "/"})
+	device := f.NewBrowser(&http.Cookie{Name: auth.SessionCookie, Value: credentials.SessionToken, Path: "/"})
 	sessionPath := "/api/v1/auth/session"
 	var data struct {
 		User    struct{ ID string }
@@ -137,7 +133,7 @@ func TestDeviceSignIn(t *testing.T) {
 func TestDeviceDecline(t *testing.T) {
 	f := newFixture(t)
 	user := f.user(testutil.UserOptions{})
-	browser := f.signedIn(user.ID)
+	browser := f.SignedIn(user.ID)
 	params := deviceRequest(auth.RandomToken(32))
 	params.Set("userId", user.ID)
 	submit := func() *testutil.Response {
@@ -157,7 +153,7 @@ func TestDeviceDecline(t *testing.T) {
 	if submit().Expect(t, 400).Header.Get("Location") != "" {
 		t.Fatal("decline redirected to an unvalidated URL")
 	}
-	if f.count("select count(*) from auth_challenge") != 0 {
+	if f.Count("select count(*) from auth_challenge") != 0 {
 		t.Fatal("issued a code without approval")
 	}
 }
@@ -165,7 +161,7 @@ func TestDeviceDecline(t *testing.T) {
 func TestDeviceRequiresActiveApproval(t *testing.T) {
 	f := newFixture(t)
 	user := f.user(testutil.UserOptions{})
-	browser := f.signedIn(user.ID)
+	browser := f.SignedIn(user.ID)
 	params := deviceRequest(auth.RandomToken(32))
 	confirm := func(c *testutil.Client) *testutil.Response {
 		return c.Do("POST", deviceAuthorize, strings.NewReader(params.Encode()), "Content-Type", deviceForm)
@@ -173,7 +169,7 @@ func TestDeviceRequiresActiveApproval(t *testing.T) {
 	target := "/device/authorize?" + params.Encode()
 	params.Set("userId", user.ID)
 	params.Set("decision", "approve")
-	if confirm(f.browser).Expect(t, 302).Header.Get("Location") != target {
+	if confirm(f.Client).Expect(t, 302).Header.Get("Location") != target {
 		t.Fatal("signed-out confirmation lost the login request")
 	}
 	params.Set("userId", httpx.NewUUID())
@@ -183,14 +179,14 @@ func TestDeviceRequiresActiveApproval(t *testing.T) {
 	params.Set("userId", user.ID)
 	f.suspend(user.ID)
 	confirm(browser).Expect(t, 403)
-	f.settings.set(func(s *fakeSettings) { s.setupComplete = false })
+	f.settings.Update(func(s *identitytest.Values) { s.SetupComplete = false })
 	if got := confirm(browser).Expect(t, 302).Header.Get("Location"); got != "/setup" {
 		t.Errorf("setup: %s", got)
 	}
 	if got := browser.Get(deviceAuthorize+"?"+params.Encode()).Expect(t, 302).Header.Get("Location"); got != "/setup" {
 		t.Errorf("setup: %s", got)
 	}
-	if f.count("select count(*) from auth_challenge") != 0 {
+	if f.Count("select count(*) from auth_challenge") != 0 {
 		t.Fatal("issued code without active approval")
 	}
 }
@@ -200,7 +196,7 @@ func TestDeviceExchangeRechecksGrant(t *testing.T) {
 	native := nativeClient(f)
 	for _, change := range []string{"expired", "revoked", "suspended", "disabled", "deleted"} {
 		user := f.user(testutil.UserOptions{})
-		browser := f.signedIn(user.ID)
+		browser := f.SignedIn(user.ID)
 		verifier := auth.RandomToken(32)
 		params := deviceRequest(verifier)
 		params.Set("userId", user.ID)
@@ -208,7 +204,7 @@ func TestDeviceExchangeRechecksGrant(t *testing.T) {
 		status := 403
 		switch change {
 		case "expired":
-			f.exec("update auth_challenge set expires_at=now() where user_id=$1", user.ID)
+			f.Exec("update auth_challenge set expires_at=now() where user_id=$1", user.ID)
 			status = 400
 		case "revoked":
 			browser.Do("DELETE", "/api/v1/auth/session", nil).Expect(t, 204)
@@ -217,19 +213,19 @@ func TestDeviceExchangeRechecksGrant(t *testing.T) {
 		case "disabled":
 			f.selfDisable(user.ID)
 		case "deleted":
-			f.exec(`delete from "user" where id=$1`, user.ID)
+			f.Exec(`delete from "user" where id=$1`, user.ID)
 			status = 400
 		}
 		f.call(native, "exchangeDeviceCode", "POST", deviceToken, map[string]string{"code": code, "redirectUri": callbackURL, "codeVerifier": verifier}).Expect(t, status)
 	}
-	if f.count("select count(*) from auth_session where client_kind='device'") != 0 {
+	if f.Count("select count(*) from auth_session where client_kind='device'") != 0 {
 		t.Fatal("signed in after invalidation")
 	}
 }
 
 func TestDeviceRequestValidation(t *testing.T) {
 	f := newFixture(t)
-	browser := f.signedIn(f.user(testutil.UserOptions{}).ID)
+	browser := f.SignedIn(f.user(testutil.UserOptions{}).ID)
 	base := deviceRequest(auth.RandomToken(32))
 	for _, invalid := range []string{
 		"https://127.0.0.1:49153/callback", "http://localhost:49153/callback",
@@ -254,14 +250,14 @@ func TestDeviceRequestValidation(t *testing.T) {
 		spectest.Check(t, browser.Get(deviceAuthorize+"?"+raw).Expect(t, 400), "startDeviceSignIn")
 		spectest.Check(t, browser.Do("POST", deviceAuthorize, strings.NewReader(raw), "Content-Type", deviceForm).Expect(t, 400), "authorizeDevice")
 	}
-	if f.count("select count(*) from auth_challenge") != 0 {
+	if f.Count("select count(*) from auth_challenge") != 0 {
 		t.Fatal("invalid parameters issued a code")
 	}
 }
 
 func TestDeviceFormAndTokenValidation(t *testing.T) {
 	f := newFixture(t)
-	browser := f.signedIn(f.user(testutil.UserOptions{}).ID)
+	browser := f.SignedIn(f.user(testutil.UserOptions{}).ID)
 	base := deviceRequest(auth.RandomToken(32))
 	browser.Do("POST", deviceAuthorize, strings.NewReader(base.Encode()), "Content-Type", deviceForm).Expect(t, 400)
 	browser.Do("POST", deviceAuthorize+"?"+base.Encode(), strings.NewReader(""), "Content-Type", deviceForm).Expect(t, 400)
@@ -272,77 +268,60 @@ func TestDeviceFormAndTokenValidation(t *testing.T) {
 		f.call(native, "exchangeDeviceCode", "POST", deviceToken, strings.NewReader(raw)).Expect(t, 400)
 	}
 	native.Do("POST", deviceToken, map[string]string{"code": strings.Repeat("x", 4096)}).Expect(t, 413)
-	if f.count("select count(*) from auth_challenge") != 0 {
+	if f.Count("select count(*) from auth_challenge") != 0 {
 		t.Fatal("bad request issued a code")
 	}
 }
 
 func TestDeviceSignInProtection(t *testing.T) {
 	f := newFixture(t)
-	site := testutil.Serve(t, httpx.CSRF([]string{publicOrigin}, f.handler))
+	site := testutil.Serve(t, httpx.CSRF([]string{publicOrigin}, f.Handler))
 	user := f.user(testutil.UserOptions{})
-	browser := site.As(testutil.SessionCookie(t, f.pool, user.ID))
+	browser := site.NewBrowser(testutil.SessionCookie(t, f.Pool, user.ID))
 	params := deviceRequest(auth.RandomToken(32))
 	params.Set("userId", user.ID)
 	params.Set("decision", "approve")
 	for _, source := range []string{"cross-site", "same-site", ""} {
 		browser.Do("POST", deviceAuthorize, strings.NewReader(params.Encode()), "Content-Type", deviceForm, "Sec-Fetch-Site", source).Expect(t, 403)
 	}
-	if f.count("select count(*) from auth_challenge") != 0 {
+	if f.Count("select count(*) from auth_challenge") != 0 {
 		t.Fatal("cross-origin confirmation issued a code")
 	}
 	// A browser without Fetch Metadata can still submit a trusted Origin.
 	browser.Do("POST", deviceAuthorize, strings.NewReader(params.Encode()), "Content-Type", deviceForm, "Sec-Fetch-Site", "", "Origin", publicOrigin).Expect(t, 302)
-	if f.count("select count(*) from auth_challenge") != 1 {
+	if f.Count("select count(*) from auth_challenge") != 1 {
 		t.Fatal("trusted browser could not confirm the request")
 	}
 }
 
 func TestDeviceRateLimits(t *testing.T) {
 	f := newFixture(t)
-	site := f.browser
+	site := f.Client
 	for range 10 {
 		site.Do("POST", deviceAuthorize, nil).Expect(t, 415)
 	}
-	expectCode(t, site.Do("POST", deviceAuthorize, nil), 429, "rate_limited")
+	site.Do("POST", deviceAuthorize, nil).ExpectError(t, 429, "rate_limited")
 	for range 30 {
 		site.Do("POST", deviceToken, nil).Expect(t, 403)
 	}
-	expectCode(t, site.Do("POST", deviceToken, nil), 429, "rate_limited")
+	site.Do("POST", deviceToken, nil).ExpectError(t, 429, "rate_limited")
 }
 
 func TestDeviceConcurrentExchange(t *testing.T) {
 	f := newFixture(t)
 	user := f.user(testutil.UserOptions{})
-	browser := f.signedIn(user.ID)
+	browser := f.SignedIn(user.ID)
 	verifier := auth.RandomToken(32)
 	params := deviceRequest(verifier)
 	params.Set("userId", user.ID)
 	code := confirmDevice(t, browser, params)
 	native := nativeClient(f)
-	body, err := json.Marshal(map[string]string{"code": code, "redirectUri": callbackURL, "codeVerifier": verifier})
-	if err != nil {
-		t.Fatal(err)
-	}
-	start := make(chan struct{})
-	var wg sync.WaitGroup
-	var statuses [2]int
-	for i := range statuses {
-		wg.Go(func() {
-			<-start
-			res, err := native.HTTP.Post(native.BaseURL+deviceToken, "application/json", bytes.NewReader(body))
-			if err != nil {
-				t.Error(err)
-				return
-			}
-			defer res.Body.Close()
-			statuses[i] = res.StatusCode
-		})
-	}
-	close(start)
-	wg.Wait()
-	a, b := statuses[0], statuses[1]
-	if min(a, b) != 200 || max(a, b) != 400 || f.count("select count(*) from auth_session where client_kind='device'") != 1 {
+	body := map[string]string{"code": code, "redirectUri": callbackURL, "codeVerifier": verifier}
+	results := testutil.ConcurrentRequests(t, 2, func(int) (*testutil.Response, error) {
+		return native.Request("POST", deviceToken, body)
+	})
+	a, b := results[0].StatusCode, results[1].StatusCode
+	if min(a, b) != 200 || max(a, b) != 400 || f.Count("select count(*) from auth_session where client_kind='device'") != 1 {
 		t.Errorf("concurrent responses %d and %d, want one device session", a, b)
 	}
 }

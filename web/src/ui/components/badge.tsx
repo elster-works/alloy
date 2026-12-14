@@ -2,6 +2,7 @@ import type { ComponentProps } from "@solidjs/web"
 import { omit } from "solid-js"
 
 import { cva, type VariantProps } from "@/ui/lib/cva"
+import { styledProps } from "@/ui/lib/styled"
 import { cn, type ClassValue } from "@/ui/lib/utils"
 
 const badgeVariants = cva(
@@ -46,14 +47,12 @@ function Badge(props: BadgeProps) {
 }
 
 function NumberBadge(props: ComponentProps<"span">) {
-  const rest = omit(props, "class")
   return (
     <span
-      class={cn(
+      {...styledProps(
+        props,
         "bg-surface-raised text-foreground inline-flex h-5 min-w-5 items-center justify-center rounded-full border-2 border-background px-1 text-xs font-semibold leading-none tabular-nums",
-        props.class,
       )}
-      {...rest}
     />
   )
 }

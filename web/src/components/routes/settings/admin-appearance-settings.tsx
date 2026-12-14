@@ -5,60 +5,37 @@ import type { AdminConfig } from "@/api/schema.gen"
 import { LoginAppearancePreview } from "@/components/routes/admin-settings/login-appearance-preview"
 import { AdminAccentSettings } from "@/components/routes/settings/admin-accent-settings"
 import {
-  createSavedForm,
-  useAdminConfigMutation,
+  createAdminForm,
+  useAdminToggle,
 } from "@/components/routes/settings/admin-config-context"
 import {
   SettingsSections,
   SettingsSubsection,
 } from "@/components/routes/settings/settings-panel"
-import { useSettingsSaveBar } from "@/components/routes/settings/settings-save-context"
 import { t } from "@/i18n"
 import { errorMessage } from "@/lib/error-message"
 import { Section, SectionContent } from "@/ui/components/section"
 import { SettingRow, SettingRows } from "@/ui/components/setting-row"
 import { Switch } from "@/ui/components/switch"
 
-interface SplashTreatment {
-  blurPx: number
-  darkenOpacity: number
-}
-
 export function AppearanceSettingsContent(props: { config: AdminConfig }) {
   const splash = () => props.config.appearance.loginSplash
-  const toggleSplash = useAdminConfigMutation(
-    (enabled: boolean) =>
-      api.updateAdminAppearanceConfig({ body: { loginSplash: { enabled } } }),
-    { authConfigChanged: true },
+  const { toggle, pending, error } = useAdminToggle((enabled: boolean) =>
+    api.updateAdminAppearanceConfig({ body: { loginSplash: { enabled } } }),
   )
-  const saveSplashTreatment = useAdminConfigMutation(
-    (treatment: SplashTreatment) =>
-      api.updateAdminAppearanceConfig({ body: { loginSplash: treatment } }),
-    { authConfigChanged: true },
-  )
-  const treatmentPending = saveSplashTreatment.isPending
-  // The enabled switch applies immediately; only the blur/darkening treatment
-  // is deferred, so that's what goes through the unified save bar.
-  const { form, saveForm } = createSavedForm<SplashTreatment>(
-    () => ({ blurPx: splash().blurPx, darkenOpacity: splash().darkenOpacity }),
-    {
-      onSubmit: async (value, current) => {
-        const updated = await saveSplashTreatment.mutateAsync(value)
-        const { blurPx, darkenOpacity } = updated.appearance.loginSplash
-        current.reset({ blurPx, darkenOpacity })
-      },
+  // The enabled switch applies immediately. Only the treatment is deferred.
+  const {
+    values: treatment,
+    setValue,
+    saving,
+  } = createAdminForm({
+    draft: (config) => {
+      const { blurPx, darkenOpacity } = config.appearance.loginSplash
+      return { blurPx, darkenOpacity }
     },
-  )
-  const treatment = (): SplashTreatment => ({
-    blurPx: form().values.blurPx,
-    darkenOpacity: form().values.darkenOpacity,
-  })
-
-  useSettingsSaveBar(saveForm, {
-    dirty: () =>
-      treatment().blurPx !== splash().blurPx ||
-      treatment().darkenOpacity !== splash().darkenOpacity,
-    saving: treatmentPending,
+    save: (loginSplash) =>
+      api.updateAdminAppearanceConfig({ body: { loginSplash } }),
+    authConfigChanged: true,
   })
 
   return (
@@ -76,11 +53,11 @@ export function AppearanceSettingsContent(props: { config: AdminConfig }) {
                       // The switch shows the saved value, which follows once
                       // the save lands.
                       details.cancel()
-                      if (!toggleSplash.isPending()) toggleSplash.mutate(next)
+                      void toggle(next)
                     }}
-                    disabled={toggleSplash.isPending()}
+                    disabled={pending() !== undefined}
                   />
-                  <Show when={toggleSplash.error()}>
+                  <Show when={error()}>
                     {(error) => (
                       <span
                         role="alert"
@@ -99,10 +76,10 @@ export function AppearanceSettingsContent(props: { config: AdminConfig }) {
               splash={{ ...splash(), ...treatment() }}
               blurPx={treatment().blurPx}
               darkenOpacity={treatment().darkenOpacity}
-              controlsDisabled={treatmentPending()}
-              onBlurPxChange={(value) => form().setValue("blurPx", value)}
+              controlsDisabled={saving()}
+              onBlurPxChange={(value) => setValue("blurPx", value)}
               onDarkenOpacityChange={(value) =>
-                form().setValue("darkenOpacity", value)
+                setValue("darkenOpacity", value)
               }
             />
           </SettingsSubsection>

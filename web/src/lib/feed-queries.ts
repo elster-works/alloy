@@ -1,9 +1,7 @@
 import { query } from "@solidjs/router"
-import type { Accessor } from "solid-js"
 
 import { api } from "@/api/client"
 import type {
-  Clip,
   ClipPage,
   FeedChipList,
   FeedSort,
@@ -11,12 +9,7 @@ import type {
   MediaKind,
 } from "@/api/schema.gen"
 
-import { clipListEdits } from "./clip-queries"
-import { createInfiniteList, type InfiniteList } from "./infinite-list"
-
-/**
- * The home and game feeds, the feed's game chips, and "more clips" beside a clip.
- */
+import { queryPrefix } from "./query-keys"
 
 /** Which clips a feed lists. */
 export type FeedFilter = { media?: MediaFilter } & (
@@ -24,28 +17,21 @@ export type FeedFilter = { media?: MediaFilter } & (
   | { kind: "game"; gameId: string; authorId?: string }
 )
 
-const feedKeys = {
-  page: "feed/page",
-  chips: "feed/chips",
-  more: "feed/more",
-} as const
-
 const DEFAULT_FEED_LIMIT = 20
 const MORE_CLIPS_LIMIT = 12
-
-function filterKey(filter: FeedFilter): readonly string[] {
-  const media = filter.media ?? "video"
-  if (filter.kind !== "game") return [filter.kind, media]
-  if (filter.authorId) return ["game", filter.gameId, filter.authorId, media]
-  return ["game", filter.gameId, media]
-}
 
 /**
  * Stable string identity for a feed filter, so list keys and UI ids (toasts)
  * can never disagree about what distinguishes two filters.
  */
 export function feedFilterId(filter: FeedFilter): string {
-  return filterKey(filter).join(":")
+  const parts: string[] = [filter.kind]
+  if (filter.kind === "game") {
+    parts.push(filter.gameId)
+    if (filter.authorId) parts.push(filter.authorId)
+  }
+  parts.push(filter.media ?? "video")
+  return parts.join(":")
 }
 
 /**
@@ -57,7 +43,6 @@ export const getFeedPage = query(
     filter: FeedFilter,
     sort: FeedSort,
     cursor: string | null,
-    limit: number = DEFAULT_FEED_LIMIT,
   ): Promise<ClipPage> =>
     api.listFeed({
       query: {
@@ -66,43 +51,18 @@ export const getFeedPage = query(
         sort,
         gameId: filter.kind === "game" ? filter.gameId : undefined,
         authorId: filter.kind === "game" ? filter.authorId : undefined,
-        limit,
+        limit: DEFAULT_FEED_LIMIT,
         cursor: cursor ?? undefined,
       },
     }),
-  feedKeys.page,
+  `${queryPrefix.feed}page`,
 )
-
-interface FeedListInput {
-  filter: FeedFilter
-  sort: FeedSort
-  limit?: number
-}
-
-/**
- * A feed as a "load more" list of clips that follows clip edits
- * (`clipListEdits`). A changed filter or sort starts over from page one.
- *
- *   const list = createFeedList(() => ({ filter: props.filter, sort: props.sort }))
- */
-export function createFeedList(
-  input: Accessor<FeedListInput>,
-): InfiniteList<Clip> {
-  return createInfiniteList({
-    page: (cursor) => {
-      const { filter, sort, limit } = input()
-      return getFeedPage(filter, sort, cursor, limit ?? DEFAULT_FEED_LIMIT)
-    },
-    id: (clip) => clip.id,
-    edits: clipListEdits,
-  })
-}
 
 /** The game chips above the feed for a media kind. */
 export const getFeedChips = query(
   (media: MediaFilter = "video"): Promise<FeedChipList> =>
     api.listFeedChips({ query: { media } }),
-  feedKeys.chips,
+  `${queryPrefix.feed}chips`,
 )
 
 /**
@@ -119,28 +79,19 @@ export const getMoreClips = query(
     viewerId: string | null,
   ): Promise<ClipPage> => {
     void viewerId
+    const query = {
+      media,
+      sort: "recent",
+      excludeClipId: clipId,
+      limit: MORE_CLIPS_LIMIT,
+    } as const
     if (gameId) {
       const sameGame = await api.listFeed({
-        query: {
-          filter: "game",
-          gameId,
-          media,
-          sort: "recent",
-          excludeClipId: clipId,
-          limit: MORE_CLIPS_LIMIT,
-        },
+        query: { ...query, filter: "game", gameId },
       })
-      if (sameGame.items.length > 0) return sameGame
+      if (sameGame.items.length) return sameGame
     }
-    return api.listFeed({
-      query: {
-        filter: "all",
-        media,
-        sort: "recent",
-        excludeClipId: clipId,
-        limit: MORE_CLIPS_LIMIT,
-      },
-    })
+    return api.listFeed({ query: { ...query, filter: "all" } })
   },
-  feedKeys.more,
+  `${queryPrefix.feed}more`,
 )

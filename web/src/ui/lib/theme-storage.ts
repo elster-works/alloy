@@ -42,21 +42,7 @@ function normalizeThemePreferences(value: unknown): ThemePreferences {
   }
 }
 
-const themeStorage = createLocalStorageDriver(
+export const themeStorage = createLocalStorageDriver(
   THEME_STORAGE_KEY,
   normalizeThemePreferences,
 )
-
-export function readThemePreferences(): ThemePreferences {
-  return themeStorage.read()
-}
-
-export function refreshThemePreferences(): ThemePreferences {
-  return themeStorage.refresh()
-}
-
-export function writeThemePreferences(
-  preferences: ThemePreferences,
-): ThemePreferences {
-  return themeStorage.write(preferences)
-}

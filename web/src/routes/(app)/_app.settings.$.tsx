@@ -1,7 +1,7 @@
 import { HomePageInner } from "@/components/routes/home/home-page-inner"
-import type { HomeSearch } from "@/lib/home-search"
+import type { FeedSearch } from "@/lib/feed-search"
 
-const NO_FILTER: HomeSearch = {}
+const NO_FILTER: FeedSearch = {}
 
 /**
  * `/settings` and `/settings/*`: a settings address someone arrived at

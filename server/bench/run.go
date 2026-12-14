@@ -12,7 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,37 +21,11 @@ import (
 	"time"
 )
 
-type seedData struct {
-	ClipIDs     []string `json:"clip_ids"`
-	ViewClipIDs []string `json:"view_clip_ids"`
-	Usernames   []string `json:"usernames"`
-	GameSlugs   []string `json:"game_slugs"`
-	Tags        []string `json:"tags"`
-	SearchTerms []string `json:"search_terms"`
-}
-
-type sessionsData struct {
-	Tokens []string `json:"tokens"`
-	Users  []string `json:"users"`
-}
-
-type varyKind int
-
-const (
-	varyNone varyKind = iota
-	varyClip
-	varyUsername
-	varySlug
-	varyTag
-	varySearch
-)
-
 type verifyKind int
 
 const (
 	verifyNone verifyKind = iota
 	verifyItems
-	verifyArray
 	verifySearch
 	verifyObject
 )
@@ -63,32 +37,36 @@ type scenario struct {
 	Auth           bool
 	RotateSessions bool
 	Headers        map[string]string
-	Vary           varyKind
+	Values         []string // replace {} in Path, cycling through the seed
 	Verify         verifyKind
 }
 
-func scenarios() []scenario {
+func scenarios(data seedData) []scenario {
+	queries := make([]string, len(data.SearchTerms))
+	for i, term := range data.SearchTerms {
+		queries[i] = url.QueryEscape(term)
+	}
 	rangeHeader := map[string]string{"Range": "bytes=0-65535"}
 	return []scenario{
 		{Name: "health", Method: "GET", Path: "/health"},
 		{Name: "feed_recent", Method: "GET", Path: "/api/v1/feed?sort=recent&limit=24", Verify: verifyItems},
 		{Name: "feed_top", Method: "GET", Path: "/api/v1/feed?sort=top&limit=24", Verify: verifyItems},
-		{Name: "clip_detail", Method: "GET", Path: "/api/v1/clips/{clip}", Vary: varyClip, Verify: verifyObject},
-		{Name: "clip_detail_auth", Method: "GET", Path: "/api/v1/clips/{clip}", Auth: true, Vary: varyClip, Verify: verifyObject},
+		{Name: "clip_detail", Method: "GET", Path: "/api/v1/clips/{}", Values: data.ClipIDs, Verify: verifyObject},
+		{Name: "clip_detail_auth", Method: "GET", Path: "/api/v1/clips/{}", Auth: true, Values: data.ClipIDs, Verify: verifyObject},
 		{Name: "session", Method: "GET", Path: "/api/v1/auth/session", Auth: true, Verify: verifyObject},
-		{Name: "search", Method: "GET", Path: "/api/v1/search?q={q}", Vary: varySearch, Verify: verifySearch},
+		{Name: "search", Method: "GET", Path: "/api/v1/search?q={}", Values: queries, Verify: verifySearch},
 		{Name: "games_list", Method: "GET", Path: "/api/v1/games?limit=24", Verify: verifyItems},
-		{Name: "game_detail", Method: "GET", Path: "/api/v1/games/{slug}", Vary: varySlug, Verify: verifyObject},
-		{Name: "profile", Method: "GET", Path: "/api/v1/users/{username}", Vary: varyUsername, Verify: verifyObject},
-		{Name: "profile_clips", Method: "GET", Path: "/api/v1/users/{username}/clips?limit=24", Vary: varyUsername, Verify: verifyItems},
-		{Name: "tag_clips", Method: "GET", Path: "/api/v1/tags/{tag}/clips", Vary: varyTag, Verify: verifyItems},
-		{Name: "thumbnail", Method: "GET", Path: "/api/v1/clips/{clip}/media/thumbnail", Vary: varyClip},
-		{Name: "thumbnail_webp", Method: "GET", Path: "/api/v1/clips/{clip}/media/thumbnail?w=320", Vary: varyClip},
-		{Name: "rendition_range", Method: "GET", Path: "/api/v1/clips/{clip}/media/renditions/720p", Headers: rangeHeader, Vary: varyClip},
-		{Name: "rendition_full", Method: "GET", Path: "/api/v1/clips/{clip}/media/renditions/720p", Vary: varyClip},
+		{Name: "game_detail", Method: "GET", Path: "/api/v1/games/{}", Values: data.GameSlugs, Verify: verifyObject},
+		{Name: "profile", Method: "GET", Path: "/api/v1/users/{}", Values: data.Usernames, Verify: verifyObject},
+		{Name: "profile_clips", Method: "GET", Path: "/api/v1/users/{}/clips?limit=24", Values: data.Usernames, Verify: verifyItems},
+		{Name: "tag_clips", Method: "GET", Path: "/api/v1/tags/{}/clips", Values: data.Tags, Verify: verifyItems},
+		{Name: "thumbnail", Method: "GET", Path: "/api/v1/clips/{}/media/thumbnail", Values: data.ClipIDs},
+		{Name: "thumbnail_webp", Method: "GET", Path: "/api/v1/clips/{}/media/thumbnail?w=320", Values: data.ClipIDs},
+		{Name: "rendition_range", Method: "GET", Path: "/api/v1/clips/{}/media/renditions/720p", Headers: rangeHeader, Values: data.ClipIDs},
+		{Name: "rendition_full", Method: "GET", Path: "/api/v1/clips/{}/media/renditions/720p", Values: data.ClipIDs},
 		// Authenticated on purpose: anonymous views are rate limited to 60 per
 		// address per 10 minutes, which would make the scenario measure 429s.
-		{Name: "view", Method: "POST", Path: "/api/v1/clips/{clip}/views", Auth: true, RotateSessions: true, Vary: varyClip},
+		{Name: "view", Method: "POST", Path: "/api/v1/clips/{}/views", Auth: true, RotateSessions: true, Values: data.ClipIDs},
 	}
 }
 
@@ -182,8 +160,7 @@ func runBench(_ context.Context, args []string) error {
 		return errors.New("sessions.json has no tokens; re-run seed")
 	}
 
-	all := scenarios()
-	selected, err := selectScenarios(all, *only)
+	selected, err := selectScenarios(scenarios(data), *only)
 	if err != nil {
 		return err
 	}
@@ -224,8 +201,8 @@ func runBench(_ context.Context, args []string) error {
 
 	failures := 0
 	for _, sc := range selected {
-		path := sc.path(data, 0)
-		verifyErr := verifyScenario(client, *baseURL, sc, data, sessions.Tokens)
+		path := sc.path(0)
+		verifyErr := verifyScenario(client, *baseURL, sc, sessions.Tokens)
 		if verifyErr != nil {
 			failures++
 			fmt.Fprintf(os.Stderr, "verify FAIL %-22s %s %s\n  %v\n", sc.Name, sc.Method, path, verifyErr)
@@ -242,7 +219,7 @@ func runBench(_ context.Context, args []string) error {
 
 		if *warmup > 0 {
 			warmCtx, cancel := context.WithTimeout(context.Background(), *warmup)
-			_ = drive(warmCtx, client, *baseURL, sc, data, *concurrency, sessions.Tokens)
+			_ = drive(warmCtx, client, *baseURL, sc, *concurrency, sessions.Tokens)
 			cancel()
 		}
 
@@ -252,7 +229,7 @@ func runBench(_ context.Context, args []string) error {
 		}
 		stopSampling := samplePeakRSS(*pid)
 		ctx, cancel := context.WithTimeout(context.Background(), *duration)
-		dr := drive(ctx, client, *baseURL, sc, data, *concurrency, sessions.Tokens)
+		dr := drive(ctx, client, *baseURL, sc, *concurrency, sessions.Tokens)
 		cancel()
 		peak := stopSampling()
 		cpuEnd, err := readCPU(*pid)
@@ -339,18 +316,15 @@ func selectScenarios(all []scenario, only string) ([]scenario, error) {
 			wanted[name] = true
 		}
 	}
-	known := map[string]bool{}
 	var selected []scenario
 	for _, sc := range all {
-		known[sc.Name] = true
 		if wanted[sc.Name] {
 			selected = append(selected, sc)
+			delete(wanted, sc.Name)
 		}
 	}
 	for name := range wanted {
-		if !known[name] {
-			return nil, fmt.Errorf("unknown scenario %q", name)
-		}
+		return nil, fmt.Errorf("unknown scenario %q", name)
 	}
 	if len(selected) == 0 {
 		return nil, errors.New("--only selected no scenarios")
@@ -358,54 +332,38 @@ func selectScenarios(all []scenario, only string) ([]scenario, error) {
 	return selected, nil
 }
 
-func (sc scenario) path(data seedData, n int) string {
-	path := sc.Path
-	switch sc.Vary {
-	case varyClip:
-		path = strings.ReplaceAll(path, "{clip}", data.ClipIDs[n%len(data.ClipIDs)])
-	case varyUsername:
-		path = strings.ReplaceAll(path, "{username}", data.Usernames[n%len(data.Usernames)])
-	case varySlug:
-		path = strings.ReplaceAll(path, "{slug}", data.GameSlugs[n%len(data.GameSlugs)])
-	case varyTag:
-		path = strings.ReplaceAll(path, "{tag}", data.Tags[n%len(data.Tags)])
-	case varySearch:
-		path = strings.ReplaceAll(path, "{q}", url.QueryEscape(data.SearchTerms[n%len(data.SearchTerms)]))
+func (sc scenario) path(n int) string {
+	if len(sc.Values) == 0 {
+		return sc.Path
 	}
-	return path
+	return strings.Replace(sc.Path, "{}", sc.Values[n%len(sc.Values)], 1)
 }
 
-func (sc scenario) token(tokens []string, n int) string {
-	token := tokens[0]
-	if sc.RotateSessions && len(tokens) > 1 {
-		token = tokens[n%len(tokens)]
-	}
-	return token
-}
-
-func newRequest(ctx context.Context, method, rawURL string, sc scenario, tokens []string, n int) (*http.Request, error) {
-	req, err := http.NewRequestWithContext(ctx, method, rawURL, nil)
+func (sc scenario) request(ctx context.Context, baseURL string, tokens []string, n int) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, sc.Method, baseURL+sc.path(n), nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", "alloy-bench/1")
 	if sc.Auth {
-		req.Header.Set("Cookie", "alloy_session="+sc.token(tokens, n))
+		if !sc.RotateSessions {
+			n = 0
+		}
+		req.Header.Set("Cookie", "alloy_session="+tokens[n%len(tokens)])
 	}
 	for key, value := range sc.Headers {
 		req.Header.Set(key, value)
 	}
-	if method != http.MethodGet && method != http.MethodHead {
+	if sc.Method != http.MethodGet && sc.Method != http.MethodHead {
 		req.Header.Set("Sec-Fetch-Site", "same-origin")
 	}
 	return req, nil
 }
 
-func verifyScenario(client *http.Client, baseURL string, sc scenario, data seedData, tokens []string) error {
-	path := sc.path(data, 0)
+func verifyScenario(client *http.Client, baseURL string, sc scenario, tokens []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	req, err := newRequest(ctx, sc.Method, baseURL+path, sc, tokens, 0)
+	req, err := sc.request(ctx, baseURL, tokens, 0)
 	if err != nil {
 		return err
 	}
@@ -421,10 +379,7 @@ func verifyScenario(client *http.Client, baseURL string, sc scenario, data seedD
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return fmt.Errorf("status %d: %s", resp.StatusCode, truncate(string(body), 2000))
 	}
-	if err := checkVerify(body, sc.Verify); err != nil {
-		return err
-	}
-	return nil
+	return checkVerify(body, sc.Verify)
 }
 
 func checkVerify(body []byte, kind verifyKind) error {
@@ -437,39 +392,29 @@ func checkVerify(body []byte, kind verifyKind) error {
 	}
 	switch kind {
 	case verifyItems:
-		if items, ok := value.([]any); ok {
-			if len(items) == 0 {
-				return fmt.Errorf("expected non-empty items array (%s)", truncate(string(body), 500))
-			}
-			return nil
-		}
-		obj, ok := value.(map[string]any)
-		if !ok {
+		var items []any
+		switch v := value.(type) {
+		case []any:
+			items = v
+		case map[string]any:
+			items, _ = v["items"].([]any)
+		default:
 			return fmt.Errorf("expected array or object with items, got %T", value)
 		}
-		items, ok := obj["items"].([]any)
-		if !ok || len(items) == 0 {
+		if len(items) == 0 {
 			return fmt.Errorf("expected non-empty items array (%s)", truncate(string(body), 500))
-		}
-	case verifyArray:
-		items, ok := value.([]any)
-		if !ok || len(items) == 0 {
-			return fmt.Errorf("expected non-empty JSON array (%s)", truncate(string(body), 500))
 		}
 	case verifySearch:
 		obj, ok := value.(map[string]any)
 		if !ok {
 			return fmt.Errorf("expected search object, got %T", value)
 		}
-		nonEmpty := false
 		for _, key := range []string{"clips", "games", "users"} {
 			if items, ok := obj[key].([]any); ok && len(items) > 0 {
-				nonEmpty = true
+				return nil
 			}
 		}
-		if !nonEmpty {
-			return fmt.Errorf("search returned no clips, games or users (%s)", truncate(string(body), 500))
-		}
+		return fmt.Errorf("search returned no clips, games or users (%s)", truncate(string(body), 500))
 	case verifyObject:
 		obj, ok := value.(map[string]any)
 		if !ok || len(obj) == 0 {
@@ -479,23 +424,17 @@ func checkVerify(body []byte, kind verifyKind) error {
 	return nil
 }
 
-func drive(ctx context.Context, client *http.Client, baseURL string, sc scenario, data seedData, concurrency int, tokens []string) driveResult {
+func drive(ctx context.Context, client *http.Client, baseURL string, sc scenario, concurrency int, tokens []string) driveResult {
 	var seq atomic.Int64
 	start := time.Now()
 	var wg sync.WaitGroup
 	results := make([]driveResult, concurrency)
-	for worker := 0; worker < concurrency; worker++ {
-		wg.Add(1)
-		go func(slot int) {
-			defer wg.Done()
+	for slot := range results {
+		wg.Go(func() {
 			var local driveResult
-			for {
-				if ctx.Err() != nil {
-					break
-				}
+			for ctx.Err() == nil {
 				n := int(seq.Add(1) - 1)
-				path := sc.path(data, n)
-				req, err := newRequest(ctx, sc.Method, baseURL+path, sc, tokens, n)
+				req, err := sc.request(ctx, baseURL, tokens, n)
 				if err != nil {
 					local.Errors++
 					local.Requests++
@@ -534,16 +473,12 @@ func drive(ctx context.Context, client *http.Client, baseURL string, sc scenario
 					}
 				}
 			}
-			if local.Requests > 0 {
-				results[slot] = local
-			}
-		}(worker)
+			results[slot] = local
+		})
 	}
 	wg.Wait()
-	elapsed := time.Since(start)
 
-	var out driveResult
-	out.Elapsed = elapsed
+	out := driveResult{Elapsed: time.Since(start)}
 	for _, r := range results {
 		out.Requests += r.Requests
 		out.Errors += r.Errors
@@ -553,9 +488,6 @@ func drive(ctx context.Context, client *http.Client, baseURL string, sc scenario
 			out.ErrorSample = r.ErrorSample
 		}
 	}
-	if out.Elapsed <= 0 {
-		out.Elapsed = elapsed
-	}
 	return out
 }
 
@@ -563,22 +495,16 @@ func percentileStats(latencies []time.Duration) latencyStats {
 	if len(latencies) == 0 {
 		return latencyStats{}
 	}
-	sort.Slice(latencies, func(i, j int) bool { return latencies[i] < latencies[j] })
+	slices.Sort(latencies)
 	at := func(q float64) float64 {
 		index := int(math.Ceil(q*float64(len(latencies)))) - 1
-		if index < 0 {
-			index = 0
-		}
-		if index >= len(latencies) {
-			index = len(latencies) - 1
-		}
 		return float64(latencies[index].Microseconds()) / 1000
 	}
 	return latencyStats{
 		P50MS: at(0.50),
 		P90MS: at(0.90),
 		P99MS: at(0.99),
-		MaxMS: float64(latencies[len(latencies)-1].Microseconds()) / 1000,
+		MaxMS: at(1),
 	}
 }
 
@@ -608,33 +534,22 @@ func readStatus(pid int) (rss, hwm int64, err error) {
 	if err != nil {
 		return 0, 0, err
 	}
-	for _, line := range strings.Split(string(raw), "\n") {
+	for line := range strings.SplitSeq(string(raw), "\n") {
 		fields := strings.Fields(line)
-		if len(fields) < 2 {
+		if len(fields) < 2 || (fields[0] != "VmRSS:" && fields[0] != "VmHWM:") {
 			continue
 		}
-		switch fields[0] {
-		case "VmRSS:":
-			rss, err = parseKB(fields[1])
-			if err != nil {
-				return 0, 0, err
-			}
-		case "VmHWM:":
-			hwm, err = parseKB(fields[1])
-			if err != nil {
-				return 0, 0, err
-			}
+		kb, err := strconv.ParseInt(fields[1], 10, 64)
+		if err != nil {
+			return 0, 0, err
+		}
+		if fields[0] == "VmRSS:" {
+			rss = kb * 1024
+		} else {
+			hwm = kb * 1024
 		}
 	}
 	return rss, hwm, nil
-}
-
-func parseKB(value string) (int64, error) {
-	n, err := strconv.ParseInt(value, 10, 64)
-	if err != nil {
-		return 0, err
-	}
-	return n * 1024, nil
 }
 
 func readCPU(pid int) (time.Duration, error) {
@@ -666,31 +581,27 @@ func readCPU(pid int) (time.Duration, error) {
 }
 
 func samplePeakRSS(pid int) func() int64 {
-	var peak atomic.Int64
-	if rss, _, err := readStatus(pid); err == nil {
-		peak.Store(rss)
-	}
+	peak, _, _ := readStatus(pid)
 	done := make(chan struct{})
+	result := make(chan int64)
 	go func() {
 		ticker := time.NewTicker(100 * time.Millisecond)
 		defer ticker.Stop()
 		for {
 			select {
 			case <-done:
+				result <- peak
 				return
 			case <-ticker.C:
-				if rss, _, err := readStatus(pid); err == nil && rss > peak.Load() {
-					peak.Store(rss)
-				}
+				rss, _, _ := readStatus(pid)
+				peak = max(peak, rss)
 			}
 		}
 	}()
 	return func() int64 {
 		close(done)
-		if rss, _, err := readStatus(pid); err == nil && rss > peak.Load() {
-			peak.Store(rss)
-		}
-		return peak.Load()
+		rss, _, _ := readStatus(pid)
+		return max(<-result, rss)
 	}
 }
 

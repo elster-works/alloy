@@ -2,12 +2,8 @@ import { createEffect, For, onSettled } from "solid-js"
 
 import { api } from "@/api/client"
 import type { AdminConfig } from "@/api/schema.gen"
-import {
-  createSavedForm,
-  useAdminConfigMutation,
-} from "@/components/routes/settings/admin-config-context"
+import { createAdminForm } from "@/components/routes/settings/admin-config-context"
 import { SettingsSubsection } from "@/components/routes/settings/settings-panel"
-import { useSettingsSaveBar } from "@/components/routes/settings/settings-save-context"
 import { t } from "@/i18n"
 import type { ThemeAccents } from "@/lib/contracts"
 import { ColorPicker } from "@/ui/components/color-picker"
@@ -45,24 +41,15 @@ const ACCENT_PRESETS: readonly AccentPair[] = [
  */
 export function AdminAccentSettings(props: { config: AdminConfig }) {
   const saved = () => props.config.appearance.accentColors
-  const saveAccents = useAdminConfigMutation(
-    (accentColors: ThemeAccents) =>
+  const { values, setValue } = createAdminForm({
+    draft: (config) => ({ ...config.appearance.accentColors }),
+    save: (accentColors) =>
       api.updateAdminAppearanceConfig({ body: { accentColors } }),
-    { authConfigChanged: true },
-  )
-  // Rebuilt from the saved pair whenever it changes; other saves keep edits.
-  const { form, saveForm } = createSavedForm<ThemeAccents>(
-    () => ({ ...saved() }),
-    {
-      onSubmit: async (value, current) => {
-        const updated = await saveAccents.mutateAsync(value)
-        current.reset({ ...updated.appearance.accentColors })
-      },
-    },
-  )
+    authConfigChanged: true,
+  })
 
   createEffect(
-    () => ({ light: form().values.light, dark: form().values.dark }),
+    () => ({ light: values().light, dark: values().dark }),
     (draft) => setServerThemeAccents(draft),
   )
   // Leaving without saving drops the preview.
@@ -77,15 +64,8 @@ export function AdminAccentSettings(props: { config: AdminConfig }) {
     if (lastSaved) setServerThemeAccents(lastSaved)
   })
 
-  useSettingsSaveBar(saveForm, {
-    dirty: () =>
-      form().values.light !== saved().light ||
-      form().values.dark !== saved().dark,
-    saving: saveAccents.isPending,
-  })
-
   const accent = (appearance: ThemeAppearance) =>
-    form().values[appearance] ?? defaultThemeAccent(appearance)
+    values()[appearance] ?? defaultThemeAccent(appearance)
 
   return (
     <SettingsSubsection
@@ -116,11 +96,8 @@ export function AdminAccentSettings(props: { config: AdminConfig }) {
                   title={name()}
                   aria-pressed={selected() ? "true" : "false"}
                   onClick={() => {
-                    form().setValue(
-                      "light",
-                      storedAccent("light", preset.light),
-                    )
-                    form().setValue("dark", storedAccent("dark", preset.dark))
+                    setValue("light", storedAccent("light", preset.light))
+                    setValue("dark", storedAccent("dark", preset.dark))
                   }}
                   class={cn(
                     "ring-offset-background size-7 rounded-full ring-offset-2 outline-offset-4 transition-shadow",
@@ -154,7 +131,7 @@ export function AdminAccentSettings(props: { config: AdminConfig }) {
                   }
                   hexInput
                   onValueChange={(color) =>
-                    form().setValue(appearance, storedAccent(appearance, color))
+                    setValue(appearance, storedAccent(appearance, color))
                   }
                 />
               </div>

@@ -38,10 +38,19 @@ const (
 	GameAssetPathPrefix = "/api/v1/assets/games/"
 )
 
-// UserAssetURL is the public path stored for a user asset. The version is the
-// update time in base-36 milliseconds and only busts caches.
+// Uploaded artwork URLs change with each update to bust caches.
+func assetURL(prefix, key string, updatedAt time.Time) string {
+	return prefix + key + "?v=" + strconv.FormatInt(updatedAt.UnixMilli(), 36)
+}
+
+// UserAssetURL is the public path stored for a user asset.
 func UserAssetURL(key string, updatedAt time.Time) string {
-	return UserAssetPathPrefix + key + "?v=" + strconv.FormatInt(updatedAt.UnixMilli(), 36)
+	return assetURL(UserAssetPathPrefix, key, updatedAt)
+}
+
+// GameAssetURL is the public path stored for game artwork.
+func GameAssetURL(key string, updatedAt time.Time) string {
+	return assetURL(GameAssetPathPrefix, key, updatedAt)
 }
 
 // AssetRole is the role of a user or game image asset.
@@ -117,10 +126,10 @@ func runKeyStamp(runID string) string {
 // assume exactly this bare shape.
 func VersionedAssetKey(id string, role AssetRole, versionID string) (string, error) {
 	version := strings.ToLower(strings.ReplaceAll(versionID, "-", ""))
-	if !isLowerHex(version, 32) {
+	if !isHex(version, 32) {
 		return "", errors.New("asset version must be a UUID")
 	}
-	return shardedDir(id) + "/" + string(role) + "-" + version + ".webp", nil
+	return AssetRoleKeyBase(id, role) + "-" + version + ".webp", nil
 }
 
 // AssetRoleKeyBase is the key prefix shared by every version of one user or
@@ -129,13 +138,43 @@ func AssetRoleKeyBase(id string, role AssetRole) string {
 	return shardedDir(id) + "/" + string(role)
 }
 
-func isLowerHex(s string, n int) bool {
+// IsUserAssetKey and IsGameAssetKey restrict each serving route to its own
+// artwork roles even though both use the same physical asset store.
+func IsUserAssetKey(key string) bool {
+	return validAssetKey(key, AssetAvatar, AssetBanner)
+}
+
+func IsGameAssetKey(key string) bool {
+	return validAssetKey(key, AssetHero, AssetGrid, AssetLogo, AssetIcon)
+}
+
+// Match aa/bb/<uuid>/<role>-<32 hex>.webp case-insensitively without
+// allocating or running a regular expression on every image request.
+func validAssetKey(key string, roles ...AssetRole) bool {
+	const dirLen = 2 + 1 + 2 + 1 + 36 + 1
+	if len(key) <= dirLen || key[2] != '/' || key[5] != '/' || key[42] != '/' ||
+		!isHex(key[:2], 2) || !isHex(key[3:5], 2) || !httpx.IsUUID(key[6:42]) {
+		return false
+	}
+	role, suffix, ok := strings.Cut(key[dirLen:], "-")
+	if !ok || len(suffix) != 32+5 || !isHex(suffix[:32], 32) || !strings.EqualFold(suffix[32:], ".webp") {
+		return false
+	}
+	for _, candidate := range roles {
+		if len(role) == len(candidate) && strings.EqualFold(role, string(candidate)) {
+			return true
+		}
+	}
+	return false
+}
+
+func isHex(s string, n int) bool {
 	if len(s) != n {
 		return false
 	}
 	for i := 0; i < len(s); i++ {
 		c := s[i]
-		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
 			return false
 		}
 	}

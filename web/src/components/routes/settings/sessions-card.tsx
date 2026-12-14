@@ -14,7 +14,7 @@ import {
 import { errorMessage } from "@/lib/error-message"
 import { Badge } from "@/ui/components/badge"
 import { Button } from "@/ui/components/button"
-import { ConfirmActionDialog } from "@/ui/components/confirm-action-dialog"
+import { ConfirmDeleteDialog } from "@/ui/components/confirm-delete-dialog"
 import { List, ListItem } from "@/ui/components/list"
 import { GlobeIcon, LogOutIcon, MonitorIcon, SmartphoneIcon } from "@/ui/icons"
 
@@ -23,10 +23,10 @@ import { GlobeIcon, LogOutIcon, MonitorIcon, SmartphoneIcon } from "@/ui/icons"
 const LAST_SEEN_PRECISION_MS = 60 * 60 * 1000
 
 /** The signed-in user's live sessions, current first. */
-const getMySessions = query(async () => {
-  const page = await api.listMySessions()
-  return page.items
-}, "mySessions")
+const getMySessions = query(
+  async () => (await api.listMySessions()).items,
+  "mySessions",
+)
 
 export function SessionsCard() {
   return (
@@ -41,51 +41,24 @@ export function SessionsCard() {
 
 function SessionsList() {
   const sessions = createMemo(() => getMySessions())
-  const [sessionToRevoke, setSessionToRevoke] = createSignal<string | null>(
-    null,
-  )
-  const [revokeOthersOpen, setRevokeOthersOpen] = createSignal(false)
-  const [revokingOne, setRevokingOne] = createSignal(false)
-  const [revokeOneError, setRevokeOneError] = createSignal<string | null>(null)
-  const [revokingOthers, setRevokingOthers] = createSignal(false)
-  const [revokeOthersError, setRevokeOthersError] = createSignal<string | null>(
-    null,
-  )
-
   const hasOtherSessions = createMemo(() =>
     sessions().some((session) => !session.current),
   )
+  const [open, setOpen] = createSignal(false)
+  const [target, setTarget] = createSignal<AuthSessionSummary | "others">(
+    "others",
+  )
+  const others = () => target() === "others"
 
-  async function revokeSession(sessionId: string) {
-    if (revokingOne()) return
-    setRevokingOne(true)
-    setRevokeOneError(null)
-    try {
-      await api.revokeMySession({ path: { sessionId } })
-      setSessionToRevoke(null)
-    } catch (cause) {
-      setRevokeOneError(errorMessage(cause, t("Couldn't sign out session")))
-    } finally {
-      setRevokingOne(false)
-      revalidate(getMySessions.key)
-    }
+  function requestSignOut(session: AuthSessionSummary | "others") {
+    setTarget(session)
+    setOpen(true)
   }
 
-  async function revokeOthers() {
-    if (revokingOthers()) return
-    setRevokingOthers(true)
-    setRevokeOthersError(null)
-    try {
-      await api.revokeMyOtherSessions()
-      setRevokeOthersOpen(false)
-    } catch (cause) {
-      setRevokeOthersError(
-        errorMessage(cause, t("Couldn't sign out other sessions")),
-      )
-    } finally {
-      setRevokingOthers(false)
-      revalidate(getMySessions.key)
-    }
+  async function signOut() {
+    const session = target()
+    if (session === "others") await api.revokeMyOtherSessions()
+    else await api.revokeMySession({ path: { sessionId: session.id } })
   }
 
   return (
@@ -97,10 +70,7 @@ function SessionsList() {
           <Button
             type="button"
             variant="secondary"
-            onClick={() => {
-              setRevokeOthersError(null)
-              setRevokeOthersOpen(true)
-            }}
+            onClick={() => requestSignOut("others")}
           >
             <LogOutIcon />
             {t("Sign out other sessions")}
@@ -115,10 +85,7 @@ function SessionsList() {
               <SessionRow
                 session={session()}
                 now={Date.now()}
-                onSignOut={() => {
-                  setRevokeOneError(null)
-                  setSessionToRevoke(session().id)
-                }}
+                onSignOut={() => requestSignOut(session())}
               />
             )}
           </For>
@@ -129,36 +96,28 @@ function SessionsList() {
           {t("You're not signed in anywhere else.")}
         </p>
       </Show>
-      <ConfirmActionDialog
-        open={sessionToRevoke() !== null}
-        onOpenChange={(open) => {
-          if (!open && !revokingOne()) setSessionToRevoke(null)
-        }}
-        title={t("Sign out this session?")}
-        description={t("That device will need to sign in again.")}
-        confirmLabel={t("Sign out")}
+      <ConfirmDeleteDialog
+        open={open()}
+        onOpenChange={setOpen}
+        title={
+          others()
+            ? t("Sign out of all other sessions?")
+            : t("Sign out this session?")
+        }
+        description={
+          others()
+            ? t("Every other device will need to sign in again.")
+            : t("That device will need to sign in again.")
+        }
+        confirmLabel={others() ? t("Sign out others") : t("Sign out")}
         pendingLabel={t("Signing out…")}
-        pending={revokingOne()}
-        error={revokeOneError() ?? undefined}
-        confirmVariant="destructive"
-        onConfirm={() => {
-          const sessionId = sessionToRevoke()
-          if (sessionId !== null) void revokeSession(sessionId)
-        }}
-      />
-      <ConfirmActionDialog
-        open={revokeOthersOpen()}
-        onOpenChange={(open) => {
-          if (!open && !revokingOthers()) setRevokeOthersOpen(false)
-        }}
-        title={t("Sign out of all other sessions?")}
-        description={t("Every other device will need to sign in again.")}
-        confirmLabel={t("Sign out others")}
-        pendingLabel={t("Signing out…")}
-        pending={revokingOthers()}
-        error={revokeOthersError() ?? undefined}
-        confirmVariant="destructive"
-        onConfirm={() => void revokeOthers()}
+        fallbackError={
+          others()
+            ? t("Couldn't sign out other sessions")
+            : t("Couldn't sign out session")
+        }
+        onConfirm={signOut}
+        onSettled={() => revalidate(getMySessions.key)}
       />
     </SettingsSubsection>
   )

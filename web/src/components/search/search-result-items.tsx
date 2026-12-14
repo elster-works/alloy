@@ -1,13 +1,13 @@
 import type { JSX } from "@solidjs/web"
 import { For, Show } from "solid-js"
 
-import type { Clip, GameListItem } from "@/api/schema.gen"
+import type { Clip, GameListItem, UserListItem } from "@/api/schema.gen"
 import { tp } from "@/i18n"
-import { clipGameLabel } from "@/lib/clip-format"
-import { clipThumbnailUrl } from "@/lib/clip-urls"
+import { clipAuthor, clipGameLabel } from "@/lib/clip-format"
+import { clipThumbnail } from "@/lib/clip-urls"
 import { formatCount } from "@/lib/number-format"
-import type { UserListRow } from "@/lib/search-api"
-import { TintedAvatar, userChipData } from "@/lib/user-display"
+import { userChipData } from "@/lib/user-display"
+import { TintedAvatar } from "@/ui/components/avatar"
 import { GameIcon } from "@/ui/components/game-icon"
 import { MediaPlaceholder } from "@/ui/components/media-placeholder"
 import { Skeleton } from "@/ui/components/skeleton"
@@ -21,32 +21,40 @@ import { cn } from "@/ui/lib/utils"
 /** The smallest resized thumbnail; rows show it 64 px wide. */
 const SEARCH_THUMBNAIL_WIDTH = 320
 
-export function GroupLabel(props: {
+export function SearchResultGroup(props: {
+  label: string
   icon: JSX.Element
   children?: JSX.Element
 }) {
   return (
-    <div
-      class={cn(
-        "flex items-center gap-1.5 px-3 pt-2 pb-1",
-        "text-xs font-semibold tracking-wide text-foreground-muted uppercase",
-        "[&_svg]:size-3",
-      )}
-    >
-      {props.icon}
-      {props.children}
-    </div>
+    <section role="group" aria-label={props.label}>
+      <div
+        class={cn(
+          "flex items-center gap-1.5 px-3 pt-2 pb-1",
+          "text-xs font-semibold tracking-wide text-foreground-muted uppercase",
+          "[&_svg]:size-3",
+        )}
+      >
+        {props.icon}
+        {props.label}
+      </div>
+      <ul role="presentation">{props.children}</ul>
+    </section>
   )
 }
 
-type RowProps = {
+export type SearchResult =
+  | { kind: "game"; row: GameListItem }
+  | { kind: "user"; row: UserListItem }
+  | { kind: "clip"; row: Clip }
+
+export function SearchResultItem(props: {
+  result: SearchResult
   id: string
   active: boolean
   onHover: () => void
   onSelect: () => void
-}
-
-function RowButton(props: RowProps & { children?: JSX.Element }) {
+}) {
   return (
     <button
       id={props.id}
@@ -65,7 +73,13 @@ function RowButton(props: RowProps & { children?: JSX.Element }) {
         "focus-visible:outline-none",
       )}
     >
-      {props.children}
+      {props.result.kind === "game" ? (
+        <GameRowItem row={props.result.row} active={props.active} />
+      ) : props.result.kind === "user" ? (
+        <UserRowItem row={props.result.row} active={props.active} />
+      ) : (
+        <ClipRowItem row={props.result.row} active={props.active} />
+      )}
     </button>
   )
 }
@@ -124,34 +138,14 @@ function SearchItemText(props: {
   )
 }
 
-export function ClipRowItem(props: RowProps & { row: Clip }) {
-  const thumb = () =>
-    props.row.thumbKey
-      ? clipThumbnailUrl(
-          props.row.id,
-          props.row.thumbVersion,
-          SEARCH_THUMBNAIL_WIDTH,
-        )
-      : null
+function ClipRowItem(props: { active: boolean; row: Clip }) {
   const label = () => clipGameLabel(props.row)
-  const author = () =>
-    userChipData({
-      id: props.row.authorId,
-      username: props.row.authorUsername,
-      displayName: props.row.authorDisplayName,
-      image: props.row.authorImage,
-    })
   return (
-    <RowButton
-      id={props.id}
-      active={props.active}
-      onHover={props.onHover}
-      onSelect={props.onSelect}
-    >
+    <>
       <SearchMediaThumb
         seed={props.row.gameId ?? props.row.id}
         blurHash={props.row.thumbBlurHash}
-        src={thumb()}
+        src={clipThumbnail(props.row, SEARCH_THUMBNAIL_WIDTH)}
         class="w-16"
       />
       <SearchItemText title={props.row.title} active={props.active}>
@@ -166,7 +160,7 @@ export function ClipRowItem(props: RowProps & { row: Clip }) {
           </span>
           <span class="flex min-w-0 items-center gap-1">
             <TintedAvatar
-              avatar={author().avatar}
+              avatar={clipAuthor(props.row).avatar}
               size="sm"
               class="!size-3.5"
             />
@@ -178,18 +172,13 @@ export function ClipRowItem(props: RowProps & { row: Clip }) {
           </span>
         </div>
       </SearchItemText>
-    </RowButton>
+    </>
   )
 }
 
-export function GameRowItem(props: RowProps & { row: GameListItem }) {
+function GameRowItem(props: { active: boolean; row: GameListItem }) {
   return (
-    <RowButton
-      id={props.id}
-      active={props.active}
-      onHover={props.onHover}
-      onSelect={props.onSelect}
-    >
+    <>
       <GameIcon
         src={props.row.iconUrl ?? props.row.logoUrl}
         name={props.row.name}
@@ -201,29 +190,16 @@ export function GameRowItem(props: RowProps & { row: GameListItem }) {
           {tp(props.row.clipCount, "clip", "clips")}
         </div>
       </SearchItemText>
-    </RowButton>
+    </>
   )
 }
 
-export function UserRowItem(props: RowProps & { row: UserListRow }) {
+function UserRowItem(props: { active: boolean; row: UserListItem }) {
   const chip = () => userChipData(props.row)
   return (
-    <RowButton
-      id={props.id}
-      active={props.active}
-      onHover={props.onHover}
-      onSelect={props.onSelect}
-    >
+    <>
       <TintedAvatar avatar={chip().avatar} size="lg" class="rounded-full" />
-      <div class="min-w-0 flex-1">
-        <div
-          class={cn(
-            "truncate text-sm font-medium",
-            props.active ? "text-accent" : "text-foreground",
-          )}
-        >
-          {chip().name}
-        </div>
+      <SearchItemText title={chip().name} active={props.active}>
         <div class="text-foreground-muted flex items-center gap-2 truncate text-xs font-semibold">
           <span>{props.row.username}</span>
           <span>
@@ -231,8 +207,8 @@ export function UserRowItem(props: RowProps & { row: UserListRow }) {
             {tp(props.row.clipCount, "clip", "clips")}
           </span>
         </div>
-      </div>
-    </RowButton>
+      </SearchItemText>
+    </>
   )
 }
 

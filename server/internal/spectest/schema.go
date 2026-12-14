@@ -5,42 +5,59 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"testing"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
-// assertedFormats are the formats whose values are checked. Everything else
-// the spec uses (uri, binary, ...) is annotation only: `uri` fields carry
-// relative URLs such as /api/v1/assets/..., which a strict RFC 3986 check
-// would reject although the spec means them.
-var assertedFormats = map[string]bool{"date-time": true, "uuid": true}
-
-// schemaAt compiles (once) the schema at JSON pointer ptr of the document.
+// API fields marked uri may contain relative asset links. Webhooks are
+// consumed outside the app, so their links must be absolute.
 func (s *Spec) schemaAt(ptr string) (*jsonschema.Schema, error) {
+	return s.compile(ptr, false)
+}
+
+// CheckPayload validates a queue event or outgoing webhook against a named
+// OpenAPI object schema. Return the schema and data for negative checks too.
+func CheckPayload(t testing.TB, name string, body []byte) (*jsonschema.Schema, map[string]any) {
+	t.Helper()
+	schema, err := Load(t).compile("/components/schemas/"+escape(name), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, err := decodeJSON(body)
+	if err != nil {
+		t.Fatalf("%s: invalid JSON: %v\\n%s", name, err, body)
+	}
+	if err := schema.Validate(value); err != nil {
+		t.Fatalf("%s: body does not match api/openapi.yaml: %v\\n%s", name, err, body)
+	}
+	return schema, value.(map[string]any)
+}
+
+func (s *Spec) compile(ptr string, strictURI bool) (*jsonschema.Schema, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if sch, ok := s.compiled[ptr]; ok {
-		return sch, nil
-	}
-	if s.compiler == nil {
-		c := jsonschema.NewCompiler()
+	// The compiler caches schemas for every pointer it has resolved.
+	c := s.compilers[strictURI]
+	if c == nil {
+		c = jsonschema.NewCompiler()
 		c.DefaultDraft(jsonschema.Draft2020)
 		c.AssertFormat()
 		for _, name := range s.formats {
-			if !assertedFormats[name] {
-				c.RegisterFormat(&jsonschema.Format{Name: name, Validate: func(any) error { return nil }})
+			if name == "date-time" || name == "uuid" || strictURI && name == "uri" {
+				continue
 			}
+			c.RegisterFormat(&jsonschema.Format{Name: name, Validate: func(any) error { return nil }})
 		}
-		if err := c.AddResource(docURL, any(s.doc)); err != nil {
+		if err := c.AddResource(docURL, s.doc); err != nil {
 			return nil, fmt.Errorf("register document: %w", err)
 		}
-		s.compiler = c
+		s.compilers[strictURI] = c
 	}
-	sch, err := s.compiler.Compile(docURL + "#" + ptr)
+	sch, err := c.Compile(docURL + "#" + ptr)
 	if err != nil {
 		return nil, fmt.Errorf("compile schema %s: %w", ptr, err)
 	}
-	s.compiled[ptr] = sch
 	return sch, nil
 }
 

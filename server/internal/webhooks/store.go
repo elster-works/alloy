@@ -37,51 +37,36 @@ type Webhook struct {
 	ConsecutiveFailures int32
 	CreatedAt           time.Time
 	UpdatedAt           time.Time
-
-	secret *string
 }
 
 // MaskedURL is the URL with a message provider's token hidden.
 func (w *Webhook) MaskedURL() string { return MaskURL(w.Provider, w.URL) }
 
-const webhookColumns = `id, name, provider, url, secret, enabled, last_delivery_at,
+const webhookColumns = `id, name, provider, url, coalesce(secret, '') <> '', enabled, last_delivery_at,
 	last_delivery_status, last_delivery_error, consecutive_failures, created_at, updated_at`
 
 func scanWebhook(row pgx.Row) (Webhook, error) {
 	var w Webhook
-	err := row.Scan(&w.ID, &w.Name, &w.Provider, &w.URL, &w.secret, &w.Enabled, &w.LastDeliveryAt,
+	err := row.Scan(&w.ID, &w.Name, &w.Provider, &w.URL, &w.SecretSet, &w.Enabled, &w.LastDeliveryAt,
 		&w.LastDeliveryStatus, &w.LastDeliveryError, &w.ConsecutiveFailures, &w.CreatedAt, &w.UpdatedAt)
-	w.SecretSet = w.secret != nil && *w.secret != ""
 	return w, err
 }
 
 // List returns every webhook, newest first.
 func (s *Service) List(ctx context.Context) ([]Webhook, error) {
-	rows, err := s.pool.Query(ctx, `select `+webhookColumns+` from webhook order by created_at desc, id desc`)
-	if err != nil {
-		return nil, fmt.Errorf("list webhooks: %w", err)
-	}
-	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Webhook, error) { return scanWebhook(r) })
+	out, err := db.Collect(ctx, s.pool, func(r pgx.CollectableRow) (Webhook, error) { return scanWebhook(r) },
+		`select `+webhookColumns+` from webhook order by created_at desc, id desc`)
 	if err != nil {
 		return nil, fmt.Errorf("list webhooks: %w", err)
 	}
 	return out, nil
 }
 
-// get loads one webhook, or ErrNotFound.
-func (s *Service) get(ctx context.Context, q db.Querier, id string, lock bool) (Webhook, error) {
-	query := `select ` + webhookColumns + ` from webhook where id = $1`
-	if lock {
-		query += ` for update`
-	}
-	w, err := scanWebhook(q.QueryRow(ctx, query, id))
+func loadError(id string, err error) error {
 	if db.IsNoRows(err) {
-		return Webhook{}, ErrNotFound
+		return ErrNotFound
 	}
-	if err != nil {
-		return Webhook{}, fmt.Errorf("load webhook %s: %w", id, err)
-	}
-	return w, nil
+	return fmt.Errorf("load webhook %s: %w", id, err)
 }
 
 // CreateInput is a new webhook. Strings are already trimmed and
@@ -105,7 +90,7 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (Webhook, error) {
 		insert into webhook (name, provider, url, secret, enabled)
 		values ($1, $2, $3, $4, $5)
 		returning `+webhookColumns,
-		in.Name, in.Provider, in.URL, nullIfEmpty(in.Secret), in.Enabled))
+		in.Name, in.Provider, in.URL, db.NullIfEmpty(in.Secret), in.Enabled))
 	if err != nil {
 		return Webhook{}, fmt.Errorf("create webhook: %w", err)
 	}
@@ -128,30 +113,28 @@ type UpdateInput struct {
 func (s *Service) Update(ctx context.Context, id string, in UpdateInput) (Webhook, error) {
 	var resumed bool
 	w, err := db.TxValue(ctx, s.pool, func(tx pgx.Tx) (Webhook, error) {
-		existing, err := s.get(ctx, tx, id, true)
-		if err != nil {
-			return Webhook{}, err
+		var provider string
+		var enabled bool
+		if err := tx.QueryRow(ctx, `select provider, enabled from webhook where id = $1 for update`, id).
+			Scan(&provider, &enabled); err != nil {
+			return Webhook{}, loadError(id, err)
 		}
 		if in.URL != nil {
-			if problem := URLProblem(existing.Provider, *in.URL); problem != "" {
+			if problem := URLProblem(provider, *in.URL); problem != "" {
 				return Webhook{}, &InvalidURLError{problem}
 			}
 		}
-		resumed = in.Enabled != nil && *in.Enabled && !existing.Enabled
-		var secret *string
-		if in.Secret != nil {
-			secret = nullIfEmpty(*in.Secret)
-		}
+		resumed = in.Enabled != nil && *in.Enabled && !enabled
 		updated, err := scanWebhook(tx.QueryRow(ctx, `
 			update webhook set
 				name = coalesce($2, name),
 				url = coalesce($3, url),
-				secret = case when $4 then $5 else secret end,
-				enabled = coalesce($6, enabled),
-				updated_at = $7
+				secret = case when $4::text is null then secret else nullif($4, '') end,
+				enabled = coalesce($5, enabled),
+				updated_at = $6
 			where id = $1
 			returning `+webhookColumns,
-			id, in.Name, in.URL, in.Secret != nil, secret, in.Enabled, s.now()))
+			id, in.Name, in.URL, in.Secret, in.Enabled, s.now()))
 		if err != nil {
 			return Webhook{}, fmt.Errorf("update webhook %s: %w", id, err)
 		}
@@ -186,15 +169,12 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 // status: a test is not an announcement, and recording one would consume
 // nothing and prove nothing about which clips have been sent.
 func (s *Service) Test(ctx context.Context, id string) (Result, error) {
-	w, err := s.get(ctx, s.pool, id, false)
-	if err != nil {
-		return Result{}, err
+	var target Target
+	if err := s.pool.QueryRow(ctx, `select provider, url, coalesce(secret, '') from webhook where id = $1`, id).
+		Scan(&target.Provider, &target.URL, &target.Secret); err != nil {
+		return Result{}, loadError(id, err)
 	}
 	deliveryID := httpx.NewUUID()
-	target := Target{Provider: w.Provider, URL: w.URL}
-	if w.secret != nil {
-		target.Secret = *w.secret
-	}
 	return s.sender.Send(ctx, target, Message{
 		DeliveryID: deliveryID,
 		Event:      EventTest,
@@ -205,11 +185,4 @@ func (s *Service) Test(ctx context.Context, id string) (Result, error) {
 			Timestamp:  httpx.Time(s.now()),
 		},
 	}), nil
-}
-
-func nullIfEmpty(s string) *string {
-	if s == "" {
-		return nil
-	}
-	return &s
 }

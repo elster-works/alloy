@@ -1,10 +1,10 @@
 import { useNavigate } from "@solidjs/router"
 import { Show } from "solid-js"
 
-import { StorageQuotaCompact } from "@/components/storage-quota"
+import { StorageQuota } from "@/components/storage-quota"
 import { t } from "@/i18n"
 import { userProfileHref } from "@/lib/app-paths"
-import { completeSignOutFlow, reportAuthFlowFailure } from "@/lib/auth-flow"
+import { reportAuthFlowFailure, signOut } from "@/lib/auth-flow"
 import { useOpenSettings } from "@/lib/use-open-settings"
 import {
   DropdownMenuItem,
@@ -19,9 +19,7 @@ function useSignOut() {
 
   return async function onSignOut() {
     try {
-      await completeSignOutFlow({
-        navigate: () => navigate("/login", { replace: true }),
-      })
+      await signOut(() => navigate("/login", { replace: true }))
     } catch (cause) {
       toast.error(
         reportAuthFlowFailure("sign-out", t("Couldn't sign out"), cause),
@@ -54,7 +52,7 @@ export function AccountMenuItems(props: { handle: string | null }) {
       </DropdownMenuItem>
       <DropdownMenuSeparator />
       <div class="px-3 py-2">
-        <StorageQuotaCompact />
+        <StorageQuota compact />
       </div>
       <DropdownMenuSeparator />
       <DropdownMenuItem
@@ -104,7 +102,7 @@ export function AccountSheetItems(props: {
         {t("Settings")}
       </button>
       <div class="border-border my-2 border-t" />
-      <StorageQuotaCompact class="px-3 py-2" />
+      <StorageQuota compact class="px-3 py-2" />
       <div class="border-border my-2 border-t" />
       <button
         type="button"

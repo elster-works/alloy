@@ -1,20 +1,13 @@
 import { useNavigate } from "@solidjs/router"
-import { Show } from "solid-js"
 
+import { PasskeyField, PasskeyForm } from "@/components/auth/passkey-form"
 import { message, t } from "@/i18n"
 import { signUpWithPasskey } from "@/lib/auth-client"
 import { toastAuthAttemptFailure } from "@/lib/auth-flow"
 import { createForm } from "@/lib/form"
 import { validateUsername } from "@/lib/form-validators"
 import { reloadPublicConfig } from "@/lib/public-config"
-import { Button } from "@/ui/components/button"
-import { Field, FieldError, FieldLabel } from "@/ui/components/field"
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupInput,
-} from "@/ui/components/input-group"
-import { ArrowRightIcon, KeyRoundIcon, UserIcon } from "@/ui/icons"
+import { ArrowRightIcon } from "@/ui/icons"
 
 interface PasskeySignUpFormProps {
   /**
@@ -69,54 +62,18 @@ export function PasskeySignUpForm(props: PasskeySignUpFormProps) {
       }
     },
   })
-  const invalid = () => (form.shownErrors("username")?.length ?? 0) > 0
 
   return (
-    <form onSubmit={form.handleSubmit} class="flex flex-col gap-5">
-      <Field>
-        <FieldLabel for="username" required>
-          {t("Username")}
-        </FieldLabel>
-        <InputGroup>
-          <InputGroupAddon>
-            <UserIcon />
-          </InputGroupAddon>
-          <InputGroupInput
-            id="username"
-            type="text"
-            autocapitalize="none"
-            autocomplete="username"
-            autocorrect="off"
-            spellcheck={false}
-            placeholder="alloy"
-            value={form.values.username}
-            onInput={(e) => form.setValue("username", e.currentTarget.value)}
-            onBlur={() => form.blur("username")}
-            aria-invalid={invalid() ? "true" : undefined}
-            aria-describedby={invalid() ? "username-error" : undefined}
-            aria-required="true"
-            disabled={form.isSubmitting()}
-          />
-        </InputGroup>
-        <FieldError id="username-error" errors={form.shownErrors("username")} />
-      </Field>
-
-      <Button
-        type="submit"
-        variant="primary"
-        size="lg"
-        class="w-full"
-        disabled={!form.canSubmit()}
-      >
-        <Show
-          when={!form.isSubmitting()}
-          fallback={t("Waiting for authenticator…")}
-        >
-          <KeyRoundIcon class="size-4" />
+    <PasskeyForm
+      form={form}
+      submit={
+        <>
           {t("Create account with passkey")}
           <ArrowRightIcon />
-        </Show>
-      </Button>
-    </form>
+        </>
+      }
+    >
+      <PasskeyField form={form} name="username" placeholder="alloy" />
+    </PasskeyForm>
   )
 }

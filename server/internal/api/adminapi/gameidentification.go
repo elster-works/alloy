@@ -1,16 +1,13 @@
 package adminapi
 
 import (
+	"cmp"
 	"errors"
 	"net/http"
 
 	"github.com/zekurio/alloy/server/internal/httpx"
 	"github.com/zekurio/alloy/server/internal/ml"
 )
-
-func (a *API) updateGameIdentificationConfig(w http.ResponseWriter, r *http.Request) error {
-	return saveConfig(w, r, a.deps.Config.UpdateGameIdentification)
-}
 
 // States of the GameIdentificationStatus schema.
 const (
@@ -43,25 +40,27 @@ type gameIdentificationModelInfo struct {
 // fetch a newly chosen model. A classifier failure is a state of the answer,
 // never a 502 or 503: the admin page shows it next to the settings.
 func (a *API) getGameIdentificationStatus(w http.ResponseWriter, r *http.Request) error {
-	settings := a.deps.Config.GameIdentification()
+	settings := a.Config.GameIdentification()
 	out := gameIdentificationStatus{State: identificationDisabled, Model: settings.Model}
 	switch {
 	case !settings.Enabled:
 	case settings.URL == nil:
 		out.State = identificationUnconfigured
 	default:
-		model, err := a.deps.Classifier.PrepareModel(r.Context(), *settings.URL, settings.Model)
+		model, err := a.Classifier.PrepareModel(r.Context(), *settings.URL, settings.Model)
 		if err != nil {
 			// The admin went away; there is nobody to report to.
 			if r.Context().Err() != nil {
 				return err
 			}
-			a.log.Warn("game classifier status check failed", "url", *settings.URL, "model", settings.Model, "err", err)
+			a.Logger.Warn("game classifier status check failed", "url", *settings.URL, "model", settings.Model, "err", err)
 			out.State = identificationUnreachable
-			out.Message = ptr(unreachableMessage(err))
+			out.Message = new(unreachableMessage(err))
 			break
 		}
-		out.ServiceVersion = nonEmpty(model.ServiceVersion)
+		if model.ServiceVersion != "" {
+			out.ServiceVersion = new(model.ServiceVersion)
+		}
 		switch model.State {
 		case ml.ModelLoaded, ml.ModelCached:
 			out.State = identificationReady
@@ -76,10 +75,7 @@ func (a *API) getGameIdentificationStatus(w http.ResponseWriter, r *http.Request
 			out.State = identificationDownloading
 		default:
 			out.State = identificationFailed
-			out.Message = nonEmpty(model.Reason)
-			if out.Message == nil {
-				out.Message = ptr("The classifier could not provide the model and gave no reason")
-			}
+			out.Message = new(cmp.Or(model.Reason, "The classifier could not provide the model and gave no reason"))
 		}
 	}
 	return httpx.OK(w, out)
@@ -97,14 +93,4 @@ func unreachableMessage(err error) string {
 		return failure.Message + ": " + failure.Detail
 	}
 	return failure.Message
-}
-
-func ptr[T any](v T) *T { return &v }
-
-// nonEmpty returns nil for "", which encodes as null.
-func nonEmpty(s string) *string {
-	if s == "" {
-		return nil
-	}
-	return &s
 }

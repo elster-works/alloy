@@ -229,16 +229,14 @@ export function useVerticalPaging<T>(options: {
   onSettled(() => {
     const element = viewer
     if (!element) return
-    const passive = { passive: true }
+    const touches = new AbortController()
+    const passive = { passive: true, signal: touches.signal }
     element.addEventListener("touchstart", onTouchStart, passive)
     element.addEventListener("touchmove", onTouchMove, passive)
     element.addEventListener("touchend", onTouchEnd, passive)
     element.addEventListener("touchcancel", springBack, passive)
     return () => {
-      element.removeEventListener("touchstart", onTouchStart)
-      element.removeEventListener("touchmove", onTouchMove)
-      element.removeEventListener("touchend", onTouchEnd)
-      element.removeEventListener("touchcancel", springBack)
+      touches.abort()
       clearTimer()
       cancelFrame()
     }

@@ -1,29 +1,8 @@
 import { createMemo, createSignal, type Accessor } from "solid-js"
 
-type ImageLoadStatus = "idle" | "loading" | "loaded" | "error"
+import { createMediaCache } from "@/lib/media-cache"
 
-type ImageLoadState = {
-  src: string | null | undefined
-  status: ImageLoadStatus
-}
-
-const MAX_LOADED_SRCS = 256
-
-/** Least recently loaded first, so the oldest entry is evicted. */
-const loadedImageSrcs = new Set<string>()
-
-function rememberLoaded(src: string): void {
-  loadedImageSrcs.delete(src)
-  loadedImageSrcs.add(src)
-  if (loadedImageSrcs.size <= MAX_LOADED_SRCS) return
-  const oldest = loadedImageSrcs.values().next().value
-  if (oldest !== undefined) loadedImageSrcs.delete(oldest)
-}
-
-function statusForSrc(src: string | null | undefined): ImageLoadStatus {
-  if (!src) return "idle"
-  return loadedImageSrcs.has(src) ? "loaded" : "loading"
-}
+const loaded = createMediaCache<"loaded">(256)
 
 /**
  * Tracks whether the <img> rendering `src` has a decoded frame, so a
@@ -32,29 +11,26 @@ function statusForSrc(src: string | null | undefined): ImageLoadStatus {
  * remount without flashing their placeholder.
  */
 export function useImageLoaded(src: Accessor<string | null | undefined>) {
-  const [state, setState] = createSignal<ImageLoadState>({
-    src: undefined,
-    status: "idle",
-  })
+  const [state, setState] = createSignal<{
+    src: string
+    status: "loaded" | "error"
+  } | null>(null)
 
-  const status = createMemo<ImageLoadStatus>(() => {
+  const status = createMemo(() => {
+    const value = src()
+    if (!value) return "idle"
     const current = state()
-    const value = src()
-    return current.src === value ? current.status : statusForSrc(value)
+    return current?.src === value
+      ? current.status
+      : (loaded.get(value) ?? "loading")
   })
 
-  const setStatus = (nextStatus: ImageLoadStatus) => {
-    const value = src()
-    if (!value) {
-      setState({ src: value, status: "idle" })
-      return
-    }
-    if (nextStatus === "loaded") rememberLoaded(value)
-    const resolved =
-      nextStatus === "loading" && loadedImageSrcs.has(value)
-        ? "loaded"
-        : nextStatus
-    setState({ src: value, status: resolved })
+  function record(
+    value: string | null | undefined,
+    status: "loaded" | "error",
+  ) {
+    if (value && status === "loaded") loaded.set(value, status)
+    setState(value ? { src: value, status } : null)
   }
 
   // A cached image can be complete before `load` would fire. The ref runs
@@ -71,8 +47,7 @@ export function useImageLoaded(src: Accessor<string | null | undefined>) {
       }
       if (!value || !img.complete || img.naturalWidth <= 0) return
       if (img.currentSrc && img.getAttribute("src") !== value) return
-      rememberLoaded(value)
-      setState({ src: value, status: "loaded" })
+      record(value, "loaded")
     })
   }
 
@@ -80,8 +55,7 @@ export function useImageLoaded(src: Accessor<string | null | undefined>) {
     ref,
     status,
     loaded: () => status() === "loaded",
-    markLoaded: () => setStatus("loaded"),
-    markError: () => setStatus("error"),
-    setStatus,
+    markLoaded: () => record(src(), "loaded"),
+    markError: () => record(src(), "error"),
   }
 }

@@ -1,56 +1,37 @@
 package oidc
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 )
 
 // Stage says which step of the flow failed.
-type Stage uint8
+type Stage string
 
 const (
 	// StageConfig: the settings are incomplete or invalid.
-	StageConfig Stage = iota + 1
+	StageConfig Stage = "config"
 	// StageDiscovery: the provider metadata could not be loaded or is
 	// invalid, or a discovered endpoint is unusable.
-	StageDiscovery
+	StageDiscovery Stage = "discovery"
 	// StageAuthorization: the provider sent the browser back with an
 	// error= parameter (the user denied access, the request was invalid).
-	StageAuthorization
+	StageAuthorization Stage = "authorization"
 	// StageCallback: the callback parameters are invalid (state, iss, code).
-	StageCallback
+	StageCallback Stage = "callback"
 	// StageToken: the token request failed or its response is invalid.
-	StageToken
+	StageToken Stage = "token"
 	// StageIDToken: the ID token failed validation.
-	StageIDToken
+	StageIDToken Stage = "id_token"
 	// StageUserInfo: the userinfo request failed or its response is invalid.
-	StageUserInfo
+	StageUserInfo Stage = "userinfo"
 	// StageProfile: the claims do not identify the user.
-	StageProfile
+	StageProfile Stage = "profile"
 )
 
-func (s Stage) String() string {
-	switch s {
-	case StageConfig:
-		return "config"
-	case StageDiscovery:
-		return "discovery"
-	case StageAuthorization:
-		return "authorization"
-	case StageCallback:
-		return "callback"
-	case StageToken:
-		return "token"
-	case StageIDToken:
-		return "id_token"
-	case StageUserInfo:
-		return "userinfo"
-	case StageProfile:
-		return "profile"
-	}
-	return "unknown"
-}
+func (s Stage) String() string { return cmp.Or(string(s), "unknown") }
 
 // GenericMessage is what the browser sees for a failure whose detail is not
 // safe to show.
@@ -87,14 +68,7 @@ const (
 type Error struct {
 	Stage   Stage
 	Message string
-	// ProviderError and ProviderDescription are the OAuth error and
-	// error_description the provider returned, when it returned one
-	// (StageAuthorization, or StageToken with a non-zero Status).
-	ProviderError       string
-	ProviderDescription string
-	// Status is the HTTP status of a token endpoint error response.
-	Status int
-	Err    error
+	Err     error
 }
 
 func (e *Error) Error() string {

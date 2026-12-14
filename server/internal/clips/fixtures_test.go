@@ -1,16 +1,12 @@
 package clips
 
 import (
-	"context"
-	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/zekurio/alloy/server/internal/db"
+	"github.com/zekurio/alloy/server/internal/testutil"
 )
 
 // seedClip describes a clip row to insert. Zero values give a ready, public
@@ -41,8 +37,6 @@ type seedClip struct {
 	Height      *int32
 }
 
-func ptr[T any](v T) *T { return &v }
-
 func insertClip(t testing.TB, pool *pgxpool.Pool, c seedClip) string {
 	t.Helper()
 	if c.Title == "" {
@@ -58,10 +52,10 @@ func insertClip(t testing.TB, pool *pgxpool.Pool, c seedClip) string {
 		c.MediaKind = MediaVideo
 	}
 	if c.SourceKey == nil {
-		c.SourceKey = ptr("clips/" + c.Title + "/source.mp4")
+		c.SourceKey = new("clips/" + c.Title + "/source.mp4")
 	}
 	if c.ContentType == nil {
-		c.ContentType = ptr("video/mp4")
+		c.ContentType = new("video/mp4")
 	}
 	created := time.Now().Add(-2 * time.Hour)
 	if c.CreatedAt != nil {
@@ -82,14 +76,13 @@ func insertClip(t testing.TB, pool *pgxpool.Pool, c seedClip) string {
 	}
 	var runID *string
 	if c.EncodeRun {
-		runID = ptr("6f1c6f43-6c1d-4e83-9d43-6f6a5b6c7d8e")
+		runID = new("6f1c6f43-6c1d-4e83-9d43-6f6a5b6c7d8e")
 	}
 	var durationMs *int32
 	if c.MediaKind == MediaVideo {
-		durationMs = ptr(int32(30000))
+		durationMs = new(int32(30000))
 	}
-	var id string
-	err := pool.QueryRow(context.Background(), `
+	return testutil.Value[string](t, pool, `
 		insert into clip (author_id, title, privacy, status, media_kind, game_id, game, view_count,
 			published_at, created_at, updated_at, source_key, source_content_type, cut_key, cut_codecs,
 			source_codecs, thumb_key, thumb_blur_hash, waveform_key, queue_dismissed_at, encode_run_id,
@@ -101,73 +94,34 @@ func insertClip(t testing.TB, pool *pgxpool.Pool, c seedClip) string {
 		published, created, c.SourceKey, c.ContentType, c.CutKey, c.CutCodecs,
 		c.Codecs, c.ThumbKey, c.BlurHash, c.Waveform, dismissed, runID,
 		c.Width, c.Height, durationMs,
-	).Scan(&id)
-	if err != nil {
-		t.Fatalf("insert clip: %v", err)
-	}
-	return id
+	)
 }
 
 func insertGame(t testing.TB, pool *pgxpool.Pool, name, slug string) string {
 	t.Helper()
-	var id string
-	err := pool.QueryRow(context.Background(), `
+	return testutil.Value[string](t, pool, `
 		insert into game (steamgriddb_id, source, name, slug, hero_url, hero_blur_hash, grid_url)
 		values (4242, 'steamgriddb', $1, $2, 'https://cdn.example/hero.png', 'not-a-blurhash',
 			'https://cdn.example/grid.png')
-		returning id`, name, slug).Scan(&id)
-	if err != nil {
-		t.Fatalf("insert game: %v", err)
-	}
-	return id
+		returning id`, name, slug)
 }
 
 func insertRendition(t testing.TB, pool *pgxpool.Pool, clipID, name string, height, width, fps int, og bool, codecs string) {
 	t.Helper()
-	_, err := pool.Exec(context.Background(), `
+	testutil.Exec(t, pool, `
 		insert into clip_rendition (clip_id, name, is_og, height, width, fps, storage_key, codecs, size_bytes)
 		values ($1, $2, $3, $4, $5, $6, $7, $8, 100)`,
 		clipID, name, og, height, width, fps, "renditions/"+clipID+"/"+name+".mp4", codecs)
-	if err != nil {
-		t.Fatalf("insert rendition: %v", err)
-	}
 }
 
 func insertTags(t testing.TB, pool *pgxpool.Pool, clipID string, tags ...string) {
 	t.Helper()
 	for _, tag := range tags {
-		if _, err := pool.Exec(context.Background(),
-			`insert into clip_tag (clip_id, tag) values ($1, $2)`, clipID, tag); err != nil {
-			t.Fatalf("insert tag: %v", err)
-		}
+		testutil.Exec(t, pool, `insert into clip_tag (clip_id, tag) values ($1, $2)`, clipID, tag)
 	}
 }
 
 func insertMention(t testing.TB, pool *pgxpool.Pool, clipID, userID string) {
 	t.Helper()
-	if _, err := pool.Exec(context.Background(),
-		`insert into clip_mention (clip_id, mentioned_user_id) values ($1, $2)`, clipID, userID); err != nil {
-		t.Fatalf("insert mention: %v", err)
-	}
-}
-
-// countingQuerier counts the statements sent through it.
-type countingQuerier struct {
-	q     db.Querier
-	count atomic.Int64
-}
-
-func (c *countingQuerier) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.count.Add(1)
-	return c.q.Exec(ctx, sql, args...)
-}
-
-func (c *countingQuerier) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.count.Add(1)
-	return c.q.Query(ctx, sql, args...)
-}
-
-func (c *countingQuerier) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	c.count.Add(1)
-	return c.q.QueryRow(ctx, sql, args...)
+	testutil.Exec(t, pool, `insert into clip_mention (clip_id, mentioned_user_id) values ($1, $2)`, clipID, userID)
 }

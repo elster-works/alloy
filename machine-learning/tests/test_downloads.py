@@ -6,7 +6,6 @@ import asyncio
 import json
 import threading
 import time
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -21,17 +20,24 @@ from alloy_ml.errors import ModelDownloadingError
 from alloy_ml.main import create_app
 from tests.helpers import (
     PLAIN_MODEL,
+    RED_PNG,
     REPO_MODEL,
     FakeHub,
     hub_error,
-    make_image_bytes,
     make_settings,
+    predict,
+    wait_until,
     write_bundle,
     write_test_model_bundle,
 )
 
-RED_PNG = make_image_bytes((255, 0, 0))
 BUNDLE_FILES = {"model.onnx", "model_config.json", "labels.json"}
+BUNDLE_CONFIG = {
+    "modelName": PLAIN_MODEL,
+    "numClasses": 3,
+    "trainedAt": "2026-12-10T18:00:00Z",
+    "architecture": "test_rgb_linear",
+}
 
 
 class FakeClock:
@@ -40,13 +46,6 @@ class FakeClock:
 
     def __call__(self) -> float:
         return self.now
-
-
-def wait_until(condition: Callable[[], bool], *, timeout: float = 5.0) -> None:
-    deadline = time.monotonic() + timeout
-    while not condition():
-        assert time.monotonic() < deadline, "condition was not met in time"
-        time.sleep(0.01)
 
 
 def download_threads() -> list[threading.Thread]:
@@ -74,18 +73,6 @@ def wait_for_state(client: TestClient, name: str, state: str) -> dict[str, Any]:
         time.sleep(0.01)
 
 
-def predict(client: TestClient, name: str | None = None) -> Any:
-    data = {}
-    if name is not None:
-        entries = {"game-classification": {"detection": {"modelName": name}}}
-        data = {"entries": json.dumps(entries)}
-    return client.post(
-        "/predict",
-        data=data,
-        files={"images": ("frame.png", RED_PNG, "image/png")},
-    )
-
-
 def repo_dir(cache_root: Path, name: str = REPO_MODEL) -> Path:
     owner, leaf = name.split("/")
     return cache_root / "game-classification" / "_hf" / owner / leaf
@@ -95,25 +82,18 @@ def staging_dirs(cache_root: Path) -> list[Path]:
     return list((cache_root / "game-classification" / "_hf").glob(".download-*"))
 
 
-# --- a download that works ----------------------------------------------------
-
-
 def test_default_model_is_the_published_repository(
     cache_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("MACHINE_LEARNING_DEFAULT_MODEL", raising=False)
     settings = Settings(machine_learning_cache_folder=cache_root, hf_hub_offline=True)
-    assert settings.machine_learning_default_model == "zekurio/alloy-game-classifier-v1"
-    assert not hasattr(settings, "machine_learning_hf_repo")
-    assert not hasattr(settings, "machine_learning_model_url")
+    assert settings.machine_learning_default_model == REPO_MODEL
 
 
 def test_prepare_downloads_a_repository_then_predict_uses_it(
     cache_root: Path, hub: FakeHub
 ) -> None:
-    app = create_app(make_settings(cache_root))
-
-    with TestClient(app) as client:
+    with TestClient(create_app(make_settings(cache_root))) as client:
         first = prepare(client, REPO_MODEL)
         assert first == {
             "version": __version__,
@@ -129,12 +109,7 @@ def test_prepare_downloads_a_repository_then_predict_uses_it(
             "modelName": REPO_MODEL,
             "state": "cached",
             "error": None,
-            "config": {
-                "modelName": "alloy-game-v1",
-                "numClasses": 3,
-                "trainedAt": "2026-12-10T18:00:00Z",
-                "architecture": "test_rgb_linear",
-            },
+            "config": BUNDLE_CONFIG,
         }
         # Preparing does not load the model.
         assert client.get("/info").json()["loadedModels"] == []
@@ -155,10 +130,7 @@ def test_prepare_downloads_a_repository_then_predict_uses_it(
         assert body["modelName"] == REPO_MODEL
         assert body["predictions"][0]["slug"] == "counter-strike-2"
 
-        loaded = prepare(client, REPO_MODEL)
-        assert loaded["state"] == "loaded"
-        assert loaded["error"] is None
-        assert loaded["config"] == cached["config"]
+        assert prepare(client, REPO_MODEL) == {**cached, "state": "loaded"}
         assert client.get("/info").json()["loadedModels"] == [REPO_MODEL]
 
         # Nothing is fetched again once the bundle is on disk.
@@ -207,9 +179,7 @@ def test_optional_external_data_file_is_downloaded(
     cache_root: Path, hub: FakeHub
 ) -> None:
     (hub.repos[REPO_MODEL] / "model.onnx.data").write_bytes(b"external tensors")
-    app = create_app(make_settings(cache_root))
-
-    with TestClient(app) as client:
+    with TestClient(create_app(make_settings(cache_root))) as client:
         prepare(client, REPO_MODEL)
         wait_for_state(client, REPO_MODEL, "cached")
 
@@ -225,9 +195,7 @@ def test_revision_gets_its_own_directory(
 ) -> None:
     pinned = f"{REPO_MODEL}@v2"
     hub.repos[pinned] = write_bundle(tmp_path / "hub-v2", "alloy-game-v2")
-    app = create_app(make_settings(cache_root))
-
-    with TestClient(app) as client:
+    with TestClient(create_app(make_settings(cache_root))) as client:
         prepare(client, REPO_MODEL)
         prepare(client, pinned)
         assert wait_for_state(client, REPO_MODEL, "cached")["config"]["modelName"] == (
@@ -251,9 +219,7 @@ def test_incomplete_directory_is_replaced_by_the_download(
     model_dir = repo_dir(cache_root)
     model_dir.mkdir(parents=True)
     (model_dir / "model.onnx").write_bytes(b"half a model")
-    app = create_app(make_settings(cache_root))
-
-    with TestClient(app) as client:
+    with TestClient(create_app(make_settings(cache_root))) as client:
         assert prepare(client, REPO_MODEL)["state"] == "downloading"
         wait_for_state(client, REPO_MODEL, "cached")
         assert predict(client, REPO_MODEL).status_code == 200
@@ -262,25 +228,33 @@ def test_incomplete_directory_is_replaced_by_the_download(
     assert staging_dirs(cache_root) == []
 
 
-# --- downloads that fail ------------------------------------------------------
-
-
-def test_missing_repository_is_404(cache_root: Path, hub: FakeHub) -> None:
-    app = create_app(make_settings(cache_root))
-    name = "nobody/no-such-model"
-
-    with TestClient(app) as client:
+@pytest.mark.parametrize(
+    ("name", "message"),
+    [
+        (
+            "nobody/no-such-model",
+            (
+                "Hugging Face repository 'nobody/no-such-model' was not found, or it "
+                "is private or gated and this service has no token that may read it."
+            ),
+        ),
+        (
+            f"{REPO_MODEL}@no-such-tag",
+            f"Hugging Face repository '{REPO_MODEL}' has no revision 'no-such-tag'.",
+        ),
+    ],
+)
+def test_missing_repository_or_revision_is_404(
+    cache_root: Path, hub: FakeHub, name: str, message: str
+) -> None:
+    with TestClient(create_app(make_settings(cache_root))) as client:
         assert prepare(client, name)["state"] == "downloading"
         failed = wait_for_state(client, name, "failed")
         assert failed["config"] is None
-        assert failed["error"] == (
-            "Hugging Face repository 'nobody/no-such-model' was not found, or it "
-            "is private or gated and this service has no token that may read it."
-        )
-
+        assert failed["error"] == message
         result = predict(client, name)
         assert result.status_code == 404
-        assert result.json() == {"detail": failed["error"]}
+        assert result.json() == {"detail": message}
 
     # Lock files persist, but no partial model can be served.
     assert staging_dirs(cache_root) == []
@@ -288,27 +262,12 @@ def test_missing_repository_is_404(cache_root: Path, hub: FakeHub) -> None:
     assert hub.calls == [(name, "model_config.json")]
 
 
-def test_missing_revision_is_404(cache_root: Path) -> None:
-    app = create_app(make_settings(cache_root))
-    name = f"{REPO_MODEL}@no-such-tag"
-
-    with TestClient(app) as client:
-        prepare(client, name)
-        failed = wait_for_state(client, name, "failed")
-        assert failed["error"] == (
-            f"Hugging Face repository '{REPO_MODEL}' has no revision 'no-such-tag'."
-        )
-        assert predict(client, name).status_code == 404
-
-
 @pytest.mark.parametrize("missing", ["model_config.json", "labels.json", "model.onnx"])
 def test_missing_required_file_is_404(
     cache_root: Path, hub: FakeHub, missing: str
 ) -> None:
     (hub.repos[REPO_MODEL] / missing).unlink()
-    app = create_app(make_settings(cache_root))
-
-    with TestClient(app) as client:
+    with TestClient(create_app(make_settings(cache_root))) as client:
         prepare(client, REPO_MODEL)
         failed = wait_for_state(client, REPO_MODEL, "failed")
         assert failed["error"] == (
@@ -326,9 +285,7 @@ def test_repository_with_an_unusable_bundle_fails_before_the_model_is_fetched(
     cache_root: Path, hub: FakeHub
 ) -> None:
     (hub.repos[REPO_MODEL] / "model_config.json").write_text('{"model_name": "x"}')
-    app = create_app(make_settings(cache_root))
-
-    with TestClient(app) as client:
+    with TestClient(create_app(make_settings(cache_root))) as client:
         prepare(client, REPO_MODEL)
         failed = wait_for_state(client, REPO_MODEL, "failed")
         assert failed["error"] == (
@@ -419,9 +376,6 @@ def test_second_failure_starts_a_new_hold(cache_root: Path, hub: FakeHub) -> Non
         assert len(hub.calls) == 2
 
 
-# --- who owns a download ------------------------------------------------------
-
-
 def test_concurrent_requests_share_one_download(cache_root: Path, hub: FakeHub) -> None:
     hub.gate.clear()
 
@@ -430,12 +384,7 @@ def test_concurrent_requests_share_one_download(cache_root: Path, hub: FakeHub) 
         await cache.start()
         try:
             predictions = [
-                cache.predict(
-                    REPO_MODEL,
-                    [RED_PNG],
-                    top_k=5,
-                    min_score=0.0,
-                )
+                cache.predict(REPO_MODEL, [RED_PNG], top_k=5, min_score=0.0)
                 for _ in range(8)
             ]
             preparations = [cache.prepare(REPO_MODEL) for _ in range(8)]
@@ -448,9 +397,9 @@ def test_concurrent_requests_share_one_download(cache_root: Path, hub: FakeHub) 
             assert await asyncio.to_thread(hub.blocked.wait, 5)
             assert len(download_threads()) == 1
             hub.gate.set()
-            while (await cache.prepare(REPO_MODEL)).state == "downloading":
+            while (status := await cache.prepare(REPO_MODEL)).state == "downloading":
                 await asyncio.sleep(0.01)
-            assert (await cache.prepare(REPO_MODEL)).state == "cached"
+            assert status.state == "cached"
         finally:
             await cache.stop()
 
@@ -472,7 +421,7 @@ def test_cancelling_the_request_that_started_a_download_does_not_stop_it(
             async def request() -> None:
                 # Like a handler whose client hangs up while it is still working.
                 assert (await cache.prepare(REPO_MODEL)).state == "downloading"
-                await asyncio.sleep(3600)
+                await asyncio.Event().wait()
 
             starter = asyncio.create_task(request())
             assert await asyncio.to_thread(hub.blocked.wait, 5)
@@ -484,54 +433,15 @@ def test_cancelling_the_request_that_started_a_download_does_not_stop_it(
             assert (await cache.prepare(REPO_MODEL)).state == "downloading"
             assert len(staging_dirs(cache_root)) == 1
             hub.gate.set()
-            while (await cache.prepare(REPO_MODEL)).state == "downloading":
+            while (status := await cache.prepare(REPO_MODEL)).state == "downloading":
                 await asyncio.sleep(0.01)
-            assert (await cache.prepare(REPO_MODEL)).state == "cached"
+            assert status.state == "cached"
         finally:
             await cache.stop()
 
     asyncio.run(asyncio.wait_for(scenario(), timeout=20))
     assert {path.name for path in repo_dir(cache_root).iterdir()} == BUNDLE_FILES
     assert hub.downloads_of("model.onnx") == 1
-
-
-def test_timed_out_request_does_not_stop_the_download(
-    cache_root: Path, hub: FakeHub
-) -> None:
-    hub.gate.clear()
-
-    async def scenario() -> None:
-        cache = ModelCache(make_settings(cache_root))
-        await cache.start()
-        try:
-            with pytest.raises(TimeoutError):
-                async with asyncio.timeout(0.05):
-                    with pytest.raises(ModelDownloadingError):
-                        await cache.predict(
-                            REPO_MODEL,
-                            [RED_PNG],
-                            top_k=5,
-                            min_score=0.0,
-                        )
-                    await asyncio.sleep(3600)
-
-            hub.gate.set()
-            while (await cache.prepare(REPO_MODEL)).state == "downloading":
-                await asyncio.sleep(0.01)
-            result = await cache.predict(
-                REPO_MODEL,
-                [RED_PNG],
-                top_k=1,
-                min_score=0.0,
-            )
-            assert result["predictions"][0]["slug"] == "counter-strike-2"
-        finally:
-            await cache.stop()
-
-    asyncio.run(asyncio.wait_for(scenario(), timeout=20))
-
-
-# --- shutdown -----------------------------------------------------------------
 
 
 def test_shutdown_during_a_download_leaves_no_model_directory(
@@ -592,7 +502,9 @@ def test_download_thread_that_outlives_a_stop_removes_what_it_wrote(
     assert not repo_dir(cache_root).exists()
 
 
-def test_workers_share_download_and_preserve_live_staging(cache_root: Path, hub: FakeHub) -> None:
+def test_workers_share_download_and_preserve_live_staging(
+    cache_root: Path, hub: FakeHub
+) -> None:
     hub.gate.clear()
     with TestClient(create_app(make_settings(cache_root))) as first:
         assert prepare(first, REPO_MODEL)["state"] == "downloading"
@@ -650,14 +562,9 @@ def test_preload_of_a_model_that_cannot_be_provided_does_not_stop_startup(
         assert prepare(client, REPO_MODEL)["state"] == "failed"
 
 
-# --- POST /models/prepare -----------------------------------------------------
-
-
 def test_prepare_without_a_name_means_the_default_model(cache_root: Path) -> None:
     write_test_model_bundle(cache_root)
-    app = create_app(make_settings(cache_root))
-
-    with TestClient(app) as client:
+    with TestClient(create_app(make_settings(cache_root))) as client:
         for response in (
             client.post("/models/prepare"),
             client.post("/models/prepare", json={}),
@@ -678,21 +585,14 @@ def test_prepare_without_a_name_means_the_default_model(cache_root: Path) -> Non
 
 def test_prepare_reports_cached_and_loaded_for_a_plain_name(cache_root: Path) -> None:
     write_test_model_bundle(cache_root)
-    app = create_app(make_settings(cache_root))
-
-    with TestClient(app) as client:
+    with TestClient(create_app(make_settings(cache_root))) as client:
         cached = prepare(client, f"  {PLAIN_MODEL} ")
         assert cached == {
             "version": __version__,
             "modelName": PLAIN_MODEL,
             "state": "cached",
             "error": None,
-            "config": {
-                "modelName": PLAIN_MODEL,
-                "numClasses": 3,
-                "trainedAt": "2026-12-10T18:00:00Z",
-                "architecture": "test_rgb_linear",
-            },
+            "config": BUNDLE_CONFIG,
         }
         assert predict(client).status_code == 200
         assert prepare(client, PLAIN_MODEL) == {**cached, "state": "loaded"}
@@ -793,9 +693,6 @@ def test_prepare_answers_422_for_a_malformed_body(cache_root: Path) -> None:
             assert response.status_code == 422, (kwargs, response.text)
 
 
-# --- offline ------------------------------------------------------------------
-
-
 def test_offline_serves_a_repository_that_is_on_disk(
     cache_root: Path, hub: FakeHub
 ) -> None:
@@ -816,20 +713,24 @@ def test_offline_serves_a_repository_that_is_on_disk(
     assert hub.calls == []
 
 
-def test_offline_does_not_download_a_missing_repository(
-    cache_root: Path, hub: FakeHub
+@pytest.mark.parametrize(
+    ("name", "folder"), [(PLAIN_MODEL, PLAIN_MODEL), (REPO_MODEL, f"_hf/{REPO_MODEL}")]
+)
+def test_offline_does_not_download_a_missing_model(
+    cache_root: Path, hub: FakeHub, name: str, folder: str
 ) -> None:
     settings = make_settings(cache_root, hf_hub_offline=True)
 
     with TestClient(create_app(settings)) as client:
-        body = prepare(client, REPO_MODEL)
+        path = cache_root / "game-classification" / folder
+        body = prepare(client, name)
         assert body["state"] == "failed"
         assert body["config"] is None
-        assert body["error"] == (
-            f"Model '{REPO_MODEL}' is not in {repo_dir(cache_root)} and "
-            "HF_HUB_OFFLINE is set."
+        assert (
+            body["error"]
+            == f"Model '{name}' is not in {path} and HF_HUB_OFFLINE is set."
         )
-        result = predict(client, REPO_MODEL)
+        result = predict(client, name)
         assert result.status_code == 503
         assert result.json() == {"detail": body["error"]}
 

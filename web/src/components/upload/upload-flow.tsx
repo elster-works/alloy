@@ -1,10 +1,11 @@
-import { createEffect, createMemo, onSettled, Show } from "solid-js"
+import { createEffect, onSettled, Show } from "solid-js"
 
-import { useUploadQueueStream } from "@/lib/clip-queue-stream"
+import { invalidateClipCaches, invalidateClips } from "@/lib/clip-queries"
+import { uploadQueue, useUploadQueueStream } from "@/lib/clip-queue-stream"
 import { currentSession } from "@/lib/session"
+import { useBeforeUnload } from "@/ui/hooks/use-event-listener"
 
-import { useUploadQueueStore } from "./upload-flow-context"
-import { hasUploadInFlight } from "./upload-queue-store"
+import { activeUploads, disposeUploads } from "./upload-queue-store"
 
 export function UploadFlow() {
   return (
@@ -15,26 +16,29 @@ export function UploadFlow() {
 }
 
 function AuthedUploadFlow() {
-  const store = useUploadQueueStore()
-  // Opens the server queue stream that feeds `uploadQueue()`.
   useUploadQueueStream()
-  // Attached in the body, where the store can create its queue effect; the
-  // returned stop runs on unmount.
-  const detach = store.attach()
-  onSettled(() => detach)
+  onSettled(() => disposeUploads)
 
-  const uploadInFlight = createMemo(() => hasUploadInFlight(store.active()))
-  createEffect(uploadInFlight, (inFlight) => {
-    if (!inFlight) return
-    // Leaving the page drops the transfer and its prepared media, so ask
-    // first while any upload still has work left on this page.
-    const confirmLeave = (event: BeforeUnloadEvent) => {
-      event.preventDefault()
-      // WebKit and older engines only prompt when returnValue is set.
-      event.returnValue = ""
+  // Refetch each thumbnail and publication only once per session, even
+  // when the queue stream reconnects and sends a fresh snapshot.
+  const ready = new Set<string>()
+  const thumbnails = new Set<string>()
+  createEffect(uploadQueue, (rows) => {
+    const beforeReady = ready.size
+    const beforeThumbnails = thumbnails.size
+    for (const row of rows) {
+      if (row.hasThumb) thumbnails.add(row.id)
+      if (row.status === "ready") ready.add(row.id)
     }
-    window.addEventListener("beforeunload", confirmLeave)
-    return () => window.removeEventListener("beforeunload", confirmLeave)
+    if (ready.size !== beforeReady) invalidateClipCaches()
+    else if (thumbnails.size !== beforeThumbnails) invalidateClips()
+  })
+
+  useBeforeUnload(() => {
+    for (const entry of activeUploads().values()) {
+      if (entry.status !== "error") return true
+    }
+    return false
   })
 
   return null

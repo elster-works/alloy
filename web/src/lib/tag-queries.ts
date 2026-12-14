@@ -1,26 +1,14 @@
 import { query } from "@solidjs/router"
-import type { Accessor } from "solid-js"
 
 import { api } from "@/api/client"
-import type { Clip, ClipPage, TagClipSort, TagGames } from "@/api/schema.gen"
+import type { ClipPage, TagClipSort, TagGames } from "@/api/schema.gen"
 
-import { clipListEdits } from "./clip-queries"
-import { createInfiniteList, type InfiniteList } from "./infinite-list"
-
-/**
- * Hashtag pages and hashtag autocomplete.
- */
+import { queryPrefix } from "./query-keys"
 
 export type TagClipsFilters = {
   sort: TagClipSort
   gameId?: string
 }
-
-const tagKeys = {
-  clips: "tags/clips",
-  summary: "tags/summary",
-  search: "tags/search",
-} as const
 
 const TAG_PAGE_LIMIT = 24
 
@@ -40,32 +28,13 @@ export const getTagClipsPage = query(
         cursor: cursor ?? undefined,
       },
     }),
-  tagKeys.clips,
+  `${queryPrefix.tags}clips`,
 )
-
-interface TagClipsListInput {
-  tag: string
-  filters: TagClipsFilters
-}
-
-/** A tag's clips as a "load more" list that follows clip edits. */
-export function createTagClipsList(
-  input: Accessor<TagClipsListInput>,
-): InfiniteList<Clip> {
-  return createInfiniteList({
-    page: (cursor) => {
-      const { tag, filters } = input()
-      return getTagClipsPage(tag, filters, cursor)
-    },
-    id: (clip) => clip.id,
-    edits: clipListEdits,
-  })
-}
 
 /** The tag's clip count and the games it appears in. */
 export const getTagSummary = query(
   (tag: string): Promise<TagGames> => api.listTagGames({ path: { tag } }),
-  tagKeys.summary,
+  `${queryPrefix.tags}summary`,
 )
 
 /**
@@ -76,4 +45,4 @@ export const searchTags = query(async (q: string): Promise<string[]> => {
   if (!q) return []
   const result = await api.listTagSuggestions({ query: { q } })
   return result.items
-}, tagKeys.search)
+}, `${queryPrefix.tags}search`)

@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"mime/multipart"
-	"net/http"
-	"net/http/httptest"
 	"net/textproto"
 	"os"
 	"os/exec"
@@ -17,17 +15,18 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/zekurio/alloy/server/internal/api/adminapi"
 	"github.com/zekurio/alloy/server/internal/blurhash"
+	"github.com/zekurio/alloy/server/internal/clips"
 	"github.com/zekurio/alloy/server/internal/config"
 	"github.com/zekurio/alloy/server/internal/games"
+	"github.com/zekurio/alloy/server/internal/games/gamestest"
 	"github.com/zekurio/alloy/server/internal/httpx"
+	"github.com/zekurio/alloy/server/internal/identity"
 	"github.com/zekurio/alloy/server/internal/logx"
-	"github.com/zekurio/alloy/server/internal/media"
+	"github.com/zekurio/alloy/server/internal/media/mediatest"
 	"github.com/zekurio/alloy/server/internal/ml"
-	"github.com/zekurio/alloy/server/internal/spectest"
 	"github.com/zekurio/alloy/server/internal/storage"
 	"github.com/zekurio/alloy/server/internal/testutil"
 )
@@ -44,20 +43,13 @@ var testBlurHash = func() string {
 }()
 
 type fixture struct {
-	t        *testing.T
-	pool     *pgxpool.Pool
-	config   *config.Store
+	testutil.Site
+	sgdb     *gamestest.SteamGridDB
+	deps     adminapi.API
 	storage  *storage.Storage
-	games    *games.Service
-	tools    *media.Tools
-	sgdb     *fakeSGDB
-	router   *httpx.Router
-	deps     adminapi.Deps
-	anon     *testutil.Client
 	admin    *testutil.Client
 	user     *testutil.Client
 	adminID  string
-	tempDir  string
 	lockout  atomic.Pointer[func(config.SignInMethods) error]
 	locked   atomic.Bool
 	lockRuns atomic.Int32
@@ -66,52 +58,28 @@ type fixture struct {
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	ctx := context.Background()
-	f := &fixture{t: t, pool: testutil.DB(t), sgdb: newFakeSGDB(t), tempDir: t.TempDir()}
-	e := testutil.Env(t, "postgres://unused", nil)
-	var err error
-	if f.config, err = config.Load(ctx, f.pool, e, logx.Discard()); err != nil {
-		t.Fatalf("load config: %v", err)
-	}
-	if f.storage, err = storage.New(e.Storage, f.pool, logx.Discard()); err != nil {
-		t.Fatalf("storage: %v", err)
-	}
-	f.tools = media.NewTools(e.Transcode)
-	f.tools.Logger = logx.Discard()
-	f.games = games.New(games.Options{
-		Pool: f.pool,
+	pool := testutil.DB(t)
+	cfg, st, tools := mediatest.Setup(t, pool, nil)
+	f := &fixture{storage: st, sgdb: gamestest.NewSteamGridDB(t)}
+	catalog := games.New(games.Options{
+		Pool: pool,
 		SteamGridDB: games.NewClient(games.ClientOptions{
 			APIKey:  "test-key",
-			BaseURL: f.sgdb.server.URL,
+			BaseURL: f.sgdb.URL + "/api/v2",
 		}),
 		BlurHash: func(context.Context, string) (string, error) { return testBlurHash, nil },
-		Deletions: games.DeletionQueueFuncs{
-			EnqueueFunc: func(ctx context.Context, tx pgx.Tx, deletions []games.StorageDeletion) error {
-				inputs := make([]storage.DeletionInput, len(deletions))
-				for i, d := range deletions {
-					inputs[i] = storage.DeletionInput{
-						Namespace: storage.Namespace(d.Namespace),
-						Key:       d.Key,
-						Reason:    d.Reason,
-						Source:    storage.DeletionSource{Type: d.SourceType, ID: d.SourceID},
-					}
-				}
-				return storage.EnqueueDeletions(ctx, tx, inputs)
-			},
-			WakeFunc: f.storage.Deletions.Wake,
-		},
-		Logger: logx.Discard(),
+		Storage:  st,
+		Logger:   logx.Discard(),
 	})
-	t.Cleanup(f.games.Close)
+	t.Cleanup(catalog.Close)
 
 	var adminAccess sync.Mutex
-	f.deps = adminapi.Deps{
-		Pool:            f.pool,
-		Config:          f.config,
-		Sessions:        testutil.Sessions(f.pool),
-		Games:           f.games,
-		Storage:         f.storage,
-		Media:           f.tools,
+	f.deps = adminapi.API{
+		Clips:           clips.NewStore(pool),
+		Config:          cfg,
+		Sessions:        testutil.Sessions(pool),
+		Games:           catalog,
+		Media:           tools,
 		Classifier:      ml.NewClient(ml.Options{}),
 		Logger:          logx.Discard(),
 		Version:         testVersion,
@@ -137,21 +105,16 @@ func newFixture(t *testing.T) *fixture {
 			f.hookRuns.Add(1)
 			return nil
 		},
-		PublicAuthConfig: func() any { return publicAuthConfig(f.config) },
-		TempDir:          f.tempDir,
+		PublicAuthConfig: identity.New(identity.Options{Settings: cfg}).PublicAuthConfig,
+		TempDir:          t.TempDir(),
 	}
-	api := adminapi.New(f.deps)
-	f.router = httpx.NewRouter("/api/v1")
-	api.Register(f.router)
-	spectest.AssertRoutesInSpec(t, f.router.Routes())
+	router := httpx.NewRouter("/api/v1")
+	f.deps.Register(router)
 
-	sessions := testutil.Sessions(f.pool)
-	f.anon = testutil.Serve(t, httpx.PrivateByDefault(sessions.Attach(f.router)))
-	admin := testutil.CreateUser(t, f.pool, testutil.UserOptions{Role: "admin"})
-	f.adminID = admin.ID
-	f.admin = f.anon.As(testutil.SessionCookie(t, f.pool, admin.ID))
-	user := testutil.CreateUser(t, f.pool, testutil.UserOptions{})
-	f.user = f.anon.As(testutil.SessionCookie(t, f.pool, user.ID))
+	f.Site = testutil.ServeSite(t, pool, httpx.PrivateByDefault(f.deps.Sessions.Attach(router)))
+	admin, client := f.NewUser(testutil.UserOptions{Role: "admin"})
+	f.adminID, f.admin = admin.ID, client
+	_, f.user = f.NewUser(testutil.UserOptions{})
 	return f
 }
 
@@ -160,98 +123,67 @@ func (f *fixture) setLockout(check func(config.SignInMethods) error) {
 	f.lockout.Store(&check)
 }
 
-// publicAuthConfig stands in for identity.Service.PublicAuthConfig.
-func publicAuthConfig(cfg *config.Store) any {
-	appearance := cfg.Appearance()
-	return map[string]any{
-		"setupRequired":       !cfg.SetupComplete(),
-		"openRegistrations":   cfg.OpenRegistrations(),
-		"passkeyEnabled":      cfg.PasskeyEnabled(),
-		"requireAuthToBrowse": cfg.RequireAuthToBrowse(),
-		"oidc":                nil,
-		"loginSplash":         appearance.LoginSplash,
-		"accentColors":        appearance.AccentColors,
-	}
-}
-
-func (f *fixture) scalar(dst any, sql string, args ...any) {
-	f.t.Helper()
-	if err := f.pool.QueryRow(context.Background(), sql, args...).Scan(dst); err != nil {
-		f.t.Fatalf("query %q: %v", sql, err)
-	}
-}
-
 // insertGame adds a game row and returns its id. steamgriddbID 0 makes a
 // custom game.
 func (f *fixture) insertGame(name, slug string, steamgriddbID int32) string {
-	f.t.Helper()
-	var id string
+	f.T.Helper()
 	var sgdb *int32
 	source := games.SourceCustom
 	if steamgriddbID != 0 {
 		sgdb, source = &steamgriddbID, games.SourceSteamGridDB
 	}
-	f.scalar(&id,
+	return testutil.Value[string](f.T, f.Pool,
 		`insert into game (steamgriddb_id, source, name, slug, refresh_after)
 		 values ($1, $2, $3, $4, now() + interval '30 days') returning id::text`,
 		sgdb, source, name, slug)
-	return id
 }
 
 // insertClip adds a clip by authorID and returns its id.
 func (f *fixture) insertClip(authorID string, gameID *string, status, privacy string, thumbKey *string) string {
-	f.t.Helper()
-	var id string
-	f.scalar(&id,
+	f.T.Helper()
+	return testutil.Value[string](f.T, f.Pool,
 		`insert into clip (author_id, title, game_id, status, privacy, thumb_key)
 		 values ($1, 'clip', $2, $3, $4, $5) returning id::text`,
 		authorID, gameID, status, privacy, thumbKey)
-	return id
 }
 
 // pendingDeletion reports whether the ledger holds an intent for key, and
 // whether it is a pre-write reservation.
 func (f *fixture) pendingDeletion(key string) (found bool, sourceType string) {
-	f.t.Helper()
-	err := f.pool.QueryRow(context.Background(),
+	f.T.Helper()
+	err := f.Pool.QueryRow(context.Background(),
 		`select source_type from storage_deletion where namespace = 'assets' and storage_key = $1`, key).
 		Scan(&sourceType)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, ""
 	}
-	if err != nil {
-		f.t.Fatal(err)
-	}
+	testutil.NoError(f.T, err)
 	return true, sourceType
 }
 
 func (f *fixture) assetExists(key string) bool {
-	f.t.Helper()
+	f.T.Helper()
 	ok, err := f.storage.Assets.Exists(key)
-	if err != nil {
-		f.t.Fatal(err)
-	}
+	testutil.NoError(f.T, err)
 	return ok
 }
 
 // image writes a small real image of the given size through ffmpeg and
 // returns its bytes. ext is png, jpg or webp.
 func (f *fixture) image(width, height int, ext string) []byte {
-	f.t.Helper()
-	out := filepath.Join(f.t.TempDir(), "img."+ext)
+	f.T.Helper()
+	out := filepath.Join(f.T.TempDir(), "img."+ext)
 	args := []string{"-v", "error", "-y", "-f", "lavfi", "-i",
 		fmt.Sprintf("testsrc=size=%dx%d:rate=1", width, height), "-frames:v", "1"}
 	if ext == "webp" {
 		args = append(args, "-c:v", "libwebp")
 	}
-	cmd := exec.Command(f.tools.FFmpeg, append(args, out)...)
+	cmd := exec.Command(f.deps.Media.FFmpeg, append(args, out)...)
 	if output, err := cmd.CombinedOutput(); err != nil {
-		f.t.Fatalf("make test image: %v\n%s", err, output)
+		f.T.Fatalf("make test image: %v\n%s", err, output)
 	}
 	data, err := os.ReadFile(out)
-	if err != nil {
-		f.t.Fatal(err)
-	}
+	testutil.NoError(f.T, err)
 	return data
 }
 
@@ -277,91 +209,11 @@ func multipartBody(t *testing.T, parts ...formPart) (body []byte, contentType st
 			header.Set("Content-Type", part.contentType)
 		}
 		pw, err := w.CreatePart(header)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, err)
 		pw.Write(part.data) //nolint:errcheck
 	}
-	if err := w.Close(); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, w.Close())
 	return buf.Bytes(), w.FormDataContentType()
-}
-
-// fakeSGDB is a scripted SteamGridDB.
-type fakeSGDB struct {
-	server  *httptest.Server
-	mu      sync.Mutex
-	handler http.HandlerFunc
-}
-
-func newFakeSGDB(t *testing.T) *fakeSGDB {
-	f := &fakeSGDB{}
-	f.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		f.mu.Lock()
-		handler := f.handler
-		f.mu.Unlock()
-		if handler == nil {
-			http.NotFound(w, r)
-			return
-		}
-		handler(w, r)
-	}))
-	t.Cleanup(f.server.Close)
-	return f
-}
-
-func (f *fakeSGDB) respond(status int, body string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.handler = func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(status)
-		w.Write([]byte(body)) //nolint:errcheck
-	}
-}
-
-// issuePaths returns the issue paths of a validation_failed body.
-func issuePaths(t *testing.T, res *testutil.Response) []string {
-	t.Helper()
-	var body struct {
-		Error struct {
-			Code    string `json:"code"`
-			Details struct {
-				Issues []httpx.Issue `json:"issues"`
-			} `json:"details"`
-		} `json:"error"`
-	}
-	res.JSON(t, &body)
-	if body.Error.Code != "validation_failed" {
-		t.Fatalf("code %q, want validation_failed: %s", body.Error.Code, res.Body)
-	}
-	paths := make([]string, len(body.Error.Details.Issues))
-	for i, issue := range body.Error.Details.Issues {
-		paths[i] = issue.Path
-	}
-	return paths
-}
-
-func errorMessage(t *testing.T, res *testutil.Response) string {
-	t.Helper()
-	var body struct {
-		Error struct {
-			Message string `json:"message"`
-		} `json:"error"`
-	}
-	res.JSON(t, &body)
-	return body.Error.Message
-}
-
-// expectError checks status, code and the spec in one go.
-func expectError(t *testing.T, res *testutil.Response, operationID string, status int, code string) *testutil.Response {
-	t.Helper()
-	res.Expect(t, status)
-	if got := res.ErrorCode(); got != code {
-		t.Fatalf("%s: code %q, want %q: %s", operationID, got, code, res.Body)
-	}
-	return spectest.Check(t, res, operationID)
 }
 
 // keyOf extracts the storage key from a stored asset URL.
@@ -376,17 +228,4 @@ func keyOf(t *testing.T, url *string) string {
 	}
 	key, _, _ := bytes.Cut(rest, []byte("?"))
 	return string(key)
-}
-
-// expectBadParam checks a 400 validation_failed whose issues name the path
-// parameter param.
-func expectBadParam(t *testing.T, res *testutil.Response, operationID, param string) {
-	t.Helper()
-	expectError(t, res, operationID, http.StatusBadRequest, "validation_failed")
-	for _, path := range issuePaths(t, res) {
-		if path == param {
-			return
-		}
-	}
-	t.Fatalf("%s: issues of %s do not name %q", operationID, res.Body, param)
 }

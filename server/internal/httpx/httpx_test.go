@@ -82,10 +82,18 @@ func TestRouterDispatchAndErrors(t *testing.T) {
 	}
 }
 
-func TestNewUUID(t *testing.T) {
-	u := NewUUID()
-	if !IsUUID(u) || u[14] != '4' || !strings.ContainsRune("89ab", rune(u[19])) || u != strings.ToLower(u) || u == NewUUID() {
-		t.Errorf("NewUUID = %s", u)
+func TestResultErrorsLeaveResponseUntouched(t *testing.T) {
+	failure := errors.New("operation failed")
+	r := httptest.NewRecorder()
+	if err := OKResult(r, "uncommitted", failure); err != failure {
+		t.Fatalf("OKResult returned %v", err)
+	}
+	if err := NoContentResult(r, failure); err != failure {
+		t.Fatalf("NoContentResult returned %v", err)
+	}
+	r.WriteHeader(http.StatusInternalServerError)
+	if r.Code != http.StatusInternalServerError || r.Body.Len() != 0 || len(r.Header()) != 0 {
+		t.Fatalf("response already started: %+v", r)
 	}
 }
 
@@ -190,71 +198,30 @@ func TestClientIP(t *testing.T) {
 		netip.MustParsePrefix("127.0.0.1/32"),
 	}, logx.Discard())
 	cases := []struct {
-		remote, forwarded, realIP, want string
+		remote            string
+		forwarded, realIP []string
+		want              string
 	}{
-		{"203.0.113.9:1234", "", "", "203.0.113.9"},
-		{"203.0.113.9:1234", "1.2.3.4", "", "203.0.113.9"},
-		{"127.0.0.1:1234", "1.2.3.4", "", "1.2.3.4"},
-		{"127.0.0.1:1234", "6.6.6.6, 1.2.3.4, 10.0.0.5", "", "1.2.3.4"},
-		{"127.0.0.1:1234", "garbage, 10.0.0.5", "", "10.0.0.5"},
-		{"127.0.0.1:1234", "", "5.6.7.8", "5.6.7.8"},
-		{"127.0.0.1:1234", "", "", "127.0.0.1"},
-		{"[::ffff:127.0.0.1]:1234", "1.2.3.4", "", "1.2.3.4"},
+		{"203.0.113.9:1234", nil, nil, "203.0.113.9"},
+		{"203.0.113.9:1234", []string{"1.2.3.4"}, nil, "203.0.113.9"},
+		{"127.0.0.1:1234", []string{"1.2.3.4"}, nil, "1.2.3.4"},
+		{"127.0.0.1:1234", []string{"6.6.6.6, 1.2.3.4, 10.0.0.5"}, nil, "1.2.3.4"},
+		{"127.0.0.1:1234", []string{"garbage, 10.0.0.5"}, nil, "10.0.0.5"},
+		{"127.0.0.1:1234", nil, []string{"5.6.7.8"}, "5.6.7.8"},
+		{"127.0.0.1:1234", nil, nil, "127.0.0.1"},
+		{"[::ffff:127.0.0.1]:1234", []string{"1.2.3.4"}, nil, "1.2.3.4"},
+		// A proxy can append a separate line after the one the client sent.
+		{"127.0.0.1:1234", []string{"6.6.6.6", "203.0.113.9"}, nil, "203.0.113.9"},
+		{"127.0.0.1:1234", nil, []string{"6.6.6.6", "203.0.113.9"}, "127.0.0.1"},
 	}
 	for _, tc := range cases {
 		req := httptest.NewRequest("GET", "/", nil)
 		req.RemoteAddr = tc.remote
-		if tc.forwarded != "" {
-			req.Header.Set("X-Forwarded-For", tc.forwarded)
-		}
-		if tc.realIP != "" {
-			req.Header.Set("X-Real-Ip", tc.realIP)
-		}
+		req.Header["X-Forwarded-For"] = tc.forwarded
+		req.Header["X-Real-Ip"] = tc.realIP
 		if got := resolver.ClientIP(req); got != tc.want {
 			t.Errorf("%+v: got %q", tc, got)
 		}
-	}
-}
-
-// A proxy such as HAProxy adds its own X-Forwarded-For line after the one the
-// client sent, so the client's line must not be read on its own.
-func TestClientIPRepeatedHeaderLines(t *testing.T) {
-	resolver := NewClientIPResolver([]netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}, logx.Discard())
-	req := httptest.NewRequest("GET", "/", nil)
-	req.RemoteAddr = "127.0.0.1:1234"
-	req.Header.Add("X-Forwarded-For", "6.6.6.6")
-	req.Header.Add("X-Forwarded-For", "203.0.113.9")
-	if got := resolver.ClientIP(req); got != "203.0.113.9" {
-		t.Errorf("two X-Forwarded-For lines: got %q", got)
-	}
-
-	req = httptest.NewRequest("GET", "/", nil)
-	req.RemoteAddr = "127.0.0.1:1234"
-	req.Header.Add("X-Real-Ip", "6.6.6.6")
-	req.Header.Add("X-Real-Ip", "203.0.113.9")
-	if got := resolver.ClientIP(req); got != "127.0.0.1" {
-		t.Errorf("two X-Real-Ip lines: got %q", got)
-	}
-}
-
-func TestTimeJSON(t *testing.T) {
-	encoded, _ := json.Marshal(Time(time.Date(2026, 1, 31, 12, 0, 0, 123456789, time.FixedZone("x", 3600))))
-	if string(encoded) != `"2026-01-31T11:00:00.123Z"` {
-		t.Errorf("got %s", encoded)
-	}
-}
-
-func TestOptional(t *testing.T) {
-	var body struct {
-		A Optional[string] `json:"a"`
-		B Optional[string] `json:"b"`
-		C Optional[string] `json:"c"`
-	}
-	if err := json.Unmarshal([]byte(`{"a":"x","b":null}`), &body); err != nil {
-		t.Fatal(err)
-	}
-	if !body.A.Set || body.A.Null || body.A.Value != "x" || !body.B.Set || !body.B.Null || body.C.Set {
-		t.Errorf("got %+v", body)
 	}
 }
 

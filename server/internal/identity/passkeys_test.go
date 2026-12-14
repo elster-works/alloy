@@ -2,53 +2,57 @@ package identity
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/zekurio/alloy/server/internal/config"
+	"github.com/zekurio/alloy/server/internal/identity/identitytest"
 	"github.com/zekurio/alloy/server/internal/logx"
 	"github.com/zekurio/alloy/server/internal/testutil"
+	"github.com/zekurio/alloy/server/internal/webauthn"
 )
 
 func TestPasskeyStore(t *testing.T) {
 	f := newFixture(t)
 	user := f.user(testutil.UserOptions{})
-	c := credential()
-	created, err := f.svc.AddPasskey(f.ctx, user.ID, c, ptr("  Laptop  "))
+	c := identitytest.Credential(t)
+	c.Counter = 1<<32 - 1
+	created, err := f.svc.AddPasskey(f.ctx, user.ID, c, new("  Laptop  "))
 	if err != nil || created.Name == nil || *created.Name != "Laptop" || created.DeviceType != "multiDevice" {
 		t.Fatalf("add: %+v, %v", created, err)
 	}
-	_, err = f.svc.AddPasskey(f.ctx, user.ID, credential(), ptr(strings.Repeat("n", 65)))
+	_, err = f.svc.AddPasskey(f.ctx, user.ID, identitytest.Credential(t), new(strings.Repeat("n", 65)))
 	expectCode(t, "long name", err, "validation_failed")
 
 	// Store keys as base64url and transports as a comma-separated list.
-	var publicKey, transports string
-	f.pool.QueryRow(f.ctx, `select public_key, transports from user_passkey where id = $1`, created.ID).
-		Scan(&publicKey, &transports)
-	if publicKey != base64.RawURLEncoding.EncodeToString(c.PublicKey) || transports != "internal,hybrid" {
-		t.Fatalf("stored public_key %q, transports %q", publicKey, transports)
+	var publicKey, transports, aaguid string
+	testutil.NoError(t, f.pool.QueryRow(f.ctx, `select public_key, transports, aaguid from user_passkey where id = $1`, created.ID).
+		Scan(&publicKey, &transports, &aaguid))
+	if publicKey != base64.RawURLEncoding.EncodeToString(c.PublicKey) || transports != "internal,hybrid" || aaguid != c.AAGUID {
+		t.Fatalf("stored public_key %q, transports %q, aaguid %q", publicKey, transports, aaguid)
 	}
 
 	stored, err := f.svc.FindPasskeyByCredentialID(f.ctx, c.CredentialID)
-	if err != nil || stored == nil || stored.UserID != user.ID || !bytes.Equal(stored.PublicKey, c.PublicKey) ||
-		len(stored.Transports) != 2 || stored.AAGUID == nil {
+	if err != nil || stored == nil || stored.UserID != user.ID || stored.Counter != int64(c.Counter) || !bytes.Equal(stored.PublicKey, c.PublicKey) ||
+		stored.Transports == nil || *stored.Transports != transports {
 		t.Fatalf("find: %+v, %v", stored, err)
 	}
 	if missing, err := f.svc.FindPasskeyByCredentialID(f.ctx, "nope"); err != nil || missing != nil {
 		t.Fatalf("find unknown: %+v, %v", missing, err)
 	}
-	if err := f.svc.RecordPasskeyUse(f.ctx, stored.ID, 7); err != nil {
-		t.Fatal(err)
-	}
-	stored, _ = f.svc.FindPasskeyByCredentialID(f.ctx, c.CredentialID)
-	if stored.Counter != 7 {
-		t.Fatalf("counter %d after use", stored.Counter)
+	testutil.NoError(t, f.svc.RecordPasskeyUse(f.ctx, stored.ID, 7))
+	// Older rows can contain trailing base64url padding.
+	testutil.Exec(t, f.pool, `update user_passkey set public_key = public_key || '=' where id = $1`, created.ID)
+	stored, err = f.svc.FindPasskeyByCredentialID(f.ctx, c.CredentialID)
+	testutil.NoError(t, err)
+	if stored.Counter != 7 || !bytes.Equal(stored.PublicKey, c.PublicKey) {
+		t.Fatalf("padded key after use: %+v", stored)
 	}
 
 	// A credential can omit both optional metadata fields.
-	bare := credential()
+	bare := identitytest.Credential(t)
 	bare.Transports, bare.AAGUID, bare.Counter = nil, "", 3
 	if _, err := f.svc.AddPasskey(f.ctx, user.ID, bare, nil); err != nil {
 		t.Fatal(err)
@@ -58,12 +62,12 @@ func TestPasskeyStore(t *testing.T) {
 		t.Fatalf("credential without metadata: %+v, %v", found, err)
 	}
 
-	renamed, err := f.svc.RenamePasskey(f.ctx, user.ID, created.ID, ptr("   "))
+	renamed, err := f.svc.RenamePasskey(f.ctx, user.ID, created.ID, new("   "))
 	if err != nil || renamed.Name != nil {
 		t.Fatalf("rename to blank: %+v, %v", renamed, err)
 	}
 	other := f.user(testutil.UserOptions{})
-	_, err = f.svc.RenamePasskey(f.ctx, other.ID, created.ID, ptr("x"))
+	_, err = f.svc.RenamePasskey(f.ctx, other.ID, created.ID, new("x"))
 	expectCode(t, "rename someone else's", err, "not_found")
 
 	list, err := f.svc.ListPasskeys(f.ctx, user.ID)
@@ -74,6 +78,23 @@ func TestPasskeyStore(t *testing.T) {
 	if err != nil || len(all) != 2 {
 		t.Fatalf("credentials: %d, %v", len(all), err)
 	}
+	testutil.Exec(t, f.pool, `update user_passkey set public_key = 'not base64!' where id = $1`, created.ID)
+	if _, err := f.svc.FindPasskeyByCredentialID(f.ctx, c.CredentialID); err == nil {
+		t.Fatal("accepted a corrupt stored public key")
+	}
+}
+
+func raceSignUps(t *testing.T, ctx context.Context, svc *Service, plan SignUpPlan) {
+	t.Helper()
+	credentials := []webauthn.Registration{identitytest.Credential(t), identitytest.Credential(t)}
+	expectOneWinner(t, "bad_request", func(i int) error {
+		p := plan
+		if i == 1 {
+			p.Username += "2"
+		}
+		_, err := svc.CreatePasskeyAccount(ctx, p, credentials[i])
+		return err
+	})
 }
 
 func TestPasskeyLinks(t *testing.T) {
@@ -96,25 +117,7 @@ func TestPasskeyLinks(t *testing.T) {
 	if err != nil || plan.Username != "newbie" || plan.InviteID == "" || plan.FirstAdmin {
 		t.Fatalf("plan: %+v, %v", plan, err)
 	}
-	var wg sync.WaitGroup
-	errs := make([]error, 2)
-	for i := range errs {
-		wg.Add(1)
-		go func(i int) {
-			defer wg.Done()
-			p := plan
-			p.Username = []string{"newbie", "newbie2"}[i]
-			_, errs[i] = f.svc.CreatePasskeyAccount(f.ctx, p, credential())
-		}(i)
-	}
-	wg.Wait()
-	codes := map[string]int{}
-	for _, err := range errs {
-		codes[errCode(err)]++
-	}
-	if codes[""] != 1 || codes["bad_request"] != 1 {
-		t.Fatalf("two sign-ups on one invite: %v", codes)
-	}
+	raceSignUps(t, f.ctx, f.svc, plan)
 	_, err = f.svc.ResolvePasskeyLink(f.ctx, inviteToken)
 	expectCode(t, "used invite", err, "not_found")
 	_, err = f.svc.PrepareSignUp(f.ctx, "late", inviteToken, false)
@@ -123,10 +126,9 @@ func TestPasskeyLinks(t *testing.T) {
 	expectCode(t, "closed sign-up", err, "bad_request")
 
 	// The created account has its passkey under its name.
-	var name string
-	f.pool.QueryRow(f.ctx,
+	name := testutil.Value[string](t, f.pool,
 		`select p.name from user_passkey p join "user" u on u.id = p.user_id where u.username in ('newbie', 'newbie2')`,
-	).Scan(&name)
+	)
 	if name != "newbie's passkey" && name != "newbie2's passkey" {
 		t.Fatalf("passkey name %q", name)
 	}
@@ -134,13 +136,9 @@ func TestPasskeyLinks(t *testing.T) {
 	// An account link replaces the earlier one, works once, and expires.
 	user := f.user(testutil.UserOptions{Username: "lost"})
 	first, err := f.svc.CreateAccountPasskeyLink(f.ctx, user.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	second, err := f.svc.CreateAccountPasskeyLink(f.ctx, user.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	firstToken := first.URL[strings.IndexByte(first.URL, '#')+1:]
 	secondToken := second.URL[strings.IndexByte(second.URL, '#')+1:]
 	_, err = f.svc.ResolvePasskeyLink(f.ctx, firstToken)
@@ -156,11 +154,11 @@ func TestPasskeyLinks(t *testing.T) {
 	if err != nil || link.User.ID != user.ID {
 		t.Fatalf("enroll link: %+v, %v", link, err)
 	}
-	signIn, err := f.svc.EnrollPasskey(f.ctx, request(), user.ID, link.ID, credential())
+	signIn, err := f.svc.EnrollPasskey(f.ctx, request(), user.ID, link.ID, identitytest.Credential(t))
 	if err != nil || signIn.Kind != SignInSession {
 		t.Fatalf("enroll: %+v, %v", signIn, err)
 	}
-	_, err = f.svc.EnrollPasskey(f.ctx, request(), user.ID, link.ID, credential())
+	_, err = f.svc.EnrollPasskey(f.ctx, request(), user.ID, link.ID, identitytest.Credential(t))
 	expectCode(t, "enroll twice", err, "bad_request")
 
 	third, _ := f.svc.CreateAccountPasskeyLink(f.ctx, user.ID)
@@ -172,7 +170,7 @@ func TestPasskeyLinks(t *testing.T) {
 
 	_, err = f.svc.CreateAccountPasskeyLink(f.ctx, "00000000-0000-0000-0000-000000000000")
 	expectCode(t, "link for unknown user", err, "not_found")
-	f.settings.set(func(s *fakeSettings) { s.passkeyEnabled = false })
+	f.settings.SetPasskeys(false)
 	_, err = f.svc.CreateInvite(f.ctx)
 	expectCode(t, "invite with passkeys off", err, "passkeys_disabled")
 	_, err = f.svc.CreateAccountPasskeyLink(f.ctx, user.ID)
@@ -181,51 +179,49 @@ func TestPasskeyLinks(t *testing.T) {
 
 func TestOpenSignUpAndProfile(t *testing.T) {
 	f := newFixture(t)
-	f.settings.set(func(s *fakeSettings) { s.openRegistrations = true; s.defaultQuota = ptr(int64(5 << 30)) })
+	f.settings.Update(func(s *identitytest.Values) { s.OpenRegistrations = true; s.DefaultQuota = new(int64(5 << 30)) })
 	f.user(testutil.UserOptions{Username: "Taken"})
 
 	plan, err := f.svc.PrepareSignUp(f.ctx, "taken", "", false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = f.svc.CreatePasskeyAccount(f.ctx, plan, credential())
+	testutil.NoError(t, err)
+	_, err = f.svc.CreatePasskeyAccount(f.ctx, plan, identitytest.Credential(t))
 	expectCode(t, "taken username", err, "username_taken")
 	_, err = f.svc.PrepareSignUp(f.ctx, "a/b", "", false)
 	expectCode(t, "invalid username", err, "invalid_username")
 
 	plan, _ = f.svc.PrepareSignUp(f.ctx, "fresh", "", false)
-	user, err := f.svc.CreatePasskeyAccount(f.ctx, plan, credential())
+	user, err := f.svc.CreatePasskeyAccount(f.ctx, plan, identitytest.Credential(t))
 	if err != nil || user.Role != RoleUser || user.StorageQuotaBytes == nil || *user.StorageQuotaBytes != 5<<30 {
 		t.Fatalf("open sign-up: %+v, %v", user, err)
 	}
 
 	// Profile updates.
-	_, err = f.svc.UpdateProfile(f.ctx, user.ID, ProfilePatch{Username: ptr("TAKEN")})
+	_, err = f.svc.UpdateProfile(f.ctx, user.ID, ProfilePatch{Username: new("TAKEN")})
 	expectCode(t, "rename to taken", err, "username_taken")
 	updated, err := f.svc.UpdateProfile(f.ctx, user.ID, ProfilePatch{
-		Username: ptr(" Fresh "), DisplayName: ptr("  Fresh Face "), ClipAnnouncementsEnabled: ptr(false),
+		Username: new(" Fresh "), DisplayName: new("  Fresh Face "), ClipAnnouncementsEnabled: new(false),
 	})
 	if err != nil || updated.Username != "Fresh" || *updated.DisplayName != "Fresh Face" || updated.ClipAnnouncementsEnabled {
 		t.Fatalf("update: %+v, %v", updated, err)
 	}
-	updated, err = f.svc.UpdateProfile(f.ctx, user.ID, ProfilePatch{DisplayName: ptr("")})
+	updated, err = f.svc.UpdateProfile(f.ctx, user.ID, ProfilePatch{DisplayName: new("")})
 	if err != nil || updated.DisplayName != nil {
 		t.Fatalf("clear display name: %+v, %v", updated, err)
 	}
-	_, err = f.svc.UpdateProfile(f.ctx, user.ID, ProfilePatch{DisplayName: ptr("a\tb")})
+	_, err = f.svc.UpdateProfile(f.ctx, user.ID, ProfilePatch{DisplayName: new("a\tb")})
 	expectCode(t, "control display name", err, "invalid_display_name")
 
 	// While the provider manages usernames, only resending the current one
 	// passes.
-	f.settings.set(func(s *fakeSettings) { s.oidcUsable = true; s.oidc.ManageUsernames = true })
+	f.settings.Update(func(s *identitytest.Values) { s.OIDC.Enabled = true; s.OIDC.ManageUsernames = true })
 	f.link(user.ID, "fresh") // label "fresh" is a usable username claim
 	authUser, err := f.svc.AuthUser(f.ctx, updated)
 	if err != nil || !authUser.OIDCManaged.Username {
 		t.Fatalf("oidcManaged: %+v, %v", authUser.OIDCManaged, err)
 	}
-	_, err = f.svc.UpdateProfile(f.ctx, user.ID, ProfilePatch{Username: ptr("renamed")})
+	_, err = f.svc.UpdateProfile(f.ctx, user.ID, ProfilePatch{Username: new("renamed")})
 	expectCode(t, "managed rename", err, "username_managed")
-	if _, err := f.svc.UpdateProfile(f.ctx, user.ID, ProfilePatch{Username: ptr("Fresh")}); err != nil {
+	if _, err := f.svc.UpdateProfile(f.ctx, user.ID, ProfilePatch{Username: new("Fresh")}); err != nil {
 		t.Fatalf("resend managed username: %v", err)
 	}
 }
@@ -236,9 +232,7 @@ func TestSetupOnce(t *testing.T) {
 	pool := testutil.DB(t)
 	ctx := t.Context()
 	store, err := config.Load(ctx, pool, testutil.Env(t, "postgres://unused/db", nil), logx.Discard())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	svc := New(Options{
 		Pool: pool, Settings: store, Sessions: testutil.Sessions(pool),
 		PublicServerURL: "https://alloy.example", Production: true,
@@ -267,30 +261,11 @@ func TestSetupOnce(t *testing.T) {
 		t.Fatalf("plan: %+v, %v", plan, err)
 	}
 
-	var wg sync.WaitGroup
-	errs := make([]error, 2)
-	for i := range errs {
-		wg.Add(1)
-		go func(i int) {
-			defer wg.Done()
-			p := plan
-			p.Username = []string{"root", "root2"}[i]
-			_, errs[i] = svc.CreatePasskeyAccount(ctx, p, credential())
-		}(i)
-	}
-	wg.Wait()
-	codes := map[string]int{}
-	for _, err := range errs {
-		codes[errCode(err)]++
-	}
-	if codes[""] != 1 || codes["bad_request"] != 1 {
-		t.Fatalf("two first admins: %v", codes)
-	}
+	raceSignUps(t, ctx, svc, plan)
 	if svc.SetupRequired() {
 		t.Fatal("setup still required")
 	}
-	var admins int
-	pool.QueryRow(ctx, `select count(*) from "user" where role = 'admin'`).Scan(&admins)
+	admins := testutil.Value[int](t, pool, `select count(*) from "user" where role = 'admin'`)
 	if admins != 1 {
 		t.Fatalf("%d admins", admins)
 	}

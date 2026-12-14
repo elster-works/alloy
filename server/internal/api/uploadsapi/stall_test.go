@@ -22,10 +22,10 @@ import (
 // stall window passes, and the part can then be sent again.
 func TestUploadPartDeadlines(t *testing.T) {
 	f := setup(t)
-	user, client := f.user(testutil.UserOptions{})
-	cookie := "Cookie: " + testutil.SessionCookie(t, f.pool, user.ID).String()
+	user, client := f.NewUser(testutil.UserOptions{})
+	cookie := "Cookie: " + testutil.SessionCookie(t, f.Pool, user.ID).String()
 	timeouts := httpxtest.Fast()
-	addr := httpxtest.Serve(t, httpx.ObserveWithTimeouts(slog.New(slog.DiscardHandler), timeouts, f.handler))
+	addr := httpxtest.Serve(t, httpx.ObserveWithTimeouts(slog.New(slog.DiscardHandler), timeouts, f.Handler))
 
 	const size = 64 << 10
 	// sendPart sends the head, then the body in 2 KiB pieces every gap,
@@ -33,9 +33,7 @@ func TestUploadPartDeadlines(t *testing.T) {
 	sendPart := func(clipID string, gap time.Duration, stopAfter int) int {
 		t.Helper()
 		conn, err := net.Dial("tcp", addr)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, err)
 		defer conn.Close()
 		head := fmt.Sprintf("PUT /api/v1/clips/%s/upload/parts/1 HTTP/1.1\r\nHost: test\r\n%s\r\n"+
 			"Sec-Fetch-Site: same-origin\r\nContent-Type: application/octet-stream\r\nContent-Length: %d\r\n\r\n",

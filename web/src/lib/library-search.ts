@@ -1,14 +1,14 @@
 import type { Clip, ClipPrivacy, MediaFilter } from "@/api/schema.gen"
 
 import { MEDIA_FILTERS } from "./contracts"
+import { searchEnum, searchHref } from "./route-search"
 
 export type LibrarySort = "recent" | "oldest"
-export type LibraryVisibility = "any" | ClipPrivacy
 
 export type LibrarySearch = {
   sort: LibrarySort
   media: MediaFilter
-  visibility: LibraryVisibility
+  visibility: "any" | ClipPrivacy
   group: string | null
 }
 
@@ -21,13 +21,9 @@ export function parseLibrarySearch(search: {
   const { visibility, group } = search
   return {
     sort: search.sort === "oldest" ? "oldest" : "recent",
-    media: MEDIA_FILTERS.find((value) => value === search.media) ?? "all",
+    media: searchEnum(search.media, MEDIA_FILTERS) ?? "all",
     visibility:
-      visibility === "private" ||
-      visibility === "public" ||
-      visibility === "unlisted"
-        ? visibility
-        : "any",
+      searchEnum(visibility, ["private", "public", "unlisted"]) ?? "any",
     group:
       typeof group === "string" &&
       (group === "none" || (group.startsWith("game:") && group.length > 5))
@@ -38,13 +34,12 @@ export function parseLibrarySearch(search: {
 
 /** Defaults stay out of the URL. Free text belongs to the shell's search box. */
 export function librarySearchHref(path: string, search: LibrarySearch): string {
-  const params = new URLSearchParams()
-  if (search.sort !== "recent") params.set("sort", search.sort)
-  if (search.media !== "all") params.set("media", search.media)
-  if (search.visibility !== "any") params.set("visibility", search.visibility)
-  if (search.group) params.set("group", search.group)
-  const query = params.toString()
-  return query ? `${path}?${query}` : path
+  return searchHref(path, {
+    sort: search.sort === "recent" ? undefined : search.sort,
+    media: search.media === "all" ? undefined : search.media,
+    visibility: search.visibility === "any" ? undefined : search.visibility,
+    group: search.group,
+  })
 }
 
 type LibraryItem = Pick<

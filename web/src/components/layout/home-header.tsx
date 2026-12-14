@@ -1,9 +1,8 @@
 import { useLocation } from "@solidjs/router"
 import type { JSX } from "@solidjs/web"
-import { createEffect, createSignal, onSettled, Show } from "solid-js"
+import { createEffect, createSignal, Show } from "solid-js"
 
-import { useAppSearchStore } from "@/components/search/app-search"
-import { SearchResultsPopover } from "@/components/search/search-results-popover"
+import { HeaderSearch } from "@/components/search/header-search"
 import { UploadCenter } from "@/components/upload/upload-center"
 import { t } from "@/i18n"
 import { hasDesktopSlot } from "@/lib/desktop"
@@ -12,15 +11,13 @@ import {
   AppHeader,
   AppHeaderActions,
   AppHeaderBrand,
-  AppHeaderSearch,
 } from "@/ui/components/app-header"
 import {
   Tooltip,
   TooltipContent,
-  TooltipProvider,
   TooltipTrigger,
 } from "@/ui/components/tooltip"
-import { useWindowEvent } from "@/ui/hooks/use-window-event"
+import { useEventListener } from "@/ui/hooks/use-event-listener"
 import { ChevronLeftIcon, ChevronRightIcon } from "@/ui/icons"
 
 import { DesktopReplacement } from "./desktop-replacement"
@@ -42,18 +39,17 @@ export function HomeHeader(props: { uploads?: boolean }) {
           : undefined
       }
     >
-      <AppHeaderBrand
-        showText
-        class="max-md:hidden"
-        renderLogo={(logo) => (
-          // The logo is an inline-flex span; inside a block anchor it sits on
-          // a text baseline that reserves descender space below the mark. A
-          // flex anchor has no line box, so the logo centers cleanly.
-          <a href="/" aria-label={t("Home")} class="flex shrink-0 items-center">
-            {logo}
-          </a>
-        )}
-      >
+      <AppHeaderBrand class="max-md:hidden">
+        {/* A flex link keeps the logo centred without a text baseline. */}
+        <a href="/" aria-label={t("Home")} class="flex shrink-0 items-center">
+          <AlloyLogo
+            size={28}
+            showText
+            spacing={8}
+            class="shrink-0"
+            textClassName="max-md:hidden"
+          />
+        </a>
         <HeaderNavigation />
       </AppHeaderBrand>
       <a
@@ -70,7 +66,7 @@ export function HomeHeader(props: { uploads?: boolean }) {
           props.uploads === true && /^\/library\/?$/i.test(location.pathname)
         }
       >
-        <WebSearch />
+        <HeaderSearch />
       </DesktopReplacement>
       <AppHeaderActions class={["h-full gap-2", { "md:pr-0": controls }]}>
         <Show when={props.uploads}>
@@ -88,47 +84,6 @@ export function HomeHeader(props: { uploads?: boolean }) {
   )
 }
 
-function WebSearch() {
-  const search = useAppSearchStore()
-  let input: HTMLInputElement | undefined
-
-  useWindowEvent("keydown", (event) => {
-    if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "k") {
-      return
-    }
-    event.preventDefault()
-    input?.focus()
-    input?.select()
-  })
-
-  return (
-    <AppHeaderSearch
-      ref={(el: HTMLInputElement) => (input = el)}
-      value={search.query()}
-      placeholder={t("Search...")}
-      aria-label={t("Search")}
-      autocomplete="off"
-      spellcheck={false}
-      onFocus={() => {
-        if (search.query().trim().length > 0) search.setOpen(true)
-      }}
-      onInteractOutside={() => search.setOpen(false)}
-      onInput={(event) => {
-        search.setQuery(event.currentTarget.value)
-      }}
-      onClear={() => {
-        const hadInputFocus = document.activeElement === input
-        search.clear()
-        // Keep focus so the user can keep typing without reaching
-        // for the mouse after hitting the clear button.
-        if (hadInputFocus) input?.focus()
-      }}
-    >
-      <SearchResultsPopover />
-    </AppHeaderSearch>
-  )
-}
-
 function HeaderNavigation() {
   const history = useHeaderNavigationHistory()
 
@@ -136,24 +91,22 @@ function HeaderNavigation() {
   // broken controls, so they appear once there is history to move through.
   return (
     <Show when={history.canGoBack() || history.canGoForward()}>
-      <TooltipProvider delay={300}>
-        <div class="hidden items-center gap-1 md:flex">
-          <HeaderNavigationButton
-            label={t("Go back")}
-            disabled={!history.canGoBack()}
-            onClick={history.goBack}
-          >
-            <ChevronLeftIcon />
-          </HeaderNavigationButton>
-          <HeaderNavigationButton
-            label={t("Go forward")}
-            disabled={!history.canGoForward()}
-            onClick={history.goForward}
-          >
-            <ChevronRightIcon />
-          </HeaderNavigationButton>
-        </div>
-      </TooltipProvider>
+      <div class="hidden items-center gap-1 pl-4 md:flex">
+        <HeaderNavigationButton
+          label={t("Go back")}
+          disabled={!history.canGoBack()}
+          onClick={history.goBack}
+        >
+          <ChevronLeftIcon />
+        </HeaderNavigationButton>
+        <HeaderNavigationButton
+          label={t("Go forward")}
+          disabled={!history.canGoForward()}
+          onClick={history.goForward}
+        >
+          <ChevronRightIcon />
+        </HeaderNavigationButton>
+      </div>
     </Show>
   )
 }
@@ -195,12 +148,8 @@ function useHeaderNavigationHistory() {
   // replace keeps the depth and changes nothing.
   let traversing = false
 
-  onSettled(() => {
-    const onPopState = () => {
-      traversing = true
-    }
-    window.addEventListener("popstate", onPopState)
-    return () => window.removeEventListener("popstate", onPopState)
+  useEventListener(window, "popstate", () => {
+    traversing = true
   })
 
   createEffect(
@@ -239,7 +188,7 @@ function HeaderNavigationButton(props: {
   children?: JSX.Element
 }) {
   return (
-    <Tooltip>
+    <Tooltip delay={300}>
       <TooltipTrigger
         type="button"
         aria-label={props.label}

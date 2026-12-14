@@ -78,9 +78,6 @@ export function ClipCardTrigger(props: ClipCardTriggerProps) {
       class={props.class}
       title={card().title}
       author={props.hide === "author" ? undefined : card().author}
-      authorImage={card().authorImage}
-      authorAvatarBg={card().authorAvatar.bg}
-      authorAvatarFg={card().authorAvatar.fg}
       authorHref={authorHref()}
       game={props.hide === "game" ? "" : card().game}
       gameIcon={card().gameRef?.iconUrl ?? card().gameRef?.logoUrl ?? null}

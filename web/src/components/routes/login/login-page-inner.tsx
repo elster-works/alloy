@@ -5,8 +5,8 @@ import type { PublicAuthConfig } from "@/api/schema.gen"
 import { SignInReactivationPrompt } from "@/components/auth/reactivate-account-prompt"
 import { t } from "@/i18n"
 import { canSignUp } from "@/lib/auth-access"
-import { useSignedOut } from "@/lib/auth-hooks"
 import { passkeysSupported } from "@/lib/passkey-support"
+import { currentSession } from "@/lib/session"
 
 import { OAuthSignIn } from "./oauth-sign-in"
 import { PasskeySignIn } from "./passkey-sign-in"
@@ -95,13 +95,12 @@ export function LoginForm(props: {
 }
 
 export function LoginPageInner(props: LoginPageInnerProps) {
-  const canRender = useSignedOut()
   const [reactivationRequired, setReactivationRequired] = createSignal(
     () => props.reactivate ?? false,
   )
 
   return (
-    <Show when={canRender()}>
+    <Show when={!currentSession()}>
       <LoginForm
         config={props.config}
         passkeySupported={passkeysSupported()}

@@ -3,62 +3,61 @@ package clips
 import (
 	"context"
 
+	"github.com/zekurio/alloy/server/internal/httpx"
 	"github.com/zekurio/alloy/server/internal/web/linkpreview"
 )
 
-// LinkPreview converts a clip into what link previews, oEmbed and webhook
-// announcements are built from (package linkpreview, which owns permalinks,
-// Open Graph tags, accent colours and the provider line). Only clips an
-// anonymous visitor may see belong there; load them with Store.Embeddable.
-func (c *Clip) LinkPreview() *linkpreview.Clip {
-	out := &linkpreview.Clip{
-		ID:                c.ID,
-		Title:             c.Title,
-		AuthorUsername:    c.AuthorUsername,
-		GameText:          deref(c.Game),
-		MediaKind:         c.MediaKind,
-		ThumbKey:          deref(c.thumbStorageKey),
-		SourceKey:         deref(c.sourceKey),
-		SourceContentType: deref(c.SourceContentType),
-		SourceCodecs:      deref(c.SourceCodecs),
-		CutKey:            deref(c.cutKey),
-		CutCodecs:         deref(c.cutCodecs),
-	}
-	if c.GameRef != nil {
-		out.Game = &linkpreview.Game{Slug: c.GameRef.Slug, Name: c.GameRef.Name}
-	}
-	if c.Width != nil {
-		out.Width = int(*c.Width)
-	}
-	if c.Height != nil {
-		out.Height = int(*c.Height)
-	}
-	if len(c.Renditions) > 0 {
-		out.Renditions = make([]linkpreview.Rendition, len(c.Renditions))
-		for i := range c.Renditions {
-			r := &c.Renditions[i]
-			out.Renditions[i] = linkpreview.Rendition{
-				Name: r.Name, OG: r.og, Width: int(r.Width), Height: int(r.Height), Key: r.key,
-			}
-		}
-	}
-	return out
-}
+// PreviewRenditionSQL selects the first social rendition in playback order.
+// Webhook deliveries require a match. Permalinks can fall back to the source.
+const PreviewRenditionSQL = `lateral (
+	select r.name, r.storage_key, r.width, r.height from clip_rendition r
+	where r.clip_id = c.id and r.is_og
+	order by r.height desc, r.fps desc, r.name
+	limit 1
+) og on true`
 
-// PreviewClip loads a clip for a permalink page's link-preview tags, as an
-// anonymous visitor sees it, or nil. It makes *Store a web.ClipPreviews. id
-// is the raw path segment; anything that is not a UUID is simply nil.
+// PreviewClip reads only the metadata needed for link previews and oEmbed.
+// An anonymous visitor must be able to play the clip.
 func (s *Store) PreviewClip(ctx context.Context, id string) (*linkpreview.Clip, error) {
-	c, err := s.Embeddable(ctx, id)
-	if err != nil || c == nil {
-		return nil, err
+	if !httpx.IsUUID(id) {
+		return nil, nil
 	}
-	return c.LinkPreview(), nil
+	return loadByID(ctx, s.q, id, `
+		select c.id, c.title, u.username, c.media_kind, coalesce(c.game,''), g.slug, g.name,
+		       coalesce(c.width,0), coalesce(c.height,0), c.thumb_key,
+		       c.source_key, c.source_content_type, c.source_codecs, c.cut_key, c.cut_codecs,
+		       og.storage_key, og.name, coalesce(og.width,0), coalesce(og.height,0),
+		       c.privacy, c.status, u.disabled_at is not null
+		`+clipFrom+` left join `+PreviewRenditionSQL+` where c.id = $1`, decodePreview)
 }
 
-func deref(s *string) string {
-	if s == nil {
-		return ""
+func decodePreview(r *rowReader) *linkpreview.Clip {
+	c := linkpreview.Clip{
+		ID: r.uuid(), Title: r.text(), AuthorUsername: r.text(), MediaKind: r.text(), GameText: r.text(),
 	}
-	return *s
+	slug, name := r.textBytes(), r.textBytes()
+	c.Width, c.Height = int(r.int4()), int(r.int4())
+	thumb := r.textBytes()
+	key, contentType, codecs := r.textBytes(), r.textBytes(), r.textBytes()
+	cut, cutCodecs := r.textBytes(), r.textBytes()
+	ogKey, ogName := r.textBytes(), r.textBytes()
+	ogWidth, ogHeight := r.int4(), r.int4()
+	subject := Subject{Privacy: r.text(), Status: r.text(), AuthorDisabled: r.bool()}
+	if _, err := Evaluate(PolicyEngagement, nil, subject); err != nil {
+		return nil
+	}
+	if slug != nil {
+		c.Game = &linkpreview.Game{Slug: r.str(slug), Name: r.str(name)}
+	}
+	if len(thumb) > 0 {
+		c.ThumbVersion = r.version(thumb)
+	}
+	if ogKey != nil {
+		c.Rendition = &linkpreview.Rendition{Name: r.str(ogName), Version: r.version(ogKey), Width: int(ogWidth), Height: int(ogHeight)}
+	} else if len(cut) > 0 {
+		c.PlaybackVersion, c.PlaybackContentType, c.PlaybackCodecs = r.version(cut), "video/mp4", r.str(cutCodecs)
+	} else if len(key) > 0 {
+		c.PlaybackVersion, c.PlaybackContentType, c.PlaybackCodecs = r.version(key), r.str(contentType), r.str(codecs)
+	}
+	return &c
 }

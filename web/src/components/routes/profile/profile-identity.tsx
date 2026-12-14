@@ -6,7 +6,7 @@ import { t } from "@/i18n"
 import { PROFILE_PAGE_BANNER_HEIGHT_CLASS } from "@/lib/banner-layout"
 import { formatMonthYear } from "@/lib/date-format"
 import { userAvatar, UserBanner } from "@/lib/user-display"
-import { Avatar, AvatarFallback, AvatarImage } from "@/ui/components/avatar"
+import { TintedAvatar } from "@/ui/components/avatar"
 import { cn } from "@/ui/lib/utils"
 
 type ProfileIdentityProps = {
@@ -55,9 +55,11 @@ export function ProfileIdentity(props: ProfileIdentityProps) {
       <div class="px-[var(--app-content-padding)] pb-3 sm:pb-4">
         <div class="flex items-end gap-3 sm:gap-4">
           {/* Avatar — overlaps the banner above */}
-          <Avatar
+          <TintedAvatar
+            avatar={avatar()}
+            alt={props.profile.user.username}
+            priority
             size="2xl"
-            style={{ background: avatar().bg, color: avatar().fg }}
             class={cn(
               "ring-background !size-16 shrink-0 ring-[3px]",
               // A hairline past the cutout ring, so the half below the banner
@@ -66,21 +68,7 @@ export function ProfileIdentity(props: ProfileIdentityProps) {
               "sm:!size-24 sm:ring-4",
               "-mt-8 sm:-mt-12",
             )}
-          >
-            <Show when={avatar().src}>
-              {(src) => (
-                <AvatarImage
-                  src={src()}
-                  alt={props.profile.user.username}
-                  fetchpriority="high"
-                  loading="eager"
-                />
-              )}
-            </Show>
-            <AvatarFallback
-              style={{ background: avatar().bg, color: avatar().fg }}
-            />
-          </Avatar>
+          />
 
           {/* Profile identity. The action lines up with the name, not with
               the name and join date together. */}

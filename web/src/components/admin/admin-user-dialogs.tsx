@@ -1,5 +1,10 @@
 import { createMemo, Show } from "solid-js"
 
+import type {
+  AdminUser,
+  UpdateAdminUserRequest,
+  UserRole,
+} from "@/api/schema.gen"
 import { t } from "@/i18n"
 import { errorMessage } from "@/lib/error-message"
 import { createForm } from "@/lib/form"
@@ -24,18 +29,14 @@ import {
 import { SaveIcon } from "@/ui/icons"
 
 import { AdminDialogFooter } from "./admin-dialog-footer"
-import {
-  adminUserFieldChanges,
-  type AdminUserEditableFields,
-  type AdminUserRow,
-} from "./admin-user-data"
-import { normalizeRole } from "./admin-user-role"
-
-type UserRole = "admin" | "user"
 
 type EditUserValues = {
   quotaGiB: string
   role: UserRole
+}
+
+function storedRole(user: AdminUser): UserRole {
+  return user.role === "admin" ? "admin" : "user"
 }
 
 function quotaError(quotaGiB: string): string | undefined {
@@ -47,30 +48,36 @@ function quotaError(quotaGiB: string): string | undefined {
   }
 }
 
-function editedUserFields(values: EditUserValues): AdminUserEditableFields {
-  return {
-    role: values.role,
-    storageQuotaBytes: parseQuotaGiB(values.quotaGiB),
-  }
+function userChanges(user: AdminUser, values: EditUserValues) {
+  const changes: UpdateAdminUserRequest = {}
+  const storageQuotaBytes = parseQuotaGiB(values.quotaGiB)
+  if (values.role !== storedRole(user)) changes.role = values.role
+  if (storageQuotaBytes !== user.storageQuotaBytes)
+    changes.storageQuotaBytes = storageQuotaBytes
+  return Object.keys(changes).length ? changes : null
 }
 
-function storedUserValues(user: AdminUserRow): EditUserValues {
-  return {
-    quotaGiB: formatQuotaGiB(user.storageQuotaBytes),
-    role: normalizeRole(user.role),
-  }
-}
-
-export function EditUserDialog(props: {
-  user: AdminUserRow
+type UserEditorProps = {
+  user: AdminUser
   busy: boolean
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  onUpdate: (user: AdminUserRow, next: AdminUserEditableFields) => Promise<void>
-}) {
-  const stored = createMemo(() => storedUserValues(props.user), {
-    equals: (a, b) => a.role === b.role && a.quotaGiB === b.quotaGiB,
-  })
+  onUpdate: (changes: UpdateAdminUserRequest) => Promise<void>
+}
+
+export function EditUserDialog(
+  props: UserEditorProps & {
+    open: boolean
+    onOpenChange: (open: boolean) => void
+  },
+) {
+  const stored = createMemo(
+    () => ({
+      role: storedRole(props.user),
+      quotaGiB: formatQuotaGiB(props.user.storageQuotaBytes),
+    }),
+    {
+      equals: (a, b) => a.role === b.role && a.quotaGiB === b.quotaGiB,
+    },
+  )
 
   return (
     <ResponsiveDialog open={props.open} onOpenChange={props.onOpenChange}>
@@ -92,25 +99,19 @@ export function EditUserDialog(props: {
   )
 }
 
-function EditUserForm(props: {
-  /** The stored values the draft starts from; fixed for this form. */
-  initial: EditUserValues
-  user: AdminUserRow
-  busy: boolean
-  onClose: () => void
-  onUpdate: (user: AdminUserRow, next: AdminUserEditableFields) => Promise<void>
-}) {
+function EditUserForm(
+  props: UserEditorProps & {
+    initial: EditUserValues
+    onClose: () => void
+  },
+) {
   const form = createForm<EditUserValues>({
     defaultValues: props.initial,
     validators: { quotaGiB: { onSubmit: quotaError } },
     onSubmit: async (values) => {
       if (props.busy) return
-      const next = editedUserFields(values)
-      if (adminUserFieldChanges(props.user, next) === null) {
-        props.onClose()
-        return
-      }
-      await props.onUpdate(props.user, next)
+      const changes = userChanges(props.user, values)
+      if (changes) await props.onUpdate(changes)
       props.onClose()
     },
   })
@@ -118,7 +119,7 @@ function EditUserForm(props: {
   const dirty = createMemo(
     () =>
       quotaError(form.values.quotaGiB) !== undefined ||
-      adminUserFieldChanges(props.user, editedUserFields(form.values)) !== null,
+      userChanges(props.user, form.values) !== null,
   )
   const submitError = () => {
     const invalidQuota = form.errors("quotaGiB")[0]
@@ -138,12 +139,25 @@ function EditUserForm(props: {
         </ResponsiveDialogDescription>
       </ResponsiveDialogHeader>
       <ResponsiveDialogBody class="flex flex-col gap-4">
-        <RoleField
-          id={`role-${props.user.id}`}
-          value={form.values.role}
-          disabled={props.busy}
-          onValueChange={(role) => form.setValue("role", role)}
-        />
+        <Field>
+          <FieldLabel for={`role-${props.user.id}`}>{t("Role")}</FieldLabel>
+          <Select
+            value={form.values.role}
+            onValueChange={(next) => {
+              if (next === "admin" || next === "user")
+                form.setValue("role", next)
+            }}
+            disabled={props.busy}
+          >
+            <SelectTrigger id={`role-${props.user.id}`}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="user">{t("User")}</SelectItem>
+              <SelectItem value="admin">{t("Admin")}</SelectItem>
+            </SelectContent>
+          </Select>
+        </Field>
         <FieldError>{submitError()}</FieldError>
         <Field>
           <FieldLabel for={`quota-${props.user.id}`}>
@@ -173,33 +187,5 @@ function EditUserForm(props: {
         {t("Save")}
       </AdminDialogFooter>
     </form>
-  )
-}
-
-function RoleField(props: {
-  id: string
-  value: UserRole
-  disabled: boolean
-  onValueChange: (role: UserRole) => void
-}) {
-  return (
-    <Field>
-      <FieldLabel for={props.id}>{t("Role")}</FieldLabel>
-      <Select
-        value={props.value}
-        onValueChange={(next) => {
-          if (next === "admin" || next === "user") props.onValueChange(next)
-        }}
-        disabled={props.disabled}
-      >
-        <SelectTrigger id={props.id}>
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="user">{t("User")}</SelectItem>
-          <SelectItem value="admin">{t("Admin")}</SelectItem>
-        </SelectContent>
-      </Select>
-    </Field>
   )
 }

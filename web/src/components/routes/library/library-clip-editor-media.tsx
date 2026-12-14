@@ -10,10 +10,10 @@ import { TrimTransportControls } from "@/components/clip-editor/transport-contro
 import { TrimBar } from "@/components/clip-editor/trim-bar"
 import type { TrimPlayback } from "@/components/clip-editor/use-trim-playback"
 import {
-  encodeStageLabel,
+  encodeProgress,
   QueueProgressBar,
 } from "@/components/upload/queue-progress"
-import { useUploadQueue } from "@/components/upload/upload-flow-context"
+import { useUploadQueue } from "@/components/upload/upload-flow-queue-items"
 import {
   useExternalVideoVolume,
   VideoPlayer,
@@ -21,7 +21,7 @@ import {
 } from "@/components/video/video-player"
 import { t } from "@/i18n"
 import { type ClipRow, setClipPoster } from "@/lib/clip-queries"
-import { clipRenditionFileUrl, clipThumbnailUrl } from "@/lib/clip-urls"
+import { clipRenditionFileUrl, clipThumbnail } from "@/lib/clip-urls"
 import { canPlaySource } from "@/lib/media-capability"
 import { useMediaWaveform } from "@/lib/media-waveform"
 import { useActionFeedback } from "@/lib/use-action-feedback"
@@ -33,7 +33,10 @@ import { useImageLoaded } from "@/ui/hooks/use-image-loaded"
 import { ImageIcon } from "@/ui/icons"
 import { cn } from "@/ui/lib/utils"
 
-import { LibraryEntryNavButton } from "./library-entry-navigation"
+import {
+  LibraryEntryButtons,
+  type LibraryNavigation,
+} from "./library-entry-navigation"
 
 /** The editor stage's sources for a clip; every field is an accessor. */
 export function useClipEditorMedia(
@@ -44,15 +47,14 @@ export function useClipEditorMedia(
   // from thumb/status fields would reload the <video> mid-playback whenever a
   // background detail refetch lands.
   const mediaVersion = () => row().sourceVersion ?? ""
-  const streamSrc = () =>
-    apiUrl("getClipOriginal", { path: { clipId: row().id } })
   const previewSrc = createMemo(() => {
     const clip = row()
     const sourcePlayable = canPlaySource(
       clip.sourceContentType ?? "video/mp4",
       clip.sourceCodecs ?? "",
     )
-    if (sourcePlayable) return streamSrc()
+    if (sourcePlayable)
+      return apiUrl("getClipOriginal", { path: { clipId: clip.id } })
     // For untrimmed clips, rendition time maps 1:1 to source time, so trim
     // math stays anchored to the original source even when previewing a
     // rendition.
@@ -89,19 +91,14 @@ export function useClipEditorMedia(
     },
     () => durationHintMs() ?? 0,
   )
-  const serverPoster = () => {
-    const clip = row()
-    return clip.thumbKey
-      ? clipThumbnailUrl(clip.id, clip.thumbVersion)
-      : undefined
-  }
+  const serverPoster = () => clipThumbnail(row())
   // While the server still owes us a thumbnail, the upload queue may hold a
   // local poster for the pending card.
   const uploadQueue = useUploadQueue()
   const queuePoster = () => {
     if (!processing()) return undefined
-    const entry = uploadQueue.queue.find((item) => item.id === row().id)
-    return entry?.thumbUrl ?? entry?.thumbFallbackUrl ?? undefined
+    const entry = uploadQueue().find((item) => item.id === row().id)
+    return entry?.thumbUrl ?? undefined
   }
   const playbackSrc = () => (processing() ? null : previewSrc())
 
@@ -120,13 +117,11 @@ export function useClipEditorMedia(
       !processing() &&
       Boolean(row().sourceContentType || row().renditions.length > 0) &&
       playbackSrc() === null,
-    streamSrc,
     fallbackSeed: () => row().gameId ?? row().id,
   }
 }
 
 export type ClipEditorMediaState = ReturnType<typeof useClipEditorMedia>
-export type ClipEditorPlaybackState = TrimPlayback
 type EditorPlayerVolume = ReturnType<typeof useExternalVideoVolume>
 
 /** The trim editor's volume control, bound to the preview player's volume. */
@@ -155,7 +150,7 @@ export function EditorVolumeControl(props: {
 export function ClipEditorVideo(props: {
   row: ClipRow
   media: ClipEditorMediaState
-  playback: ClipEditorPlaybackState
+  playback: TrimPlayback
   /** Runs once the player paints its first frame. */
   onFrameReady?: () => void
   controls?: boolean
@@ -193,11 +188,10 @@ export function ClipEditorVideo(props: {
 export function ClipEditorStage(props: {
   row: ClipRow
   media: ClipEditorMediaState
-  playback: ClipEditorPlaybackState
+  playback: TrimPlayback
   processing: boolean
   canManage: boolean
-  prevEntry: ClipRow | null
-  nextEntry: ClipRow | null
+  navigation: LibraryNavigation
 }) {
   const playerVolume = useExternalVideoVolume(props.playback.player)
   return (
@@ -216,8 +210,7 @@ export function ClipEditorStage(props: {
             onTimeUpdate={() => props.playback.handleTimeUpdate()}
           />
         </Show>
-        <LibraryEntryNavButton side="left" target={props.prevEntry} />
-        <LibraryEntryNavButton side="right" target={props.nextEntry} />
+        <LibraryEntryButtons navigation={props.navigation} />
       </MediaStage>
 
       <Show
@@ -289,7 +282,7 @@ export function ClipEditorPreviewPlaceholder(props: {
 function ClipEditorTrimControls(props: {
   clipId: string
   media: ClipEditorMediaState
-  playback: ClipEditorPlaybackState
+  playback: TrimPlayback
   canManage: boolean
   playerVolume?: EditorPlayerVolume
 }) {
@@ -317,7 +310,7 @@ function ClipEditorTrimControls(props: {
  */
 export function SetPosterButton(props: {
   clipId: string
-  playback: ClipEditorPlaybackState
+  playback: TrimPlayback
   /** Icon-only, for transport rows too narrow to carry the label. */
   compact?: boolean
 }) {
@@ -337,11 +330,10 @@ export function SetPosterButton(props: {
       successLabel={label(t("Poster updated"))}
       errorLabel={label(t("Try again"))}
       aria-label={compact() ? t("Use frame as poster") : undefined}
-      title={(() => {
-        const current = feedback.feedback()
-        if (current.state === "error") return current.message
-        return compact() ? t("Use frame as poster") : undefined
-      })()}
+      title={
+        feedback.feedback().message ??
+        (compact() ? t("Use frame as poster") : undefined)
+      }
       onClick={() => {
         props.playback.player()?.pause()
         const clipId = props.clipId
@@ -366,29 +358,17 @@ export function ClipProcessingNotice(props: {
   row: ClipRow
   playerVolume?: EditorPlayerVolume
 }) {
-  // Uncapped: the server self-caps encodeProgress at 99 until the clip is
-  // ready, so the notice only ever hits 100 once playback is committed.
-  const progress = () =>
-    Math.max(0, Math.min(100, Math.floor(props.row.encodeProgress)))
-  const stageLabel = () =>
-    props.row.status === "ready" && !props.row.encodeStage
-      ? t("Re-encoding")
-      : encodeStageLabel({
-          stage: props.row.encodeStage,
-          tier: props.row.encodeTier,
-          tierIndex: props.row.encodeTierIndex,
-          tierCount: props.row.encodeTierCount,
-        })
+  const stage = createMemo(() => encodeProgress(props.row))
   return (
     <Card class="flex-row items-center gap-3 p-3">
       <Spinner class="size-4 shrink-0" />
       <div class="min-w-0 flex-1">
-        <p class="text-foreground text-sm font-medium">{stageLabel()}</p>
+        <p class="text-foreground text-sm font-medium">{stage().label}</p>
         <QueueProgressBar
-          value={progress()}
-          indeterminate={progress() <= 0}
+          value={stage().progress}
+          indeterminate={stage().progress <= 0}
           showPercent
-          label={stageLabel()}
+          label={stage().label}
           class="mt-1.5"
         />
       </div>

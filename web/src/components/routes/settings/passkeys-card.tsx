@@ -1,4 +1,3 @@
-import type { JSX } from "@solidjs/web"
 import { createMemo, createSignal, For, Show } from "solid-js"
 
 import { api } from "@/api/client"
@@ -13,19 +12,10 @@ import {
 import { formatCalendarDate } from "@/lib/date-format"
 import { errorMessage } from "@/lib/error-message"
 import { addPasskeyWithLabel } from "@/lib/passkeys"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@/ui/components/alert-dialog"
+import { useDialogAction } from "@/lib/use-action-feedback"
 import { Button } from "@/ui/components/button"
 import { Callout } from "@/ui/components/callout"
+import { ConfirmActionDialog } from "@/ui/components/confirm-action-dialog"
 import {
   Dialog,
   DialogBody,
@@ -64,7 +54,7 @@ export function PasskeysCard(props: {
       id="passkeys"
       title={t("Passkeys")}
       hint={t("Sign in without a password using your device or hardware key.")}
-      action={<AddPasskeyDialog applyWrite={props.applyWrite} />}
+      action={<PasskeyNameDialog applyWrite={props.applyWrite} />}
     >
       <Show
         when={props.passkeys.length > 0}
@@ -94,86 +84,63 @@ function registrationError(cause: unknown, fallback: string): Error {
   )
 }
 
-function AddPasskeyDialog(props: { applyWrite: ApplyPasskeyWrite }) {
+function PasskeyNameDialog(props: {
+  passkey?: Passkey
+  applyWrite: ApplyPasskeyWrite
+}) {
   const [open, setOpen] = createSignal(false)
-  // The typed name survives a cancel and clears once a passkey is added.
   const [name, setName] = createSignal("")
-  // Lives outside the dialog content, so closing mid-registration still
-  // records the new passkey.
-  const [pending, setPending] = createSignal(false)
-  const [error, setError] = createSignal<string | null>(null)
-
-  async function register() {
-    if (pending()) return
-    setPending(true)
-    setError(null)
-    try {
-      const passkey = await addPasskeyWithLabel({ label: name() }).catch(
-        (cause: unknown) => {
-          throw registrationError(cause, t("Passkey registration failed"))
-        },
-      )
-      setOpen(false)
-      setName("")
-      props.applyWrite((current) => [...current, passkey])
-    } catch (cause) {
-      setError(errorMessage(cause, t("Couldn't register passkey")))
-    } finally {
-      setPending(false)
-    }
-  }
+  // Keep the action alive if the dialog closes during registration.
+  const { pending, error, submit, clearError } = useDialogAction()
+  const isAdd = () => !props.passkey
+  const unchanged = createMemo(
+    () => !isAdd() && name().trim() === (props.passkey?.name ?? ""),
+  )
+  const fieldId = () =>
+    props.passkey ? `passkey-name-${props.passkey.id}` : "passkey-name"
 
   function handleOpenChange(next: boolean) {
     setOpen(next)
-    // Clearing an in-flight registration would drop its pending state.
-    if (!next && !pending()) setError(null)
+    // Keep an unfinished registration name, but restart a rename from the saved one.
+    if (next && props.passkey) {
+      setName(props.passkey.name ?? "")
+      clearError()
+    } else if (!next && !pending()) clearError()
+  }
+
+  function save() {
+    if (pending()) return
+    if (unchanged()) {
+      handleOpenChange(false)
+      return
+    }
+    const current = props.passkey
+    submit(
+      async () => {
+        const saved = current
+          ? await api.updateMyPasskey({
+              path: { passkeyId: current.id },
+              body: { name: name().trim() || null },
+            })
+          : await addPasskeyWithLabel({ label: name() }).catch(
+              (cause: unknown) => {
+                throw registrationError(cause, t("Passkey registration failed"))
+              },
+            )
+        setOpen(false)
+        if (!current) setName("")
+        props.applyWrite((list) =>
+          current
+            ? list.map((entry) => (entry.id === saved.id ? saved : entry))
+            : [...list, saved],
+        )
+      },
+      current ? t("Couldn't rename passkey") : t("Couldn't register passkey"),
+    )
   }
 
   return (
-    <PasskeyNameDialog
-      mode="add"
-      open={open()}
-      name={name()}
-      error={error()}
-      busy={pending()}
-      onOpenChange={handleOpenChange}
-      onNameChange={setName}
-      onSubmit={() => void register()}
-      submitAction={
-        <FeedbackButton
-          type="submit"
-          variant="primary"
-          size="sm"
-          state={pending() ? "pending" : error() ? "error" : "idle"}
-          pendingLabel={t("Waiting for authenticator…")}
-          errorLabel={t("Try again")}
-        >
-          {t("Register")}
-        </FeedbackButton>
-      }
-    />
-  )
-}
-
-/** Shared add/rename dialog chrome and name field. */
-function PasskeyNameDialog(props: {
-  mode: "add" | "edit"
-  passkeyId?: string
-  open: boolean
-  busy: boolean
-  name: string
-  error: string | null
-  onOpenChange: (open: boolean) => void
-  onNameChange: (name: string) => void
-  onSubmit: () => void
-  submitAction: JSX.Element
-}) {
-  const isAdd = () => props.mode === "add"
-  const fieldId = () =>
-    isAdd() ? "passkey-name" : `passkey-name-${props.passkeyId}`
-
-  return (
-    <Dialog open={props.open} onOpenChange={(next) => props.onOpenChange(next)}>
+    <Dialog open={open()} onOpenChange={handleOpenChange}>
       <Show
         when={isAdd()}
         fallback={
@@ -206,7 +173,7 @@ function PasskeyNameDialog(props: {
           onSubmit={(event) => {
             event.preventDefault()
             event.stopPropagation()
-            props.onSubmit()
+            save()
           }}
         >
           <DialogHeader>
@@ -229,17 +196,17 @@ function PasskeyNameDialog(props: {
               <LimitedInput
                 id={fieldId()}
                 type="text"
-                value={props.name}
+                value={name()}
                 maxlength={64}
                 placeholder={t("e.g. Laptop, YubiKey")}
-                onInput={(e) => props.onNameChange(e.currentTarget.value)}
-                disabled={props.busy}
+                onInput={(e) => setName(e.currentTarget.value)}
+                disabled={pending()}
               />
             </Field>
-            <Show when={props.error}>
+            <Show when={error()}>
               <Callout tone="destructive" class="mt-3 text-xs">
                 <CircleAlertIcon />
-                <span>{props.error}</span>
+                <span>{error()}</span>
               </Callout>
             </Show>
           </DialogBody>
@@ -248,12 +215,34 @@ function PasskeyNameDialog(props: {
               type="button"
               variant="ghost"
               size="sm"
-              disabled={props.busy}
-              onClick={() => props.onOpenChange(false)}
+              disabled={pending()}
+              onClick={() => handleOpenChange(false)}
             >
               {t("Cancel")}
             </Button>
-            {props.submitAction}
+            <FeedbackButton
+              type="submit"
+              variant="primary"
+              size="sm"
+              disabled={unchanged()}
+              state={pending() ? "pending" : error() ? "error" : "idle"}
+              pendingLabel={
+                isAdd() ? t("Waiting for authenticator…") : t("Saving…")
+              }
+              errorLabel={t("Try again")}
+            >
+              <Show
+                when={isAdd()}
+                fallback={
+                  <>
+                    <SaveIcon />
+                    {t("Save")}
+                  </>
+                }
+              >
+                {t("Register")}
+              </Show>
+            </FeedbackButton>
           </DialogFooter>
         </form>
       </DialogContent>
@@ -265,22 +254,15 @@ function PasskeyRow(props: {
   passkey: Passkey
   applyWrite: ApplyPasskeyWrite
 }) {
-  const [removing, setRemoving] = createSignal(false)
-  const [removeError, setRemoveError] = createSignal<string | null>(null)
+  const [open, setOpen] = createSignal(false)
+  const { pending, error, submit, clearError } = useDialogAction()
 
-  async function remove() {
-    if (removing()) return
+  function remove() {
     const id = props.passkey.id
-    setRemoving(true)
-    setRemoveError(null)
-    try {
+    submit(async () => {
       await api.deleteMyPasskey({ path: { passkeyId: id } })
       props.applyWrite((current) => current.filter((entry) => entry.id !== id))
-    } catch (cause) {
-      setRemoveError(errorMessage(cause, t("Couldn't remove passkey")))
-    } finally {
-      setRemoving(false)
-    }
+    }, t("Couldn't remove passkey"))
   }
 
   return (
@@ -294,136 +276,46 @@ function PasskeyRow(props: {
         </p>
       </div>
       <div class="flex shrink-0 items-center">
-        <EditPasskeyDialog
+        <PasskeyNameDialog
           passkey={props.passkey}
           applyWrite={props.applyWrite}
         />
-        <AlertDialog
-          onOpenChange={(open) => {
-            if (!open && !removing()) setRemoveError(null)
+        <ConfirmActionDialog
+          confirmVariant="destructive"
+          renderTrigger={(triggerProps) => (
+            <Button
+              {...triggerProps}
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={t("Remove passkey")}
+              disabled={pending()}
+            >
+              <Trash2Icon class="size-3.5" />
+            </Button>
+          )}
+          open={open()}
+          onOpenChange={(next) => {
+            setOpen(next)
+            if (!next) clearError()
           }}
+          title={t("Remove this passkey?")}
+          description={t(
+            "You may need another sign-in method to access your account.",
+          )}
+          confirmLabel={t("Remove passkey")}
+          pendingLabel={t("Removing…")}
+          pending={pending()}
+          onConfirm={remove}
         >
-          <AlertDialogTrigger
-            render={(triggerProps) => (
-              <Button
-                {...triggerProps}
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label={t("Remove passkey")}
-                disabled={removing()}
-              >
-                <Trash2Icon class="size-3.5" />
-              </Button>
-            )}
-          />
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>{t("Remove this passkey?")}</AlertDialogTitle>
-              <AlertDialogDescription>
-                {t(
-                  "You may need another sign-in method to access your account.",
-                )}
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <Show when={removeError()}>
-              <Callout tone="destructive">
-                <CircleAlertIcon />
-                <span>{removeError()}</span>
-              </Callout>
-            </Show>
-            <AlertDialogFooter>
-              <AlertDialogCancel disabled={removing()}>
-                {t("Cancel")}
-              </AlertDialogCancel>
-              <AlertDialogAction
-                variant="destructive"
-                onClick={(event) => {
-                  event.preventDefault()
-                  void remove()
-                }}
-                disabled={removing()}
-              >
-                {removing() ? t("Removing…") : t("Remove passkey")}
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
+          <Show when={error()}>
+            <Callout tone="destructive">
+              <CircleAlertIcon />
+              <span>{error()}</span>
+            </Callout>
+          </Show>
+        </ConfirmActionDialog>
       </div>
     </ListItem>
-  )
-}
-
-function EditPasskeyDialog(props: {
-  passkey: Passkey
-  applyWrite: ApplyPasskeyWrite
-}) {
-  const [open, setOpen] = createSignal(false)
-  const currentName = () => props.passkey.name ?? ""
-  const [name, setName] = createSignal("")
-  const [pending, setPending] = createSignal(false)
-  const [error, setError] = createSignal<string | null>(null)
-  const dirty = createMemo(() => name().trim() !== currentName())
-
-  async function rename() {
-    if (pending()) return
-    const nextName = name().trim()
-    if (nextName === currentName()) {
-      handleOpenChange(false)
-      return
-    }
-    setPending(true)
-    setError(null)
-    try {
-      const passkey = await api.updateMyPasskey({
-        path: { passkeyId: props.passkey.id },
-        body: { name: nextName || null },
-      })
-      setOpen(false)
-      props.applyWrite((current) =>
-        current.map((entry) => (entry.id === passkey.id ? passkey : entry)),
-      )
-    } catch (cause) {
-      setError(errorMessage(cause, t("Couldn't rename passkey")))
-    } finally {
-      setPending(false)
-    }
-  }
-
-  function handleOpenChange(next: boolean) {
-    setOpen(next)
-    // Every opening starts from the passkey's current name.
-    if (next) {
-      setName(currentName())
-      setError(null)
-    } else if (!pending()) setError(null)
-  }
-
-  return (
-    <PasskeyNameDialog
-      mode="edit"
-      passkeyId={props.passkey.id}
-      open={open()}
-      name={name()}
-      error={error()}
-      busy={pending()}
-      onOpenChange={handleOpenChange}
-      onNameChange={setName}
-      onSubmit={() => void rename()}
-      submitAction={
-        <FeedbackButton
-          type="submit"
-          variant="primary"
-          size="sm"
-          disabled={pending() || !dirty()}
-          state={pending() ? "pending" : error() ? "error" : "idle"}
-          pendingLabel={t("Saving…")}
-          errorLabel={t("Try again")}
-        >
-          <SaveIcon />
-          {t("Save")}
-        </FeedbackButton>
-      }
-    />
   )
 }

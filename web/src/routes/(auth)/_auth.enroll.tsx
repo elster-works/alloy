@@ -8,8 +8,7 @@ import { SignInReactivationPrompt } from "@/components/auth/reactivate-account-p
 import { PasskeySignUpForm } from "@/components/routes/sign-up/passkey-sign-up-form"
 import { message, t } from "@/i18n"
 import { enrollPasskey } from "@/lib/auth-client"
-import { toastAuthAttemptFailure } from "@/lib/auth-flow"
-import { AUTH_ERROR_CODES } from "@/lib/contracts"
+import { useAuthAttempt } from "@/lib/auth-hooks"
 import { passkeysSupported } from "@/lib/passkey-support"
 import { Button } from "@/ui/components/button"
 import { KeyRoundIcon } from "@/ui/icons"
@@ -95,30 +94,18 @@ export default function EnrollPage() {
 
 function EnrollButton(props: { token: string }) {
   const navigate = useNavigate()
-  // Stays true once signed in and on the way home.
-  const [pending, setPending] = createSignal(false)
   const [reactivationRequired, setReactivationRequired] = createSignal(false)
-
+  const { pending, run } = useAuthAttempt(
+    "passkey link",
+    message("Couldn't register passkey"),
+    {
+      // The passkey was added even if the account still needs reactivation.
+      onReactivationRequired: () => setReactivationRequired(true),
+    },
+  )
   async function enroll() {
-    if (pending()) return
-    setPending(true)
-    try {
-      await enrollPasskey(props.token)
-      navigate("/")
-    } catch (cause) {
-      setPending(false)
-      // The passkey is added either way; a disabled account finishes
-      // signing in by reactivating.
-      if (isApiError(cause, AUTH_ERROR_CODES.accountReactivationRequired)) {
-        setReactivationRequired(true)
-        return
-      }
-      toastAuthAttemptFailure(
-        "passkey link",
-        message("Couldn't register passkey"),
-        cause,
-      )
-    }
+    await enrollPasskey(props.token)
+    navigate("/")
   }
 
   return (
@@ -129,7 +116,7 @@ function EnrollButton(props: { token: string }) {
         size="lg"
         class="w-full"
         disabled={pending()}
-        onClick={() => void enroll()}
+        onClick={() => void run(enroll)}
       >
         <KeyRoundIcon class="size-4" />
         {pending() ? t("Waiting for authenticator…") : t("Create passkey")}

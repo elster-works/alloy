@@ -3,122 +3,65 @@ import { createMemo, type Accessor } from "solid-js"
 import type { QueueClip } from "@/api/schema.gen"
 import { t } from "@/i18n"
 import { absoluteClipHref } from "@/lib/app-paths"
+import { useOpenClipDialog } from "@/lib/clip-navigation"
+import { reEncodeClip } from "@/lib/clip-queries"
+import { dismissQueueClip } from "@/lib/clip-queue-dismissal-queries"
+import { uploadQueue } from "@/lib/clip-queue-stream"
 import { copyTextToClipboard } from "@/lib/clipboard"
 
+import { localToQueueItem, serverToQueueItem } from "./upload-queue-mapping"
 import {
-  type ActiveUpload,
-  canRetryActiveUpload,
-  localToQueueItem,
-  serverToQueueItem,
-} from "./upload-queue-mapping"
-import { isHandedOffToServer } from "./upload-queue-store"
+  activeUploads,
+  cancelLocalUpload,
+  cancelServerUpload,
+  retryUpload,
+} from "./upload-queue-store"
 import type { QueueItem } from "./upload-queue-types"
 
-interface QueueItemHandlers {
-  cancelRow: (localId: string | null, clipId: string | null) => void
-  retryUpload: (localId: string) => void
-  reEncodeClip: (input: { clipId: string }) => void
-  onOpenClip: (row: QueueClip) => void
-  dismiss: (clipId: string) => void
-  releaseRetainedThumb: (clipId: string) => void
-}
-
-export function useUploadQueueItems(
-  active: Accessor<ReadonlyMap<string, ActiveUpload>>,
-  retainedThumbs: Accessor<ReadonlyMap<string, string>>,
-  serverQueue: Accessor<QueueClip[]>,
-  handlers: QueueItemHandlers,
-): Accessor<QueueItem[]> {
-  // Local uploads the server row has not taken over yet, and the ones it has
-  // (whose local thumbnail stands in until the server's loads).
-  const split = createMemo(() => {
-    const rowsById = new Map(serverQueue().map((row) => [row.id, row]))
-    const local: ActiveUpload[] = []
-    const handedOffThumbs = new Map<string, string>()
-    for (const entry of active().values()) {
-      const row = entry.clipId ? rowsById.get(entry.clipId) : undefined
-      if (entry.clipId && isHandedOffToServer(entry, row)) {
-        if (entry.thumbUrl) handedOffThumbs.set(entry.clipId, entry.thumbUrl)
-      } else {
-        local.push(entry)
-      }
-    }
-    return { local, handedOffThumbs }
-  })
-  const localItems = useLocalQueueItems(() => split().local, handlers)
-  const serverItems = useServerQueueItems(
-    serverQueue,
-    () => split().local,
-    () => split().handedOffThumbs,
-    retainedThumbs,
-    handlers,
-  )
-  return createMemo(() => [...localItems(), ...serverItems()])
-}
-
-function useLocalQueueItems(
-  local: Accessor<ActiveUpload[]>,
-  handlers: QueueItemHandlers,
-) {
-  return createMemo(() =>
-    local().map((entry) =>
-      localToQueueItem(entry, {
-        onCancel: () => handlers.cancelRow(entry.localId, entry.clipId ?? null),
-        onRetry: canRetryActiveUpload(entry)
-          ? () => handlers.retryUpload(entry.localId)
-          : undefined,
-      }),
-    ),
-  )
-}
-
-function useServerQueueItems(
-  serverQueue: Accessor<QueueClip[]>,
-  local: Accessor<ActiveUpload[]>,
-  handedOffThumbs: Accessor<ReadonlyMap<string, string>>,
-  retainedThumbs: Accessor<ReadonlyMap<string, string>>,
-  handlers: QueueItemHandlers,
-) {
+/** Show each clip once, with local uploads first and the server's order after them. */
+export function useUploadQueue(): Accessor<QueueItem[]> {
+  const openClip = useOpenClipDialog()
   return createMemo(() => {
-    const localClipIds = new Set(
-      local()
-        .map((entry) => entry.clipId)
-        .filter((clipId): clipId is string => Boolean(clipId)),
-    )
-    const retained = retainedThumbs()
-    const handedOff = handedOffThumbs()
-    return serverQueue()
-      .filter((row) => !localClipIds.has(row.id))
-      .map((row) =>
-        serverToQueueItem(row, {
-          onCancel:
-            row.status === "pending" || row.status === "processing"
-              ? () => handlers.cancelRow(null, row.id)
-              : undefined,
-          onOpen:
-            row.status === "ready" || row.status === "failed"
-              ? () => handlers.onOpenClip(row)
-              : undefined,
-          onCopyLink:
-            row.status === "ready" ? () => copyClipLink(row) : undefined,
-          onRetry:
-            !row.encodeActive &&
-            (row.status === "failed" ||
-              (row.status === "ready" && row.failureReason))
-              ? () => handlers.reEncodeClip({ clipId: row.id })
-              : undefined,
-          onDismiss:
-            !row.encodeActive &&
-            (row.status === "ready" || row.status === "failed")
-              ? () => {
-                  handlers.releaseRetainedThumb(row.id)
-                  handlers.dismiss(row.id)
-                }
-              : undefined,
-          thumbFallbackUrl: retained.get(row.id) ?? handedOff.get(row.id),
-          onThumbLoad: () => handlers.releaseRetainedThumb(row.id),
-        }),
+    const items: QueueItem[] = []
+    const server = new Map(uploadQueue().map((row) => [row.id, row]))
+    for (const [localId, entry] of activeUploads()) {
+      const { clipId, status } = entry
+      const row = server.get(clipId)
+      // Hand over as soon as processing begins unless bytes are still in
+      // flight. Keep a local failure's prepared file available for retry.
+      if (
+        status !== "uploading" &&
+        (row?.status === "processing" || row?.status === "ready")
       )
+        continue
+      server.delete(clipId)
+      items.push({
+        ...localToQueueItem(entry),
+        onCancel:
+          status !== "error" ? () => cancelLocalUpload(localId) : undefined,
+        onRetry: status === "error" ? () => retryUpload(localId) : undefined,
+      })
+    }
+    for (const row of server.values()) {
+      const item = serverToQueueItem(row)
+      const { id, status, encodeActive } = row
+      const canOpen = status === "ready" || status === "failed"
+      items.push({
+        ...item,
+        onCancel: canOpen ? undefined : () => void cancelServerUpload(id),
+        onOpen: canOpen ? () => openClip(id, row.gameSlug) : undefined,
+        onCopyLink: status === "ready" ? () => copyClipLink(row) : undefined,
+        onRetry:
+          item.status === "failed" && !encodeActive
+            ? () => void reEncodeClip(id)
+            : undefined,
+        onDismiss:
+          canOpen && !encodeActive
+            ? () => void dismissQueueClip(id)
+            : undefined,
+      })
+    }
+    return items
   })
 }
 

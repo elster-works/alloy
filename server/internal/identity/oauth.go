@@ -54,17 +54,9 @@ type PendingOAuthLink struct {
 // ListLinkedAccounts returns the user's linked OIDC identities, oldest
 // first, whether or not the provider is enabled (listMyLinkedAccounts).
 func (s *Service) ListLinkedAccounts(ctx context.Context, userID string) ([]LinkedAccount, error) {
-	rows, err := s.pool.Query(ctx,
+	return db.Collect(ctx, s.pool, pgx.RowToStructByPos[LinkedAccount],
 		`select id, provider_account_id, account_label, created_at from auth_account
 		 where user_id = $1 and provider_id = $2 order by created_at`, userID, oidcProviderID)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (LinkedAccount, error) {
-		var a LinkedAccount
-		err := row.Scan(&a.ID, &a.AccountID, &a.AccountLabel, &a.CreatedAt)
-		return a, err
-	})
 }
 
 type linkedAccountRow struct {
@@ -94,16 +86,17 @@ func (s *Service) updateLinkedAccount(ctx context.Context, accountID string, pro
 	return err
 }
 
-// insertLinkedAccount links the identity to userID. With ignoreConflict an
-// identity linked meanwhile is not an error; linked then reports false.
-func insertLinkedAccount(ctx context.Context, q db.Querier, userID string, profile OAuthProfile, ignoreConflict bool) (linked bool, err error) {
-	query := `insert into auth_account (user_id, provider_id, provider_account_id, account_label)
-		 values ($1, $2, $3, $4)`
-	if ignoreConflict {
-		query += ` on conflict do nothing`
+// A competing sign-up or link may claim the identity after the lookup.
+func insertLinkedAccount(ctx context.Context, q db.Querier, userID string, profile OAuthProfile) error {
+	tag, err := q.Exec(ctx, `
+		insert into auth_account (user_id, provider_id, provider_account_id, account_label)
+		values ($1, $2, $3, $4)
+		on conflict (provider_id, provider_account_id) do nothing`,
+		userID, oidcProviderID, profile.ProviderAccountID, profile.UsernameHint)
+	if err == nil && tag.RowsAffected() == 0 {
+		return httpx.BadRequest(oauthLinkedElsewhere)
 	}
-	tag, err := q.Exec(ctx, query, userID, oidcProviderID, profile.ProviderAccountID, profile.UsernameHint)
-	return tag.RowsAffected() > 0, err
+	return err
 }
 
 // oidcManagesUsernames reports whether OIDC sign-ins set the usernames of
@@ -120,13 +113,9 @@ func (s *Service) oidcManagesUsername(ctx context.Context, userID string) (bool,
 	if !s.oidcManagesUsernames() {
 		return false, nil
 	}
-	rows, err := s.pool.Query(ctx,
+	labels, err := db.Collect(ctx, s.pool, pgx.RowTo[*string],
 		`select account_label from auth_account where user_id = $1 and provider_id = $2`,
 		userID, oidcProviderID)
-	if err != nil {
-		return false, err
-	}
-	labels, err := pgx.CollectRows(rows, pgx.RowTo[*string])
 	if err != nil {
 		return false, err
 	}
@@ -138,9 +127,8 @@ func (s *Service) oidcManagesUsername(ctx context.Context, userID string) (bool,
 	return false, nil
 }
 
-// createOAuthUser inserts the account for a new OIDC identity: a unique
-// username from the username claim, the role claim's role (or role), and
-// the quota claim or the default quota.
+// createOAuthUser creates the user and links its provider identity in the
+// same transaction, so a link conflict rolls the user back too.
 func (s *Service) createOAuthUser(ctx context.Context, tx pgx.Tx, profile OAuthProfile, role string) (string, error) {
 	username, err := GenerateUniqueUsername(ctx, tx, profile.UsernameHint)
 	if err != nil {
@@ -155,7 +143,10 @@ func (s *Service) createOAuthUser(ctx context.Context, tx pgx.Tx, profile OAuthP
 		`insert into "user" (username, role, storage_quota_bytes) values ($1, $2, $3) returning id`,
 		username, role, quota,
 	).Scan(&id)
-	return id, err
+	if err != nil {
+		return "", err
+	}
+	return id, insertLinkedAccount(ctx, tx, id, profile)
 }
 
 func profileRole(profile OAuthProfile) string {
@@ -175,20 +166,7 @@ func (s *Service) CreateUserForOAuth(ctx context.Context, profile OAuthProfile) 
 		return "", httpx.BadRequest(oauthNoLinkedAccount)
 	}
 	userID, err := db.TxValue(ctx, s.pool, func(tx pgx.Tx) (string, error) {
-		id, err := s.createOAuthUser(ctx, tx, profile, profileRole(profile))
-		if err != nil {
-			return "", err
-		}
-		linked, err := insertLinkedAccount(ctx, tx, id, profile, true)
-		if err != nil {
-			return "", err
-		}
-		if !linked {
-			// Linked meanwhile, necessarily to another user: the new one
-			// did not exist.
-			return "", httpx.BadRequest(oauthLinkedElsewhere)
-		}
-		return id, nil
+		return s.createOAuthUser(ctx, tx, profile, profileRole(profile))
 	})
 	if err != nil {
 		return "", err
@@ -209,19 +187,9 @@ func (s *Service) CreateFirstAdminForOAuth(ctx context.Context, profile OAuthPro
 	}
 	var userID string
 	err := s.createFirstAdmin(ctx, func(tx pgx.Tx) error {
-		id, err := s.createOAuthUser(ctx, tx, profile, RoleAdmin)
-		if err != nil {
-			return err
-		}
-		linked, err := insertLinkedAccount(ctx, tx, id, profile, true)
-		if err != nil {
-			return err
-		}
-		if !linked {
-			return httpx.BadRequest(oauthLinkedElsewhere)
-		}
-		userID = id
-		return nil
+		var err error
+		userID, err = s.createOAuthUser(ctx, tx, profile, RoleAdmin)
+		return err
 	})
 	if err != nil {
 		return "", err
@@ -243,71 +211,58 @@ func (s *Service) LinkOAuthAccount(ctx context.Context, userID string, profile O
 	if err != nil {
 		return err
 	}
-	if existing != nil && existing.UserID != userID {
-		return httpx.BadRequest(oauthLinkedElsewhere)
-	}
 	if existing != nil {
+		if existing.UserID != userID {
+			return httpx.BadRequest(oauthLinkedElsewhere)
+		}
 		if err := s.updateLinkedAccount(ctx, existing.ID, profile); err != nil {
 			return err
 		}
-		s.syncOAuthProfile(ctx, userID, profile)
-		return nil
-	}
-	if _, err := insertLinkedAccount(ctx, s.pool, userID, profile, false); err != nil {
-		if db.IsUniqueViolation(err, "auth_account_provider_account_idx") {
-			return httpx.BadRequest(oauthLinkedElsewhere)
+	} else {
+		if err := insertLinkedAccount(ctx, s.pool, userID, profile); err != nil {
+			return err
 		}
-		return err
-	}
-	if err := s.syncOAuthUserRole(ctx, userID, profile); err != nil {
-		return err
+		if err := s.syncOAuthUserRole(ctx, userID, profile); err != nil {
+			return err
+		}
 	}
 	s.syncOAuthProfile(ctx, userID, profile)
 	return nil
 }
 
 // OAuthResolution is how a sign-in identity maps to an account.
-type OAuthResolution int
+type OAuthResolution string
 
 const (
-	// OAuthMatched: the identity is linked to an account.
-	OAuthMatched OAuthResolution = iota
-	// OAuthCreated: a new account was created for it.
-	OAuthCreated
-	// OAuthLinkRequired: its username claim names an existing account,
-	// whose owner has to sign in and link it.
-	OAuthLinkRequired
-	// OAuthFirstAdmin: setup was pending and it became the first admin.
-	OAuthFirstAdmin
+	OAuthMatched OAuthResolution = "matched"
+	OAuthCreated OAuthResolution = "created"
+	// A username match needs proof of ownership before linking.
+	OAuthLinkRequired OAuthResolution = "link-required"
+	OAuthFirstAdmin   OAuthResolution = "first-admin"
 )
-
-func (k OAuthResolution) String() string {
-	switch k {
-	case OAuthMatched:
-		return "matched"
-	case OAuthCreated:
-		return "created"
-	case OAuthLinkRequired:
-		return "link-required"
-	case OAuthFirstAdmin:
-		return "first-admin"
-	}
-	return "unknown"
-}
 
 // resolveSignInUser finds or creates the account for a sign-in identity.
 // A linked identity syncs its label, role, managed username and avatar.
 func (s *Service) resolveSignInUser(ctx context.Context, profile OAuthProfile) (OAuthResolution, string, error) {
+	if s.SetupRequired() {
+		if profile.Role == nil || *profile.Role != RoleAdmin {
+			s.log.Warn("refused an OIDC sign-in during setup: its " + s.settings.OIDC().RoleClaim +
+				" claim does not say admin")
+			return "", "", httpx.BadRequest(setupAdminClaimRequired)
+		}
+		id, err := s.CreateFirstAdminForOAuth(ctx, profile)
+		return OAuthFirstAdmin, id, err
+	}
 	existing, err := findLinkedAccount(ctx, s.pool, profile.ProviderAccountID)
 	if err != nil {
-		return 0, "", err
+		return "", "", err
 	}
 	if existing != nil {
 		if err := s.updateLinkedAccount(ctx, existing.ID, profile); err != nil {
-			return 0, "", err
+			return "", "", err
 		}
 		if err := s.syncOAuthUserRole(ctx, existing.UserID, profile); err != nil {
-			return 0, "", err
+			return "", "", err
 		}
 		s.syncOAuthProfile(ctx, existing.UserID, profile)
 		return OAuthMatched, existing.UserID, nil
@@ -318,7 +273,7 @@ func (s *Service) resolveSignInUser(ctx context.Context, profile OAuthProfile) (
 	// by signing in first.
 	match, err := findUserIDByUsernameHint(ctx, s.pool, profile.UsernameHint)
 	if err != nil {
-		return 0, "", err
+		return "", "", err
 	}
 	if match != "" {
 		return OAuthLinkRequired, match, nil
@@ -357,40 +312,23 @@ func (s *Service) OAuthSignIn(ctx context.Context, r *http.Request, callbackURL 
 	if err := validateProfile(profile); err != nil {
 		return nil, err
 	}
-	// Until an admin exists, the provider decides who becomes one: only an
-	// identity its role claim marks as admin gets in, and no setup token is
-	// asked for.
-	if s.SetupRequired() {
-		if profile.Role == nil || *profile.Role != RoleAdmin {
-			s.log.Warn("refused an OIDC sign-in during setup: its " + s.settings.OIDC().RoleClaim +
-				" claim does not say admin")
-			return nil, httpx.BadRequest(setupAdminClaimRequired)
-		}
-		userID, err := s.CreateFirstAdminForOAuth(ctx, profile)
-		if err != nil {
-			return nil, err
-		}
-		s.log.Info("OIDC sign-in created admin", "user", userID)
-		signIn, err := s.CompleteSignIn(ctx, r, userID)
-		if err != nil {
-			return nil, err
-		}
-		return &OAuthSignInResult{Kind: OAuthFirstAdmin, UserID: userID, SignIn: signIn}, nil
-	}
-
 	kind, userID, err := s.resolveSignInUser(ctx, profile)
 	if err != nil {
 		return nil, err
 	}
-	if kind == OAuthLinkRequired {
+	switch kind {
+	case OAuthFirstAdmin:
+		s.log.Info("OIDC sign-in created admin", "user", userID)
+	case OAuthLinkRequired:
 		s.log.Info("OIDC sign-in matched an existing username; asking to link", "user", userID)
 		token, err := s.SavePendingOAuthLink(ctx, callbackURL, profile)
 		if err != nil {
 			return nil, err
 		}
 		return &OAuthSignInResult{Kind: kind, UserID: userID, PendingToken: token}, nil
+	default:
+		s.log.Info("OIDC sign-in "+string(kind)+" user", "user", userID)
 	}
-	s.log.Info("OIDC sign-in "+kind.String()+" user", "user", userID)
 	signIn, err := s.CompleteSignIn(ctx, r, userID)
 	if err != nil {
 		return nil, err

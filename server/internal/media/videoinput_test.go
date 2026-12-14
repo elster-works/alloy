@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/zekurio/alloy/server/internal/testutil"
 )
 
 // secretVideo writes the file a hostile upload tries to pull in: a short
@@ -69,9 +71,7 @@ func TestDASHFixtureReadsOtherFilesWhenProbedBare(t *testing.T) {
 	dir := t.TempDir()
 	secret := secretVideo(t, tools, dir)
 	work := filepath.Join(dir, "work")
-	if err := os.Mkdir(work, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, os.Mkdir(work, 0o755))
 	path := writeFile(t, filepath.Join(work, "source"), []byte(referenceFiles(secret)["dash relative"]))
 	out, err := tools.probeInput(context.Background(), []string{path})
 	if err != nil {
@@ -100,14 +100,10 @@ func TestVideoInputsRefuseReferenceFormats(t *testing.T) {
 			}
 			t.Run(label, func(t *testing.T) {
 				work := filepath.Join(t.TempDir(), "work")
-				if err := os.Mkdir(work, 0o755); err != nil {
-					t.Fatal(err)
-				}
+				testutil.NoError(t, os.Mkdir(work, 0o755))
 				// The relative references resolve against the source's
 				// folder, so the secret sits next to it.
-				if err := os.Link(secret, filepath.Join(filepath.Dir(work), filepath.Base(secret))); err != nil {
-					t.Fatal(err)
-				}
+				testutil.NoError(t, os.Link(secret, filepath.Join(filepath.Dir(work), filepath.Base(secret))))
 				src := writeFile(t, filepath.Join(work, "source"), content)
 
 				_, err := tools.ProbeMedia(ctx, src)
@@ -384,9 +380,7 @@ func TestAcceptedContainersStillProcess(t *testing.T) {
 		{"av1 mp4", slices.Concat(video, []string{"-c:v", "libsvtav1", "-preset", "12", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", "f.mp4"}), "libsvtav1"},
 	}
 	encoders, err := exec.Command(tools.FFmpeg, "-hide_banner", "-encoders").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.need != "" && !bytes.Contains(encoders, []byte(" "+tc.need+" ")) {
@@ -398,28 +392,20 @@ func TestAcceptedContainersStillProcess(t *testing.T) {
 			generate(t, tools, args...)
 			// Uploads are stored without an extension.
 			src := filepath.Join(t.TempDir(), "source")
-			if err := os.Rename(out, src); err != nil {
-				t.Fatal(err)
-			}
+			testutil.NoError(t, os.Rename(out, src))
 			probe, err := tools.ProbeMedia(ctx, src)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testutil.NoError(t, err)
 			if probe.Width != 320 || probe.Height != 180 || !probe.HasAudio() {
 				t.Fatalf("probe %+v", probe)
 			}
 			work := filepath.Dir(src)
 			played, err := tools.FaststartPath(ctx, src, filepath.Join(work, "faststart.mp4"), "video/mp4")
-			if err != nil {
-				t.Fatal(err)
-			}
+			testutil.NoError(t, err)
 			cut, err := tools.EncodeExactCut(ctx, CutOptions{
 				SourcePath: played, OutDir: filepath.Join(work, "cut"), Settings: DefaultSettings(),
 				SourceWidth: probe.Width, SourceHeight: probe.Height, SourceFPS: probe.FPS, StartMs: 200, EndMs: 1200,
 			})
-			if err != nil {
-				t.Fatal(err)
-			}
+			testutil.NoError(t, err)
 			if cut.Height != 180 || cut.DurationMs < 900 || cut.DurationMs > 1100 {
 				t.Fatalf("cut %+v", cut)
 			}
@@ -431,9 +417,7 @@ func TestAcceptedContainersStillProcess(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			if err := tools.ExtractWaveformAudio(ctx, played, filepath.Join(work, "waveform.m4a"), probe.DurationMs); err != nil {
-				t.Fatal(err)
-			}
+			testutil.NoError(t, tools.ExtractWaveformAudio(ctx, played, filepath.Join(work, "waveform.m4a"), probe.DurationMs))
 			poster, err := tools.ExtractPoster(ctx, played, work, PosterOptions{DurationMs: probe.DurationMs})
 			if err != nil || poster == nil {
 				t.Fatalf("poster %v %v", poster, err)

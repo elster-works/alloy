@@ -4,7 +4,7 @@ import { createSignal, Show } from "solid-js"
 import { api } from "@/api/client"
 import { t } from "@/i18n"
 import { reactivateAccount } from "@/lib/auth-client"
-import { completeSignOutFlow } from "@/lib/auth-flow"
+import { signOut } from "@/lib/auth-flow"
 import { errorMessage } from "@/lib/error-message"
 import { currentUser, loadSession } from "@/lib/session"
 import {
@@ -37,11 +37,7 @@ export function ReactivateAccountPrompt() {
           await api.reactivateMe()
           await loadSession()
         }}
-        signOut={() =>
-          completeSignOutFlow({
-            navigate: () => navigate("/login", { replace: true }),
-          })
-        }
+        signOut={() => signOut(() => navigate("/login", { replace: true }))}
       />
     </Show>
   )

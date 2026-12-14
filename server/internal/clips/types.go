@@ -1,6 +1,5 @@
-// Package clips is the clip read model: how a clip row becomes the Clip JSON
-// of the API, who may see which clip, the building blocks every clip listing
-// shares, and the in-process upload-queue event hub.
+// Package clips handles clip reads, listings, shared metadata and mutation
+// rules, and the in-process upload-queue event hub.
 //
 // A page of clips with their renditions, tags, game and author is one SQL
 // statement: tags and renditions are aggregated per row by scalar subqueries
@@ -87,12 +86,7 @@ type Clip struct {
 	Mentions *[]users.Summary `json:"mentions,omitempty"`
 	Tags     []string         `json:"tags"`
 
-	// Server-only state the embed and access helpers need.
-	sourceKey       *string
-	cutKey          *string
-	cutCodecs       *string
-	thumbStorageKey *string
-	authorDisabled  bool
+	authorDisabled bool
 }
 
 // Rendition is the ClipRendition schema.
@@ -103,9 +97,6 @@ type Rendition struct {
 	FPS     int32  `json:"fps"`
 	Codecs  string `json:"codecs"`
 	Version string `json:"version"`
-
-	og  bool
-	key string // storage key, for link previews (see Clip.LinkPreview)
 }
 
 // QueueClip is the QueueClip schema: a clip as the upload queue shows it.

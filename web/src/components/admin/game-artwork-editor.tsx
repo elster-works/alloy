@@ -1,8 +1,8 @@
-import type { JSX } from "@solidjs/web"
-import { children, createSignal, createUniqueId, For, Show } from "solid-js"
+import { createSignal, createUniqueId, For, Show } from "solid-js"
 
 import { ImageCropDialog } from "@/components/media/image-crop-dialog"
 import type { CropMode } from "@/components/media/image-crop-utils"
+import { createImagePicker } from "@/components/media/image-file-picker"
 import { t } from "@/i18n"
 import { Button } from "@/ui/components/button"
 import { ImageIcon, Trash2Icon, UploadIcon } from "@/ui/icons"
@@ -11,8 +11,12 @@ import { cn } from "@/ui/lib/utils"
 import {
   GAME_ASSET_FIELDS,
   GAME_ASSET_ROLES,
+  GAME_ASSET_URL,
+  type AdminGameRow,
   type GameAssetRole,
 } from "./admin-game-data"
+import type { createGameArtwork } from "./game-artwork"
+import { SteamGridDBArtworkGrid } from "./steamgriddb-artwork-grid"
 
 /**
  * Crop frames matching the sizes the server renders each role to. The logo is
@@ -26,44 +30,37 @@ const ROLE_CROP_MODE = {
   logo: null,
 } satisfies Record<GameAssetRole, CropMode | null>
 
-/**
- * The four artwork slots as one row of tiles, with the selected slot's actions
- * and sources underneath. Nothing here writes to the server: picks are handed
- * to the parent, which stages them until the dialog is saved.
- */
 export function GameArtworkEditor(props: {
-  /** The selected slot, owned by the parent so its sources can follow it. */
-  role: GameAssetRole
-  onRoleChange: (role: GameAssetRole) => void
-  /** The image a slot would show once saved, staged changes included. */
-  src: (role: GameAssetRole) => string | null
-  /** Whether a slot differs from what is saved. */
-  changed: (role: GameAssetRole) => boolean
-  disabled?: boolean
-  onFile: (role: GameAssetRole, file: File) => void
-  onRemove: (role: GameAssetRole) => void
-  /** More ways to fill the selected slot, e.g. the SteamGridDB options. */
-  children?: JSX.Element
+  game?: AdminGameRow
+  artwork: ReturnType<typeof createGameArtwork>
+  disabled: boolean
 }) {
+  const [role, setRole] = createSignal<GameAssetRole>("grid")
   const [cropping, setCropping] = createSignal<{
     role: GameAssetRole
     file: File
   } | null>(null)
-  let input: HTMLInputElement | undefined
-  // The one file input serves every slot; this is the slot it was opened for.
-  let uploadRole: GameAssetRole = "grid"
+  const { fileInput, openFilePicker } = createImagePicker<GameAssetRole>(
+    (file, role) => {
+      if (ROLE_CROP_MODE[role]) setCropping({ role, file })
+      else props.artwork.stageFile(role, file)
+    },
+  )
   const headingId = createUniqueId()
-  // Resolved once, so the selection handler can ask whether there is
-  // anything to browse without building the children again.
-  const sources = children(() => props.children)
-
-  const openFilePicker = (target: GameAssetRole) => {
-    uploadRole = target
-    input?.click()
+  const sourceId = () =>
+    props.game?.steamgriddbId != null ? props.game.id : null
+  const liveUrl = (item: GameAssetRole) =>
+    props.game?.[GAME_ASSET_URL[item]] ?? null
+  const src = (item: GameAssetRole) => {
+    const change = props.artwork.staged()[item]
+    if (!change) return liveUrl(item)
+    return change.kind === "remove" ? null : change.preview
   }
-
-  const selected = () => props.src(props.role)
-  const disabled = () => props.disabled ?? false
+  const selectedUrl = () => {
+    const change = props.artwork.staged()[role()]
+    if (!change) return liveUrl(role())
+    return change.kind === "url" ? change.url : null
+  }
 
   return (
     <div role="group" aria-labelledby={headingId} class="flex flex-col gap-2">
@@ -75,15 +72,15 @@ export function GameArtworkEditor(props: {
           {(item) => (
             <ArtworkTile
               label={GAME_ASSET_FIELDS[item].label}
-              src={props.src(item)}
-              changed={props.changed(item)}
-              selected={item === props.role}
-              disabled={disabled()}
+              src={src(item)}
+              changed={!!props.game && !!props.artwork.staged()[item]}
+              selected={item === role()}
+              disabled={props.disabled}
               onSelect={() => {
-                props.onRoleChange(item)
+                setRole(item)
                 // With nothing to browse, an empty slot has one possible next
                 // step, so selecting it goes straight to the file picker.
-                if (sources.toArray().length === 0 && !props.src(item)) {
+                if (!sourceId() && !src(item)) {
                   openFilePicker(item)
                 }
               }}
@@ -94,16 +91,21 @@ export function GameArtworkEditor(props: {
 
       <div class="flex min-h-7 items-center justify-between gap-3">
         <span class="text-foreground-muted min-w-0 text-xs">
-          {GAME_ASSET_FIELDS[props.role].description}
+          {GAME_ASSET_FIELDS[role()].description}
         </span>
         <div class="flex shrink-0 items-center gap-1.5">
-          <Show when={selected()}>
+          <Show when={src(role())}>
             <Button
               type="button"
               variant="ghost"
               size="sm"
-              disabled={disabled()}
-              onClick={() => props.onRemove(props.role)}
+              disabled={props.disabled}
+              onClick={() =>
+                props.artwork.stage(
+                  role(),
+                  liveUrl(role()) ? { kind: "remove" } : null,
+                )
+              }
             >
               <Trash2Icon />
               {t("Remove")}
@@ -113,48 +115,53 @@ export function GameArtworkEditor(props: {
             type="button"
             variant="secondary"
             size="sm"
-            disabled={disabled()}
-            onClick={() => openFilePicker(props.role)}
+            disabled={props.disabled}
+            onClick={() => openFilePicker(role())}
           >
             <UploadIcon />
-            {selected() ? t("Replace") : t("Upload")}
+            {src(role()) ? t("Replace") : t("Upload")}
           </Button>
         </div>
       </div>
 
-      {sources()}
+      <Show when={sourceId()}>
+        {(id) => (
+          <SteamGridDBArtworkGrid
+            gameId={id()}
+            role={role()}
+            selectedUrl={selectedUrl()}
+            disabled={props.disabled}
+            onPick={(asset) =>
+              // Picking the stored image undoes the staged change.
+              props.artwork.stage(
+                role(),
+                asset.url === liveUrl(role())
+                  ? null
+                  : {
+                      kind: "url",
+                      url: asset.url,
+                      preview: asset.thumb ?? asset.url,
+                    },
+              )
+            }
+          />
+        )}
+      </Show>
 
-      <input
-        ref={(element) => (input = element)}
-        type="file"
-        accept="image/jpeg,image/png,image/webp"
-        class="hidden"
-        onChange={(event) => {
-          const file = event.currentTarget.files?.[0]
-          event.currentTarget.value = ""
-          if (!file) return
-          const target = uploadRole
-          if (ROLE_CROP_MODE[target]) setCropping({ role: target, file })
-          else props.onFile(target, file)
-        }}
-      />
+      {fileInput()}
       <ImageCropDialog
         file={cropping()?.file ?? null}
         // Only roles with a crop mode ever open the dialog; the fallback keeps
         // it mounted (and animating out) once the pending crop clears.
         mode={ROLE_CROP_MODE[cropping()?.role ?? "grid"] ?? "gameGrid"}
-        open={cropping() !== null}
-        applying={false}
-        onOpenChange={(open) => {
-          if (!open) setCropping(null)
-        }}
-        onApply={async (result) => {
+        onCancel={() => setCropping(null)}
+        onApply={async (blob) => {
           const pending = cropping()
           if (!pending) return
-          props.onFile(
+          props.artwork.stageFile(
             pending.role,
-            new File([result.blob], pending.file.name, {
-              type: result.blob.type,
+            new File([blob], pending.file.name, {
+              type: blob.type,
             }),
           )
           setCropping(null)

@@ -1,46 +1,17 @@
-import type { ComponentProps, JSX } from "@solidjs/web"
+import type { ComponentProps } from "@solidjs/web"
 import {
   Tooltip as TooltipPrimitive,
   TooltipArrow as TooltipArrowPrimitive,
   TooltipContent as TooltipContentPrimitive,
-  TooltipTrigger as TooltipTriggerPrimitive,
 } from "@ui-sdk/solid/tooltip"
-import { createContext, omit, useContext } from "solid-js"
+import { omit } from "solid-js"
 
 import { POPUP_MOTION_CLASS_NAME } from "@/ui/components/popover"
 import { cn } from "@/ui/lib/utils"
 
-/** The hover delay of tooltips outside a provider. */
-const DEFAULT_TOOLTIP_DELAY = 600
-
-/**
- * UI SDK groups tooltips without a provider (the next one opens at once
- * while another is open), but has no shared delay, so the provider only
- * sets the delay for the tooltips inside it.
- */
-const TooltipDelayContext = createContext<number | null>(null)
-
-function TooltipProvider(props: { delay?: number; children?: JSX.Element }) {
-  return (
-    <TooltipDelayContext value={props.delay ?? 0}>
-      {props.children}
-    </TooltipDelayContext>
-  )
-}
-
 function TooltipRoot(props: ComponentProps<typeof TooltipPrimitive>) {
-  const providerDelay = useContext(TooltipDelayContext)
   const rest = omit(props, "delay")
-  return (
-    <TooltipPrimitive
-      delay={props.delay ?? providerDelay ?? DEFAULT_TOOLTIP_DELAY}
-      {...rest}
-    />
-  )
-}
-
-function TooltipTrigger(props: ComponentProps<typeof TooltipTriggerPrimitive>) {
-  return <TooltipTriggerPrimitive {...props} />
+  return <TooltipPrimitive delay={props.delay ?? 600} {...rest} />
 }
 
 function TooltipContent(
@@ -79,9 +50,5 @@ function TooltipContent(
   )
 }
 
-export {
-  TooltipRoot as Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-}
+export { TooltipTrigger } from "@ui-sdk/solid/tooltip"
+export { TooltipRoot as Tooltip, TooltipContent }

@@ -19,7 +19,8 @@ import type { MediaWaveformState } from "@/lib/media-waveform"
 import { ShrinkIcon } from "@/ui/icons"
 import { cn } from "@/ui/lib/utils"
 
-import { TrimHandle, trimNudgeMs } from "./trim-handle"
+import { TrimHandles } from "./trim-handle"
+import type { TrimPlayback } from "./use-trim-playback"
 
 /** Grab bars sit outside the kept range; the track leaves room for both. */
 const HANDLE_WIDTH_PX = 16
@@ -92,19 +93,11 @@ export function TrimTimeline(props: {
   frames: FilmstripFrame[]
   /** No frames are coming (no playable source); the waveform takes the strip. */
   framesUnavailable?: boolean
-  durationMs: number
-  startMs: number
-  endMs: number
-  /** Playhead store in source time; the playhead follows it without re-rendering. */
-  subscribeCurrentMs: (listener: () => void) => () => void
-  getCurrentMs: () => number
-  /** Moves the playhead (caller pauses and clamps). */
-  onScrub: (sourceMs: number) => void
-  /** Live trim-handle updates in absolute source time (caller clamps). */
-  onStartChange: (sourceMs: number) => void
-  onEndChange: (sourceMs: number) => void
-  class?: string
+  playback: TrimPlayback
 }) {
+  const durationMs = () => props.playback.durationMs()
+  const startMs = () => props.playback.trim().startMs
+  const endMs = () => props.playback.trim().endMs
   let viewport: HTMLDivElement | undefined
   let playhead: HTMLDivElement | undefined
   // Gesture bookkeeping changes on every pointer event and never renders.
@@ -118,20 +111,20 @@ export function TrimTimeline(props: {
   const trackWidth = createMemo(() =>
     Math.max(0, size().width - HANDLE_WIDTH_PX * 2),
   )
-  const ready = createMemo(() => trackWidth() > 0 && props.durationMs > 0)
-  const fitPxPerMs = () => (ready() ? trackWidth() / props.durationMs : 0)
+  const ready = createMemo(() => trackWidth() > 0 && durationMs() > 0)
+  const fitPxPerMs = () => (ready() ? trackWidth() / durationMs() : 0)
   const maxScale = () =>
     ready() ? Math.max(1, MAX_ZOOM_PX_PER_MS / fitPxPerMs()) : 1
   const pxPerMs = () => fitPxPerMs() * view().scale
-  const spanMs = () => (ready() ? props.durationMs / view().scale : 0)
+  const spanMs = () => (ready() ? durationMs() / view().scale : 0)
   const zoomed = createMemo(() => view().scale > 1.001)
 
   const clampView = (next: View): View => {
     const scale = Math.min(maxScale(), Math.max(1, next.scale))
-    const span = props.durationMs / scale
+    const span = durationMs() / scale
     return {
       scale,
-      startMs: Math.min(Math.max(0, next.startMs), props.durationMs - span),
+      startMs: Math.min(Math.max(0, next.startMs), durationMs() - span),
     }
   }
 
@@ -160,7 +153,7 @@ export function TrimTimeline(props: {
   }))
   const placePlayhead = (at: ReturnType<typeof layout>, follow: boolean) => {
     if (!playhead || !at.ready) return
-    const currentMs = props.getCurrentMs()
+    const currentMs = props.playback.getCurrentMs()
     const x = HANDLE_WIDTH_PX + (currentMs - at.view.startMs) * at.pxPerMs
     playhead.style.transform = `translateX(${x}px)`
     playhead.style.opacity =
@@ -184,21 +177,19 @@ export function TrimTimeline(props: {
   }
   createEffect(layout, (at) => placePlayhead(at, false))
   createEffect(
-    () => props.subscribeCurrentMs,
+    () => props.playback.subscribeCurrentMs,
     (subscribe) => subscribe(() => placePlayhead(layout(), true)),
   )
 
   const applyDrag = (current: Gesture, at: View) => {
     if (current.kind === "scrub") {
-      props.onScrub(
-        Math.min(props.durationMs, Math.max(0, msAt(current.clientX, at))),
+      props.playback.scrub(msAt(current.clientX, at))
+    } else if (current.kind === "handle") {
+      props.playback.adjustTrim(
+        current.edge,
+        msAt(current.clientX - current.grabOffsetPx, at),
       )
-      return
     }
-    if (current.kind !== "handle") return
-    const ms = msAt(current.clientX - current.grabOffsetPx, at)
-    if (current.edge === "start") props.onStartChange(ms)
-    else props.onEndChange(ms)
   }
 
   // While a drag rests in a zoomed track's edge zone, keep scrolling the view
@@ -315,7 +306,7 @@ export function TrimTimeline(props: {
         grabOffsetPx:
           e.clientX -
           ((viewport?.getBoundingClientRect().left ?? 0) +
-            xOf(edge === "start" ? props.startMs : props.endMs)),
+            xOf(edge === "start" ? startMs() : endMs())),
         clientX: e.clientX,
       }
       setActiveEdge(edge)
@@ -397,22 +388,12 @@ export function TrimTimeline(props: {
     }
   }
 
-  const handleKeyDown = (edge: "start" | "end") => (e: KeyboardEvent) => {
-    if (!ready()) return
-    const deltaMs = trimNudgeMs(e)
-    if (deltaMs === null) return
-    e.preventDefault()
-    e.stopPropagation()
-    if (edge === "start") props.onStartChange(props.startMs + deltaMs)
-    else props.onEndChange(props.endMs + deltaMs)
-  }
-
   const viewEndMs = () => view().startMs + spanMs()
-  const startX = () => xOf(props.startMs)
-  const endX = () => xOf(props.endMs)
+  const startX = () => xOf(startMs())
+  const endX = () => xOf(endMs())
 
   return (
-    <div class={cn("flex flex-col gap-2", props.class)}>
+    <div class="flex flex-col gap-2">
       <div class="flex items-center gap-2 px-1 font-mono text-xs tabular-nums">
         <span
           class={cn(
@@ -422,10 +403,10 @@ export function TrimTimeline(props: {
               : "text-foreground-muted",
           )}
         >
-          {formatTrimMs(props.startMs)}
+          {formatTrimMs(startMs())}
         </span>
         <span class="text-foreground mx-auto font-sans text-sm font-semibold">
-          {formatTrimMs(props.endMs - props.startMs)}
+          {formatTrimMs(endMs() - startMs())}
         </span>
         <Show when={zoomed()}>
           <button
@@ -446,7 +427,7 @@ export function TrimTimeline(props: {
               : "text-foreground-muted",
           )}
         >
-          {formatTrimMs(props.endMs)}
+          {formatTrimMs(endMs())}
         </span>
       </div>
 
@@ -485,7 +466,7 @@ export function TrimTimeline(props: {
             <Show when={ready()}>
               <WaveformCanvas
                 peaks={props.waveform.peaks}
-                durationMs={props.durationMs}
+                durationMs={durationMs()}
                 status={props.waveform.status}
                 startMs={view().startMs}
                 endMs={viewEndMs()}
@@ -536,21 +517,10 @@ export function TrimTimeline(props: {
               width: px(endX() - startX() + HANDLE_WIDTH_PX * 2),
             }}
           >
-            <TrimHandle
-              edge="start"
-              valueMs={props.startMs}
-              durationMs={props.durationMs}
+            <TrimHandles
               variant="timeline"
-              active={activeEdge() === "start"}
-              onKeyDown={handleKeyDown("start")}
-            />
-            <TrimHandle
-              edge="end"
-              valueMs={props.endMs}
-              durationMs={props.durationMs}
-              variant="timeline"
-              active={activeEdge() === "end"}
-              onKeyDown={handleKeyDown("end")}
+              playback={props.playback}
+              activeEdge={activeEdge()}
             />
           </div>
         </Show>
@@ -582,14 +552,25 @@ function FilmstripTiles(props: {
 }) {
   const tiles = createMemo(() => {
     const { frames, viewStartMs, viewEndMs, pxPerMs } = props
-    if (frames.length === 0 || pxPerMs <= 0) return []
+    let frame = frames[0]
+    if (!frame || pxPerMs <= 0) return []
+    // Both samples and tile centers advance in time, so each frame is
+    // visited once. Prefer the earlier sample at an exact midpoint.
+    let cursor = 1
     const tileMs = TILE_WIDTH_PX / pxPerMs
     const first = Math.floor(viewStartMs / tileMs)
     const last = Math.ceil(viewEndMs / tileMs)
     const result: Tile[] = []
     for (let index = first; index < last; index++) {
-      const frame = nearestFrame(frames, (index + 0.5) * tileMs)
-      if (!frame) break
+      const center = (index + 0.5) * tileMs
+      let next = frames[cursor]
+      while (
+        next &&
+        Math.abs(next.timeMs - center) < Math.abs(frame.timeMs - center)
+      ) {
+        frame = next
+        next = frames[++cursor]
+      }
       result.push({
         index,
         url: frame.url,
@@ -619,17 +600,4 @@ function FilmstripTiles(props: {
       </div>
     </Show>
   )
-}
-
-function nearestFrame(
-  frames: FilmstripFrame[],
-  ms: number,
-): FilmstripFrame | null {
-  let best: FilmstripFrame | null = null
-  for (const frame of frames) {
-    if (!best || Math.abs(frame.timeMs - ms) < Math.abs(best.timeMs - ms)) {
-      best = frame
-    }
-  }
-  return best
 }

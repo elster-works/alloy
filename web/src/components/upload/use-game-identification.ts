@@ -44,18 +44,13 @@ export function useGameIdentification(
     const { signal } = controller
     void identify(file, contentType, signal, () =>
       setRun({ file, status: "identifying" }),
-    ).then(
-      (suggestions) => {
+    )
+      .catch(() => [])
+      .then((suggestions) => {
         if (signal.aborted) return
         finished = file
         setRun({ file, status: "done", suggestions })
-      },
-      () => {
-        if (signal.aborted) return
-        finished = file
-        setRun({ file, status: "done", suggestions: [] })
-      },
-    )
+      })
     return () => controller.abort()
   })
 

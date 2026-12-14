@@ -21,7 +21,7 @@ func TestOEmbed(t *testing.T) {
 		"https://ALLOY.example:443/games/x/clips/" + c.ID,
 	} {
 		// Browsing requires sign-in here; oEmbed is public regardless.
-		res := expect(t, f.anon.Get(get(url.Values{"url": {value}, "format": {"json"}, "maxwidth": {"640"}})), 200, "getOEmbed")
+		res := expect(t, f.Client.Get(get(url.Values{"url": {value}, "format": {"json"}, "maxwidth": {"640"}})), 200, "getOEmbed")
 		var doc map[string]string
 		res.JSON(t, &doc)
 		want := map[string]string{
@@ -43,7 +43,7 @@ func TestOEmbed(t *testing.T) {
 		publicURL + "/clips/" + c.ID,
 		publicURL + "/games/x/clips/" + c.ID + "/more",
 	} {
-		res := expect(t, f.anon.Get(get(url.Values{"url": {value}})), 400, "getOEmbed")
+		res := expect(t, f.Client.Get(get(url.Values{"url": {value}})), 400, "getOEmbed")
 		if res.ErrorCode() != "bad_request" {
 			t.Errorf("%s: code %q", value, res.ErrorCode())
 		}
@@ -55,7 +55,7 @@ func TestOEmbed(t *testing.T) {
 		{"url": {permalink}, "maxwidth": {"0"}},
 		{"url": {permalink}, "maxheight": {"tall"}},
 	} {
-		res := expect(t, f.anon.Get(get(query)), 400, "getOEmbed")
+		res := expect(t, f.Client.Get(get(query)), 400, "getOEmbed")
 		if res.ErrorCode() != "validation_failed" {
 			t.Errorf("%v: code %q", query, res.ErrorCode())
 		}
@@ -69,5 +69,5 @@ func TestOEmbed(t *testing.T) {
 		// Not even the owner: oEmbed answers as an anonymous visitor sees it.
 		expect(t, f.asAuthor.Get(get(url.Values{"url": {"/games/x/clips/" + id}})), 404, "getOEmbed")
 	}
-	expect(t, f.anon.Get(get(url.Values{"url": {"/games/x/clips/" + unlisted.ID}})), 200, "getOEmbed")
+	expect(t, f.Client.Get(get(url.Values{"url": {"/games/x/clips/" + unlisted.ID}})), 200, "getOEmbed")
 }

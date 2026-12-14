@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zekurio/alloy/server/internal/db"
 	"github.com/zekurio/alloy/server/internal/httpx"
 )
 
@@ -247,27 +248,17 @@ func parseColors(v *httpx.Validator, path string, raw map[string]json.RawMessage
 // joins the end. A stored theme that no longer fits the schema (say, after
 // a role is renamed) is left out rather than failing the whole list.
 func (s *Service) ListUserThemes(ctx context.Context, userID string) ([]Theme, error) {
-	rows, err := s.pool.Query(ctx,
-		`select id, name, variants, guided from user_theme where user_id = $1 order by created_at, id`, userID)
-	if err != nil {
-		return nil, fmt.Errorf("list themes: %w", err)
-	}
-	defer rows.Close()
 	themes := []Theme{}
-	for rows.Next() {
-		var (
-			id, name string
-			variants []byte
-			guided   bool
-		)
-		if err := rows.Scan(&id, &name, &variants, &guided); err != nil {
-			return nil, fmt.Errorf("list themes: %w", err)
-		}
+	var id, name string
+	var variants []byte
+	var guided bool
+	err := db.ForEach(ctx, s.deps.Pool, []any{&id, &name, &variants, &guided}, func() {
 		if theme, ok := storedTheme(id, name, variants, guided); ok {
 			themes = append(themes, theme)
 		}
-	}
-	if err := rows.Err(); err != nil {
+	},
+		`select id, name, variants, guided from user_theme where user_id = $1 order by created_at, id`, userID)
+	if err != nil {
 		return nil, fmt.Errorf("list themes: %w", err)
 	}
 	return themes, nil
@@ -304,7 +295,7 @@ func (s *Service) SaveUserTheme(ctx context.Context, userID, id string, input Th
 	}
 	now := time.Now()
 	theme := Theme{ID: id, Name: input.Name, Variants: input.Variants, Guided: input.Guided}
-	tag, err := s.pool.Exec(ctx,
+	tag, err := s.deps.Pool.Exec(ctx,
 		`update user_theme set name = $3, variants = $4::jsonb, guided = $5, updated_at = $6
 		 where user_id = $1 and id = $2`,
 		userID, id, input.Name, string(variants), input.Guided, now)
@@ -318,7 +309,7 @@ func (s *Service) SaveUserTheme(ctx context.Context, userID, id string, input Th
 	// Simultaneous first saves can each pass this check; the limit only
 	// bounds storage, so going over by a theme or two is fine.
 	var count int
-	if err := s.pool.QueryRow(ctx,
+	if err := s.deps.Pool.QueryRow(ctx,
 		`select count(*) from user_theme where user_id = $1`, userID,
 	).Scan(&count); err != nil {
 		return Theme{}, fmt.Errorf("count themes: %w", err)
@@ -326,7 +317,7 @@ func (s *Service) SaveUserTheme(ctx context.Context, userID, id string, input Th
 	if count >= MaxUserThemes {
 		return Theme{}, ThemeLimitReached()
 	}
-	_, err = s.pool.Exec(ctx,
+	_, err = s.deps.Pool.Exec(ctx,
 		`insert into user_theme (user_id, id, name, variants, guided) values ($1, $2, $3, $4::jsonb, $5)
 		 on conflict (user_id, id) do update
 		 set name = excluded.name, variants = excluded.variants, guided = excluded.guided, updated_at = $6`,
@@ -340,7 +331,7 @@ func (s *Service) SaveUserTheme(ctx context.Context, userID, id string, input Th
 // DeleteUserTheme deletes the user's theme with this id. A theme that is
 // already gone, say deleted from another device, is fine.
 func (s *Service) DeleteUserTheme(ctx context.Context, userID, id string) error {
-	_, err := s.pool.Exec(ctx, `delete from user_theme where user_id = $1 and id = $2`, userID, id)
+	_, err := s.deps.Pool.Exec(ctx, `delete from user_theme where user_id = $1 and id = $2`, userID, id)
 	if err != nil {
 		return fmt.Errorf("delete theme: %w", err)
 	}

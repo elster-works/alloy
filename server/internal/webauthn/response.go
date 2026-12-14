@@ -14,56 +14,37 @@ var Transports = []string{"ble", "cable", "hybrid", "internal", "nfc", "smart-ca
 
 var authenticatorAttachments = []string{"cross-platform", "platform"}
 
-// RegistrationResponse is the `response` member of
-// WebAuthnRegistrationVerifyRequest: a RegistrationResponseJSON.
-//
-// Decoding never fails on a wrong member type; Validate reports those, and
-// the verifiers refuse an invalid response too.
-type RegistrationResponse struct {
-	ID                      string
-	RawID                   string
-	Type                    string
-	AuthenticatorAttachment string // "" when absent
-	ClientExtensionResults  map[string]json.RawMessage
-	ClientDataJSON          string
-	AttestationObject       string
-	Transports              []string // nil when absent
+// credentialResponse holds the members common to registration and sign-in.
+// Decode uses exact member names and collects field issues for Validate.
+// Verification also rejects any response with issues.
+type credentialResponse struct {
+	ID             string
+	RawID          string
+	Type           string
+	ClientDataJSON string
 
 	issues []fieldIssue
 }
 
-// AuthenticationResponse is the `response` member of
-// WebAuthnAuthenticationVerifyRequest: an AuthenticationResponseJSON.
-type AuthenticationResponse struct {
-	ID                      string
-	RawID                   string
-	Type                    string
-	AuthenticatorAttachment string
-	ClientExtensionResults  map[string]json.RawMessage
-	ClientDataJSON          string
-	AuthenticatorData       string
-	Signature               string
-	UserHandle              string // "" when absent
+// RegistrationResponse is the response member of WebAuthnRegistrationVerifyRequest.
+type RegistrationResponse struct {
+	credentialResponse
+	AttestationObject string
+	Transports        []string // nil when absent
+}
 
-	issues []fieldIssue
+// AuthenticationResponse is the response member of WebAuthnAuthenticationVerifyRequest.
+type AuthenticationResponse struct {
+	credentialResponse
+	AuthenticatorData string
+	Signature         string
 }
 
 type fieldIssue struct{ path, message string }
 
-// Validate records the response's problems under prefix (normally
-// "response").
-func (r *RegistrationResponse) Validate(v *httpx.Validator, prefix string) {
-	report(v, prefix, r.checked())
-}
-
-// Validate records the response's problems under prefix (normally
-// "response").
-func (r *AuthenticationResponse) Validate(v *httpx.Validator, prefix string) {
-	report(v, prefix, r.checked())
-}
-
-func report(v *httpx.Validator, prefix string, issues []fieldIssue) {
-	for _, issue := range issues {
+// Validate records the response's problems under prefix (normally "response").
+func (r *credentialResponse) Validate(v *httpx.Validator, prefix string) {
+	for _, issue := range r.checked() {
 		path := prefix
 		if issue.path != "" {
 			path += "." + issue.path
@@ -75,61 +56,49 @@ func report(v *httpx.Validator, prefix string, issues []fieldIssue) {
 // A zero value (member absent from the request) is missing.
 var missingResponse = []fieldIssue{{"", "Required"}}
 
-func (r *RegistrationResponse) checked() []fieldIssue {
+func (r *credentialResponse) checked() []fieldIssue {
 	if r.issues == nil && r.ID == "" && r.RawID == "" && r.Type == "" && r.ClientDataJSON == "" {
 		return missingResponse
 	}
 	return r.issues
 }
 
-func (r *AuthenticationResponse) checked() []fieldIssue {
-	if r.issues == nil && r.ID == "" && r.RawID == "" && r.Type == "" && r.ClientDataJSON == "" {
-		return missingResponse
+func (r *credentialResponse) decode(data []byte, read func(*fields)) {
+	d := &fields{issues: []fieldIssue{}}
+	if json.Unmarshal(data, &d.members) != nil || d.members == nil {
+		d.add("", "Expected object")
 	}
-	return r.issues
-}
-
-// UnmarshalJSON reads the members by their exact names.
-func (r *RegistrationResponse) UnmarshalJSON(data []byte) error {
-	*r = RegistrationResponse{}
-	d := newFields(data)
 	r.ID = d.str("id", true)
 	r.RawID = d.str("rawId", true)
-	r.AuthenticatorAttachment = d.enum("authenticatorAttachment", false, authenticatorAttachments)
-	r.ClientExtensionResults = d.record("clientExtensionResults")
-	r.Type = d.enum("type", true, []string{"public-key"})
-	inner := d.object("response")
+	d.enum("authenticatorAttachment", false, authenticatorAttachments)
+	d.record("clientExtensionResults")
+	r.Type = d.enum("type", true, []string{publicKeyCredentialType})
+
+	inner := &fields{prefix: "response.", members: d.record("response")}
 	r.ClientDataJSON = inner.str("clientDataJSON", true)
-	r.AttestationObject = inner.str("attestationObject", true)
-	inner.str("authenticatorData", false)
-	r.Transports = inner.enumArray("transports", Transports)
-	inner.integer("publicKeyAlgorithm")
-	inner.str("publicKey", false)
+	read(inner)
 	r.issues = append(d.issues, inner.issues...)
-	if r.issues == nil {
-		r.issues = []fieldIssue{}
-	}
+}
+
+func (r *RegistrationResponse) UnmarshalJSON(data []byte) error {
+	*r = RegistrationResponse{}
+	r.decode(data, func(inner *fields) {
+		r.AttestationObject = inner.str("attestationObject", true)
+		inner.str("authenticatorData", false)
+		r.Transports = inner.enumArray("transports", Transports)
+		inner.integer("publicKeyAlgorithm")
+		inner.str("publicKey", false)
+	})
 	return nil
 }
 
-// UnmarshalJSON reads the members by their exact names.
 func (r *AuthenticationResponse) UnmarshalJSON(data []byte) error {
 	*r = AuthenticationResponse{}
-	d := newFields(data)
-	r.ID = d.str("id", true)
-	r.RawID = d.str("rawId", true)
-	r.AuthenticatorAttachment = d.enum("authenticatorAttachment", false, authenticatorAttachments)
-	r.ClientExtensionResults = d.record("clientExtensionResults")
-	r.Type = d.enum("type", true, []string{"public-key"})
-	inner := d.object("response")
-	r.ClientDataJSON = inner.str("clientDataJSON", true)
-	r.AuthenticatorData = inner.str("authenticatorData", true)
-	r.Signature = inner.str("signature", true)
-	r.UserHandle = inner.str("userHandle", false)
-	r.issues = append(d.issues, inner.issues...)
-	if r.issues == nil {
-		r.issues = []fieldIssue{}
-	}
+	r.decode(data, func(inner *fields) {
+		r.AuthenticatorData = inner.str("authenticatorData", true)
+		r.Signature = inner.str("signature", true)
+		inner.str("userHandle", false)
+	})
 	return nil
 }
 
@@ -138,14 +107,6 @@ type fields struct {
 	prefix  string
 	members map[string]json.RawMessage
 	issues  []fieldIssue
-}
-
-func newFields(data []byte) *fields {
-	f := &fields{}
-	if json.Unmarshal(data, &f.members) != nil || f.members == nil {
-		f.issues = append(f.issues, fieldIssue{"", "Expected object"})
-	}
-	return f
 }
 
 func (f *fields) add(name, message string) {
@@ -202,18 +163,6 @@ func (f *fields) record(name string) map[string]json.RawMessage {
 		return nil
 	}
 	return out
-}
-
-func (f *fields) object(name string) *fields {
-	inner := &fields{prefix: f.prefix + name + "."}
-	raw, ok := f.raw(name, true)
-	if !ok {
-		return inner
-	}
-	if json.Unmarshal(raw, &inner.members) != nil || inner.members == nil {
-		f.add(name, "Expected object")
-	}
-	return inner
 }
 
 func (f *fields) enumArray(name string, allowed []string) []string {

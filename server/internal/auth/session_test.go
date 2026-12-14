@@ -2,6 +2,8 @@ package auth_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"net/http"
 	"testing"
 
@@ -17,7 +19,7 @@ func TestSessionsAndMiddleware(t *testing.T) {
 
 	r := httpx.NewRouter("/api/v1")
 	whoami := func(w http.ResponseWriter, r *http.Request) error {
-		return httpx.OK(w, map[string]string{"id": auth.ViewerID(r.Context())})
+		return httpx.OK(w, map[string]string{"id": auth.ViewerID(r)})
 	}
 	r.Handle("active", "GET", "/active", whoami, httpx.Use(sessions.Require()))
 	r.Handle("any", "GET", "/any", whoami, httpx.Use(sessions.RequireAny()))
@@ -46,9 +48,9 @@ func TestSessionsAndMiddleware(t *testing.T) {
 	admin := testutil.CreateUser(t, pool, testutil.UserOptions{Role: "admin"})
 	disabled := testutil.CreateUser(t, pool, testutil.UserOptions{Status: "disabled"})
 
-	asUser := anon.As(testutil.SessionCookie(t, pool, user.ID))
-	asAdmin := anon.As(testutil.SessionCookie(t, pool, admin.ID))
-	asDisabled := anon.As(testutil.SessionCookie(t, pool, disabled.ID))
+	asUser := anon.NewBrowser(testutil.SessionCookie(t, pool, user.ID))
+	asAdmin := anon.NewBrowser(testutil.SessionCookie(t, pool, admin.ID))
+	asDisabled := anon.NewBrowser(testutil.SessionCookie(t, pool, disabled.ID))
 
 	checks := []struct {
 		name   string
@@ -79,7 +81,15 @@ func TestSessionsAndMiddleware(t *testing.T) {
 
 	// Sign in through the store, then use the cookie it set.
 	browser := testutil.Serve(t, sessions.Attach(r))
-	browser.Do("POST", "/api/v1/sign-in/"+user.ID, nil).Expect(t, 204)
+	res := browser.Do("POST", "/api/v1/sign-in/"+user.ID, nil).Expect(t, 204)
+	token := res.Cookie(auth.SessionCookie)
+	if token == nil || token.Value == "" {
+		t.Fatal("sign-in issued no session cookie")
+	}
+	sum := sha256.Sum256([]byte(token.Value))
+	if !testutil.Value[bool](t, pool, `select exists(select 1 from auth_session where user_id = $1 and token_hash = $2)`, user.ID, base64.RawURLEncoding.EncodeToString(sum[:])) {
+		t.Fatal("missing session with the cookie's SHA-256 digest")
+	}
 	var who struct{ ID string }
 	browser.Get("/api/v1/active").Expect(t, 200).JSON(t, &who)
 	if who.ID != user.ID {

@@ -17,7 +17,6 @@ import { t, tp } from "@/i18n"
 import { deleteAccountTheme } from "@/lib/account-themes"
 import { startBrowserDownload } from "@/lib/browser-download"
 import { THEME_MODES, THEME_VARIANT_NAME_MAX_LENGTH } from "@/lib/contracts"
-import { errorMessage } from "@/lib/error-message"
 import { useThemeState } from "@/lib/theme-state"
 import { Button } from "@/ui/components/button"
 import { ConfirmDeleteDialog } from "@/ui/components/confirm-delete-dialog"
@@ -94,35 +93,16 @@ interface EditorSession {
 export function ThemeSettings() {
   const theme = useThemeState()
   let anchor: HTMLDivElement | undefined
-  let session = 0
   const [editor, setEditor] = createSignal<EditorSession | null>(null)
   const [importing, setImporting] = createSignal(false)
   const [deleting, setDeleting] = createSignal<CustomTheme | null>(null)
-  const [deletePending, setDeletePending] = createSignal(false)
-  const [deleteError, setDeleteError] = createSignal<unknown>(null)
 
-  async function confirmDelete() {
-    const target = deleting()
-    if (!target || deletePending()) return
-    setDeletePending(true)
-    setDeleteError(null)
-    try {
-      await deleteAccountTheme(target.id)
-      setDeleting(null)
-    } catch (cause) {
-      setDeleteError(cause)
-    } finally {
-      setDeletePending(false)
-    }
-  }
-
-  function openEditor(seed: Omit<ThemeEditorSeed, "session">) {
-    session += 1
+  function openEditor(seed: ThemeEditorSeed) {
     // Inside the settings dialog the panel has to live in the dialog's DOM:
     // anything outside it counts as an outside press and closes the dialog,
     // and a modal dialog leaves the rest of the page inert.
     const container = anchor?.closest('[role="dialog"]') ?? document.body
-    setEditor({ seed: { ...seed, session }, container })
+    setEditor({ seed, container })
   }
 
   return (
@@ -157,33 +137,14 @@ export function ThemeSettings() {
       >
         <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           <For each={theme().themes} keyed={(family) => family.id}>
-            {(family) => {
-              const custom = createMemo(() =>
-                family().custom
-                  ? theme().customThemes.find(
-                      (entry) => entry.id === family().id,
-                    )
-                  : undefined,
-              )
-              return (
-                <ThemeCard
-                  family={family()}
-                  theme={theme()}
-                  custom={custom() ?? null}
-                  onDuplicate={() =>
-                    openEditor(duplicateSeed(theme(), family()))
-                  }
-                  onEdit={(entry) =>
-                    openEditor(editSeed(theme(), family(), entry))
-                  }
-                  onExport={exportTheme}
-                  onDelete={(entry) => {
-                    setDeleteError(null)
-                    setDeleting(entry)
-                  }}
-                />
-              )
-            }}
+            {(family) => (
+              <ThemeCard
+                family={family()}
+                theme={theme()}
+                onOpen={openEditor}
+                onDelete={setDeleting}
+              />
+            )}
           </For>
         </div>
       </SettingsSubsection>
@@ -201,9 +162,7 @@ export function ThemeSettings() {
       <ConfirmDeleteDialog
         open={deleting() !== null}
         onOpenChange={(next) => {
-          if (next) return
-          setDeleting(null)
-          setDeleteError(null)
+          if (!next) setDeleting(null)
         }}
         title={t("Delete theme?")}
         description={t(
@@ -212,13 +171,11 @@ export function ThemeSettings() {
         )}
         confirmLabel={t("Delete theme")}
         pendingLabel={t("Deleting…")}
-        pending={deletePending()}
-        error={
-          deleteError()
-            ? errorMessage(deleteError(), t("Couldn't delete theme"))
-            : null
-        }
-        onConfirm={() => void confirmDelete()}
+        fallbackError={t("Couldn't delete theme")}
+        onConfirm={async () => {
+          const target = deleting()
+          if (target) await deleteAccountTheme(target.id)
+        }}
       />
     </>
   )
@@ -406,22 +363,19 @@ function AppMiniature(props: { colors: ThemeColors }) {
 function ThemeCard(props: {
   family: ThemeFamily
   theme: ThemeState
-  /** The stored theme behind a custom family; null for bundled ones. */
-  custom: CustomTheme | null
-  onDuplicate: () => void
-  onEdit: (custom: CustomTheme) => void
-  onExport: (custom: CustomTheme) => void
+  onOpen: (seed: ThemeEditorSeed) => void
   onDelete: (custom: CustomTheme) => void
 }) {
   const shownId = createMemo(() => props.theme[props.theme.appearance].id)
   const used = createMemo(() =>
-    THEME_APPEARANCES.flatMap((appearance) => {
-      const variant = props.theme[appearance]
-      return props.family.variants.includes(variant)
-        ? [{ appearance, variant }]
-        : []
-    }),
+    THEME_APPEARANCES.filter((appearance) =>
+      props.family.variants.includes(props.theme[appearance]),
+    ),
   )
+
+  function openEditor(edit?: CustomTheme) {
+    props.onOpen(familySeed(props.theme, props.family, edit))
+  }
 
   return (
     <div
@@ -470,17 +424,17 @@ function ThemeCard(props: {
                 "{count} variants",
               )}
             >
-              <For each={used()} keyed={(entry) => entry.appearance}>
-                {(entry) => (
+              <For each={used()}>
+                {(appearance) => (
                   <span class="flex min-w-0 items-center gap-1">
                     <Show
-                      when={entry().appearance === "light"}
+                      when={appearance === "light"}
                       fallback={<MoonIcon class="size-3 shrink-0" />}
                     >
                       <SunIcon class="size-3 shrink-0" />
                     </Show>
                     <span class="truncate">
-                      {variantShortName(props.family, entry().variant)}
+                      {variantShortName(props.family, props.theme[appearance])}
                     </span>
                   </span>
                 )}
@@ -489,7 +443,7 @@ function ThemeCard(props: {
           </p>
         </div>
         <Show
-          when={props.custom}
+          when={props.family.custom}
           fallback={
             <Tooltip>
               <TooltipTrigger
@@ -503,7 +457,7 @@ function ThemeCard(props: {
                       theme: props.family.label,
                     })}
                     class="pointer-events-auto"
-                    onClick={() => props.onDuplicate()}
+                    onClick={() => openEditor()}
                   >
                     <CopyIcon class="size-3.5" />
                   </Button>
@@ -535,15 +489,13 @@ function ThemeCard(props: {
                 sideOffset={6}
                 class="pointer-events-auto"
               >
-                <DropdownMenuItem onSelect={() => void props.onEdit(custom())}>
+                <DropdownMenuItem onSelect={() => void openEditor(custom())}>
                   <PencilIcon /> {t("Edit theme")}
                 </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => void props.onDuplicate()}>
+                <DropdownMenuItem onSelect={() => void openEditor()}>
                   <CopyIcon /> {t("Duplicate")}
                 </DropdownMenuItem>
-                <DropdownMenuItem
-                  onSelect={() => void props.onExport(custom())}
-                >
+                <DropdownMenuItem onSelect={() => void exportTheme(custom())}>
                   <DownloadIcon /> {t("Export")}
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
@@ -651,21 +603,8 @@ const STATUS_DOT_ROLES = [
  * Background, accent, and text as diagonal bands. Each edge blends over a
  * fraction of a percent so the diagonal doesn't render as steps.
  */
-function swatchStripes(colors: ThemeColors): string {
-  const bands: [string, number][] = [
-    [colors.background, 50],
-    [colors.accent, 75],
-    [colors.text, 100],
-  ]
-  const edge = 0.4
-  let from = 0
-  const stops = bands.map(([color, to], index) => {
-    const start = index === 0 ? 0 : from + edge
-    const end = to === 100 ? 100 : to - edge
-    from = to
-    return `${color} ${start}% ${end}%`
-  })
-  return `linear-gradient(135deg, ${stops.join(", ")})`
+function swatchStripes({ background, accent, text }: ThemeColors): string {
+  return `linear-gradient(135deg, ${background} 0% 49.6%, ${accent} 50.4% 74.6%, ${text} 75.4% 100%)`
 }
 
 /** Alloy's variant names are translated; palette and custom names are not. */
@@ -709,28 +648,8 @@ function copiedVariantName(
     : name.slice(0, THEME_VARIANT_NAME_MAX_LENGTH)
 }
 
-/**
- * The variant to open: the one on screen if it's among `sources`, else the
- * first for the shown appearance. `variants` are copies of `sources`, in the
- * same order.
- */
-function openingVariant(
-  theme: ThemeState,
-  sources: readonly ThemeVariant[],
-  variants: readonly CustomThemeVariant[],
-): string {
-  const shown = sources.findIndex(
-    (variant) => variant.id === theme[theme.appearance].id,
-  )
-  const opened =
-    variants[shown] ??
-    variants.find((variant) => variant.appearance === theme.appearance) ??
-    variants[0]
-  return opened?.id ?? ""
-}
-
 /** A new theme starts from whatever is on screen in each appearance. */
-function createSeed(theme: ThemeState): Omit<ThemeEditorSeed, "session"> {
+function createSeed(theme: ThemeState): ThemeEditorSeed {
   return {
     themeId: null,
     name: "",
@@ -742,31 +661,34 @@ function createSeed(theme: ThemeState): Omit<ThemeEditorSeed, "session"> {
         themeVariantColors(theme, theme[appearance]),
       ),
     })),
-    selected: theme.appearance,
+    selectedIndex: THEME_APPEARANCES.indexOf(theme.appearance),
     guided: true,
   }
 }
 
-/** Copies every variant of `family`, with the colors it shows them in. */
-function duplicateSeed(
+/** Edit a custom theme or copy a family, opening the variant on screen when possible. */
+function familySeed(
   theme: ThemeState,
   family: ThemeFamily,
-): Omit<ThemeEditorSeed, "session"> {
-  const custom = family.custom
-    ? theme.customThemes.find((entry) => entry.id === family.id)
-    : undefined
-  const variants =
-    custom?.variants.map((variant) => ({ ...variant })) ??
-    copiedVariants(theme, family)
+  edit?: CustomTheme,
+): ThemeEditorSeed {
+  const shown = family.variants.findIndex(
+    (variant) => variant.id === theme[theme.appearance].id,
+  )
+  const sameAppearance = family.variants.findIndex(
+    (variant) => variant.appearance === theme.appearance,
+  )
   return {
-    themeId: null,
-    name: uniqueThemeName(
-      t("{theme} copy", { theme: family.label }),
-      theme.customThemes.map((entry) => entry.name),
-    ),
-    variants,
-    selected: openingVariant(theme, family.variants, variants),
-    guided: custom?.guided ?? false,
+    themeId: edit?.id ?? null,
+    name:
+      edit?.name ??
+      uniqueThemeName(
+        t("{theme} copy", { theme: family.label }),
+        theme.customThemes.map((entry) => entry.name),
+      ),
+    variants: family.custom?.variants ?? copiedVariants(theme, family),
+    selectedIndex: shown >= 0 ? shown : Math.max(0, sameAppearance),
+    guided: family.custom?.guided ?? false,
   }
 }
 
@@ -785,20 +707,6 @@ function copiedVariants(
     })
   }
   return copied
-}
-
-function editSeed(
-  theme: ThemeState,
-  family: ThemeFamily,
-  custom: CustomTheme,
-): Omit<ThemeEditorSeed, "session"> {
-  return {
-    themeId: custom.id,
-    name: custom.name,
-    variants: custom.variants,
-    selected: openingVariant(theme, family.variants, custom.variants),
-    guided: custom.guided,
-  }
 }
 
 function exportTheme(custom: CustomTheme) {

@@ -35,14 +35,12 @@ type ProbeStream struct {
 	// AvgFrameRate is a fraction like "30/1"; "0/0" when unknown.
 	AvgFrameRate string
 	PixFmt       string
-	StartTime    string
 }
 
 // ProbeOutput is ffprobe's stream and format information.
 type ProbeOutput struct {
 	Streams        []ProbeStream
 	FormatDuration string
-	FormatStart    string
 }
 
 // Probe runs ffprobe on a video file and returns its parsed streams and
@@ -60,7 +58,8 @@ func (t *Tools) Probe(ctx context.Context, path string) (*ProbeOutput, error) {
 // probeInput runs ffprobe on the given input options.
 func (t *Tools) probeInput(ctx context.Context, input []string) (*ProbeOutput, error) {
 	out := &limitedBuffer{limit: probeOutputLimit}
-	args := append([]string{"-v", "quiet", "-print_format", "json", "-show_streams", "-show_format"}, input...)
+	const fields = "format=duration:stream=index,codec_type,codec_name,codec_tag_string,width,height,profile,level,avg_frame_rate,pix_fmt"
+	args := append([]string{"-v", "quiet", "-print_format", "json", "-show_entries", fields}, input...)
 	err := Run(ctx, Process{
 		Name:    "ffprobe",
 		Command: t.FFprobe,
@@ -89,7 +88,6 @@ func parseProbeJSON(data []byte) (*ProbeOutput, bool) {
 	var format map[string]any
 	if json.Unmarshal(top["format"], &format) == nil {
 		out.FormatDuration, _ = format["duration"].(string)
-		out.FormatStart, _ = format["start_time"].(string)
 	}
 	var streams []json.RawMessage
 	_ = json.Unmarshal(top["streams"], &streams)
@@ -113,7 +111,6 @@ func parseProbeJSON(data []byte) (*ProbeOutput, bool) {
 		}
 		stream.AvgFrameRate, _ = fields["avg_frame_rate"].(string)
 		stream.PixFmt, _ = fields["pix_fmt"].(string)
-		stream.StartTime, _ = fields["start_time"].(string)
 		out.Streams = append(out.Streams, stream)
 	}
 	return out, true
@@ -121,10 +118,7 @@ func parseProbeJSON(data []byte) (*ProbeOutput, bool) {
 
 func intField(v any) (int, bool) {
 	f, ok := v.(float64)
-	if !ok || math.IsNaN(f) || math.IsInf(f, 0) {
-		return 0, false
-	}
-	return int(f), true
+	return int(f), ok
 }
 
 // MediaProbe is what the pipeline needs to know about a media file.

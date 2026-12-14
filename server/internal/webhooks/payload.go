@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/zekurio/alloy/server/internal/clips"
 	"github.com/zekurio/alloy/server/internal/db"
 	"github.com/zekurio/alloy/server/internal/games"
 	"github.com/zekurio/alloy/server/internal/httpx"
@@ -74,12 +75,7 @@ select c.id, c.title, c.description, c.game, c.game_id, c.duration_ms, c.thumb_k
 from clip c
 	join "user" u on u.id = c.author_id
 	left join game g on g.id = c.game_id
-	join lateral (
-		select r.name, r.storage_key from clip_rendition r
-		where r.clip_id = c.id and r.is_og
-		order by r.height desc, r.fps desc, r.name
-		limit 1
-	) og on true
+	join ` + clips.PreviewRenditionSQL + `
 where c.id = $1 and c.status = 'ready' and c.privacy = 'public' and u.disabled_at is null
  and u.clip_announcements_enabled`
 
@@ -98,12 +94,12 @@ func ClipPublished(ctx context.Context, q db.Querier, origin, clipID, deliveryID
 		publishedAt                      *time.Time
 		authorID                         string
 		displayName, gameSlug            *string
-		og                               linkpreview.Rendition
+		ogName, ogKey                    string
 	)
 	err := q.QueryRow(ctx, announceableClipSQL, clipID).Scan(
 		&c.ID, &c.Title, &description, &game, &gameID, &durationMs, &thumb,
 		&createdAt, &publishedAt, &authorID, &c.AuthorUsername, &displayName,
-		&gameSlug, &og.Name, &og.Key,
+		&gameSlug, &ogName, &ogKey,
 	)
 	if db.IsNoRows(err) {
 		return nil, nil
@@ -111,10 +107,9 @@ func ClipPublished(ctx context.Context, q db.Querier, origin, clipID, deliveryID
 	if err != nil {
 		return nil, fmt.Errorf("load announceable clip %s: %w", clipID, err)
 	}
-	og.OG = true
-	c.Renditions = []linkpreview.Rendition{og}
-	if thumb != nil {
-		c.ThumbKey = *thumb
+	c.Rendition = &linkpreview.Rendition{Name: ogName, Version: clips.AssetVersion(ogKey)}
+	if thumb != nil && *thumb != "" {
+		c.ThumbVersion = clips.AssetVersion(*thumb)
 	}
 	if gameSlug != nil {
 		c.Game = &linkpreview.Game{Slug: *gameSlug}

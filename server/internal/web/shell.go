@@ -6,6 +6,9 @@ import (
 	"encoding/base64"
 	"strings"
 	"sync"
+
+	"github.com/zekurio/alloy/server/internal/httpx"
+	"github.com/zekurio/alloy/server/internal/identity"
 )
 
 // Markers the web build leaves in index.html for the server.
@@ -19,84 +22,51 @@ const (
 type slot uint8
 
 const (
-	slotText slot = iota
-	slotNonce
+	slotEnd slot = iota
 	slotHead
 	slotBootstrap
 )
 
+// Each segment is literal text split at nonce markers, followed by a slot.
 type segment struct {
-	slot slot
-	text string // for slotText
+	parts []string
+	next  slot
 }
 
-// shellTemplate is index.html split once at startup at its injection points,
-// so a request is a handful of writes instead of string replacement over the
-// whole document. There are two splits because a clip head replaces the
-// default metadata region, which removes whatever markers sat inside it.
 type shellTemplate struct {
-	plain    []segment
-	withHead []segment
-	size     int // bytes of literal text, to presize the response buffer
+	plain, withHead []segment
+	size            int
 }
 
-// compileShell does once, as a split, what would be per-request steps: replace
-// every nonce marker; then, with a clip head, replace the first
-// head-open...head-close region (markers included, shortest match); then
-// replace the first bootstrap marker of the result. Neither the nonce nor the
-// escaped clip head can contain a marker, so applying the steps to the
-// template ahead of time gives the same document.
+// Split once at startup. Removing the default metadata can also remove
+// a bootstrap marker, so compile both forms independently.
 func compileShell(html string) shellTemplate {
-	t := shellTemplate{size: len(html)}
-	t.plain = splitNonce(splitFirst([]segment{{text: html}}, bootstrapMarker, slotBootstrap))
-
-	withHead := []segment{{text: html}}
-	if start := strings.Index(html, headOpenMarker); start >= 0 {
-		after := start + len(headOpenMarker)
-		if end := strings.Index(html[after:], headCloseMarker); end >= 0 {
-			end += after + len(headCloseMarker)
-			withHead = []segment{{text: html[:start]}, {slot: slotHead}, {text: html[end:]}}
+	plain := splitShell(html)
+	t := shellTemplate{plain: plain, withHead: plain, size: len(html)}
+	if prefix, rest, ok := strings.Cut(html, headOpenMarker); ok {
+		if _, suffix, ok := strings.Cut(rest, headCloseMarker); ok {
+			t.withHead = splitShell(prefix, suffix)
 		}
 	}
-	t.withHead = splitNonce(splitFirst(withHead, bootstrapMarker, slotBootstrap))
 	return t
 }
 
-// splitFirst replaces the first occurrence of marker in the text segments
-// with s.
-func splitFirst(segs []segment, marker string, s slot) []segment {
-	for i, seg := range segs {
-		if seg.slot != slotText {
-			continue
-		}
-		at := strings.Index(seg.text, marker)
-		if at < 0 {
-			continue
-		}
-		out := append([]segment{}, segs[:i]...)
-		out = append(out, segment{text: seg.text[:at]}, segment{slot: s}, segment{text: seg.text[at+len(marker):]})
-		return append(out, segs[i+1:]...)
-	}
-	return segs
-}
-
-// splitNonce replaces every nonce marker and drops empty text segments.
-func splitNonce(segs []segment) []segment {
+// A clip head fills the gap between sections. Only the first remaining
+// bootstrap marker is replaced.
+func splitShell(sections ...string) []segment {
 	var out []segment
-	for _, seg := range segs {
-		if seg.slot != slotText {
-			out = append(out, seg)
-			continue
+	bootstrap := false
+	for i, text := range sections {
+		if before, after, ok := strings.Cut(text, bootstrapMarker); ok && !bootstrap {
+			out = append(out, segment{strings.Split(before, nonceMarker), slotBootstrap})
+			bootstrap = true
+			text = after
 		}
-		parts := strings.Split(seg.text, nonceMarker)
-		for i, part := range parts {
-			if i > 0 {
-				out = append(out, segment{slot: slotNonce})
-			}
-			if part != "" {
-				out = append(out, segment{text: part})
-			}
+		next := slotEnd
+		if i+1 < len(sections) {
+			next = slotHead
 		}
+		out = append(out, segment{strings.Split(text, nonceMarker), next})
 	}
 	return out
 }
@@ -114,20 +84,21 @@ var shellBuffers = sync.Pool{New: func() any { return new(bytes.Buffer) }}
 // Don't keep unusually large buffers (a pathological config) in the pool.
 const maxPooledBuffer = 1 << 20
 
-// render writes the document for one request into buf. head is the clip head
-// or empty; config is the compact public auth config JSON.
-func (t *shellTemplate) render(buf *bytes.Buffer, nonce string, head []byte, config []byte) {
+// render writes the document into buf, including the clip metadata if present.
+func (t *shellTemplate) render(buf *bytes.Buffer, nonce string, head []byte, config identity.PublicAuthConfig) error {
 	segs := t.plain
 	if len(head) > 0 {
 		segs = t.withHead
 	}
-	buf.Grow(t.size + len(head) + len(config) + 128)
+	buf.Grow(t.size + len(head) + 512)
 	for _, seg := range segs {
-		switch seg.slot {
-		case slotText:
-			buf.WriteString(seg.text)
-		case slotNonce:
-			buf.WriteString(nonce)
+		for i, part := range seg.parts {
+			if i > 0 {
+				buf.WriteString(nonce)
+			}
+			buf.WriteString(part)
+		}
+		switch seg.next {
 		case slotHead:
 			buf.Write(head)
 		case slotBootstrap:
@@ -136,39 +107,18 @@ func (t *shellTemplate) render(buf *bytes.Buffer, nonce string, head []byte, con
 			buf.WriteString(`<script nonce="`)
 			buf.WriteString(nonce)
 			buf.WriteString(`">globalThis.__ALLOY_PUBLIC_CONFIG__=`)
-			buf.Write(AppendScriptJSON(buf.AvailableBuffer(), config))
+			data, err := httpx.AppendJSONValue(buf.AvailableBuffer(), config)
+			if err != nil {
+				return err
+			}
+			// encoding/json already escapes U+2028 and U+2029. Only '<' needs
+			// extra escaping for a script element. Leave '&' and '>' intact.
+			if bytes.IndexByte(data, '<') >= 0 {
+				data = bytes.ReplaceAll(data, []byte("<"), []byte(`\u003c`))
+			}
+			buf.Write(data)
 			buf.WriteString(`</script>`)
 		}
 	}
-}
-
-// AppendScriptJSON appends JSON for use inside an inline <script>: every '<'
-// becomes <, which blocks a </script> breakout, and U+2028 and U+2029
-// become   and  , which are legal in JSON but were line terminators
-// in JavaScript strings on older engines. Nothing else is changed; the input
-// must be valid JSON.
-func AppendScriptJSON(dst, json []byte) []byte {
-	last := 0
-	for i := 0; i < len(json); i++ {
-		var repl string
-		switch {
-		case json[i] == '<':
-			repl = `<`
-		case json[i] == 0xE2 && i+2 < len(json) && json[i+1] == 0x80 && json[i+2] == 0xA8:
-			repl = ` `
-		case json[i] == 0xE2 && i+2 < len(json) && json[i+1] == 0x80 && json[i+2] == 0xA9:
-			repl = ` `
-		default:
-			continue
-		}
-		dst = append(dst, json[last:i]...)
-		dst = append(dst, repl...)
-		if repl == `<` {
-			last = i + 1
-		} else {
-			last = i + 3
-			i += 2
-		}
-	}
-	return append(dst, json[last:]...)
+	return nil
 }

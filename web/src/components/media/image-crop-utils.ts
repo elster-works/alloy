@@ -1,294 +1,178 @@
 import { t } from "@/i18n"
 
-export type CropMode =
-  | "avatar"
-  | "banner"
-  | "gameHero"
-  | "gameGrid"
-  | "gameIcon"
-
-type CropConfig = {
-  aspect: number
-  label: string
-  outputHeight: number
-  outputWidth: number
-  /** "strip" spans the full stage width (wide banners); "cover" requires the
-   * source image to always fill the frame (avatar, game art). */
-  frameFit: "strip" | "cover"
-  /** Aspect of the stage the frame is laid out in — wide frames get a wide
-   * stage, tall or square ones need the extra height. */
-  stageClass: string
+function crop(label: string, outputWidth: number, outputHeight: number) {
+  // Banners use a horizontal strip. Square and portrait crops need a taller stage.
+  const strip = outputWidth > outputHeight
+  return {
+    label,
+    outputWidth,
+    outputHeight,
+    aspect: outputWidth / outputHeight,
+    strip,
+    stageClass: strip ? "aspect-video" : "aspect-[4/3]",
+  }
 }
 
+// Match the sizes rendered by the server, so the chosen framing survives upload.
 export const CROP_CONFIG = {
-  avatar: {
-    aspect: 1,
-    frameFit: "cover",
-    label: t("Edit avatar"),
-    outputHeight: 512,
-    outputWidth: 512,
-    stageClass: "aspect-[4/3]",
-  },
-  banner: {
-    aspect: 4,
-    frameFit: "strip",
-    label: t("Edit banner"),
-    outputHeight: 375,
-    outputWidth: 1500,
-    stageClass: "aspect-video",
-  },
-  // Game artwork mirrors the sizes the server renders to, so the crop the
-  // admin picks is the framing that ships (see admin-game-assets.ts).
-  gameHero: {
-    aspect: 1920 / 620,
-    frameFit: "strip",
-    label: t("Edit banner"),
-    outputHeight: 620,
-    outputWidth: 1920,
-    stageClass: "aspect-video",
-  },
-  gameGrid: {
-    aspect: 2 / 3,
-    frameFit: "cover",
-    label: t("Edit cover"),
-    outputHeight: 900,
-    outputWidth: 600,
-    stageClass: "aspect-[4/3]",
-  },
-  gameIcon: {
-    aspect: 1,
-    frameFit: "cover",
-    label: t("Edit icon"),
-    outputHeight: 512,
-    outputWidth: 512,
-    stageClass: "aspect-[4/3]",
-  },
-} satisfies Record<CropMode, CropConfig>
+  avatar: crop(t("Edit avatar"), 512, 512),
+  banner: crop(t("Edit banner"), 1500, 375),
+  gameHero: crop(t("Edit banner"), 1920, 620),
+  gameGrid: crop(t("Edit cover"), 600, 900),
+  gameIcon: crop(t("Edit icon"), 512, 512),
+}
 
-const PAN_AXIS_EPSILON_PX = 0.5
-const DEFAULT_PREVIEW_ZOOM = 1
+export type CropMode = keyof typeof CROP_CONFIG
+export type Point = { x: number; y: number }
+export type Size = { width: number; height: number }
 export const MAX_PREVIEW_ZOOM = 4
 
-export type LoadedImage = {
-  /** The decoded source, drawn again when the crop is applied. */
-  element: HTMLImageElement
-  height: number
-  src: string
-  width: number
+export function clampZoom(value: number, minimum: number) {
+  return Math.min(MAX_PREVIEW_ZOOM, Math.max(minimum, value))
 }
 
-export type Point = {
-  x: number
-  y: number
+// Center the image on an axis with at most half a pixel of travel.
+function clampAxis(value: number, min: number, max: number) {
+  return max - min <= 0.5
+    ? (min + max) / 2
+    : Math.min(max, Math.max(min, value))
 }
 
-export type DragState = {
-  origin: Point
-  pointerId: number
-  startOffset: Point
-}
-
-type CropFrame = {
-  height: number
-  stageHeight: number
-  stageWidth: number
-  width: number
-  x: number
-  y: number
-}
-
-export function clamp(value: number, min: number, max: number) {
-  return Math.min(max, Math.max(min, value))
-}
-
-export function pointsEqual(a: Point, b: Point) {
-  return a.x === b.x && a.y === b.y
-}
-
-export function clampImageOffset(
-  next: Point,
-  cropFrame: CropFrame,
-  imageBox: { height: number; width: number } | null,
-) {
-  if (!imageBox) return { x: 0, y: 0 }
-
-  const stageCenterX = cropFrame.stageWidth / 2
-  const stageCenterY = cropFrame.stageHeight / 2
-  const minX = cropFrame.x + cropFrame.width - stageCenterX - imageBox.width / 2
-  const maxX = cropFrame.x - stageCenterX + imageBox.width / 2
-  const minY =
-    cropFrame.y + cropFrame.height - stageCenterY - imageBox.height / 2
-  const maxY = cropFrame.y - stageCenterY + imageBox.height / 2
-
-  return {
-    x: clampRange(next.x, minX, maxX),
-    y: clampRange(next.y, minY, maxY),
-  }
-}
-
-function clampRange(value: number, min: number, max: number) {
-  if (min > max) return (min + max) / 2
-  if (max - min <= PAN_AXIS_EPSILON_PX) return (min + max) / 2
-  return clamp(value, min, max)
-}
-
-export function getMinimumZoom(
+/** The preview, pointer handlers and canvas export all use the same frame.
+ * Layout sizes ignore transforms while the dialog is animating. */
+export function cropLayout(
+  image: HTMLImageElement,
+  stage: Size,
   mode: CropMode,
-  containedImageBox: { height: number; width: number } | null,
-  cropFrame: CropFrame,
 ) {
-  if (CROP_CONFIG[mode].frameFit !== "cover" || !containedImageBox) {
-    return DEFAULT_PREVIEW_ZOOM
-  }
-
-  return clamp(
-    Math.max(
-      cropFrame.width / containedImageBox.width,
-      cropFrame.height / containedImageBox.height,
-    ),
-    0,
-    DEFAULT_PREVIEW_ZOOM,
+  const { aspect, strip } = CROP_CONFIG[mode]
+  const scale = Math.min(
+    stage.width / image.naturalWidth,
+    stage.height / image.naturalHeight,
   )
-}
-
-export function getLiveCropGeometry(
-  image: LoadedImage,
-  stage: { height: number; width: number },
-  config: CropConfig,
-  mode: CropMode,
-  zoom: number,
-) {
-  return {
-    cropFrame: getCropFrame(
-      stage,
-      config.aspect,
-      mode,
-      getImageBox(image, stage, 1),
-    ),
-    imageBox: getImageBox(image, stage, zoom),
-  }
-}
-
-export function fallbackStageSize(mode: CropMode) {
-  return CROP_CONFIG[mode].frameFit === "cover"
-    ? { height: 420, width: 560 }
-    : { height: 315, width: 560 }
-}
-
-export function getImageBox(
-  image: Pick<LoadedImage, "height" | "width">,
-  stage: { height: number; width: number },
-  zoom: number,
-) {
-  const baseScale = Math.min(
-    stage.width / image.width,
-    stage.height / image.height,
-  )
-  return {
-    height: image.height * baseScale * zoom,
-    width: image.width * baseScale * zoom,
-  }
-}
-
-export function getImagePlacement(
-  stage: { height: number; width: number },
-  imageBox: { height: number; width: number },
-  offset: Point,
-) {
-  return {
-    height: imageBox.height,
-    left: (stage.width - imageBox.width) / 2 + offset.x,
-    top: (stage.height - imageBox.height) / 2 + offset.y,
-    width: imageBox.width,
-  }
-}
-
-export function getCropFrame(
-  stage: { height: number; width: number },
-  aspect: number,
-  mode: CropMode,
-  containedImageBox: { height: number; width: number } | null,
-): CropFrame {
-  const isStrip = CROP_CONFIG[mode].frameFit === "strip"
-  const preferredMaxWidth = isStrip ? stage.width : stage.height * 0.78
-  // Strip frames (banner) span a short strip centered in the taller stage.
-  const preferredMaxHeight = isStrip ? stage.height * 0.54 : stage.height * 0.78
-  const maxWidth = Math.min(
-    preferredMaxWidth,
-    containedImageBox?.width ?? preferredMaxWidth,
-  )
+  const containedWidth = image.naturalWidth * scale
+  const containedHeight = image.naturalHeight * scale
   const maxHeight = Math.min(
-    preferredMaxHeight,
-    containedImageBox?.height ?? preferredMaxHeight,
+    stage.height * (strip ? 0.54 : 0.78),
+    containedHeight,
   )
-  let width = Math.min(stage.width, maxWidth)
+  let width = Math.min(
+    stage.width,
+    strip ? stage.width : stage.height * 0.78,
+    containedWidth,
+  )
   let height = width / aspect
-
   if (height > maxHeight) {
     height = maxHeight
     width = height * aspect
   }
+  const x = (stage.width - width) / 2
+  const y = (stage.height - height) / 2
 
   return {
-    height,
-    stageHeight: stage.height,
-    stageWidth: stage.width,
-    width,
-    x: (stage.width - width) / 2,
-    y: (stage.height - height) / 2,
+    frame: { x, y, width, height },
+    minimumZoom: strip
+      ? 1
+      : Math.min(1, Math.max(width / containedWidth, height / containedHeight)),
+    constrain(zoom: number, next: Point): Point {
+      const halfWidth = (containedWidth * zoom) / 2
+      const halfHeight = (containedHeight * zoom) / 2
+      return {
+        x: clampAxis(
+          next.x,
+          x + width - stage.width / 2 - halfWidth,
+          x - stage.width / 2 + halfWidth,
+        ),
+        y: clampAxis(
+          next.y,
+          y + height - stage.height / 2 - halfHeight,
+          y - stage.height / 2 + halfHeight,
+        ),
+      }
+    },
+    place(zoom: number, offset: Point) {
+      const width = containedWidth * zoom
+      const height = containedHeight * zoom
+      return {
+        width,
+        height,
+        left: (stage.width - width) / 2 + offset.x,
+        top: (stage.height - height) / 2 + offset.y,
+      }
+    },
   }
 }
 
-export function isCropCovered(
-  cropFrame: CropFrame,
-  image: { height: number; left: number; top: number; width: number },
-) {
-  const imageRight = image.left + image.width
-  const imageBottom = image.top + image.height
-  const cropRight = cropFrame.x + cropFrame.width
-  const cropBottom = cropFrame.y + cropFrame.height
+type Layout = ReturnType<typeof cropLayout>
 
+export function isCropCovered(
+  frame: Layout["frame"],
+  image: ReturnType<Layout["place"]>,
+) {
   return (
-    image.left <= cropFrame.x &&
-    image.top <= cropFrame.y &&
-    imageRight >= cropRight &&
-    imageBottom >= cropBottom
+    image.left <= frame.x &&
+    image.top <= frame.y &&
+    image.left + image.width >= frame.x + frame.width &&
+    image.top + image.height >= frame.y + frame.height
   )
 }
 
-export function readElementSize(node: HTMLElement | null) {
-  if (!node) return null
-
-  if (node.clientWidth <= 0 || node.clientHeight <= 0) return null
+export function readElementSize(node: HTMLElement | undefined) {
+  if (!node || node.clientWidth <= 0 || node.clientHeight <= 0) return null
   return { height: node.clientHeight, width: node.clientWidth }
-}
-
-export function preferredOutputType(type: string) {
-  return type === "image/png" || type === "image/webp" ? type : "image/jpeg"
 }
 
 export async function loadImage(src: string): Promise<HTMLImageElement> {
   const image = new Image()
   image.decoding = "async"
   image.src = src
-
-  if (image.decode) {
-    await image.decode()
-    return image
+  if (image.decode) await image.decode()
+  else {
+    await new Promise<void>((resolve, reject) => {
+      image.onload = () => resolve()
+      image.onerror = () => reject(new Error("Couldn't load image"))
+    })
   }
-
-  await new Promise<void>((resolve, reject) => {
-    image.onload = () => resolve()
-    image.onerror = () => reject(new Error("Couldn't load image"))
-  })
   return image
 }
 
-export async function canvasToBlob(canvas: HTMLCanvasElement, type: string) {
-  const blob = await new Promise<Blob | null>((resolve) => {
-    canvas.toBlob(resolve, type, 0.92)
-  })
+export async function renderCrop(
+  image: HTMLImageElement,
+  stage: Size,
+  mode: CropMode,
+  zoom: number,
+  offset: Point,
+  type: string,
+) {
+  const { frame, place } = cropLayout(image, stage, mode)
+  const placement = place(zoom, offset)
+  const scaleX = image.naturalWidth / placement.width
+  const scaleY = image.naturalHeight / placement.height
+  const { outputWidth, outputHeight } = CROP_CONFIG[mode]
+  const canvas = document.createElement("canvas")
+  canvas.width = outputWidth
+  canvas.height = outputHeight
+  const context = canvas.getContext("2d")
+  if (!context) throw new Error("Image cropping is not supported")
+  context.imageSmoothingEnabled = true
+  context.imageSmoothingQuality = "high"
+  context.drawImage(
+    image,
+    (frame.x - placement.left) * scaleX,
+    (frame.y - placement.top) * scaleY,
+    frame.width * scaleX,
+    frame.height * scaleY,
+    0,
+    0,
+    outputWidth,
+    outputHeight,
+  )
 
+  const output =
+    type === "image/png" || type === "image/webp" ? type : "image/jpeg"
+  const blob = await new Promise<Blob | null>((resolve) => {
+    canvas.toBlob(resolve, output, 0.92)
+  })
   if (!blob) throw new Error("Couldn't crop image")
   return blob
 }

@@ -2,12 +2,15 @@ package clips
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf16"
 
 	"github.com/zekurio/alloy/server/internal/cursor"
+	"github.com/zekurio/alloy/server/internal/db"
 	"github.com/zekurio/alloy/server/internal/httpx"
 )
 
@@ -34,6 +37,29 @@ func PublicListing(w *Where, media string) {
 	w.And("c.status = 'ready'")
 	w.And("c.privacy = 'public'")
 	w.And("u.disabled_at is null")
+}
+
+// LoginBackdrop is the thumbnail reference shown on the sign-in page.
+type LoginBackdrop struct {
+	ID           string `json:"id"`
+	ThumbVersion string `json:"thumbVersion"`
+}
+
+// LoginBackdrops samples public clips and screenshots with a thumbnail.
+func (s *Store) LoginBackdrops(ctx context.Context) ([]LoginBackdrop, error) {
+	var w Where
+	PublicListing(&w, MediaAll)
+	w.And("c.thumb_key is not null")
+	var items []LoginBackdrop
+	var id, thumbKey string
+	err := db.ForEach(ctx, s.q, []any{&id, &thumbKey}, func() {
+		items = append(items, LoginBackdrop{ID: id, ThumbVersion: AssetVersion(thumbKey)})
+	}, `select c.id::text, c.thumb_key from clip c join "user" u on u.id = c.author_id
+		where `+w.SQL()+` order by random() limit 32`, w.Args()...)
+	if err != nil {
+		return nil, fmt.Errorf("pick login backdrops: %w", err)
+	}
+	return items, nil
 }
 
 // HasTag restricts a listing to clips carrying the hashtag, through the
@@ -88,17 +114,7 @@ func NormalizeTags(values []string) []string {
 	tags := make([]string, 0, min(len(values), TagsMax))
 	for _, value := range values {
 		tag := SanitizeTag(value)
-		if tag == "" {
-			continue
-		}
-		dup := false
-		for _, seen := range tags {
-			if seen == tag {
-				dup = true
-				break
-			}
-		}
-		if dup {
+		if tag == "" || slices.Contains(tags, tag) {
 			continue
 		}
 		tags = append(tags, tag)

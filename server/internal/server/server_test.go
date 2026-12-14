@@ -2,7 +2,6 @@ package server_test
 
 import (
 	"bytes"
-	"context"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -12,46 +11,19 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/zekurio/alloy/server/internal/logx"
-	"github.com/zekurio/alloy/server/internal/server"
 	"github.com/zekurio/alloy/server/internal/spectest"
 	"github.com/zekurio/alloy/server/internal/testutil"
 )
 
-func newApp(t *testing.T) *server.App {
-	t.Helper()
-	return newAppWith(t, nil)
-}
-
-func newAppWith(t *testing.T, overrides map[string]string) *server.App {
-	t.Helper()
-	vars := map[string]string{"ALLOY_REQUIRE_AUTH_TO_BROWSE": "false"}
-	for name, value := range overrides {
-		vars[name] = value
-	}
-	e := testutil.Env(t, testutil.DatabaseURL(t), vars)
-	t.Cleanup(server.SetSteamGridDBBaseURL(fakeSteamGridDB(t)))
-	app, err := server.New(context.Background(), e, logx.Discard())
-	if err != nil {
-		t.Fatalf("build app: %v", err)
-	}
-	t.Cleanup(app.Close)
-	if err := app.Start(context.Background()); err != nil {
-		t.Fatalf("start app: %v", err)
-	}
-	return app
-}
-
 func TestRoutesMatchSpec(t *testing.T) {
-	app := newApp(t)
-	routes := app.Router.Routes()
+	x := startTestApp(t, testutil.DatabaseURL(t))
+	routes := x.app.Router.Routes()
 	spectest.AssertRoutesInSpec(t, routes)
 	spectest.AssertSpecCovered(t, routes)
 }
 
 func TestServesThroughFullStack(t *testing.T) {
-	app := newApp(t)
-	client := testutil.Serve(t, app.Handler())
+	client := startTestApp(t, testutil.DatabaseURL(t)).base
 
 	client.Get("/health").Expect(t, 200)
 	for _, path := range []string{
@@ -107,19 +79,17 @@ func TestGameIdentificationFollowsSettings(t *testing.T) {
 	}
 
 	type session struct {
-		app         *server.App
 		user, admin *testutil.Client
 	}
 	start := func(vars map[string]string) session {
 		t.Helper()
-		app := newAppWith(t, vars)
-		client := testutil.Serve(t, app.Handler())
+		x := startTestApp(t, testutil.DatabaseURL(t), vars)
+		app, client := x.app, x.base
 		user := testutil.CreateUser(t, app.DB, testutil.UserOptions{})
 		admin := testutil.CreateUser(t, app.DB, testutil.UserOptions{Role: "admin"})
 		return session{
-			app:   app,
-			user:  client.As(testutil.SessionCookie(t, app.DB, user.ID)),
-			admin: client.As(testutil.SessionCookie(t, app.DB, admin.ID)),
+			user:  client.NewBrowser(testutil.SessionCookie(t, app.DB, user.ID)),
+			admin: client.NewBrowser(testutil.SessionCookie(t, app.DB, admin.ID)),
 		}
 	}
 	enabled := func(s session) bool {

@@ -6,30 +6,19 @@ import {
   onSettled,
 } from "solid-js"
 
-import { apiUrl } from "@/api/client"
-import type { Clip, QueueClip, QueueEvent } from "@/api/schema.gen"
+import { apiUrl, retryAfterSeconds } from "@/api/client"
+import type { QueueClip, QueueEvent } from "@/api/schema.gen"
 
-import { clipListEdits, invalidateClipCaches } from "./clip-queries"
+import {
+  clipEncodeFields,
+  clipListEdits,
+  invalidateClipCaches,
+} from "./clip-queries"
 import { type ContractJsonValue, isObjectRecord } from "./contracts"
 import { currentUser, recheckSession } from "./session"
 
-/**
- * The signed-in user's upload queue, kept current by the server-sent events
- * of `streamClipQueueEvents` (`GET /me/clip-queue/events`).
- *
- * A module-level store: the stream is open while at least one component
- * that called `useUploadQueueStream()` is mounted and someone is signed in,
- * and closes when the last one unmounts or the session ends. A dropped
- * stream is reopened after a short, growing wait, and one the server
- * refuses with `429` (too many open streams) after its `Retry-After`; each
- * connection starts with a fresh `snapshot`. A tab hidden for a couple of
- * minutes closes its stream until it is shown again. A `401` re-checks the
- * session.
- *
- * Every queue change is also applied to mounted clip lists through
- * `clipListEdits`, and a finished encode refetches the clip caches.
- */
-
+// Shared by the signed-in user's upload center and clip lists. Keep one
+// connection until the last consumer unmounts or the user changes.
 // Null until the first snapshot of the current connection's user arrives.
 const [queue, setQueue] = createSignal<QueueClip[] | null>(null, {
   ownedWrite: true,
@@ -44,11 +33,6 @@ export function uploadQueue(): QueueClip[] {
   return queue() ?? []
 }
 
-/** Whether the current connection has delivered its first snapshot. */
-export function uploadQueueLoaded(): boolean {
-  return queue() !== null
-}
-
 /** Changes the local copy of the queue (optimistic removal after a cancel). */
 export function updateUploadQueue(
   update: (rows: QueueClip[]) => QueueClip[],
@@ -58,9 +42,12 @@ export function updateUploadQueue(
 
 /** Drops a clip from the local queue at once, e.g. after cancelling it. */
 export function removeUploadQueueClip(clipId: string): void {
-  updateUploadQueue((rows) =>
-    applyQueueEvent(rows, { type: "remove", id: clipId }),
-  )
+  updateUploadQueue((rows) => withoutClip(rows, clipId))
+}
+
+function withoutClip(rows: QueueClip[], id: string) {
+  const remaining = rows.filter((row) => row.id !== id)
+  return remaining.length === rows.length ? rows : remaining
 }
 
 /**
@@ -74,55 +61,6 @@ export function useUploadQueueStream(): void {
   })
 }
 
-function applyQueueEvent(prev: QueueClip[], event: QueueEvent): QueueClip[] {
-  switch (event.type) {
-    case "upsert": {
-      const existing = prev.findIndex((row) => row.id === event.clip.id)
-      // New row: prepend so it slots in at the top, matching the server.
-      if (existing === -1) return [event.clip, ...prev]
-      const next = prev.slice()
-      next[existing] = event.clip
-      return next
-    }
-    case "progress": {
-      const existing = prev.findIndex((row) => row.id === event.id)
-      const row = prev[existing]
-      if (!row || row.encodeProgress === event.encodeProgress) return prev
-      const next = prev.slice()
-      next[existing] = { ...row, encodeProgress: event.encodeProgress }
-      return next
-    }
-    case "remove": {
-      const filtered = prev.filter((row) => row.id !== event.id)
-      return filtered.length === prev.length ? prev : filtered
-    }
-  }
-}
-
-function queueClipPatch(row: QueueClip): Partial<Clip> {
-  return {
-    status: row.status,
-    encodeActive: row.encodeActive,
-    encodeProgress: row.encodeProgress,
-    encodeStage: row.encodeStage,
-    encodeTier: row.encodeTier,
-    encodeTierIndex: row.encodeTierIndex,
-    encodeTierCount: row.encodeTierCount,
-    failureReason: row.failureReason,
-  }
-}
-
-/** Patches lists; true when the row's encode just finished. */
-function syncQueueClip(
-  previous: QueueClip | undefined,
-  current: QueueClip,
-): boolean {
-  clipListEdits.emit({ id: current.id, patch: queueClipPatch(current) })
-  return Boolean(previous && previous.encodeActive && !current.encodeActive)
-}
-
-// --- payload parsing (the stream is runtime input) -------------------------
-
 function isQueueClip(value: unknown): value is QueueClip {
   return (
     isObjectRecord(value) &&
@@ -133,22 +71,25 @@ function isQueueClip(value: unknown): value is QueueClip {
   )
 }
 
-function parseJson(data: string): ContractJsonValue {
+function parseEvent(
+  name: string,
+  data: string,
+): QueueClip[] | QueueEvent | null {
+  if (
+    name !== "snapshot" &&
+    name !== "upsert" &&
+    name !== "progress" &&
+    name !== "remove"
+  )
+    return null
+  let value: ContractJsonValue
   try {
-    return JSON.parse(data)
+    value = JSON.parse(data)
   } catch {
     return null
   }
-}
-
-function parseSnapshot(data: string): QueueClip[] | null {
-  const value = parseJson(data)
-  if (!Array.isArray(value)) return null
-  return value.filter(isQueueClip)
-}
-
-function parseEvent(data: string): QueueEvent | null {
-  const value = parseJson(data)
+  if (name === "snapshot")
+    return Array.isArray(value) ? value.filter(isQueueClip) : null
   if (!isObjectRecord(value)) return null
   if (value.type === "upsert" && isQueueClip(value.clip)) {
     return { type: "upsert", clip: value.clip }
@@ -165,21 +106,61 @@ function parseEvent(data: string): QueueEvent | null {
   return null
 }
 
-// --- connection ------------------------------------------------------------
+/** Patch mounted lists and report whether this encode just finished. */
+function syncQueueClip(
+  previous: QueueClip | undefined,
+  row: QueueClip,
+): boolean {
+  clipListEdits.emit({ id: row.id, patch: clipEncodeFields(row) })
+  return Boolean(previous?.encodeActive && !row.encodeActive)
+}
 
-/** Wait before reconnecting a dropped stream; doubles up to the cap. */
+function onEvent(name: string, payload: string) {
+  const event = parseEvent(name, payload)
+  if (!event) return
+  const rows = uploadQueue()
+  if (Array.isArray(event)) {
+    const previous = new Map(rows.map((row) => [row.id, row]))
+    let completed = false
+    for (const row of event) {
+      if (syncQueueClip(previous.get(row.id), row)) completed = true
+    }
+    setQueue(event)
+    if (completed) invalidateClipCaches()
+    return
+  }
+
+  const id = event.type === "upsert" ? event.clip.id : event.id
+  const index = rows.findIndex((row) => row.id === id)
+  const previous = rows[index]
+  switch (event.type) {
+    case "upsert":
+      setQueue(previous ? rows.with(index, event.clip) : [event.clip, ...rows])
+      if (syncQueueClip(previous, event.clip)) invalidateClipCaches()
+      break
+    case "progress": {
+      const { encodeProgress } = event
+      setQueue(
+        previous && previous.encodeProgress !== encodeProgress
+          ? rows.with(index, { ...previous, encodeProgress })
+          : rows,
+      )
+      clipListEdits.emit({ id, patch: { encodeProgress } })
+      break
+    }
+    case "remove":
+      setQueue(previous ? withoutClip(rows, id) : rows)
+      // A dismissed clip also leaves the queue when re-encoding finishes.
+      if (previous) invalidateClipCaches()
+  }
+}
+
 const RECONNECT_MS = 3_000
 const RECONNECT_CAP_MS = 30_000
-/** The server's `Retry-After` for the per-user stream cap, when it sends none. */
-const RATE_LIMIT_RETRY_MS = 30_000
-/** A tab hidden this long gives its stream up until it is shown again. */
 const HIDDEN_CLOSE_MS = 120_000
 
-type StreamEnd =
-  /** 401: the session is gone. */
-  | "unauthorized"
-  /** Dropped, refused or ended; `retryAfterMs` when the server named a wait. */
-  | { retryAfterMs: number | null }
+// Recheck the session, wait the given milliseconds, or use reconnect backoff.
+type StreamEnd = "unauthorized" | number | null
 
 /**
  * Reads the event stream until it ends. `fetch`, not `EventSource`: an
@@ -190,24 +171,20 @@ type StreamEnd =
 async function readStream(
   signal: AbortSignal,
   onOpen: () => void,
-  onEvent: (event: string, data: string) => void,
 ): Promise<StreamEnd> {
   const response = await fetch(apiUrl("streamClipQueueEvents"), {
     headers: { Accept: "text/event-stream" },
     cache: "no-store",
     signal,
   })
-  if (response.status === 401) return "unauthorized"
-  if (response.status === 429) {
-    const seconds = Number(response.headers.get("Retry-After"))
-    return {
-      retryAfterMs:
-        Number.isFinite(seconds) && seconds > 0
-          ? seconds * 1000
-          : RATE_LIMIT_RETRY_MS,
-    }
+  if (signal.aborted || !response.ok || !response.body) {
+    if (response.status === 401) return "unauthorized"
+    if (response.status === 429)
+      return (
+        (retryAfterSeconds(response.headers.get("Retry-After")) ?? 30) * 1000
+      )
+    return null
   }
-  if (!response.ok || !response.body) return { retryAfterMs: null }
   onOpen()
 
   // Every message is an `event:` line, one `data:` line and a blank line.
@@ -217,7 +194,7 @@ async function readStream(
   let data: string | null = null
   for (;;) {
     const { value, done } = await reader.read()
-    if (done) return { retryAfterMs: null }
+    if (done || signal.aborted) return null
     buffer += value
     for (;;) {
       const end = buffer.indexOf("\n")
@@ -239,123 +216,53 @@ async function readStream(
 }
 
 function connect(): () => void {
-  const onSnapshot = (payload: string) => {
-    const snapshot = parseSnapshot(payload)
-    if (!snapshot) return
-    const previousById = new Map(queue()?.map((row) => [row.id, row]))
-    let completed = false
-    for (const row of snapshot) {
-      completed = syncQueueClip(previousById.get(row.id), row) || completed
-    }
-    setQueue(snapshot)
-    if (completed) invalidateClipCaches()
-  }
-
-  const onDelta = (payload: string) => {
-    const event = parseEvent(payload)
-    if (!event) return
-    const rows = queue() ?? []
-    const eventClipId = event.type === "upsert" ? event.clip.id : event.id
-    const previous = rows.find((row) => row.id === eventClipId)
-    setQueue(applyQueueEvent(rows, event))
-
-    if (event.type === "upsert") {
-      if (syncQueueClip(previous, event.clip)) invalidateClipCaches()
-    } else if (event.type === "progress") {
-      clipListEdits.emit({
-        id: event.id,
-        patch: { encodeProgress: event.encodeProgress },
-      })
-    } else if (previous) {
-      // A dismissed clip also leaves the queue when re-encoding finishes.
-      invalidateClipCaches()
-    }
-  }
-
-  // `heartbeat` only keeps the connection alive.
-  const onEvent = (event: string, payload: string) => {
-    if (event === "snapshot") onSnapshot(payload)
-    else if (event === "upsert" || event === "progress" || event === "remove") {
-      onDelta(payload)
-    }
-  }
-
-  let closed = false
-  // Set while the tab has been hidden for long; the stream is given up so
-  // idle tabs do not add up to the server's per-user stream cap.
+  let controller: AbortController | undefined
+  let retryTimer: number | undefined
+  let hiddenTimer: number | undefined
   let paused = false
-  let controller: AbortController | null = null
-  let retryTimer: number | null = null
-  let hiddenTimer: number | null = null
-  let failures = 0
+  let delay = RECONNECT_MS
 
-  const clearRetry = () => {
-    if (retryTimer === null) return
-    window.clearTimeout(retryTimer)
-    retryTimer = null
-  }
-
-  const open = async () => {
-    if (closed || paused || controller) return
-    clearRetry()
+  async function open() {
     const current = new AbortController()
     controller = current
     let end: StreamEnd
     try {
-      end = await readStream(
-        current.signal,
-        () => {
-          failures = 0
-        },
-        onEvent,
-      )
+      end = await readStream(current.signal, () => {
+        delay = RECONNECT_MS
+      })
     } catch {
-      // The network dropped, or this connection was aborted.
-      end = { retryAfterMs: null }
+      end = null
     }
-    if (controller !== current) return
-    controller = null
-    if (closed || paused) return
+    // A paused or disposed connection cannot restart itself.
+    if (current.signal.aborted) return
+    controller = undefined
     if (end === "unauthorized") {
-      // The server ends the stream once the session is gone. The re-check
-      // signs this client out, which also ends this connection.
       recheckSession()
       return
     }
-    failures += 1
-    const backoff = Math.min(
-      RECONNECT_MS * 2 ** (failures - 1),
-      RECONNECT_CAP_MS,
-    )
-    retryTimer = window.setTimeout(() => {
-      retryTimer = null
-      void open()
-    }, end.retryAfterMs ?? backoff)
+    retryTimer = window.setTimeout(() => void open(), end ?? delay)
+    delay = Math.min(delay * 2, RECONNECT_CAP_MS)
   }
 
-  const abort = () => {
-    clearRetry()
-    const current = controller
-    controller = null
-    current?.abort()
+  function stop() {
+    window.clearTimeout(retryTimer)
+    controller?.abort()
   }
 
-  const onVisibilityChange = () => {
+  // Release the user's stream slot for long-hidden tabs. Reopening starts
+  // with a fresh snapshot, including work completed while the tab was away.
+  function onVisibilityChange() {
     if (document.visibilityState === "hidden") {
       hiddenTimer ??= window.setTimeout(() => {
-        hiddenTimer = null
+        hiddenTimer = undefined
         paused = true
-        abort()
+        stop()
       }, HIDDEN_CLOSE_MS)
       return
     }
-    if (hiddenTimer !== null) {
-      window.clearTimeout(hiddenTimer)
-      hiddenTimer = null
-    }
+    window.clearTimeout(hiddenTimer)
+    hiddenTimer = undefined
     if (paused) {
-      // The reconnect starts with a fresh snapshot, which catches up on
-      // whatever finished while the tab was hidden.
       paused = false
       void open()
     }
@@ -363,12 +270,10 @@ function connect(): () => void {
 
   document.addEventListener("visibilitychange", onVisibilityChange)
   void open()
-
   return () => {
-    closed = true
     document.removeEventListener("visibilitychange", onVisibilityChange)
-    if (hiddenTimer !== null) window.clearTimeout(hiddenTimer)
-    abort()
+    window.clearTimeout(hiddenTimer)
+    stop()
   }
 }
 

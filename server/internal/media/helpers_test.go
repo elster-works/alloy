@@ -8,24 +8,18 @@ import (
 	"image"
 	"image/png"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/zekurio/alloy/server/internal/testutil"
 )
 
 // testTools returns Tools for the ffmpeg on PATH, skipping when there is
 // none (run the tests inside `nix develop`).
 func testTools(t *testing.T) *Tools {
 	t.Helper()
-	ffmpeg, err := exec.LookPath("ffmpeg")
-	if err != nil {
-		t.Skip("ffmpeg not on PATH")
-	}
-	ffprobe, err := exec.LookPath("ffprobe")
-	if err != nil {
-		t.Skip("ffprobe not on PATH")
-	}
+	ffmpeg, ffprobe := testutil.FFmpegTools(t)
 	return &Tools{FFmpeg: ffmpeg, FFprobe: ffprobe, Concurrency: 1}
 }
 
@@ -42,17 +36,13 @@ func generate(t *testing.T, tools *Tools, args ...string) {
 func readFile(t *testing.T, path string) []byte {
 	t.Helper()
 	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	return data
 }
 
 func writeFile(t *testing.T, path string, data []byte) string {
 	t.Helper()
-	if err := os.WriteFile(path, data, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, os.WriteFile(path, data, 0o644))
 	return path
 }
 
@@ -125,14 +115,10 @@ func uint24(v int) []byte { return []byte{byte(v), byte(v >> 8), byte(v >> 16)} 
 func decodePNG(t *testing.T, path string) image.Image {
 	t.Helper()
 	file, err := os.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	defer file.Close()
 	img, err := png.Decode(file)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	return img
 }
 

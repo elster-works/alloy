@@ -7,12 +7,8 @@ import {
 } from "./settings-location"
 
 /** Opens the responsive settings dialog over the current route. */
-export function useOpenSettings(
-  page: SettingsPage = SETTINGS_OVERVIEW,
-): () => void {
+export function useOpenSettings(page: SettingsPage = SETTINGS_OVERVIEW) {
   const navigate = useNavigate()
   const location = useLocation()
-  return () => {
-    navigate(...settingsOverPage(location, page))
-  }
+  return () => navigate(...settingsOverPage(location, page))
 }

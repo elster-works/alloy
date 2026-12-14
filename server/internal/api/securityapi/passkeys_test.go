@@ -1,11 +1,14 @@
 package securityapi_test
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"strings"
 	"testing"
 
+	"github.com/zekurio/alloy/server/internal/identity/identitytest"
 	"github.com/zekurio/alloy/server/internal/spectest"
+	"github.com/zekurio/alloy/server/internal/testutil"
 	"github.com/zekurio/alloy/server/internal/webauthn"
 )
 
@@ -18,9 +21,7 @@ type passkey struct {
 func (m member) listPasskeys(t *testing.T) []passkey {
 	t.Helper()
 	res := spectest.Check(t, m.client.Get("/api/v1/me/passkeys").Expect(t, 200), "listMyPasskeys")
-	var body struct{ Items []passkey }
-	res.JSON(t, &body)
-	return body.Items
+	return testutil.ReadItems[passkey](t, res)
 }
 
 func TestListMyPasskeys(t *testing.T) {
@@ -33,12 +34,12 @@ func TestListMyPasskeys(t *testing.T) {
 	second := f.storedPasskey(m.user.ID)
 	f.storedPasskey(f.member().user.ID)
 	// Listed while passkeys are off too.
-	f.settings.set(func(s *fakeSettings) { s.passkeyEnabled = false })
+	f.settings.SetPasskeys(false)
 	got := m.listPasskeys(t)
 	if len(got) != 2 || got[0].ID != first.ID || got[1].ID != second.ID {
 		t.Fatalf("passkeys %+v, want the caller's two, oldest first", got)
 	}
-	expectCode(t, spectest.Check(t, f.anon.Get("/api/v1/me/passkeys"), "listMyPasskeys"), 401, "unauthorized")
+	spectest.Check(t, f.Client.Get("/api/v1/me/passkeys"), "listMyPasskeys").ExpectError(t, 401, "unauthorized")
 }
 
 func TestAddPasskeyEndToEnd(t *testing.T) {
@@ -46,19 +47,17 @@ func TestAddPasskeyEndToEnd(t *testing.T) {
 	m := f.member()
 	existing := f.storedPasskey(m.user.ID)
 	var existingCredential string
-	if err := f.pool.QueryRow(f.ctx, `select credential_id from user_passkey where id = $1`, existing.ID).
-		Scan(&existingCredential); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, f.Pool.QueryRow(f.ctx, `select credential_id from user_passkey where id = $1`, existing.ID).
+		Scan(&existingCredential))
 	// Registration does not depend on passkey sign-in being on.
-	f.settings.set(func(s *fakeSettings) { s.passkeyEnabled = false })
+	f.settings.SetPasskeys(false)
 
 	started := m.startRegistration(t)
 	opts := started.Options
 	if opts.RP.ID != "localhost" || opts.RP.Name != "alloy" {
 		t.Fatalf("rp %+v", opts.RP)
 	}
-	if opts.User.ID != b64([]byte(m.user.ID)) || opts.User.Name != m.user.Username || opts.User.DisplayName != m.user.Username {
+	if opts.User.ID != base64.RawURLEncoding.EncodeToString([]byte(m.user.ID)) || opts.User.Name != m.user.Username || opts.User.DisplayName != m.user.Username {
 		t.Fatalf("user %+v", opts.User)
 	}
 	if len(opts.ExcludeCredentials) != 1 || opts.ExcludeCredentials[0].ID != existingCredential ||
@@ -73,40 +72,33 @@ func TestAddPasskeyEndToEnd(t *testing.T) {
 	// id) refuse it.
 	var owner string
 	var payload []byte
-	if err := f.pool.QueryRow(f.ctx, `select user_id::text, payload from auth_challenge where id = $1`, started.ChallengeID).
-		Scan(&owner, &payload); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, f.Pool.QueryRow(f.ctx, `select user_id::text, payload from auth_challenge where id = $1`, started.ChallengeID).
+		Scan(&owner, &payload))
 	parsed, err := webauthn.ParseRegistrationPayload(payload)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	if owner != m.user.ID || parsed.UserID == nil || *parsed.UserID != m.user.ID ||
 		parsed.Username != nil || parsed.LinkID != nil || parsed.RecoveryHash != nil || parsed.FirstAdmin != nil ||
 		parsed.Origin != publicServerURL || parsed.RPID != "localhost" {
 		t.Fatalf("challenge owner %s payload %s", owner, payload)
 	}
 
-	authn := newAuthenticator(t)
+	authn := testutil.NewAuthenticator(t, publicServerURL)
 	body := map[string]any{
 		"challengeId": started.ChallengeID,
-		"response":    authn.register(&opts, publicServerURL),
+		"response":    platformResponse(authn, &opts),
 		"name":        "  Laptop  ",
 	}
 	res := m.client.Do("POST", "/api/v1/me/passkeys", spectest.Request(t, "createMyPasskey", body))
 	spectest.Check(t, res.Expect(t, 201), "createMyPasskey")
-	var created passkey
-	res.JSON(t, &created)
+	created := testutil.ReadJSON[passkey](t, res)
 	if created.Name == nil || *created.Name != "Laptop" || created.DeviceType != webauthn.DeviceMulti {
 		t.Fatalf("created %+v", created)
 	}
 	var storedCredential, transports string
-	if err := f.pool.QueryRow(f.ctx, `select credential_id, transports from user_passkey where id = $1`, created.ID).
-		Scan(&storedCredential, &transports); err != nil {
-		t.Fatal(err)
-	}
-	if storedCredential != authn.credentialID() || transports != "internal,hybrid" {
-		t.Fatalf("stored credential %q transports %q, want %q", storedCredential, transports, authn.credentialID())
+	testutil.NoError(t, f.Pool.QueryRow(f.ctx, `select credential_id, transports from user_passkey where id = $1`, created.ID).
+		Scan(&storedCredential, &transports))
+	if storedCredential != authn.ID() || transports != "internal,hybrid" {
+		t.Fatalf("stored credential %q transports %q, want %q", storedCredential, transports, authn.ID())
 	}
 	list := m.listPasskeys(t)
 	if len(list) != 2 || list[1].ID != created.ID {
@@ -115,11 +107,11 @@ func TestAddPasskeyEndToEnd(t *testing.T) {
 
 	// The challenge was used up.
 	res = m.client.Do("POST", "/api/v1/me/passkeys", body)
-	expectCode(t, spectest.Check(t, res, "createMyPasskey"), 400, "passkey_challenge_expired")
+	spectest.Check(t, res, "createMyPasskey").ExpectError(t, 400, "passkey_challenge_expired")
 
 	// The next registration excludes the new credential too.
 	again := m.startRegistration(t)
-	if len(again.Options.ExcludeCredentials) != 2 || again.Options.ExcludeCredentials[1].ID != authn.credentialID() {
+	if len(again.Options.ExcludeCredentials) != 2 || again.Options.ExcludeCredentials[1].ID != authn.ID() {
 		t.Fatalf("excludeCredentials %+v", again.Options.ExcludeCredentials)
 	}
 }
@@ -133,12 +125,11 @@ func TestAddPasskeyFromTrustedOrigin(t *testing.T) {
 	}
 	body := map[string]any{
 		"challengeId": strings.ToUpper(started.ChallengeID),
-		"response":    newAuthenticator(t).register(&started.Options, "https://app.example.com"),
+		"response":    platformResponse(testutil.NewAuthenticator(t, "https://app.example.com"), &started.Options),
 	}
 	res := m.client.Do("POST", "/api/v1/me/passkeys", body)
 	spectest.Check(t, res.Expect(t, 201), "createMyPasskey")
-	var created passkey
-	res.JSON(t, &created)
+	created := testutil.ReadJSON[passkey](t, res)
 	if created.Name != nil {
 		t.Fatalf("name %q, want unnamed", *created.Name)
 	}
@@ -153,11 +144,11 @@ func TestCreateMyPasskeyErrors(t *testing.T) {
 		started := m.startRegistration(t)
 		body := map[string]any{
 			"challengeId": started.ChallengeID,
-			"response":    newAuthenticator(t).register(&started.Options, "https://evil.example"),
+			"response":    platformResponse(testutil.NewAuthenticator(t, "https://evil.example"), &started.Options),
 		}
 		res := m.client.Do("POST", "/api/v1/me/passkeys", body)
-		expectCode(t, spectest.Check(t, res, "createMyPasskey"), 400, "passkey_verification_failed")
-		if n := f.count(`select count(*) from auth_challenge where id = $1`, started.ChallengeID); n != 0 {
+		spectest.Check(t, res, "createMyPasskey").ExpectError(t, 400, "passkey_verification_failed")
+		if n := f.Count(`select count(*) from auth_challenge where id = $1`, started.ChallengeID); n != 0 {
 			t.Fatal("challenge survived a failed verification")
 		}
 	})
@@ -169,17 +160,17 @@ func TestCreateMyPasskeyErrors(t *testing.T) {
 			{"challengeId": "nope", "response": map[string]any{}},
 			{"challengeId": started.ChallengeID, "response": map[string]any{"id": "x"}},
 			{"challengeId": started.ChallengeID,
-				"response": newAuthenticator(t).register(&started.Options, publicServerURL),
+				"response": platformResponse(testutil.NewAuthenticator(t, publicServerURL), &started.Options),
 				"name":     strings.Repeat("a", 65)},
 			{"challengeId": started.ChallengeID,
-				"response": newAuthenticator(t).register(&started.Options, publicServerURL),
+				"response": platformResponse(testutil.NewAuthenticator(t, publicServerURL), &started.Options),
 				"name":     7},
 		}
 		for _, body := range cases {
 			res := m.client.Do("POST", "/api/v1/me/passkeys", body)
-			expectCode(t, spectest.Check(t, res, "createMyPasskey"), 400, "validation_failed")
+			spectest.Check(t, res, "createMyPasskey").ExpectError(t, 400, "validation_failed")
 		}
-		if n := f.count(`select count(*) from auth_challenge where id = $1`, started.ChallengeID); n != 1 {
+		if n := f.Count(`select count(*) from auth_challenge where id = $1`, started.ChallengeID); n != 1 {
 			t.Fatal("a malformed request used the challenge up")
 		}
 	})
@@ -198,20 +189,16 @@ func TestCreateMyPasskeyErrors(t *testing.T) {
 		for name, payload := range payloads {
 			t.Run(name, func(t *testing.T) {
 				options, err := webauthn.NewRegistrationOptions(ceremony, webauthn.User{ID: m.user.ID, Username: m.user.Username}, nil)
-				if err != nil {
-					t.Fatal(err)
-				}
-				id, err := f.challenges.Insert(f.ctx, f.pool, webauthn.NewChallengeRow{
+				testutil.NoError(t, err)
+				id, err := f.challenges.Insert(f.ctx, f.Pool, webauthn.NewChallengeRow{
 					Purpose: webauthn.PurposeRegistration, Identifier: m.user.ID,
 					Challenge: options.Challenge, Payload: payload, TTL: webauthn.RegistrationTTL,
 				})
-				if err != nil {
-					t.Fatal(err)
-				}
-				body := map[string]any{"challengeId": id, "response": newAuthenticator(t).register(options, publicServerURL)}
+				testutil.NoError(t, err)
+				body := map[string]any{"challengeId": id, "response": platformResponse(testutil.NewAuthenticator(t, publicServerURL), options)}
 				res := m.client.Do("POST", "/api/v1/me/passkeys", body)
-				expectCode(t, spectest.Check(t, res, "createMyPasskey"), 400, "invalid_passkey_registration")
-				if n := f.count(`select count(*) from auth_challenge where id = $1`, id); n != 0 {
+				spectest.Check(t, res, "createMyPasskey").ExpectError(t, 400, "invalid_passkey_registration")
+				if n := f.Count(`select count(*) from auth_challenge where id = $1`, id); n != 0 {
 					t.Fatal("refused challenge was not used up")
 				}
 			})
@@ -222,24 +209,22 @@ func TestCreateMyPasskeyErrors(t *testing.T) {
 	})
 
 	t.Run("a sign-in challenge is not a registration challenge", func(t *testing.T) {
-		id, err := f.challenges.Insert(f.ctx, f.pool, webauthn.NewChallengeRow{
+		id, err := f.challenges.Insert(f.ctx, f.Pool, webauthn.NewChallengeRow{
 			Purpose: webauthn.PurposeAuthentication, Identifier: webauthn.DiscoverableIdentifier,
 			Challenge: webauthn.NewChallenge(), Payload: webauthn.Context{Origin: publicServerURL, RPID: "localhost"},
 			TTL: webauthn.AuthenticationTTL,
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, err)
 		started := m.startRegistration(t)
-		body := map[string]any{"challengeId": id, "response": newAuthenticator(t).register(&started.Options, publicServerURL)}
-		expectCode(t, spectest.Check(t, m.client.Do("POST", "/api/v1/me/passkeys", body), "createMyPasskey"), 400, "passkey_challenge_expired")
+		body := map[string]any{"challengeId": id, "response": platformResponse(testutil.NewAuthenticator(t, publicServerURL), &started.Options)}
+		spectest.Check(t, m.client.Do("POST", "/api/v1/me/passkeys", body), "createMyPasskey").ExpectError(t, 400, "passkey_challenge_expired")
 	})
 
 	t.Run("signed out", func(t *testing.T) {
-		res := f.anon.Do("POST", "/api/v1/me/passkeys", map[string]any{})
-		expectCode(t, spectest.Check(t, res, "createMyPasskey"), 401, "unauthorized")
-		res = f.anon.Do("POST", "/api/v1/me/passkeys/options", nil)
-		expectCode(t, spectest.Check(t, res, "startMyPasskeyRegistration"), 401, "unauthorized")
+		res := f.Client.Do("POST", "/api/v1/me/passkeys", map[string]any{})
+		spectest.Check(t, res, "createMyPasskey").ExpectError(t, 401, "unauthorized")
+		res = f.Client.Do("POST", "/api/v1/me/passkeys/options", nil)
+		spectest.Check(t, res, "startMyPasskeyRegistration").ExpectError(t, 401, "unauthorized")
 	})
 }
 
@@ -254,8 +239,7 @@ func TestUpdateMyPasskey(t *testing.T) {
 		t.Helper()
 		res := m.client.Do("PATCH", path, body)
 		spectest.Check(t, res.Expect(t, 200), "updateMyPasskey")
-		var out passkey
-		res.JSON(t, &out)
+		out := testutil.ReadJSON[passkey](t, res)
 		return &out
 	}
 	if got := rename(t, map[string]any{"name": "  Phone "}); got.Name == nil || *got.Name != "Phone" {
@@ -273,14 +257,14 @@ func TestUpdateMyPasskey(t *testing.T) {
 	spectest.Check(t, res.Expect(t, 200), "updateMyPasskey")
 
 	for _, body := range []any{map[string]any{}, map[string]any{"name": strings.Repeat("é", 65)}, map[string]any{"name": 1}} {
-		expectCode(t, spectest.Check(t, m.client.Do("PATCH", path, body), "updateMyPasskey"), 400, "validation_failed")
+		spectest.Check(t, m.client.Do("PATCH", path, body), "updateMyPasskey").ExpectError(t, 400, "validation_failed")
 	}
-	expectBadParam(t, spectest.Check(t, m.client.Do("PATCH", "/api/v1/me/passkeys/nope", map[string]any{"name": "x"}), "updateMyPasskey"), "passkeyId")
+	spectest.Check(t, m.client.Do("PATCH", "/api/v1/me/passkeys/nope", map[string]any{"name": "x"}), "updateMyPasskey").ExpectIssue(t, "passkeyId")
 	// The path is checked before the body.
-	expectBadParam(t, spectest.Check(t, m.client.Do("PATCH", "/api/v1/me/passkeys/nope", map[string]any{"name": 1}), "updateMyPasskey"), "passkeyId")
-	expectCode(t, spectest.Check(t, m.client.Do("PATCH", "/api/v1/me/passkeys/"+foreign.ID, map[string]any{"name": "x"}), "updateMyPasskey"), 404, "not_found")
-	expectCode(t, spectest.Check(t, m.client.Do("PATCH", "/api/v1/me/passkeys/00000000-0000-4000-8000-000000000000", map[string]any{"name": "x"}), "updateMyPasskey"), 404, "not_found")
-	expectCode(t, spectest.Check(t, f.anon.Do("PATCH", path, map[string]any{"name": "x"}), "updateMyPasskey"), 401, "unauthorized")
+	spectest.Check(t, m.client.Do("PATCH", "/api/v1/me/passkeys/nope", map[string]any{"name": 1}), "updateMyPasskey").ExpectIssue(t, "passkeyId")
+	spectest.Check(t, m.client.Do("PATCH", "/api/v1/me/passkeys/"+foreign.ID, map[string]any{"name": "x"}), "updateMyPasskey").ExpectError(t, 404, "not_found")
+	spectest.Check(t, m.client.Do("PATCH", "/api/v1/me/passkeys/00000000-0000-4000-8000-000000000000", map[string]any{"name": "x"}), "updateMyPasskey").ExpectError(t, 404, "not_found")
+	spectest.Check(t, f.Client.Do("PATCH", path, map[string]any{"name": "x"}), "updateMyPasskey").ExpectError(t, 401, "unauthorized")
 }
 
 func TestDeleteMyPasskey(t *testing.T) {
@@ -290,28 +274,28 @@ func TestDeleteMyPasskey(t *testing.T) {
 		m := f.member()
 		p := f.storedPasskey(m.user.ID)
 		res := m.client.Do("DELETE", "/api/v1/me/passkeys/"+p.ID, nil)
-		expectCode(t, spectest.Check(t, res, "deleteMyPasskey"), 400, "last_sign_in_method")
+		spectest.Check(t, res, "deleteMyPasskey").ExpectError(t, 400, "last_sign_in_method")
 		// The method check runs before the existence check: a user with no
 		// method is refused even for an unknown id, while this one keeps
 		// the passkey and gets a 404.
 		unknown := "/api/v1/me/passkeys/00000000-0000-4000-8000-000000000000"
-		expectCode(t, spectest.Check(t, m.client.Do("DELETE", unknown, nil), "deleteMyPasskey"), 404, "not_found")
-		expectCode(t, spectest.Check(t, f.member().client.Do("DELETE", unknown, nil), "deleteMyPasskey"), 400, "last_sign_in_method")
+		spectest.Check(t, m.client.Do("DELETE", unknown, nil), "deleteMyPasskey").ExpectError(t, 404, "not_found")
+		spectest.Check(t, f.member().client.Do("DELETE", unknown, nil), "deleteMyPasskey").ExpectError(t, 400, "last_sign_in_method")
 		// A malformed id is refused before the sign-in-method check, which
 		// the spec orders only before the existence check.
-		expectBadParam(t, spectest.Check(t, f.member().client.Do("DELETE", "/api/v1/me/passkeys/nope", nil), "deleteMyPasskey"), "passkeyId")
+		spectest.Check(t, f.member().client.Do("DELETE", "/api/v1/me/passkeys/nope", nil), "deleteMyPasskey").ExpectIssue(t, "passkeyId")
 		// A linked account does not count while the provider is off.
 		f.link(m.user.ID, "sub-"+m.user.ID)
 		res = m.client.Do("DELETE", "/api/v1/me/passkeys/"+p.ID, nil)
-		expectCode(t, spectest.Check(t, res, "deleteMyPasskey"), 400, "last_sign_in_method")
+		spectest.Check(t, res, "deleteMyPasskey").ExpectError(t, 400, "last_sign_in_method")
 		if got := m.listPasskeys(t); len(got) != 1 {
 			t.Fatalf("passkeys %+v", got)
 		}
 	})
 
 	t.Run("a linked account keeps sign-in", func(t *testing.T) {
-		f.settings.set(func(s *fakeSettings) { s.oidcUsable = true })
-		defer f.settings.set(func(s *fakeSettings) { s.oidcUsable = false })
+		f.settings.Update(func(s *identitytest.Values) { s.OIDC.Enabled = true })
+		defer f.settings.Update(func(s *identitytest.Values) { s.OIDC.Enabled = false })
 		m := f.member()
 		p := f.storedPasskey(m.user.ID)
 		f.link(m.user.ID, "sub-"+m.user.ID)
@@ -328,18 +312,18 @@ func TestDeleteMyPasskey(t *testing.T) {
 		second := f.storedPasskey(m.user.ID)
 		foreign := f.storedPasskey(f.member().user.ID)
 		res := m.client.Do("DELETE", "/api/v1/me/passkeys/"+foreign.ID, nil)
-		expectCode(t, spectest.Check(t, res, "deleteMyPasskey"), 404, "not_found")
+		spectest.Check(t, res, "deleteMyPasskey").ExpectError(t, 404, "not_found")
 		res = m.client.Do("DELETE", "/api/v1/me/passkeys/"+strings.ToUpper(first.ID), nil)
 		spectest.Check(t, res.Expect(t, 204), "deleteMyPasskey")
 		if got := m.listPasskeys(t); len(got) != 1 || got[0].ID != second.ID {
 			t.Fatalf("passkeys %+v", got)
 		}
 		res = m.client.Do("DELETE", "/api/v1/me/passkeys/nope", nil)
-		expectBadParam(t, spectest.Check(t, res, "deleteMyPasskey"), "passkeyId")
+		spectest.Check(t, res, "deleteMyPasskey").ExpectIssue(t, "passkeyId")
 	})
 
 	t.Run("signed out", func(t *testing.T) {
-		res := f.anon.Do("DELETE", "/api/v1/me/passkeys/00000000-0000-4000-8000-000000000000", nil)
-		expectCode(t, spectest.Check(t, res, "deleteMyPasskey"), 401, "unauthorized")
+		res := f.Client.Do("DELETE", "/api/v1/me/passkeys/00000000-0000-4000-8000-000000000000", nil)
+		spectest.Check(t, res, "deleteMyPasskey").ExpectError(t, 401, "unauthorized")
 	})
 }

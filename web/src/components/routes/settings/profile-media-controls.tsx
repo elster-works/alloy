@@ -1,13 +1,17 @@
-import type { ComponentProps, JSX } from "@solidjs/web"
+import type { JSX } from "@solidjs/web"
+import { createSignal, Show } from "solid-js"
 
 import { t } from "@/i18n"
 import {
+  DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuTrigger,
 } from "@/ui/components/dropdown-menu"
 import { ImageIcon, Trash2Icon } from "@/ui/icons"
+import { cn } from "@/ui/lib/utils"
 
-export type MediaKind = "avatar" | "banner"
+import type { MediaKind, useProfileMedia } from "./use-profile-media"
 
 export function MediaEditOverlay(props: { children?: JSX.Element }) {
   return (
@@ -21,47 +25,82 @@ export function MediaEditOverlay(props: { children?: JSX.Element }) {
   )
 }
 
-function MediaMenuItems(props: {
-  kind: MediaKind
-  onUpload: () => void
-  onRemove: () => void
-}) {
-  return (
-    <>
-      <DropdownMenuItem onSelect={() => props.onUpload()}>
-        <ImageIcon />
-        <span>
-          {props.kind === "avatar"
-            ? t("Upload new avatar")
-            : t("Upload new banner")}
-        </span>
-      </DropdownMenuItem>
-      <DropdownMenuItem variant="destructive" onSelect={() => props.onRemove()}>
-        <Trash2Icon />
-        <span>
-          {props.kind === "avatar" ? t("Remove avatar") : t("Remove banner")}
-        </span>
-      </DropdownMenuItem>
-    </>
-  )
-}
+type ProfileMedia = ReturnType<typeof useProfileMedia>
 
-export function MediaDropdownContent(props: {
-  anchor: ComponentProps<typeof DropdownMenuContent>["anchor"] | null
+// A clickable region in the live profile preview. When the element already
+// has an image, clicking opens the change/remove menu; otherwise it opens the
+// file picker directly. `children` is the rendered element, `overlay` the
+// hover affordance.
+export function EditZone(zone: {
+  media: ProfileMedia
   kind: MediaKind
-  onUpload: () => void
-  onRemove: () => void
+  hasImage: boolean
+  class: string
+  overlay: JSX.Element
+  children: JSX.Element
 }) {
+  // Position the change/remove menu at the click, even on a wide banner.
+  const [open, setOpen] = createSignal(false)
+  let point = { x: 0, y: 0 }
+  const anchor = {
+    getBoundingClientRect: () =>
+      DOMRect.fromRect({ ...point, width: 1, height: 1 }),
+  }
+  const upload = () => zone.media.openFilePicker(zone.kind)
+  const surface = () =>
+    cn(
+      "group focus-visible:outline-accent focus-visible:outline-2 focus-visible:outline-offset-2",
+      zone.class,
+    )
   return (
-    <DropdownMenuContent
-      anchor={props.anchor ?? undefined}
-      class="text-foreground w-max min-w-44"
+    <Show
+      when={zone.hasImage}
+      fallback={
+        <button
+          type="button"
+          disabled={zone.media.uploading()}
+          onClick={upload}
+          class={surface()}
+        >
+          {zone.children}
+          {zone.overlay}
+        </button>
+      }
     >
-      <MediaMenuItems
-        kind={props.kind}
-        onUpload={props.onUpload}
-        onRemove={props.onRemove}
-      />
-    </DropdownMenuContent>
+      <DropdownMenu open={open()} onOpenChange={setOpen}>
+        <DropdownMenuTrigger
+          disabled={zone.media.uploading()}
+          class={surface()}
+          onPointerDown={(event) => {
+            if (!open()) point = { x: event.clientX, y: event.clientY }
+          }}
+        >
+          {zone.children}
+          {zone.overlay}
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          anchor={anchor}
+          class="text-foreground w-max min-w-44"
+        >
+          <DropdownMenuItem onSelect={upload}>
+            <ImageIcon />
+            <span>
+              {zone.kind === "avatar"
+                ? t("Upload new avatar")
+                : t("Upload new banner")}
+            </span>
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            variant="destructive"
+            onSelect={() => zone.media.remove(zone.kind)}
+          >
+            <Trash2Icon />
+            <span>
+              {zone.kind === "avatar" ? t("Remove avatar") : t("Remove banner")}
+            </span>
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </Show>
   )
 }

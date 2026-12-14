@@ -19,10 +19,10 @@ const msgSignInAgainToLink = "Sign in again before linking this account."
 // keeps discovery between requests for as long as the provider settings
 // stay the same.
 func (a *API) oidcClient() *oidc.Client {
-	c := a.settings.OIDC()
-	return a.oidcCache.Client(oidc.Settings{
+	c := a.Settings.OIDC()
+	return a.OIDCCache.Client(oidc.Settings{
 		ClientID:         c.ClientID,
-		ClientSecret:     a.settings.OIDCClientSecret(),
+		ClientSecret:     a.Settings.OIDCClientSecret(),
 		IssuerURL:        c.IssuerURL,
 		AuthorizationURL: c.AuthorizationURL,
 		TokenURL:         c.TokenURL,
@@ -37,8 +37,8 @@ func (a *API) oidcClient() *oidc.Client {
 		AvatarClaim:      c.AvatarClaim,
 		QuotaClaim:       c.QuotaClaim,
 		RoleClaim:        c.RoleClaim,
-		RedirectURI:      oidc.CallbackURL(a.publicServerURL),
-	}, a.httpClient)
+		RedirectURI:      oidc.CallbackURL(a.PublicServerURL),
+	}, a.OIDCHTTPClient)
 }
 
 // startOAuthRequest is StartOAuthSignInRequest and LinkMyAccountRequest.
@@ -51,7 +51,7 @@ func (a *API) startOAuthSignIn(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *API) linkMyAccount(w http.ResponseWriter, r *http.Request) error {
-	return a.startOAuth(w, r, oidc.ModeLink, auth.ViewerID(r.Context()), "Could not start OAuth link.")
+	return a.startOAuth(w, r, oidc.ModeLink, auth.ViewerID(r), "Could not start OAuth link.")
 }
 
 // startOAuth builds the authorization URL and stores the state challenge.
@@ -63,14 +63,14 @@ func (a *API) startOAuth(w http.ResponseWriter, r *http.Request, mode oidc.Mode,
 	if err := httpx.DecodeJSON(r, &body); err != nil {
 		return err
 	}
-	if !a.settings.OIDCUsable() {
+	if !a.Settings.OIDCUsable() {
 		return identity.OAuthDisabled()
 	}
 	requested := ""
 	if body.CallbackURL != nil {
 		requested = strings.TrimSpace(*body.CallbackURL)
 	}
-	callbackURL, err := oidc.NormalizeCallbackURL(requested, a.publicServerURL, a.trustedOrigins)
+	callbackURL, err := oidc.NormalizeCallbackURL(requested, a.PublicServerURL, a.TrustedOrigins)
 	if err != nil {
 		return httpx.BadRequest(oidc.PublicMessage(err)).WithCode("untrusted_callback_url")
 	}
@@ -94,7 +94,7 @@ func (a *API) startOAuth(w http.ResponseWriter, r *http.Request, mode oidc.Mode,
 		if errors.Is(err, context.Canceled) {
 			return err
 		}
-		a.log.Warn("OIDC authorization request failed", "err", err)
+		a.Log.Warn("OIDC authorization request failed", "err", err)
 		message := fallback
 		var oe *oidc.Error
 		if errors.As(err, &oe) && oe.Message != "" {
@@ -102,7 +102,7 @@ func (a *API) startOAuth(w http.ResponseWriter, r *http.Request, mode oidc.Mode,
 		}
 		return httpx.BadRequest(message).WithCause(err)
 	}
-	_, err = a.challenges.Insert(ctx, a.pool, webauthn.NewChallengeRow{
+	_, err = a.Challenges.Insert(ctx, a.Pool, webauthn.NewChallengeRow{
 		Purpose:    oidc.ChallengePurpose,
 		Identifier: state,
 		Challenge:  state,
@@ -130,15 +130,15 @@ func (a *API) handleOAuthCallback(w http.ResponseWriter, r *http.Request) error 
 		return nil
 	}
 	fail := func(err error) error {
-		a.log.Warn("OIDC callback refused", "err", err)
-		return redirect(oidc.FallbackErrorRedirect(a.publicServerURL, callbackErrorMessage(err)))
+		a.Log.Warn("OIDC callback refused", "err", err)
+		return redirect(oidc.FallbackErrorRedirect(a.PublicServerURL, callbackErrorMessage(err)))
 	}
 
 	// The state cookie is single-use: clear it before anything can fail,
 	// including a provider that was turned off mid-flow.
 	browserNonce := a.cookies.OAuthState(r)
 	a.cookies.ClearOAuthState(w)
-	if !a.settings.OIDCUsable() {
+	if !a.Settings.OIDCUsable() {
 		return fail(identity.OAuthDisabled())
 	}
 	query := r.URL.Query()
@@ -147,7 +147,7 @@ func (a *API) handleOAuthCallback(w http.ResponseWriter, r *http.Request) error 
 		return fail(oidc.ErrStateMissing)
 	}
 	ctx := r.Context()
-	ch, err := a.challenges.Consume(ctx, a.pool, webauthn.ChallengeMatch{
+	ch, err := a.Challenges.Consume(ctx, a.Pool, webauthn.ChallengeMatch{
 		Purpose: oidc.ChallengePurpose, Identifier: state, Challenge: state,
 	})
 	if errors.Is(err, webauthn.ErrChallengeExpired) {
@@ -168,13 +168,13 @@ func (a *API) handleOAuthCallback(w http.ResponseWriter, r *http.Request) error 
 	if errors.Is(err, context.Canceled) {
 		return err
 	}
-	a.log.Warn("OIDC "+string(payload.Mode)+" callback failed", "err", err)
+	a.Log.Warn("OIDC "+string(payload.Mode)+" callback failed", "err", err)
 	message := callbackErrorMessage(err)
 	// A failed link keeps the user signed in, so it goes back to where it
 	// started (settings). A failed sign-in leaves them signed out, so it goes
 	// to /login, where the error can show; during setup /login redirects to
 	// /setup, so those go back to where the sign-in started too.
-	if payload.Mode == oidc.ModeLink || a.identity.SetupRequired() {
+	if payload.Mode == oidc.ModeLink || a.Identity.SetupRequired() {
 		return redirect(oidc.CallbackURLWithError(payload.CallbackURL, message))
 	}
 	return redirect(oidc.LoginURLWithError(payload.CallbackURL, message))
@@ -198,21 +198,21 @@ func (a *API) finishOAuthCallback(w http.ResponseWriter, r *http.Request, state,
 	callbackURL := payload.CallbackURL
 
 	if payload.Mode == oidc.ModeLink {
-		data, err := a.sessions.Get(r)
+		data, err := a.Sessions.Get(r)
 		if err != nil {
 			return "", err
 		}
 		if data == nil || !data.User.Active() || data.User.ID != payload.UserID {
 			return "", httpx.BadRequest(msgSignInAgainToLink)
 		}
-		if err := a.identity.LinkOAuthAccount(ctx, data.User.ID, identityProfile); err != nil {
+		if err := a.Identity.LinkOAuthAccount(ctx, data.User.ID, identityProfile); err != nil {
 			return "", err
 		}
-		a.log.Info("linked OIDC account", "user", data.User.ID)
+		a.Log.Info("linked OIDC account", "user", data.User.ID)
 		return callbackURL, nil
 	}
 
-	result, err := a.identity.OAuthSignIn(ctx, r, callbackURL, identityProfile)
+	result, err := a.Identity.OAuthSignIn(ctx, r, callbackURL, identityProfile)
 	if err != nil {
 		return "", err
 	}
@@ -275,7 +275,7 @@ func profileOf(p *oidc.Profile) identity.OAuthProfile {
 
 func (a *API) getPendingOAuthLink(w http.ResponseWriter, r *http.Request) error {
 	token := a.cookies.OAuthPendingLink(r)
-	pending, err := a.identity.PendingOAuthLink(r.Context(), token)
+	pending, err := a.Identity.PendingOAuthLink(r.Context(), token)
 	if err != nil {
 		return err
 	}
@@ -288,17 +288,14 @@ func (a *API) getPendingOAuthLink(w http.ResponseWriter, r *http.Request) error 
 func (a *API) discardPendingOAuthLink(w http.ResponseWriter, r *http.Request) error {
 	token := a.cookies.OAuthPendingLink(r)
 	a.cookies.ClearOAuthPendingLink(w)
-	if err := a.identity.DiscardPendingOAuthLink(r.Context(), token); err != nil {
-		return err
-	}
-	return httpx.NoContent(w)
+	return httpx.NoContentResult(w, a.Identity.DiscardPendingOAuthLink(r.Context(), token))
 }
 
 func (a *API) linkPendingOAuth(w http.ResponseWriter, r *http.Request) error {
 	token := a.cookies.OAuthPendingLink(r)
 	// Cleared before the attempt, so a failure also ends the pending link.
 	a.cookies.ClearOAuthPendingLink(w)
-	to, err := a.identity.LinkPendingOAuth(r.Context(), token, auth.ViewerID(r.Context()))
+	to, err := a.Identity.LinkPendingOAuth(r.Context(), token, auth.ViewerID(r))
 	if err != nil {
 		return err
 	}
@@ -309,7 +306,7 @@ func (a *API) signUpPendingOAuth(w http.ResponseWriter, r *http.Request) error {
 	// A signed-in browser links the pending identity instead. A stale tab
 	// must not swap it into a new account, so refuse before using the record
 	// up.
-	data, err := a.sessions.Get(r)
+	data, err := a.Sessions.Get(r)
 	if err != nil {
 		return err
 	}
@@ -318,7 +315,7 @@ func (a *API) signUpPendingOAuth(w http.ResponseWriter, r *http.Request) error {
 	}
 	token := a.cookies.OAuthPendingLink(r)
 	a.cookies.ClearOAuthPendingLink(w)
-	signIn, callbackURL, err := a.identity.SignUpPendingOAuth(r.Context(), r, token)
+	signIn, callbackURL, err := a.Identity.SignUpPendingOAuth(r.Context(), r, token)
 	if err != nil {
 		return err
 	}

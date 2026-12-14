@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -49,6 +51,65 @@ type Querier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
+// Collect runs a query and reads all rows, closing them even if a scan
+// fails. Like pgx.CollectRows, it returns an empty slice for no matches.
+func Collect[T any](ctx context.Context, q Querier, read pgx.RowToFunc[T], sql string, args ...any) ([]T, error) {
+	rows, err := q.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, read)
+}
+
+// ForEach scans successive rows into the same targets, calling visit after
+// each successful scan. Values that escape visit must outlive the next scan.
+func ForEach(ctx context.Context, q Querier, targets []any, visit func(), sql string, args ...any) error {
+	rows, err := q.Query(ctx, sql, args...)
+	if err != nil {
+		return err
+	}
+	_, err = pgx.ForEachRow(rows, targets, func() error {
+		visit()
+		return nil
+	})
+	return err
+}
+
+// Scan reads a row using the same column targets as QueryRow.
+func Scan[T any](targets func(*T) []any) pgx.RowToFunc[T] {
+	return func(row pgx.CollectableRow) (T, error) {
+		var value T
+		err := row.Scan(targets(&value)...)
+		return value, err
+	}
+}
+
+// NullIfEmpty maps an optional string to SQL NULL when it has no value.
+func NullIfEmpty(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+// CopyString saves a wire value before pgx reuses its buffer. The builder
+// only appends, so subsequent reads leave previously returned strings intact.
+func CopyString(dst *strings.Builder, value []byte) string {
+	if len(value) == 0 {
+		return ""
+	}
+	start := dst.Len()
+	dst.Write(value)
+	return dst.String()[start:]
+}
+
+// Timestamp converts PostgreSQL microseconds since 2000-01-01. It uses
+// time.Local like pgx's binary decoder. Callers handle infinity separately.
+func Timestamp(micros int64) time.Time {
+	const epoch = 946684800
+	return time.Unix(epoch+micros/1e6, (micros%1e6)*1e3)
+}
+
 // Tx runs fn in a transaction, committing when it returns nil and rolling
 // back otherwise (including on panic).
 func Tx(ctx context.Context, pool *pgxpool.Pool, fn func(tx pgx.Tx) error) error {
@@ -82,8 +143,7 @@ const (
 
 // ErrorCode returns the SQLSTATE of a Postgres error, or "".
 func ErrorCode(err error) string {
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) {
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
 		return pgErr.Code
 	}
 	return ""
@@ -92,17 +152,7 @@ func ErrorCode(err error) string {
 // IsUniqueViolation reports a unique-constraint failure. With constraint
 // names given, it matches only those constraints.
 func IsUniqueViolation(err error, constraints ...string) bool {
-	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) || pgErr.Code != CodeUniqueViolation {
-		return false
-	}
-	if len(constraints) == 0 {
-		return true
-	}
-	for _, name := range constraints {
-		if pgErr.ConstraintName == name {
-			return true
-		}
-	}
-	return false
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	return ok && pgErr.Code == CodeUniqueViolation &&
+		(len(constraints) == 0 || slices.Contains(constraints, pgErr.ConstraintName))
 }

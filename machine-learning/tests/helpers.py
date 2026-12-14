@@ -5,12 +5,16 @@ from __future__ import annotations
 import json
 import shutil
 import threading
+import time
+from collections.abc import Callable
 from io import BytesIO
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import onnx
+from fastapi.testclient import TestClient
+from httpx import Response
 from huggingface_hub import errors as hf_errors
 from onnx import TensorProto, helper, numpy_helper
 from PIL import Image
@@ -29,8 +33,7 @@ def make_settings(cache_root: Path, **overrides: Any) -> Settings:
         "machine_learning_model_ttl": 0,
         "hf_hub_offline": False,
     }
-    values.update(overrides)
-    return Settings(**values)
+    return Settings(**(values | overrides))
 
 
 def write_test_model_bundle(
@@ -186,6 +189,29 @@ def make_image_bytes(
     buf = BytesIO()
     img.save(buf, format=fmt)
     return buf.getvalue()
+
+
+RED_PNG = make_image_bytes((255, 0, 0))
+
+
+def prediction_data(**detection: Any) -> dict[str, str]:
+    return {"entries": json.dumps({"game-classification": {"detection": detection}})}
+
+
+def predict(
+    client: TestClient, name: str | None = None, *, image: bytes = RED_PNG
+) -> Response:
+    data = prediction_data(modelName=name) if name is not None else {}
+    return client.post(
+        "/predict", data=data, files={"images": ("frame.png", image, "image/png")}
+    )
+
+
+def wait_until(condition: Callable[[], bool], *, timeout: float = 5.0) -> None:
+    deadline = time.monotonic() + timeout
+    while not condition():
+        assert time.monotonic() < deadline, "condition was not met in time"
+        time.sleep(0.01)
 
 
 def hub_error(error_type: type[Exception], message: str) -> Exception:

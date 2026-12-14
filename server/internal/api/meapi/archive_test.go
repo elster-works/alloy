@@ -14,8 +14,8 @@ import (
 
 func TestDownloadMyClipsArchive(t *testing.T) {
 	f := newFixture(t, nil)
-	user, client := f.user(testutil.UserOptions{})
-	other, _ := f.user(testutil.UserOptions{})
+	user, client := f.NewUser(testutil.UserOptions{})
+	other, _ := f.NewUser(testutil.UserOptions{})
 	base := time.Now().Add(-time.Hour)
 
 	put := func(clipID, name string, data []byte) string {
@@ -48,14 +48,14 @@ func TestDownloadMyClipsArchive(t *testing.T) {
 		case c.noSource:
 		case c.stored:
 			key := put(id, "source.bin", c.data)
-			f.exec(`update clip set source_key = $2, source_content_type = $3 where id = $1`, id, key, c.contentType)
+			f.Exec(`update clip set source_key = $2, source_content_type = $3 where id = $1`, id, key, c.contentType)
 		default:
-			f.exec(`update clip set source_key = $2, source_content_type = $3 where id = $1`,
+			f.Exec(`update clip set source_key = $2, source_content_type = $3 where id = $1`,
 				id, storage.ClipAssetDir(id)+"/source.jpg", c.contentType)
 		}
 	}
 	theirs := f.insertClip(other.ID, "theirs", "", "", 0, base)
-	f.exec(`update clip set source_key = $2, source_content_type = 'video/mp4' where id = $1`, theirs, put(theirs, "source.mp4", []byte("x")))
+	f.Exec(`update clip set source_key = $2, source_content_type = 'video/mp4' where id = $1`, theirs, put(theirs, "source.mp4", []byte("x")))
 
 	res := spectest.Check(t, client.Get("/api/v1/me/clips/archive").Expect(t, 200), "downloadMyClipsArchive")
 	if ct := res.Header.Get("Content-Type"); ct != "application/zip" {
@@ -101,9 +101,7 @@ func TestDownloadMyClipsArchive(t *testing.T) {
 			t.Fatalf("entry %s: method %d flags %#x", file.Name, file.Method, file.Flags)
 		}
 		rc, err := file.Open()
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, err)
 		data, err := io.ReadAll(rc) // checks the CRC too
 		rc.Close()
 		if err != nil {
@@ -115,14 +113,14 @@ func TestDownloadMyClipsArchive(t *testing.T) {
 	}
 
 	// A user without clips gets an empty, valid archive.
-	_, empty := f.user(testutil.UserOptions{})
+	_, empty := f.NewUser(testutil.UserOptions{})
 	res = spectest.Check(t, empty.Get("/api/v1/me/clips/archive").Expect(t, 200), "downloadMyClipsArchive")
 	zr, err = zip.NewReader(bytes.NewReader(res.Body), int64(len(res.Body)))
 	if err != nil || len(zr.File) != 0 {
 		t.Fatalf("empty archive: %v, %d entries", err, len(zr.File))
 	}
 
-	spectest.Check(t, f.anon.Get("/api/v1/me/clips/archive").Expect(t, 401), "downloadMyClipsArchive")
-	_, disabled := f.user(testutil.UserOptions{Status: "disabled"})
+	spectest.Check(t, f.Client.Get("/api/v1/me/clips/archive").Expect(t, 401), "downloadMyClipsArchive")
+	_, disabled := f.NewUser(testutil.UserOptions{Status: "disabled"})
 	spectest.Check(t, disabled.Get("/api/v1/me/clips/archive").Expect(t, 403), "downloadMyClipsArchive")
 }

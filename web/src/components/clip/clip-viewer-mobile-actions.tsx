@@ -7,8 +7,9 @@ import {
 } from "@/components/app/mobile-drawer-surface"
 import { t } from "@/i18n"
 import { userProfileHref } from "@/lib/app-paths"
-import type { UserAvatar } from "@/lib/user-display"
-import { Avatar, AvatarFallback, AvatarImage } from "@/ui/components/avatar"
+import { clipAuthor } from "@/lib/clip-format"
+import type { ClipRow } from "@/lib/clip-queries"
+import { TintedAvatar } from "@/ui/components/avatar"
 import {
   Drawer,
   DrawerClose,
@@ -29,26 +30,20 @@ import {
 } from "@/ui/icons"
 import { cn } from "@/ui/lib/utils"
 
-type ClipAuthorLinkProps = {
-  handle: string
-  avatar: UserAvatar
-  avatarStyle: JSX.CSSProperties
-  author: string
-  size: "sm" | "md" | "lg"
+export function ClipAuthorLink(props: {
+  row: ClipRow
   class: string
   textClassName: string
-}
-
-export function ClipAuthorLink(props: ClipAuthorLinkProps) {
+}) {
+  const handle = () => props.row.authorUsername
   return (
-    <a href={userProfileHref(props.handle)} class={props.class}>
-      <Avatar size={props.size} style={props.avatarStyle}>
-        <Show when={props.avatar.src}>
-          {(src) => <AvatarImage src={src()} alt={props.author} />}
-        </Show>
-        <AvatarFallback style={props.avatarStyle} />
-      </Avatar>
-      <span class={props.textClassName}>{props.handle}</span>
+    <a href={userProfileHref(handle())} class={props.class}>
+      <TintedAvatar
+        size="md"
+        avatar={clipAuthor(props.row).avatar}
+        alt={handle()}
+      />
+      <span class={props.textClassName}>{handle()}</span>
     </a>
   )
 }

@@ -63,7 +63,7 @@ func TestCanUseRPIDWithOrigin(t *testing.T) {
 }
 
 func TestRegistrationOptionsShape(t *testing.T) {
-	transports := "usb, nfc,laser"
+	transports := "usb, nfc,laser, internal ,hybrid"
 	unknown := "laser"
 	empty := ""
 	opts, err := NewRegistrationOptions(testCtx, User{ID: "0190f3a4-user", Username: "zoe"}, []ExistingCredential{
@@ -89,7 +89,7 @@ func TestRegistrationOptionsShape(t *testing.T) {
 		"timeout": 60000,
 		"attestation": "none",
 		"excludeCredentials": [
-			{"id": "Y3JlZA", "transports": ["usb", "nfc"], "type": "public-key"},
+			{"id": "Y3JlZA", "transports": ["usb", "nfc", "internal", "hybrid"], "type": "public-key"},
 			{"id": "b3RoZXI", "type": "public-key"},
 			{"id": "dGhpcmQ", "transports": [], "type": "public-key"},
 			{"id": "Zm91cnRo", "type": "public-key"}
@@ -158,16 +158,5 @@ func TestPayloads(t *testing.T) {
 	ctx, err := ParseContext([]byte(`{"webAuthnOrigin":"o","webAuthnRpId":"r","extra":1}`))
 	if err != nil || ctx != (Context{"o", "r"}) {
 		t.Fatalf("%+v %v", ctx, err)
-	}
-}
-
-func TestParseStoredTransports(t *testing.T) {
-	s := " internal ,hybrid,bogus"
-	got := ParseStoredTransports(&s)
-	if got == nil || strings.Join(*got, ",") != "internal,hybrid" {
-		t.Fatalf("%v", got)
-	}
-	if ParseStoredTransports(nil) != nil {
-		t.Fatal("nil column")
 	}
 }

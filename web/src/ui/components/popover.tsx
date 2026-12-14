@@ -1,16 +1,13 @@
-import type { ComponentProps, JSX } from "@solidjs/web"
+import type { ComponentProps } from "@solidjs/web"
 import type { Anchor } from "@ui-sdk/core"
 import {
-  Popover as PopoverPrimitive,
   PopoverContent as PopoverContentPrimitive,
   PopoverTitle as PopoverTitlePrimitive,
-  PopoverTrigger as PopoverTriggerPrimitive,
 } from "@ui-sdk/solid/popover"
 import { omit } from "solid-js"
 
-import { cn } from "@/ui/lib/utils"
-
-type ClassProp = { class?: string }
+import { divSlot, styledProps } from "@/ui/lib/styled"
+import { cn, type WithClass } from "@/ui/lib/utils"
 
 /**
  * Menu, select, popover and tooltip timing: the shared fast duration and
@@ -44,25 +41,13 @@ function resolveAnchor(
   }
 }
 
-function PopoverRoot(props: ComponentProps<typeof PopoverPrimitive>) {
-  return <PopoverPrimitive {...props} />
+type PopoverContentProps = WithClass<
+  Omit<ComponentProps<typeof PopoverContentPrimitive>, "anchor" | "container">
+> & {
+  anchor?: PopupAnchor
+  /** Renders the popup into this element, like the player while fullscreen. */
+  portalContainer?: ComponentProps<typeof PopoverContentPrimitive>["container"]
 }
-
-function PopoverTrigger(props: ComponentProps<typeof PopoverTriggerPrimitive>) {
-  return <PopoverTriggerPrimitive {...props} />
-}
-
-type PopoverContentProps = Omit<
-  ComponentProps<typeof PopoverContentPrimitive>,
-  "class" | "anchor" | "container"
-> &
-  ClassProp & {
-    anchor?: PopupAnchor
-    /** Renders the popup into this element, like the player while fullscreen. */
-    portalContainer?: ComponentProps<
-      typeof PopoverContentPrimitive
-    >["container"]
-  }
 
 function PopoverContent(props: PopoverContentProps) {
   const rest = omit(
@@ -93,36 +78,18 @@ function PopoverContent(props: PopoverContentProps) {
   )
 }
 
-function PopoverHeader(props: JSX.HTMLAttributes<HTMLDivElement>) {
-  const rest = omit(props, "class")
-  return (
-    <div
-      data-slot="popover-header"
-      class={cn(
-        "border-border flex min-h-10 shrink-0 items-center justify-between gap-3 border-b px-3 py-1.5 text-sm",
-        props.class,
-      )}
-      {...rest}
-    />
-  )
-}
+const PopoverHeader = divSlot(
+  "popover-header",
+  "border-border flex min-h-10 shrink-0 items-center justify-between gap-3 border-b px-3 py-1.5 text-sm",
+)
 
 function PopoverTitle(
-  props: Omit<ComponentProps<typeof PopoverTitlePrimitive>, "class"> &
-    ClassProp,
+  props: WithClass<ComponentProps<typeof PopoverTitlePrimitive>>,
 ) {
-  const rest = omit(props, "class")
-  return (
-    <PopoverTitlePrimitive class={cn("font-medium", props.class)} {...rest} />
-  )
+  return <PopoverTitlePrimitive {...styledProps(props, "font-medium")} />
 }
 
-export {
-  PopoverRoot as Popover,
-  PopoverContent,
-  PopoverHeader,
-  PopoverTitle,
-  PopoverTrigger,
-}
+export { Popover, PopoverTrigger } from "@ui-sdk/solid/popover"
+export { PopoverContent, PopoverHeader, PopoverTitle }
 export { POPUP_MOTION_CLASS_NAME, resolveAnchor }
 export type { PopupAnchor }

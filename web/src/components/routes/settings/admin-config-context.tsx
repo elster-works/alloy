@@ -5,11 +5,11 @@ import { createContext, createMemo, createSignal, useContext } from "solid-js"
 
 import { api } from "@/api/client"
 import type { AdminConfig } from "@/api/schema.gen"
-import { createForm, type Form, type FormOptions } from "@/lib/form"
+import { createForm, type Form } from "@/lib/form"
 import { reloadPublicConfig } from "@/lib/public-config"
 import { refreshAfterWrite } from "@/lib/refresh-after-write"
 
-import type { SettingsSaveForm } from "./settings-save-context"
+import { useSettingsSaveBar } from "./settings-save-context"
 
 /** The admin runtime config (`getAdminConfig`). */
 const getAdminConfig = query(() => api.getAdminConfig(), "adminConfig")
@@ -59,95 +59,72 @@ export function useAdminConfigContext(): AdminConfigContextValue {
   return useContext(AdminConfigContext)
 }
 
-interface AdminConfigMutation<TVariables> {
-  /** Saves; a failure lands in `error()`. */
-  mutate: (variables: TVariables) => void
-  /** Saves and resolves with the saved config; rejects on failure. */
-  mutateAsync: (variables: TVariables) => Promise<AdminConfig>
-  isPending: Accessor<boolean>
-  /** The variables of the save in flight, or of the last one. */
-  variables: Accessor<TVariables | undefined>
-  /** The last save's failure, cleared when the next save starts. */
-  error: Accessor<unknown>
-}
-
-/**
- * Saves part of the runtime config. The server answers with the whole config,
- * which replaces the copy the panels read. `authConfigChanged` also
- * refreshes the public auth config the rest of the app reads.
- */
-export function useAdminConfigMutation<TVariables>(
-  mutationFn: (variables: TVariables) => Promise<AdminConfig>,
-  options: ApplyOptions = {},
-): AdminConfigMutation<TVariables> {
-  const context = useContext(AdminConfigContext)
-  const [isPending, setPending] = createSignal(false)
-  const [variables, setVariables] = createSignal<TVariables | undefined>()
+/** Immediate switches update public config as soon as the server accepts them. */
+export function useAdminToggle<T>(save: (change: T) => Promise<AdminConfig>) {
+  const { apply } = useAdminConfigContext()
+  const [pending, setPending] = createSignal<T>()
   const [error, setError] = createSignal<unknown>(null)
 
-  const mutateAsync = async (next: TVariables): Promise<AdminConfig> => {
-    // A function value would be read as an updater.
-    setVariables(() => next)
+  async function toggle(change: T) {
+    if (pending() !== undefined) return
+    setPending(() => change)
     setError(null)
-    setPending(true)
     try {
-      const updated = await mutationFn(next)
-      context.apply(updated, options)
-      return updated
+      apply(await save(change), { authConfigChanged: true })
     } catch (cause) {
       setError(() => cause)
-      throw cause
     } finally {
-      setPending(false)
+      setPending(undefined)
     }
   }
 
-  return {
-    mutate: (next) => {
-      mutateAsync(next).catch(() => {
-        // Reported through `error()`.
-      })
-    },
-    mutateAsync,
-    isPending,
-    variables,
-    error,
-  }
+  return { toggle, pending, error }
 }
 
-interface SavedForm<Values> {
-  /** The current form; a new one replaces it when the saved slice changes. */
-  form: Accessor<Form<Values>>
-  /** A stable handle on the current form, for `useSettingsSaveBar`. */
-  saveForm: SettingsSaveForm
+interface AdminFormOptions<Values> extends ApplyOptions {
+  draft: (config: AdminConfig) => Values
+  save: (values: Values) => Promise<AdminConfig>
+  afterSave?: () => void
+  /** Override the raw comparison when the server normalizes draft values. */
+  dirty?: (values: Values) => boolean
+  validate?: (values: Values) => string | null
 }
 
 /**
- * A settings form over one slice of the saved config. The form starts from
- * the slice and is built again whenever the slice changes (the save's
- * answer, a refetch), so it always compares with and discards to the saved
- * values. A save elsewhere that leaves the slice equal (another panel, a
- * switch in the same panel) keeps its edits.
+ * Each form owns one slice of the config. Rebuild only when that slice
+ * changes, so an unrelated save (including an immediate switch) keeps edits.
+ * A successful save also resets the draft when normalization left the saved
+ * value unchanged.
  */
-export function createSavedForm<Values extends object>(
-  saved: () => Values,
-  options: Omit<FormOptions<Values>, "defaultValues">,
-): SavedForm<Values> {
-  const defaults = createMemo(saved, {
+export function createAdminForm<Values extends object>(
+  options: AdminFormOptions<Values>,
+) {
+  const { config, apply } = useAdminConfigContext()
+  const defaults = createMemo(() => options.draft(config()), {
     equals: (a, b) => JSON.stringify(a) === JSON.stringify(b),
   })
   const form = createMemo(() =>
-    createForm({ ...options, defaultValues: defaults() }),
+    createForm({
+      defaultValues: defaults(),
+      onSubmit: async (value, current) => {
+        const error = options.validate?.(value)
+        if (error) throw new Error(error)
+        const updated = await options.save(value)
+        apply(updated, options)
+        current.reset(options.draft(updated))
+        options.afterSave?.()
+      },
+    }),
   )
-  return {
-    form,
-    saveForm: {
-      handleSubmit: () => form().handleSubmit(),
-      reset: () => form().reset(),
-      submitError: () => form().submitError(),
-      isSubmitting: () => form().isSubmitting(),
-    },
-  }
+  const values = () => form().values
+  const setValue: Form<Values>["setValue"] = (key, value) =>
+    form().setValue(key, value)
+  const valid = createMemo(() => !options.validate?.(values()))
+  useSettingsSaveBar(form, {
+    dirty: () => options.dirty?.(values()) ?? form().isDirty(),
+    valid,
+  })
+  return { values, setValue, valid, saving: () => form().isSubmitting() }
 }
 
 /**

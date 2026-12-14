@@ -209,18 +209,17 @@ type identifyResult struct {
 func identified(t *testing.T, res *testutil.Response) identifyResult {
 	t.Helper()
 	spectest.Check(t, res.Expect(t, 200), "identifyGame")
-	var out identifyResult
-	res.JSON(t, &out)
+	out := testutil.ReadJSON[identifyResult](t, res)
 	return out
 }
 
 func TestIdentifyGameDisabled(t *testing.T) {
 	t.Parallel()
 	f := setup(t, false)
-	w := seed(t, f.pool)
-	expectError(t, identify(t, f.as(t, w.carol), jpegFrame), "identifyGame", 503, "game_identification_disabled")
+	w := seed(t, f.Pool)
+	spectest.CheckError(t, identify(t, f.SignedIn(w.carol.ID), jpegFrame), "identifyGame", 503, "game_identification_disabled")
 	// The session is checked first.
-	expectError(t, identify(t, f.client, jpegFrame), "identifyGame", 401, "unauthorized")
+	spectest.CheckError(t, identify(t, f.Client, jpegFrame), "identifyGame", 401, "unauthorized")
 }
 
 // The classifier and its model are admin settings: a saved change applies to
@@ -229,14 +228,12 @@ func TestIdentifyGameFollowsSettings(t *testing.T) {
 	t.Parallel()
 	first, second := newFakeML(t), newFakeML(t)
 	f := setup(t, false)
-	w := seed(t, f.pool)
-	carol := f.as(t, w.carol)
+	w := seed(t, f.Pool)
+	carol := f.SignedIn(w.carol.ID)
 	save := func(body string) {
 		t.Helper()
 		var req config.GameIdentificationRequest
-		if err := json.Unmarshal([]byte(body), &req); err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, json.Unmarshal([]byte(body), &req))
 		if _, err := f.config.UpdateGameIdentification(context.Background(), req); err != nil {
 			t.Fatalf("save %s: %v", body, err)
 		}
@@ -249,7 +246,7 @@ func TestIdentifyGameFollowsSettings(t *testing.T) {
 	}
 	disabled := func() {
 		t.Helper()
-		expectError(t, identify(t, carol, jpegFrame), "identifyGame", 503, "game_identification_disabled")
+		spectest.CheckError(t, identify(t, carol, jpegFrame), "identifyGame", 503, "game_identification_disabled")
 	}
 
 	// Enabled by default, but without a classifier URL.
@@ -275,7 +272,7 @@ func TestIdentifyGameFollowsSettings(t *testing.T) {
 
 	// A classifier that is gone is an outage, not "disabled".
 	second.server.Close()
-	expectError(t, identify(t, carol, jpegFrame), "identifyGame", 503, "upstream_unavailable")
+	spectest.CheckError(t, identify(t, carol, jpegFrame), "identifyGame", 503, "upstream_unavailable")
 
 	save(`{"url":null}`)
 	disabled()
@@ -285,13 +282,13 @@ func TestIdentifyGameRequestValidation(t *testing.T) {
 	t.Parallel()
 	classifier := newFakeML(t)
 	f := setupWith(t, false, classifier.server.URL, 5*time.Second)
-	w := seed(t, f.pool)
-	carol := f.as(t, w.carol)
+	w := seed(t, f.Pool)
+	carol := f.SignedIn(w.carol.ID)
 
-	expectError(t, identify(t, f.client, jpegFrame), "identifyGame", 401, "unauthorized")
-	expectError(t, identify(t, f.as(t, w.dave), jpegFrame), "identifyGame", 403, "forbidden")
-	expectError(t, carol.Do("POST", identifyPath, map[string]any{"frames": []string{}}), "identifyGame", 415, "unsupported_media_type")
-	expectError(t, carol.Do("POST", identifyPath, strings.NewReader("--x\r\nbroken"), "Content-Type", "multipart/form-data; boundary=x"),
+	spectest.CheckError(t, identify(t, f.Client, jpegFrame), "identifyGame", 401, "unauthorized")
+	spectest.CheckError(t, identify(t, f.SignedIn(w.dave.ID), jpegFrame), "identifyGame", 403, "forbidden")
+	spectest.CheckError(t, carol.Do("POST", identifyPath, map[string]any{"frames": []string{}}), "identifyGame", 415, "unsupported_media_type")
+	spectest.CheckError(t, carol.Do("POST", identifyPath, strings.NewReader("--x\r\nbroken"), "Content-Type", "multipart/form-data; boundary=x"),
 		"identifyGame", 400, "bad_request")
 
 	oversized := append(pngImage(64, 64), make([]byte, identifyMaxFrameBytes)...)
@@ -314,7 +311,9 @@ func TestIdentifyGameRequestValidation(t *testing.T) {
 		{"second frame bad", []formPart{jpegFrame, frame("image/webp", pngImage(8, 8)), jpegFrame}, "invalid_image"},
 	}
 	for _, tt := range tests {
-		expectError(t, identify(t, carol, tt.parts...), "identifyGame", 400, tt.code)
+		t.Run(tt.name, func(t *testing.T) {
+			spectest.CheckError(t, identify(t, carol, tt.parts...), "identifyGame", 400, tt.code)
+		})
 	}
 	if calls, _ := classifier.seen(); calls != 0 {
 		t.Fatalf("the classifier was asked %d times about refused requests", calls)
@@ -322,7 +321,7 @@ func TestIdentifyGameRequestValidation(t *testing.T) {
 
 	// The limits themselves are accepted: five frames, each type, the pixel
 	// cap, a frame of exactly 2 MiB, and parts that are not frames.
-	bob := f.as(t, w.bob)
+	bob := f.SignedIn(w.bob.ID)
 	atLimit := append(pngImage(64, 64), make([]byte, identifyMaxFrameBytes)...)[:identifyMaxFrameBytes]
 	identified(t, identify(t, bob,
 		frame("image/jpeg", jpegImage(1920, 1080)),
@@ -339,16 +338,16 @@ func TestIdentifyGameRequestValidation(t *testing.T) {
 	// A body over 10 MiB is refused whatever it holds, here a bad frame
 	// followed by padding.
 	padding := formPart{field: "padding", data: make([]byte, identifyMaxBodyBytes)}
-	expectError(t, identify(t, bob, frame("image/png", []byte("bad")), padding), "identifyGame", 413, "payload_too_large")
-	expectError(t, identify(t, bob, append(repeat(frame("image/png", atLimit), 5), jpegFrame)...), "identifyGame", 413, "payload_too_large")
+	spectest.CheckError(t, identify(t, bob, frame("image/png", []byte("bad")), padding), "identifyGame", 413, "payload_too_large")
+	spectest.CheckError(t, identify(t, bob, append(repeat(frame("image/png", atLimit), 5), jpegFrame)...), "identifyGame", 413, "payload_too_large")
 }
 
 func TestIdentifyGameMatching(t *testing.T) {
 	t.Parallel()
 	classifier := newFakeML(t)
 	f := setupWith(t, false, classifier.server.URL, 5*time.Second)
-	w := seed(t, f.pool)
-	carol := f.as(t, w.carol)
+	w := seed(t, f.Pool)
+	carol := f.SignedIn(w.carol.ID)
 
 	// Out of distribution: no suggestions, even if the classifier listed some.
 	for _, body := range []string{classification(true), classification(true, prediction("alpha-strike", "Alpha Strike", 0.2))} {
@@ -366,14 +365,14 @@ func TestIdentifyGameMatching(t *testing.T) {
 	}
 
 	// Found only after normalization: the catalogue name carries a mark.
-	betaTwo := insertGame(t, f.pool, nil, "custom", "Beta Quest II®", "beta-quest-ii")
-	f.sgdb.data("/search/autocomplete/Celeste", `[
+	betaTwo := insertGame(t, f.Pool, nil, "custom", "Beta Quest II®", "beta-quest-ii")
+	f.sgdb.Data("/search/autocomplete/Celeste", `[
 		{"id": 901, "name": "Celeste Classic"},
 		{"id": 900, "name": "Celeste", "release_date": 1516838400, "types": ["game"], "verified": true}]`)
-	f.sgdb.data("/icons/game/900", `[{"id": 1, "url": "https://cdn2.steamgriddb.com/icon/celeste.png"}]`)
-	f.sgdb.data("/search/autocomplete/Counter-Strike%202", `[{"id": 910, "name": "Counter-Strike"}, {"id": 911, "name": "CS2"}]`)
-	f.sgdb.data("/logos/game/911", `[{"id": 2, "url": "https://cdn2.steamgriddb.com/logo/cs2.png"}]`)
-	f.sgdb.status("/search/autocomplete/Outage", 500)
+	f.sgdb.Data("/icons/game/900", `[{"id": 1, "url": "https://cdn2.steamgriddb.com/icon/celeste.png"}]`)
+	f.sgdb.Data("/search/autocomplete/Counter-Strike%202", `[{"id": 910, "name": "Counter-Strike"}, {"id": 911, "name": "CS2"}]`)
+	f.sgdb.Data("/logos/game/911", `[{"id": 2, "url": "https://cdn2.steamgriddb.com/logo/cs2.png"}]`)
+	f.sgdb.Status("/search/autocomplete/Outage", 500)
 	classifier.answer(200, classification(false,
 		`{"slug":"alpha-strike","name":"ALPHA STRIKE","steamAppId":730,"score":0.61,"aliases":[]}`,
 		prediction("beta-quest-2", "beta quest ii", 0.2),
@@ -381,13 +380,7 @@ func TestIdentifyGameMatching(t *testing.T) {
 		prediction("counter-strike-2", "Counter-Strike 2", 0.05, "CS2"),
 		prediction("outage", "Outage", 0.02),
 	))
-	gameRows := func() (n int) {
-		t.Helper()
-		if err := f.pool.QueryRow(context.Background(), `select count(*) from game`).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		return n
-	}
+	gameRows := func() int { return f.Count(`select count(*) from game`) }
 	before := gameRows()
 	out := identified(t, identify(t, carol, jpegFrame, jpegFrame))
 	if _, frames := classifier.seen(); frames != 2 {
@@ -422,7 +415,7 @@ func TestIdentifyGameMatching(t *testing.T) {
 
 	// Nothing found anywhere, a catalogue match through an alias, and the
 	// best-ranked SteamGridDB result when no name matches.
-	f.sgdb.data("/search/autocomplete/Obscure", `[{"id": 920, "name": "Something Else"}, {"id": 921, "name": "Another"}]`)
+	f.sgdb.Data("/search/autocomplete/Obscure", `[{"id": 920, "name": "Something Else"}, {"id": 921, "name": "Another"}]`)
 	classifier.answer(200, classification(false,
 		prediction("unknown", "Unknown Game", 0.5),
 		prediction("gamma-2", "Gamma II", 0.3, "Gamma"),
@@ -454,8 +447,8 @@ func TestIdentifyGameClassifierFailures(t *testing.T) {
 	t.Parallel()
 	classifier := newFakeML(t)
 	f := setupWith(t, false, classifier.server.URL, 5*time.Second)
-	w := seed(t, f.pool)
-	carol := f.as(t, w.carol)
+	w := seed(t, f.Pool)
+	carol := f.SignedIn(w.carol.ID)
 
 	tests := []struct {
 		status int
@@ -473,7 +466,7 @@ func TestIdentifyGameClassifierFailures(t *testing.T) {
 	for _, tt := range tests {
 		classifier.answer(tt.status, tt.body)
 		res := identify(t, carol, jpegFrame)
-		expectError(t, res, "identifyGame", tt.want, tt.code)
+		spectest.CheckError(t, res, "identifyGame", tt.want, tt.code)
 		// The classifier's own words stay in the log.
 		if strings.Contains(string(res.Body), "detail") || strings.Contains(string(res.Body), "Model") {
 			t.Errorf("response leaks the classifier's answer: %s", res.Body)
@@ -490,20 +483,20 @@ func TestIdentifyGameClassifierFailures(t *testing.T) {
 	}))
 	t.Cleanup(stalled.Close)
 	slow := setupWith(t, false, stalled.URL, 100*time.Millisecond)
-	user := testutil.CreateUser(t, slow.pool, testutil.UserOptions{})
-	expectError(t, identify(t, slow.as(t, user), jpegFrame), "identifyGame", 503, "upstream_unavailable")
+	user := testutil.CreateUser(t, slow.Pool, testutil.UserOptions{})
+	spectest.CheckError(t, identify(t, slow.SignedIn(user.ID), jpegFrame), "identifyGame", 503, "upstream_unavailable")
 
 	// And one that is not there at all.
 	stalled.Close()
-	expectError(t, identify(t, slow.as(t, user), jpegFrame), "identifyGame", 503, "upstream_unavailable")
+	spectest.CheckError(t, identify(t, slow.SignedIn(user.ID), jpegFrame), "identifyGame", 503, "upstream_unavailable")
 }
 
 func TestIdentifyGameRateLimit(t *testing.T) {
 	t.Parallel()
 	classifier := newFakeML(t)
 	f := setupWith(t, false, classifier.server.URL, 5*time.Second)
-	w := seed(t, f.pool)
-	carol := f.as(t, w.carol)
+	w := seed(t, f.Pool)
+	carol := f.SignedIn(w.carol.ID)
 
 	// 20 per minute per viewer, counted whatever the outcome.
 	for i := range 20 {
@@ -512,10 +505,10 @@ func TestIdentifyGameRateLimit(t *testing.T) {
 		}
 	}
 	limited := identify(t, carol, jpegFrame)
-	expectError(t, limited, "identifyGame", 429, "rate_limited")
+	spectest.CheckError(t, limited, "identifyGame", 429, "rate_limited")
 	if limited.Header.Get("Retry-After") == "" {
 		t.Error("no Retry-After on the 429")
 	}
 	// Another viewer has their own bucket.
-	identified(t, identify(t, f.as(t, w.bob), jpegFrame))
+	identified(t, identify(t, f.SignedIn(w.bob.ID), jpegFrame))
 }

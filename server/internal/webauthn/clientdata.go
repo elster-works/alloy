@@ -35,37 +35,61 @@ func isBase64URL(s string) bool {
 
 func encodeBase64URL(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 
-// clientData holds the clientDataJSON members the verifier reads. Keep the original
-// JSON types until each field is validated.
+const (
+	createType = "webauthn.create"
+	getType    = "webauthn.get"
+)
+
+// Keep the exact client bytes for the signature, including any leading BOM.
+// Token binding is checked separately because the ceremonies differ.
 type clientData struct {
-	typ          json.RawMessage
-	challenge    json.RawMessage
-	origin       json.RawMessage
+	raw          []byte
 	tokenBinding json.RawMessage
-	crossOrigin  json.RawMessage
-	topOrigin    json.RawMessage
 }
 
-func decodeClientData(encoded string) (clientData, []byte, error) {
-	raw, ok := decodeBase64URL(encoded)
+func (r *credentialResponse) checkClient(expected, challenge string, ctx Context) (*clientData, error) {
+	if r.ID == "" {
+		return nil, verificationErrorf("Missing credential ID")
+	}
+	if r.ID != r.RawID {
+		return nil, verificationErrorf("Credential ID was not base64url-encoded")
+	}
+	if r.Type != publicKeyCredentialType {
+		return nil, verificationErrorf(`Unexpected credential type, expected "public-key"`)
+	}
+
+	raw, ok := decodeBase64URL(r.ClientDataJSON)
 	if !ok {
-		return clientData{}, nil, verificationErrorf("clientDataJSON was not base64url")
+		return nil, verificationErrorf("clientDataJSON was not base64url")
 	}
-	// TextDecoder dropped a leading byte order mark before JSON.parse.
-	text := bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf})
+	// A map keeps the member names case-sensitive and their original JSON types.
 	var members map[string]json.RawMessage
+	text := bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf})
 	if err := json.Unmarshal(text, &members); err != nil || members == nil {
-		return clientData{}, nil, verificationErrorf("clientDataJSON was not a JSON object")
+		return nil, verificationErrorf("clientDataJSON was not a JSON object")
 	}
-	// Keys match exactly; encoding/json would fold case for struct fields.
-	return clientData{
-		typ:          members["type"],
-		challenge:    members["challenge"],
-		origin:       members["origin"],
-		tokenBinding: members["tokenBinding"],
-		crossOrigin:  members["crossOrigin"],
-		topOrigin:    members["topOrigin"],
-	}, raw, nil
+
+	kind := "registration"
+	if expected == getType {
+		kind = "authentication"
+	}
+	if !jsonEquals(members["type"], expected) {
+		return nil, verificationErrorf("Unexpected %s response type", kind)
+	}
+	if !jsonEquals(members["challenge"], challenge) {
+		return nil, verificationErrorf("Unexpected %s response challenge", kind)
+	}
+	// Only assertions check the top origin. Safari may omit it.
+	if expected == getType && jsonTruthy(members["topOrigin"]) {
+		if jsonTruthy(members["crossOrigin"]) {
+			return nil, verificationErrorf("Detected cross-origin authentication response")
+		}
+		return nil, verificationErrorf("Unexpected top origin within a non-cross-origin authentication response")
+	}
+	if !jsonEquals(members["origin"], ctx.Origin) {
+		return nil, verificationErrorf("Unexpected %s response origin, expected %q", kind, ctx.Origin)
+	}
+	return &clientData{raw: raw, tokenBinding: members["tokenBinding"]}, nil
 }
 
 // jsonString returns the string a member holds, if it is one.
@@ -112,7 +136,8 @@ func jsonTruthy(raw json.RawMessage) bool {
 // checkTokenBinding validates the optional token binding. The two ceremonies accept
 // different spellings of the third status ("not-supported" at registration,
 // "notSupported" at authentication).
-func checkTokenBinding(raw json.RawMessage, statuses ...string) error {
+func (client *clientData) checkTokenBinding(unsupported string) error {
+	raw := client.tokenBinding
 	if !jsonTruthy(raw) {
 		return nil
 	}
@@ -124,11 +149,9 @@ func checkTokenBinding(raw json.RawMessage, statuses ...string) error {
 	if raw[0] == '{' {
 		_ = json.Unmarshal(raw, &members)
 	}
-	status := members["status"]
-	for _, want := range statuses {
-		if jsonEquals(status, want) {
-			return nil
-		}
+	status, ok := jsonString(members["status"])
+	if !ok || (status != "present" && status != "supported" && status != unsupported) {
+		return verificationErrorf("Unexpected tokenBinding.status value")
 	}
-	return verificationErrorf("Unexpected tokenBinding.status value")
+	return nil
 }

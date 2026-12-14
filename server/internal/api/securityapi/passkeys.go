@@ -2,74 +2,44 @@ package securityapi
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 
+	"github.com/zekurio/alloy/server/internal/api/passkeys"
 	"github.com/zekurio/alloy/server/internal/auth"
 	"github.com/zekurio/alloy/server/internal/httpx"
 	"github.com/zekurio/alloy/server/internal/identity"
 	"github.com/zekurio/alloy/server/internal/webauthn"
 )
 
-// registrationOptions is the WebAuthnRegistrationOptions schema.
-type registrationOptions struct {
-	ChallengeID string                        `json:"challengeId"`
-	Options     *webauthn.RegistrationOptions `json:"options"`
-}
-
 func (a *API) listPasskeys(w http.ResponseWriter, r *http.Request) error {
-	passkeys, err := a.identity.ListPasskeys(r.Context(), auth.ViewerID(r.Context()))
-	if err != nil {
-		return err
-	}
-	return httpx.OK(w, httpx.NewItems(passkeys))
+	items, err := a.Identity.ListPasskeys(r.Context(), auth.ViewerID(r))
+	return httpx.OKResult(w, httpx.NewItems(items), err)
 }
 
 // startPasskeyRegistration does not check whether passkeys are enabled: a
 // user may keep their passkeys current while passkey sign-in is off.
 func (a *API) startPasskeyRegistration(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
-	viewer := &auth.Viewer(ctx).User
-	ceremony, err := webauthn.ChallengeContext(a.publicServerURL, r.Header.Get("Origin"), a.trustedOrigins)
+	viewer := &auth.Viewer(r).User
+	ceremony, err := webauthn.ChallengeContext(a.PublicServerURL, r.Header.Get("Origin"), a.TrustedOrigins)
 	if err != nil {
 		return startFailed(err)
 	}
-	stored, err := a.identity.PasskeyCredentials(ctx, viewer.ID)
+	stored, err := a.Identity.PasskeyCredentials(ctx, viewer.ID)
 	if err != nil {
 		return err
 	}
-	existing := make([]webauthn.ExistingCredential, len(stored))
-	for i := range stored {
-		existing[i] = webauthn.ExistingCredential{ID: stored[i].CredentialID}
-		if len(stored[i].Transports) > 0 {
-			joined := strings.Join(stored[i].Transports, ",")
-			existing[i].Transports = &joined
-		}
-	}
-	options, err := webauthn.NewRegistrationOptions(ceremony,
-		webauthn.User{ID: viewer.ID, Username: viewer.Username}, existing)
+	user := webauthn.User{ID: viewer.ID, Username: viewer.Username}
+	options, err := webauthn.NewRegistrationOptions(ceremony, user, stored)
 	if err != nil {
 		return startFailed(err)
 	}
-	// A payload with only the user id marks the add-a-passkey flow: sign-up
-	// payloads carry a username, passkey links a link id and recovery a
-	// recovery hash, and each flow refuses the others' challenges.
-	userID := viewer.ID
-	id, err := a.challenges.Insert(ctx, a.pool, webauthn.NewChallengeRow{
-		Purpose:    webauthn.PurposeRegistration,
-		Identifier: viewer.ID,
-		Challenge:  options.Challenge,
-		Payload:    webauthn.RegistrationPayload{UserID: &userID, Context: ceremony},
-		// Tied to the account, so deleting it removes the challenge.
-		UserID: viewer.ID,
-		TTL:    webauthn.RegistrationTTL,
-	})
-	if err != nil {
-		return err
-	}
-	return httpx.OK(w, registrationOptions{ChallengeID: id, Options: options})
+	// A user id alone marks a signed-in account adding a passkey.
+	payload := webauthn.RegistrationPayload{UserID: &user.ID, Context: ceremony}
+	out, err := passkeys.Start(ctx, a.Pool, a.Challenges, options, payload)
+	return httpx.OKResult(w, out, err)
 }
 
 // startFailed is the 400 for options that could not be built: a public
@@ -89,7 +59,7 @@ type createPasskeyRequest struct {
 
 func (a *API) createPasskey(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
-	userID := auth.ViewerID(ctx)
+	userID := auth.ViewerID(r)
 
 	var body createPasskeyRequest
 	if err := httpx.DecodeJSON(r, &body); err != nil {
@@ -103,33 +73,9 @@ func (a *API) createPasskey(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 
-	// The challenge is used up before anything else is checked, so any
-	// failure from here on means starting over.
-	challenge, err := a.challenges.Consume(ctx, a.pool, webauthn.ChallengeMatch{
-		Purpose: webauthn.PurposeRegistration,
-		ID:      challengeID,
-	})
-	if errors.Is(err, webauthn.ErrChallengeExpired) {
-		return httpx.BadRequest("Passkey registration expired. Try again.").WithCode("passkey_challenge_expired")
-	}
+	credential, payload, err := passkeys.Finish(ctx, a.Pool, a.Challenges, challengeID, &body.Response)
 	if err != nil {
 		return err
-	}
-	ceremony, err := webauthn.ParseContext(challenge.Payload)
-	if err != nil {
-		return httpx.BadRequest("Passkey challenge payload is invalid.").WithCause(err)
-	}
-	registration, err := webauthn.VerifyRegistration(&body.Response, challenge.Challenge, ceremony)
-	if err != nil {
-		var failed *webauthn.VerificationError
-		if errors.As(err, &failed) {
-			return httpx.BadRequest(failed.Reason).WithCode("passkey_verification_failed")
-		}
-		return err
-	}
-	payload, err := webauthn.ParseRegistrationPayload(challenge.Payload)
-	if err != nil {
-		return httpx.BadRequest("Passkey registration payload is invalid.").WithCause(err)
 	}
 	// Link and recovery registrations finish where their secrets are used
 	// up, and sign-up creates an account; only this account's own
@@ -139,17 +85,7 @@ func (a *API) createPasskey(w http.ResponseWriter, r *http.Request) error {
 		return httpx.BadRequest("Invalid passkey registration request.").WithCode("invalid_passkey_registration")
 	}
 
-	created, err := a.identity.AddPasskey(ctx, userID, identity.PasskeyCredential{
-		// The id from the authenticator data, not the `id` the client
-		// posted.
-		CredentialID: registration.CredentialID,
-		PublicKey:    registration.PublicKey,
-		Counter:      int64(registration.Counter),
-		DeviceType:   registration.DeviceType,
-		BackedUp:     registration.BackedUp,
-		Transports:   registration.Transports,
-		AAGUID:       registration.AAGUID,
-	}, name)
+	created, err := a.Identity.AddPasskey(ctx, userID, credential, name)
 	if err != nil {
 		return err
 	}
@@ -161,11 +97,7 @@ type updatePasskeyRequest struct {
 	Name json.RawMessage `json:"name"`
 }
 
-func (a *API) updatePasskey(w http.ResponseWriter, r *http.Request) error {
-	passkeyID, err := httpx.PathUUID(r, "passkeyId")
-	if err != nil {
-		return err
-	}
+func (a *API) updatePasskey(w http.ResponseWriter, r *http.Request, passkeyID string) error {
 	var body updatePasskeyRequest
 	if err := httpx.DecodeJSON(r, &body); err != nil {
 		return err
@@ -175,22 +107,12 @@ func (a *API) updatePasskey(w http.ResponseWriter, r *http.Request) error {
 	if err := v.Err(); err != nil {
 		return err
 	}
-	updated, err := a.identity.RenamePasskey(r.Context(), auth.ViewerID(r.Context()), passkeyID, name)
-	if err != nil {
-		return err
-	}
-	return httpx.OK(w, updated)
+	updated, err := a.Identity.RenamePasskey(r.Context(), auth.ViewerID(r), passkeyID, name)
+	return httpx.OKResult(w, updated, err)
 }
 
-func (a *API) deletePasskey(w http.ResponseWriter, r *http.Request) error {
-	passkeyID, err := httpx.PathUUID(r, "passkeyId")
-	if err != nil {
-		return err
-	}
-	if err := a.identity.DeletePasskey(r.Context(), auth.ViewerID(r.Context()), passkeyID); err != nil {
-		return err
-	}
-	return httpx.NoContent(w)
+func (a *API) deletePasskey(w http.ResponseWriter, r *http.Request, passkeyID string) error {
+	return httpx.NoContentResult(w, a.Identity.DeletePasskey(r.Context(), auth.ViewerID(r), passkeyID))
 }
 
 // uuidField reads a required uuid string member, lowercased.

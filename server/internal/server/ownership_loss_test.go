@@ -13,14 +13,10 @@ import (
 func TestLostDatabaseOwnership(t *testing.T) {
 	ctx := t.Context()
 	app, err := New(ctx, testutil.Env(t, testutil.DatabaseURL(t), nil), logx.Discard())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	defer app.Close()
 	pid := app.owner.conn.PgConn().PID()
-	if err := app.Start(ctx); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, app.Start(ctx))
 
 	// Terminate only this test's lock session, leaving the query pool healthy.
 	var killed bool
@@ -40,9 +36,7 @@ func TestLostDatabaseOwnership(t *testing.T) {
 func TestOwnershipPingsIdleConnection(t *testing.T) {
 	ctx := t.Context()
 	app, err := New(ctx, testutil.Env(t, testutil.DatabaseURL(t), nil), logx.Discard())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	defer app.Close()
 	pid := int32(app.owner.conn.PgConn().PID())
 	// Observe the lock backend through another session. Two successive queries
@@ -50,9 +44,7 @@ func TestOwnershipPingsIdleConnection(t *testing.T) {
 	lastQuery := func() time.Time {
 		t.Helper()
 		var stamp time.Time
-		if err := app.DB.QueryRow(ctx, "select query_start from pg_stat_activity where pid = $1", pid).Scan(&stamp); err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, app.DB.QueryRow(ctx, "select query_start from pg_stat_activity where pid = $1", pid).Scan(&stamp))
 		return stamp
 	}
 	prev := lastQuery()
@@ -75,17 +67,13 @@ func TestOwnershipPingsIdleConnection(t *testing.T) {
 
 func TestOccupiedPortPreventsWorkerStartup(t *testing.T) {
 	listener, err := net.Listen("tcp", ":0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	defer listener.Close()
 	ctx := t.Context()
 	e := testutil.Env(t, testutil.DatabaseURL(t), nil)
 	e.Port = listener.Addr().(*net.TCPAddr).Port
 	app, err := New(ctx, e, logx.Discard())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	defer app.Close()
 	if err := app.Run(ctx); err == nil || !strings.Contains(err.Error(), "listen on port") {
 		t.Fatalf("expected bind failure, got %v", err)

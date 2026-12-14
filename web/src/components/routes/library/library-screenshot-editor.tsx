@@ -12,7 +12,10 @@ import { clipSourceFileUrl } from "@/lib/clip-urls"
 import { errorMessage } from "@/lib/error-message"
 
 import { BackToLibraryButton } from "./library-editor-shared"
-import { LibraryEntryNavButton } from "./library-entry-navigation"
+import {
+  LibraryEntryButtons,
+  type LibraryNavigation,
+} from "./library-entry-navigation"
 
 export function useLibraryScreenshotEdit(options: {
   row: Accessor<ClipRow>
@@ -84,8 +87,7 @@ type LibraryScreenshotEditState = ReturnType<typeof useLibraryScreenshotEdit>
  * it again (keyed by the source version) when the image changes.
  */
 export function LibraryScreenshotEditor(props: {
-  prevEntry: ClipRow | null
-  nextEntry: ClipRow | null
+  navigation: LibraryNavigation
   state: LibraryScreenshotEditState
   disabled: boolean
 }) {
@@ -95,8 +97,7 @@ export function LibraryScreenshotEditor(props: {
         <div class="mr-auto">
           <BackToLibraryButton />
         </div>
-        <LibraryEntryNavButton inline side="left" target={props.prevEntry} />
-        <LibraryEntryNavButton inline side="right" target={props.nextEntry} />
+        <LibraryEntryButtons inline navigation={props.navigation} />
       </div>
       <ScreenshotEditor
         mediaUrl={props.state.mediaUrl()}

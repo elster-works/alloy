@@ -1,218 +1,159 @@
 package auth
 
 import (
+	"bytes"
 	"encoding/binary"
-	"encoding/hex"
-	"encoding/json"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/zekurio/alloy/server/internal/db"
+	"github.com/zekurio/alloy/server/internal/httpx"
 )
 
-// sessionRow decodes the session lookup's row (sessionColumns, then
-// UserColumns) straight from the wire.
-//
-// The lookup runs on every authenticated request, and pgx plans a scan for
-// each of its 24 columns on every query (about 30 allocations and a few
-// percent of the request's CPU). The columns' types and formats are fixed, so
-// this decodes them directly and produces the same values pgx would: strings
-// copied out, nullable columns as nil or a fresh pointer, timestamps from
-// time.Unix in time.Local like pgx's binary path, jsonb text copied into a
-// fresh RawMessage.
-//
-// Anything it does not expect (another type or format, NULL in a NOT NULL
-// column, a timestamp outside years 1-9999, infinity) falls back to pgx's own
-// Scan, which then yields exactly pgx's result or error.
+// sessionRow reads sessionColumns and UserColumns on every authenticated
+// request. Decoding the known wire layout directly avoids planning a pgx
+// scan for each column. Unexpected types, formats, NULLs or timestamps fall
+// back to the ordinary scan, preserving pgx's values and errors.
 type sessionRow struct{ data *SessionData }
 
-// sessionRowLayout is the type and wire format of each column, in order.
-var sessionRowLayout = [...]struct {
-	oid    uint32
-	format int16
-}{
-	// auth_session
-	{pgtype.UUIDOID, pgtype.BinaryFormatCode},        // id
-	{pgtype.UUIDOID, pgtype.BinaryFormatCode},        // user_id
-	{pgtype.TimestamptzOID, pgtype.BinaryFormatCode}, // expires_at
-	{pgtype.TextOID, pgtype.TextFormatCode},          // ip_address
-	{pgtype.TextOID, pgtype.TextFormatCode},          // user_agent
-	{pgtype.TimestamptzOID, pgtype.BinaryFormatCode}, // created_at
-	{pgtype.TimestamptzOID, pgtype.BinaryFormatCode}, // updated_at
-	{pgtype.TimestamptzOID, pgtype.BinaryFormatCode}, // last_seen_at
-	{pgtype.TextOID, pgtype.TextFormatCode},          // client_kind
-	{pgtype.TextOID, pgtype.TextFormatCode},          // device_name
-	// user
-	{pgtype.UUIDOID, pgtype.BinaryFormatCode},        // id
-	{pgtype.TextOID, pgtype.TextFormatCode},          // username
-	{pgtype.TextOID, pgtype.TextFormatCode},          // display_name
-	{pgtype.TextOID, pgtype.TextFormatCode},          // image
-	{pgtype.TextOID, pgtype.TextFormatCode},          // banner
-	{pgtype.TextOID, pgtype.TextFormatCode},          // role
-	{pgtype.TextOID, pgtype.TextFormatCode},          // status
-	{pgtype.TimestamptzOID, pgtype.BinaryFormatCode}, // disabled_at
-	{pgtype.TimestamptzOID, pgtype.BinaryFormatCode}, // admin_suspended_at
-	{pgtype.Int8OID, pgtype.BinaryFormatCode},        // storage_quota_bytes
-	{pgtype.BoolOID, pgtype.BinaryFormatCode},        // clip_announcements_enabled
-	{pgtype.JSONBOID, pgtype.TextFormatCode},         // theme_preferences
-	{pgtype.TimestamptzOID, pgtype.BinaryFormatCode}, // created_at
-	{pgtype.TimestamptzOID, pgtype.BinaryFormatCode}, // updated_at
-}
-
 func (row sessionRow) targets() []any {
-	ss, u := &row.data.Session, &row.data.User
-	return []any{
-		&ss.ID, &ss.UserID, &ss.ExpiresAt, &ss.IPAddress, &ss.UserAgent,
-		&ss.CreatedAt, &ss.UpdatedAt, &ss.LastSeenAt, &ss.ClientKind, &ss.DeviceName,
-		&u.ID, &u.Username, &u.DisplayName, &u.Image, &u.Banner, &u.Role, &u.Status,
-		&u.DisabledAt, &u.AdminSuspendedAt, &u.StorageQuotaBytes, &u.ClipAnnouncementsEnabled,
-		&u.ThemePreferences, &u.CreatedAt, &u.UpdatedAt,
-	}
+	return slices.Concat(sessionScanTargets(&row.data.Session), UserScanTargets(&row.data.User))
 }
 
 // ScanRow implements pgx.RowScanner.
 func (row sessionRow) ScanRow(rows pgx.Rows) error {
-	if !row.decode(rows) {
-		*row.data = SessionData{}
-		return rows.Scan(row.targets()...)
+	if row.decode(rows) {
+		return nil
 	}
-	return nil
+	*row.data = SessionData{}
+	return rows.Scan(row.targets()...)
 }
 
+// Each read consumes the next column and checks its wire type. A mismatch
+// sends the entire row through pgx, using the ordinary scan destinations.
 func (row sessionRow) decode(rows pgx.Rows) bool {
-	fields := rows.FieldDescriptions()
-	values := rows.RawValues()
-	if len(fields) != len(sessionRowLayout) || len(values) != len(sessionRowLayout) {
+	r := sessionReader{fields: rows.FieldDescriptions(), values: rows.RawValues()}
+	if len(r.fields) != len(r.values) {
 		return false
 	}
-	for i, want := range sessionRowLayout {
-		if fields[i].DataTypeOID != want.oid || fields[i].Format != want.format {
-			return false
+	// Keep the row's three UUIDs and all text under one allocation.
+	size := 3 * 36
+	for i, f := range r.fields {
+		if f.DataTypeOID == pgtype.TextOID {
+			size += len(r.values[i])
 		}
 	}
+	r.arena.Grow(size)
 	ss, u := &row.data.Session, &row.data.User
-	ok := decodeUUID(values[0], &ss.ID) &&
-		decodeUUID(values[1], &ss.UserID) &&
-		decodeTime(values[2], &ss.ExpiresAt) &&
-		decodeNullText(values[3], &ss.IPAddress) &&
-		decodeNullText(values[4], &ss.UserAgent) &&
-		decodeTime(values[5], &ss.CreatedAt) &&
-		decodeTime(values[6], &ss.UpdatedAt) &&
-		decodeTime(values[7], &ss.LastSeenAt) &&
-		decodeText(values[8], &ss.ClientKind) &&
-		decodeNullText(values[9], &ss.DeviceName) &&
-		decodeUUID(values[10], &u.ID) &&
-		decodeText(values[11], &u.Username) &&
-		decodeNullText(values[12], &u.DisplayName) &&
-		decodeNullText(values[13], &u.Image) &&
-		decodeNullText(values[14], &u.Banner) &&
-		decodeText(values[15], &u.Role) &&
-		decodeText(values[16], &u.Status) &&
-		decodeNullTime(values[17], &u.DisabledAt) &&
-		decodeNullTime(values[18], &u.AdminSuspendedAt) &&
-		decodeNullInt8(values[19], &u.StorageQuotaBytes) &&
-		decodeBool(values[20], &u.ClipAnnouncementsEnabled) &&
-		decodeJSON(values[21], &u.ThemePreferences) &&
-		decodeTime(values[22], &u.CreatedAt) &&
-		decodeTime(values[23], &u.UpdatedAt)
-	return ok
-}
+	ss.ID = r.uuid()
+	ss.UserID = r.uuid()
+	ss.ExpiresAt = r.timestamp()
+	ss.IPAddress = r.textPtr()
+	ss.UserAgent = r.textPtr()
+	ss.CreatedAt = r.timestamp()
+	ss.UpdatedAt = r.timestamp()
+	ss.LastSeenAt = r.timestamp()
+	ss.ClientKind = r.text()
+	ss.DeviceName = r.textPtr()
 
-func decodeUUID(src []byte, dst *string) bool {
-	if len(src) != 16 {
+	u.ID = r.uuid()
+	u.Username = r.text()
+	u.DisplayName = r.textPtr()
+	u.Image = r.textPtr()
+	u.Banner = r.textPtr()
+	u.Role = r.text()
+	u.Status = r.text()
+	u.DisabledAt = r.timestampPtr()
+	u.AdminSuspendedAt = r.timestampPtr()
+	if quota := r.next(pgtype.Int8OID, pgx.BinaryFormatCode); quota != nil {
+		if len(quota) != 8 {
+			return false
+		}
+		u.StorageQuotaBytes = new(int64(binary.BigEndian.Uint64(quota)))
+	} else {
+		u.StorageQuotaBytes = nil
+	}
+	enabled := r.next(pgtype.BoolOID, pgx.BinaryFormatCode)
+	if len(enabled) != 1 {
 		return false
 	}
-	var buf [36]byte
-	hex.Encode(buf[0:8], src[0:4])
-	buf[8] = '-'
-	hex.Encode(buf[9:13], src[4:6])
-	buf[13] = '-'
-	hex.Encode(buf[14:18], src[6:8])
-	buf[18] = '-'
-	hex.Encode(buf[19:23], src[8:10])
-	buf[23] = '-'
-	hex.Encode(buf[24:], src[10:16])
-	*dst = string(buf[:])
-	return true
+	u.ClipAnnouncementsEnabled = enabled[0] == 1
+	u.ThemePreferences = bytes.Clone(r.next(pgtype.JSONBOID, pgx.TextFormatCode))
+	u.CreatedAt = r.timestamp()
+	u.UpdatedAt = r.timestamp()
+	return !r.failed && r.col == len(r.fields)
 }
 
-func decodeText(src []byte, dst *string) bool {
-	if src == nil {
-		return false
+type sessionReader struct {
+	arena  strings.Builder
+	fields []pgconn.FieldDescription
+	values [][]byte
+	col    int
+	failed bool
+}
+
+func (r *sessionReader) next(oid uint32, format int16) []byte {
+	i := r.col
+	if i >= len(r.fields) || r.fields[i].DataTypeOID != oid || r.fields[i].Format != format {
+		r.failed = true
+		return nil
 	}
-	*dst = string(src)
-	return true
+	r.col++
+	return r.values[i]
 }
 
-func decodeNullText(src []byte, dst **string) bool {
-	if src == nil {
-		*dst = nil
-		return true
+func (r *sessionReader) uuid() string {
+	value := r.next(pgtype.UUIDOID, pgx.BinaryFormatCode)
+	if len(value) != 16 {
+		r.failed = true
+		return ""
 	}
-	s := string(src)
-	*dst = &s
-	return true
+	buf := httpx.FormatUUID([16]byte(value))
+	return db.CopyString(&r.arena, buf[:])
 }
 
-// Microseconds from the Unix epoch to 2000-01-01, Postgres' timestamp epoch.
-const unixToY2KMicros = 946_684_800 * 1_000_000
+func (r *sessionReader) text() string {
+	v := r.next(pgtype.TextOID, pgx.TextFormatCode)
+	if v == nil {
+		r.failed = true
+	}
+	return db.CopyString(&r.arena, v)
+}
 
-func decodeTime(src []byte, dst *time.Time) bool {
+func (r *sessionReader) textPtr() *string {
+	v := r.next(pgtype.TextOID, pgx.TextFormatCode)
+	if v == nil {
+		return nil
+	}
+	return new(db.CopyString(&r.arena, v))
+}
+
+func (r *sessionReader) timestamp() time.Time {
+	return r.timeOf(r.next(pgtype.TimestamptzOID, pgx.BinaryFormatCode))
+}
+
+func (r *sessionReader) timestampPtr() *time.Time {
+	v := r.next(pgtype.TimestamptzOID, pgx.BinaryFormatCode)
+	if v == nil {
+		return nil
+	}
+	return new(r.timeOf(v))
+}
+
+func (r *sessionReader) timeOf(src []byte) time.Time {
 	if len(src) != 8 {
-		return false
+		r.failed = true
+		return time.Time{}
 	}
 	micros := int64(binary.BigEndian.Uint64(src))
-	t := time.Unix(unixToY2KMicros/1_000_000+micros/1_000_000,
-		unixToY2KMicros%1_000_000*1_000+micros%1_000_000*1_000)
-	// Infinity and far-off years go through pgx, which rejects or bounds
-	// them its own way.
+	t := db.Timestamp(micros)
 	if year := t.Year(); year < 1 || year > 9999 {
-		return false
+		r.failed = true
 	}
-	*dst = t
-	return true
-}
-
-func decodeNullTime(src []byte, dst **time.Time) bool {
-	if src == nil {
-		*dst = nil
-		return true
-	}
-	var t time.Time
-	if !decodeTime(src, &t) {
-		return false
-	}
-	*dst = &t
-	return true
-}
-
-func decodeNullInt8(src []byte, dst **int64) bool {
-	if src == nil {
-		*dst = nil
-		return true
-	}
-	if len(src) != 8 {
-		return false
-	}
-	n := int64(binary.BigEndian.Uint64(src))
-	*dst = &n
-	return true
-}
-
-func decodeBool(src []byte, dst *bool) bool {
-	if len(src) != 1 {
-		return false
-	}
-	*dst = src[0] == 1
-	return true
-}
-
-func decodeJSON(src []byte, dst *json.RawMessage) bool {
-	if src == nil {
-		*dst = nil
-		return true
-	}
-	*dst = make(json.RawMessage, len(src))
-	copy(*dst, src)
-	return true
+	return t
 }

@@ -1,28 +1,7 @@
-import type { ComponentProps } from "@solidjs/web"
-import { omit } from "solid-js"
+import { divSlot } from "@/ui/lib/styled"
 
-import { cn } from "@/ui/lib/utils"
+const Section = divSlot("section", "flex flex-col")
 
-function Section(props: ComponentProps<"div">) {
-  const rest = omit(props, "class")
-  return (
-    <div
-      data-slot="section"
-      class={cn("flex flex-col", props.class)}
-      {...rest}
-    />
-  )
-}
-
-function SectionContent(props: ComponentProps<"div">) {
-  const rest = omit(props, "class")
-  return (
-    <div
-      data-slot="section-content"
-      class={cn("py-4", props.class)}
-      {...rest}
-    />
-  )
-}
+const SectionContent = divSlot("section-content", "py-4")
 
 export { Section, SectionContent }

@@ -1,12 +1,10 @@
-import type { JSX } from "@solidjs/web"
-import { createSignal, Show } from "solid-js"
+import { createMemo, createSignal, Show } from "solid-js"
 
 import { api } from "@/api/client"
-import type { AdminPasskeyLink } from "@/api/schema.gen"
+import type { AdminUser } from "@/api/schema.gen"
 import { t } from "@/i18n"
 import { copyTextToClipboard } from "@/lib/clipboard"
-import { errorMessage } from "@/lib/error-message"
-import { useActionFeedback } from "@/lib/use-action-feedback"
+import { useActionFeedback, useDialogAction } from "@/lib/use-action-feedback"
 import { Button } from "@/ui/components/button"
 import { FeedbackButton } from "@/ui/components/feedback-button"
 import { FieldError } from "@/ui/components/field"
@@ -23,84 +21,116 @@ import {
 } from "@/ui/components/responsive-dialog"
 import { CopyIcon, LinkIcon, UserPlusIcon } from "@/ui/icons"
 
-import { createMutation } from "./admin-mutation"
-import type { AdminUserRow } from "./admin-user-data"
+import { AdminDialogFooter } from "./admin-dialog-footer"
 
-type LinkCopy = {
-  /** Asks before making the link. */
-  confirmTitle: string
-  confirmDescription: string
-  /** Shown with the link once it exists. */
-  resultTitle: string
-  resultDescription: string
+export function InviteDialog() {
+  const [open, setOpen] = createSignal(false)
+  return <PasskeyLinkDialog open={open()} onOpenChange={setOpen} />
 }
 
-/**
- * Asks before making a passkey link, then shows it with a button to copy it.
- * The server keeps only the link's hash, so this is the one time it can be
- * read. Lives inside the dialog content, so each open starts over.
- */
-function PasskeyLinkFlow(props: {
-  copy: LinkCopy
-  create: () => Promise<AdminPasskeyLink>
+export function PasskeyLinkDialog(props: {
+  user?: AdminUser
+  open: boolean
+  onOpenChange: (open: boolean) => void
 }) {
-  const link = createMutation(() => props.create())
-  const error = () =>
-    link.error()
-      ? errorMessage(link.error(), t("Couldn't create the link"))
-      : null
+  // Keep the result through the exit animation. Reopening during it must
+  // still discard the old link and any request that has yet to resolve.
+  const session = createMemo((previous?: { user?: AdminUser }) =>
+    props.open ? { user: props.user } : previous,
+  )
+  return (
+    <ResponsiveDialog open={props.open} onOpenChange={props.onOpenChange}>
+      <Show when={!props.user}>
+        <ResponsiveDialogTrigger
+          render={(triggerProps) => (
+            <Button
+              {...triggerProps}
+              variant="secondary"
+              size="icon"
+              aria-label={t("Invite someone")}
+            >
+              <UserPlusIcon />
+            </Button>
+          )}
+        />
+      </Show>
+      <ResponsiveDialogContent variant="secondary">
+        <Show when={session()} keyed>
+          {(target) => <PasskeyLinkFlow user={target.user} />}
+        </Show>
+      </ResponsiveDialogContent>
+    </ResponsiveDialog>
+  )
+}
+
+function PasskeyLinkFlow(props: { user?: AdminUser }) {
+  const link = useDialogAction()
+  const [url, setUrl] = createSignal<string | null>(null)
+  const create = () =>
+    link.submit(async () => {
+      const created = props.user
+        ? await api.createAdminUserPasskeyLink({
+            path: { userId: props.user.id },
+          })
+        : await api.createAdminInvite()
+      setUrl(created.url)
+    }, t("Couldn't create the link"))
 
   return (
     <Show
-      when={link.data()}
+      when={url()}
       fallback={
         <>
           <ResponsiveDialogHeader>
             <ResponsiveDialogTitle>
-              {props.copy.confirmTitle}
+              {props.user
+                ? t("Create a passkey link for {username}?", {
+                    username: props.user.username,
+                  })
+                : t("Invite someone")}
             </ResponsiveDialogTitle>
             <ResponsiveDialogDescription>
-              {props.copy.confirmDescription}
+              {props.user
+                ? t(
+                    "Lets the recipient add a passkey and sign in. Replaces any earlier link.",
+                  )
+                : t(
+                    "Create a one-time link to register an account with a passkey.",
+                  )}
             </ResponsiveDialogDescription>
           </ResponsiveDialogHeader>
-          <Show when={error()}>
+          <Show when={link.error()}>
             <ResponsiveDialogBody>
-              <FieldError>{error()}</FieldError>
+              <FieldError>{link.error()}</FieldError>
             </ResponsiveDialogBody>
           </Show>
-          <ResponsiveDialogFooter>
-            <ResponsiveDialogClose
-              render={(closeProps) => (
-                <Button
-                  {...closeProps}
-                  type="button"
-                  variant="ghost"
-                  disabled={link.pending()}
-                />
-              )}
-            >
-              {t("Cancel")}
-            </ResponsiveDialogClose>
-            <FeedbackButton
-              type="button"
-              state={link.pending() ? "pending" : error() ? "error" : "idle"}
-              pendingLabel={t("Creating…")}
-              errorLabel={t("Try again")}
-              disabled={link.pending()}
-              onClick={() => link.mutate()}
-            >
-              <LinkIcon />
-              {t("Create link")}
-            </FeedbackButton>
-          </ResponsiveDialogFooter>
+          <AdminDialogFooter
+            pending={link.pending()}
+            failed={Boolean(link.error())}
+            pendingLabel={t("Creating…")}
+            onConfirm={create}
+          >
+            <LinkIcon />
+            {t("Create link")}
+          </AdminDialogFooter>
         </>
       }
     >
       {(created) => (
         <PasskeyLinkResult
-          title={props.copy.resultTitle}
-          description={props.copy.resultDescription}
-          url={created().url}
+          title={
+            props.user
+              ? t("Passkey link for {username}", {
+                  username: props.user.username,
+                })
+              : t("Invite link")
+          }
+          description={
+            props.user
+              ? t("Single-use, expires in 1 hour. Won't be shown again.")
+              : t("Single-use, expires in 7 days. Won't be shown again.")
+          }
+          url={created()}
         />
       )}
     </Show>
@@ -119,10 +149,6 @@ function PasskeyLinkResult(props: {
         throw new Error(t("Couldn't copy link"))
       }
     }, t("Couldn't copy link"))
-  const copyError = () => {
-    const feedback = copyFeedback.feedback()
-    return feedback.state === "error" ? feedback.message : null
-  }
 
   return (
     <>
@@ -136,7 +162,7 @@ function PasskeyLinkResult(props: {
         <code class="bg-surface-sunken text-foreground block rounded-md p-3 font-mono text-sm break-all select-all">
           {props.url}
         </code>
-        <FieldError>{copyError()}</FieldError>
+        <FieldError>{copyFeedback.feedback().message}</FieldError>
       </ResponsiveDialogBody>
       <ResponsiveDialogFooter>
         <ResponsiveDialogClose
@@ -159,88 +185,5 @@ function PasskeyLinkResult(props: {
         </FeedbackButton>
       </ResponsiveDialogFooter>
     </>
-  )
-}
-
-function PasskeyLinkDialogContent(props: { children: JSX.Element }) {
-  return (
-    <ResponsiveDialogContent variant="secondary">
-      {props.children}
-    </ResponsiveDialogContent>
-  )
-}
-
-/**
- * Makes an invite: a link that lets one person create an account with a
- * username and a passkey, also while registrations are closed.
- */
-export function InviteDialog() {
-  const [open, setOpen] = createSignal(false)
-
-  return (
-    <ResponsiveDialog open={open()} onOpenChange={setOpen}>
-      <ResponsiveDialogTrigger
-        render={(triggerProps) => (
-          <Button
-            {...triggerProps}
-            variant="secondary"
-            size="icon"
-            aria-label={t("Invite someone")}
-          >
-            <UserPlusIcon />
-          </Button>
-        )}
-      />
-      <PasskeyLinkDialogContent>
-        <PasskeyLinkFlow
-          create={() => api.createAdminInvite()}
-          copy={{
-            confirmTitle: t("Invite someone"),
-            confirmDescription: t(
-              "Create a one-time link to register an account with a passkey.",
-            ),
-            resultTitle: t("Invite link"),
-            resultDescription: t(
-              "Single-use, expires in 7 days. Won't be shown again.",
-            ),
-          }}
-        />
-      </PasskeyLinkDialogContent>
-    </ResponsiveDialog>
-  )
-}
-
-/**
- * Makes a passkey link for an account, for someone who lost their passkeys.
- */
-export function PasskeyLinkDialog(props: {
-  user: AdminUserRow
-  open: boolean
-  onOpenChange: (open: boolean) => void
-}) {
-  return (
-    <ResponsiveDialog open={props.open} onOpenChange={props.onOpenChange}>
-      <PasskeyLinkDialogContent>
-        <PasskeyLinkFlow
-          create={() =>
-            api.createAdminUserPasskeyLink({ path: { userId: props.user.id } })
-          }
-          copy={{
-            confirmTitle: t("Create a passkey link for {username}?", {
-              username: props.user.username,
-            }),
-            confirmDescription: t(
-              "Lets the recipient add a passkey and sign in. Replaces any earlier link.",
-            ),
-            resultTitle: t("Passkey link for {username}", {
-              username: props.user.username,
-            }),
-            resultDescription: t(
-              "Single-use, expires in 1 hour. Won't be shown again.",
-            ),
-          }}
-        />
-      </PasskeyLinkDialogContent>
-    </ResponsiveDialog>
   )
 }

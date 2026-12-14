@@ -5,12 +5,6 @@ import (
 	"testing"
 )
 
-func TestAssetVersion(t *testing.T) {
-	if got := AssetVersion("clips/x/source.mp4"); got != "2b5d99bba783c9e1" {
-		t.Fatalf("AssetVersion = %q", got)
-	}
-}
-
 func TestSanitizeTag(t *testing.T) {
 	cases := map[string]string{
 		"#Ace":                  "ace",
@@ -84,14 +78,4 @@ func TestResolveTrimRange(t *testing.T) {
 		!TrimShowsFrame(true, 1000, 2000, 1000, 30000) {
 		t.Error("TrimShowsFrame")
 	}
-}
-
-// ogRendition returns the tier flagged for link previews, or nil.
-func ogRendition(c *Clip) *Rendition {
-	for i := range c.Renditions {
-		if c.Renditions[i].og {
-			return &c.Renditions[i]
-		}
-	}
-	return nil
 }

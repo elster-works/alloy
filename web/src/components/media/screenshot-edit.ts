@@ -47,7 +47,17 @@ export function moveScreenshotCrop(
   }
 }
 
-export type CropHandle = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw"
+export const CROP_HANDLE_NAMES = [
+  "n",
+  "s",
+  "e",
+  "w",
+  "nw",
+  "ne",
+  "sw",
+  "se",
+] as const
+export type CropHandle = (typeof CROP_HANDLE_NAMES)[number]
 
 /** Resize from an edge or corner. Keep the opposite edge or corner fixed. */
 export function resizeScreenshotCrop(
@@ -183,34 +193,29 @@ export async function exportScreenshot(
       throw new Error(t("Rotated image dimensions are too large"))
     const canvas = document.createElement("canvas")
     drawScreenshot(canvas, image, edit)
-    const output = document.createElement("canvas")
-    const x = Math.round(edit.crop.x * canvas.width)
-    const y = Math.round(edit.crop.y * canvas.height)
-    output.width = Math.max(
-      1,
-      Math.min(canvas.width - x, Math.round(edit.crop.width * canvas.width)),
-    )
-    output.height = Math.max(
-      1,
-      Math.min(canvas.height - y, Math.round(edit.crop.height * canvas.height)),
-    )
-    const context = output.getContext("2d")
-    if (!context) throw new Error(t("Image editing is unavailable"))
-    context.drawImage(
-      canvas,
-      x,
-      y,
-      output.width,
-      output.height,
-      0,
-      0,
-      output.width,
-      output.height,
-    )
+    const { crop } = edit
+    let output = canvas
+    if (!isFullScreenshotCrop(crop)) {
+      // Crop after rotating. Clipping during rotation changes edge sampling.
+      output = document.createElement("canvas")
+      const x = Math.round(crop.x * canvas.width)
+      const y = Math.round(crop.y * canvas.height)
+      output.width = Math.max(
+        1,
+        Math.min(canvas.width - x, Math.round(crop.width * canvas.width)),
+      )
+      output.height = Math.max(
+        1,
+        Math.min(canvas.height - y, Math.round(crop.height * canvas.height)),
+      )
+      const context = output.getContext("2d")
+      if (!context) throw new Error(t("Image editing is unavailable"))
+      context.drawImage(canvas, -x, -y)
+      canvas.width = canvas.height = 0
+    }
     const blob = await new Promise<Blob | null>((resolve) =>
       output.toBlob(resolve, "image/png"),
     )
-    canvas.width = canvas.height = 0
     output.width = output.height = 0
     if (!blob) throw new Error(t("Could not export screenshot"))
     if (blob.size > limits.screenshotMaxBytes)

@@ -2,12 +2,14 @@ package media
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -24,28 +26,17 @@ var killGrace = KillGrace
 // time, or it exited with an error. Only an exit is about the input itself,
 // so callers that try several inputs in turn, like the poster candidates,
 // move on after an exit and stop on the other two.
-type FailureKind int
+type FailureKind string
 
 const (
 	// FailureNone means the error did not come from a process run.
-	FailureNone FailureKind = iota
-	FailureStart
-	FailureTimeout
-	FailureExit
+	FailureNone    FailureKind = ""
+	FailureStart   FailureKind = "start"
+	FailureTimeout FailureKind = "timeout"
+	FailureExit    FailureKind = "exit"
 )
 
-func (k FailureKind) String() string {
-	switch k {
-	case FailureStart:
-		return "start"
-	case FailureTimeout:
-		return "timeout"
-	case FailureExit:
-		return "exit"
-	default:
-		return "none"
-	}
-}
+func (k FailureKind) String() string { return cmp.Or(string(k), "none") }
 
 // ProcessError is a failed process run other than cancellation.
 type ProcessError struct {
@@ -257,7 +248,7 @@ type tailLines struct {
 }
 
 func (t *tailLines) add(line string) {
-	if len(bytes.TrimSpace([]byte(line))) == 0 {
+	if strings.TrimSpace(line) == "" {
 		return
 	}
 	if len(t.lines) == t.n {
@@ -267,16 +258,7 @@ func (t *tailLines) add(line string) {
 	t.lines = append(t.lines, line)
 }
 
-func (t *tailLines) String() string {
-	var out bytes.Buffer
-	for i, line := range t.lines {
-		if i > 0 {
-			out.WriteByte('\n')
-		}
-		out.WriteString(line)
-	}
-	return out.String()
-}
+func (t *tailLines) String() string { return strings.Join(t.lines, "\n") }
 
 func fileExists(path string) bool {
 	info, err := os.Stat(path)

@@ -160,11 +160,7 @@ func ValidationFailed(where string, issues ...Issue) *Error {
 
 // AsError extracts the API error from err, if it wraps one.
 func AsError(err error) (*Error, bool) {
-	var apiErr *Error
-	if errors.As(err, &apiErr) {
-		return apiErr, true
-	}
-	return nil, false
+	return errors.AsType[*Error](err)
 }
 
 type errorBody struct {
