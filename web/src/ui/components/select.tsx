@@ -15,29 +15,25 @@ import { omit } from "solid-js"
 import { POPUP_MOTION_CLASS_NAME } from "@/ui/components/popover"
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from "@/ui/icons"
 import { fieldControlClassName } from "@/ui/lib/field-control"
-import { cn } from "@/ui/lib/utils"
-
-type ClassProp = { class?: string }
+import { styledProps } from "@/ui/lib/styled"
+import { cn, type WithClass } from "@/ui/lib/utils"
 
 const SelectRoot = SelectPrimitive
 
 function SelectValue(
-  props: Omit<ComponentProps<typeof SelectValuePrimitive>, "class"> & ClassProp,
+  props: WithClass<ComponentProps<typeof SelectValuePrimitive>>,
 ) {
-  const rest = omit(props, "class")
   return (
     <SelectValuePrimitive
-      class={cn("flex flex-1 items-center text-left leading-4", props.class)}
-      {...rest}
+      {...styledProps(props, "flex flex-1 items-center text-left leading-4")}
     />
   )
 }
 
 function SelectTrigger(
-  props: Omit<ComponentProps<typeof SelectTriggerPrimitive>, "class"> &
-    ClassProp & {
-      size?: "sm" | "default"
-    },
+  props: WithClass<ComponentProps<typeof SelectTriggerPrimitive>> & {
+    size?: "sm" | "default"
+  },
 ) {
   const rest = omit(props, "class", "size", "children")
   return (
@@ -57,8 +53,7 @@ function SelectTrigger(
 }
 
 function SelectContent(
-  props: Omit<ComponentProps<typeof SelectContentPrimitive>, "class"> &
-    ClassProp,
+  props: WithClass<ComponentProps<typeof SelectContentPrimitive>>,
 ) {
   const rest = omit(
     props,
@@ -109,11 +104,9 @@ function SelectContent(
 }
 
 function SelectItem(
-  props: Omit<
-    ComponentProps<typeof SelectItemPrimitive>,
-    "class" | "children"
-  > &
-    ClassProp & { children?: JSX.Element },
+  props: WithClass<
+    Omit<ComponentProps<typeof SelectItemPrimitive>, "children">
+  > & { children?: JSX.Element },
 ) {
   const rest = omit(props, "class", "children")
   return (

@@ -7,6 +7,13 @@ import (
 	"github.com/zekurio/alloy/server/internal/db"
 )
 
+// Publisher records clip announcements in the caller's transaction. Wake
+// the worker with the number claimed only after that transaction commits.
+type Publisher interface {
+	ClaimClipPublishedDeliveries(ctx context.Context, q db.Querier, clipID, dedupKey string) (int, error)
+	WakeClaimedClipPublishedDeliveries(claimed int)
+}
+
 // ClipPublishedDedupKey is the ledger key of a clip's automatic
 // announcement.
 func ClipPublishedDedupKey(clipID string) string {

@@ -1,6 +1,7 @@
 package adminapi_test
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zekurio/alloy/server/internal/api/adminapi"
 	"github.com/zekurio/alloy/server/internal/config"
 	"github.com/zekurio/alloy/server/internal/httpx"
 	"github.com/zekurio/alloy/server/internal/ml"
@@ -98,8 +98,7 @@ type identificationStatus struct {
 func status(t *testing.T, client *testutil.Client) identificationStatus {
 	t.Helper()
 	res := spectest.Check(t, client.Get(identificationStatusPath).Expect(t, http.StatusOK), "getAdminGameIdentificationStatus")
-	var out identificationStatus
-	res.JSON(t, &out)
+	out := testutil.ReadJSON[identificationStatus](t, res)
 	return out
 }
 
@@ -111,9 +110,9 @@ func deref(s *string) string {
 }
 
 func (f *fixture) saveIdentification(patch map[string]any) config.AdminConfig {
-	f.t.Helper()
+	f.T.Helper()
 	const op = "updateAdminGameIdentificationConfig"
-	return adminConfig(f.t, f.admin.Do(http.MethodPatch, identificationConfigPath, spectest.Request(f.t, op, patch)), op)
+	return adminConfig(f.T, f.admin.Do(http.MethodPatch, identificationConfigPath, spectest.Request(f.T, op, patch)), op)
 }
 
 func TestUpdateAdminGameIdentificationConfig(t *testing.T) {
@@ -165,19 +164,16 @@ func TestUpdateAdminGameIdentificationConfig(t *testing.T) {
 		{map[string]any{"enabled": true, "model": "a b"}, "model"},
 	}
 	for _, tt := range refused {
-		res := expectError(t, f.admin.Do(http.MethodPatch, identificationConfigPath, tt.body), op, http.StatusBadRequest, "validation_failed")
-		if paths := issuePaths(t, res); !slices.Contains(paths, tt.path) {
-			t.Errorf("%v: issue paths %q, want %q", tt.body, paths, tt.path)
-		}
+		spectest.Check(t, f.admin.Do(http.MethodPatch, identificationConfigPath, tt.body), op).ExpectIssue(t, tt.path)
 	}
 	for _, body := range []any{map[string]any{}, map[string]any{"timeoutMs": 5}} {
-		res := expectError(t, f.admin.Do(http.MethodPatch, identificationConfigPath, body), op, http.StatusBadRequest, "validation_failed")
-		if message := errorMessage(t, res); !strings.Contains(message, "No updates provided") {
+		res := spectest.CheckError(t, f.admin.Do(http.MethodPatch, identificationConfigPath, body), op, http.StatusBadRequest, "validation_failed")
+		if message := res.ErrorMessage(t); !strings.Contains(message, "No updates provided") {
 			t.Errorf("%v: message %q", body, message)
 		}
 	}
-	expectError(t, f.admin.Do(http.MethodPatch, identificationConfigPath, []string{"enabled"}), op, http.StatusBadRequest, "validation_failed")
-	if got := f.config.GameIdentification(); !reflect.DeepEqual(got, want) {
+	spectest.CheckError(t, f.admin.Do(http.MethodPatch, identificationConfigPath, []string{"enabled"}), op, http.StatusBadRequest, "validation_failed")
+	if got := f.deps.Config.GameIdentification(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("a refused save was applied: %+v", got)
 	}
 
@@ -266,7 +262,7 @@ func TestGetAdminGameIdentificationStatus(t *testing.T) {
 			if got.State != tt.state || got.Model != "owner/name@main" {
 				t.Errorf("state %q for model %q, want %q", got.State, got.Model, tt.state)
 			}
-			if deref(got.ServiceVersion) != deref(nonEmpty(tt.version)) || deref(got.Message) != deref(nonEmpty(tt.message)) {
+			if deref(got.ServiceVersion) != cmp.Or(tt.version, "<null>") || deref(got.Message) != cmp.Or(tt.message, "<null>") {
 				t.Errorf("serviceVersion %q, message %q; want %q, %q", deref(got.ServiceVersion), deref(got.Message), tt.version, tt.message)
 			}
 			switch {
@@ -276,7 +272,7 @@ func TestGetAdminGameIdentificationStatus(t *testing.T) {
 				}
 			case got.ModelInfo == nil:
 				t.Errorf("modelInfo is null")
-			case got.ModelInfo.Name != tt.info || got.ModelInfo.Classes != 73 || deref(got.ModelInfo.TrainedAt) != deref(nonEmpty(tt.when)):
+			case got.ModelInfo.Name != tt.info || got.ModelInfo.Classes != 73 || deref(got.ModelInfo.TrainedAt) != cmp.Or(tt.when, "<null>"):
 				t.Errorf("modelInfo %+v, trainedAt %q", got.ModelInfo, deref(got.ModelInfo.TrainedAt))
 			}
 		})
@@ -320,8 +316,8 @@ func TestGetAdminGameIdentificationStatusSlowClassifier(t *testing.T) {
 	deps := f.deps
 	deps.Classifier = ml.NewClient(ml.Options{PrepareTimeout: 150 * time.Millisecond})
 	router := httpx.NewRouter("/api/v1")
-	adminapi.New(deps).Register(router)
-	admin := testutil.Serve(t, router).As(testutil.SessionCookie(t, f.pool, f.adminID))
+	deps.Register(router)
+	admin := testutil.ServeSite(t, f.Pool, router).SignedIn(f.adminID)
 
 	started := time.Now()
 	got := status(t, admin)
@@ -334,11 +330,4 @@ func TestGetAdminGameIdentificationStatusSlowClassifier(t *testing.T) {
 	if got := classifier.received(); len(got) != 1 {
 		t.Fatalf("the classifier received %q", got)
 	}
-}
-
-func nonEmpty(s string) *string {
-	if s == "" {
-		return nil
-	}
-	return &s
 }

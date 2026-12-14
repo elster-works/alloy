@@ -1,10 +1,10 @@
-import { createMemo, createSignal, For, Show } from "solid-js"
+import { createMemo, createSignal, Show } from "solid-js"
 
-import { formatUsage, quotaToneClasses } from "@/components/storage-quota"
+import type { AdminUser, UpdateAdminUserRequest } from "@/api/schema.gen"
+import { storageMeter } from "@/components/storage-quota"
 import { t, tp } from "@/i18n"
-import { errorMessage } from "@/lib/error-message"
 import { publicConfig } from "@/lib/public-config"
-import { storageUsagePercent, storageUsageTone } from "@/lib/storage-format"
+import { useDialogAction } from "@/lib/use-action-feedback"
 import { displayName, userAvatar } from "@/lib/user-display"
 import { Badge } from "@/ui/components/badge"
 import { Button } from "@/ui/components/button"
@@ -29,68 +29,31 @@ import {
 } from "@/ui/icons"
 import { cn } from "@/ui/lib/utils"
 
-import { createMutation } from "./admin-mutation"
 import { PasskeyLinkDialog } from "./admin-passkey-link"
-import {
-  adminUserIsBanned,
-  type AdminUserEditableFields,
-  type AdminUserRow,
-} from "./admin-user-data"
 import { EditUserDialog } from "./admin-user-dialogs"
-
-interface UsersListProps {
-  users: AdminUserRow[]
-  currentUserId: string
-  busyId: string | null
-  onUpdate: (user: AdminUserRow, next: AdminUserEditableFields) => Promise<void>
-  onToggleStatus: (user: AdminUserRow) => Promise<void>
-  onDelete: (user: AdminUserRow) => Promise<void>
-}
-
-export function UsersList(props: UsersListProps) {
-  return (
-    <div class="grid grid-cols-[repeat(auto-fill,minmax(min(100%,360px),1fr))] gap-3">
-      <For each={props.users} keyed={(user) => user.id}>
-        {(user) => (
-          <UserCard
-            user={user()}
-            currentUserId={props.currentUserId}
-            busy={props.busyId === user().id}
-            onUpdate={props.onUpdate}
-            onToggleStatus={props.onToggleStatus}
-            onDelete={props.onDelete}
-          />
-        )}
-      </For>
-    </div>
-  )
-}
 
 type UserDialog = "edit" | "passkey-link" | "status" | "delete"
 
-function UserCard(props: {
-  user: AdminUserRow
-  currentUserId: string
+export function UserCard(props: {
+  user: AdminUser
+  self: boolean
   busy: boolean
-  onUpdate: (user: AdminUserRow, next: AdminUserEditableFields) => Promise<void>
-  onToggleStatus: (user: AdminUserRow) => Promise<void>
-  onDelete: (user: AdminUserRow) => Promise<void>
+  onUpdate: (changes: UpdateAdminUserRequest) => Promise<void>
+  onDelete: () => Promise<void>
 }) {
+  const toggle = useDialogAction()
   const [openDialog, setOpenDialog] = createSignal<UserDialog | null>(null)
-  const isSelf = () => props.user.id === props.currentUserId
-  const isBanned = () => adminUserIsBanned(props.user)
+  const isBanned = () => props.user.adminSuspendedAt !== null
+  const statusLabel = () => (isBanned() ? t("Unban") : t("Ban"))
   const name = () => displayName(props.user)
   const avatar = createMemo(() => userAvatar(props.user))
-  const tone = createMemo(() =>
-    quotaToneClasses(
-      storageUsageTone(
-        props.user.storageUsedBytes,
-        props.user.storageQuotaBytes,
-      ),
-    ),
+  const meter = createMemo(() =>
+    storageMeter(props.user.storageUsedBytes, props.user.storageQuotaBytes),
   )
-  const dialogOpenChange = (dialog: UserDialog) => (next: boolean) =>
+  const dialogOpenChange = (dialog: UserDialog) => (next: boolean) => {
     setOpenDialog(next ? dialog : null)
+    if (!next && dialog === "status") toggle.clearError()
+  }
 
   return (
     <Card class="flex-row items-center gap-4 p-4">
@@ -138,21 +101,15 @@ function UserCard(props: {
           <span class="shrink-0">
             {props.user.clipCount} {tp(props.user.clipCount, "clip", "clips")}
           </span>
-          <span class={cn("truncate transition-colors", tone().text)}>
-            {formatUsage(
-              props.user.storageUsedBytes,
-              props.user.storageQuotaBytes,
-            )}
+          <span class={cn("truncate transition-colors", meter().text)}>
+            {meter().label}
           </span>
         </div>
         <Show when={props.user.storageQuotaBytes !== null}>
           <Progress
             class="mt-1.5"
-            value={storageUsagePercent(
-              props.user.storageUsedBytes,
-              props.user.storageQuotaBytes,
-            )}
-            indicatorClassName={tone().indicator}
+            value={meter().pct}
+            indicatorClassName={meter().indicator}
             aria-label={t("Storage")}
           />
         </Show>
@@ -184,7 +141,7 @@ function UserCard(props: {
             </Show>
             {/* Locking yourself out of the instance is never the intent. */}
             <DropdownMenuItem
-              disabled={isSelf()}
+              disabled={props.self}
               onSelect={() => setOpenDialog("status")}
             >
               {isBanned() ? <UserCheckIcon /> : <UserXIcon />}
@@ -192,7 +149,7 @@ function UserCard(props: {
             </DropdownMenuItem>
             <DropdownMenuItem
               variant="destructive"
-              disabled={isSelf()}
+              disabled={props.self}
               onSelect={() => setOpenDialog("delete")}
             >
               <Trash2Icon /> {t("Delete user")}
@@ -212,105 +169,51 @@ function UserCard(props: {
           open={openDialog() === "passkey-link"}
           onOpenChange={dialogOpenChange("passkey-link")}
         />
-        <ToggleUserStatusDialog
-          user={props.user}
-          busy={props.busy}
+        <ConfirmActionDialog
           open={openDialog() === "status"}
           onOpenChange={dialogOpenChange("status")}
-          onToggleStatus={props.onToggleStatus}
+          title={
+            isBanned()
+              ? t("Unban {username}?", { username: props.user.username })
+              : t("Ban {username}?", { username: props.user.username })
+          }
+          description={
+            isBanned()
+              ? t(
+                  "They'll be able to sign in and their clips will be visible again.",
+                )
+              : t(
+                  "They won't be able to sign in and their clips will be hidden. Their data is kept and you can unban them later.",
+                )
+          }
+          confirmLabel={statusLabel()}
+          pendingLabel={statusLabel()}
+          confirmVariant={isBanned() ? "primary" : "destructive"}
+          pending={props.busy || toggle.pending()}
+          error={toggle.error()}
+          onConfirm={() =>
+            toggle.submit(async () => {
+              await props.onUpdate({
+                status: isBanned() ? "active" : "disabled",
+              })
+              setOpenDialog(null)
+            }, t("Couldn't update user"))
+          }
         />
-        <DeleteUserDialog
-          user={props.user}
-          busy={props.busy}
+        <ConfirmDeleteDialog
           open={openDialog() === "delete"}
           onOpenChange={dialogOpenChange("delete")}
-          onDelete={props.onDelete}
+          title={t("Delete {username}?", { username: props.user.username })}
+          description={t(
+            "This removes their sessions and clips. It can't be undone.",
+          )}
+          confirmLabel={t("Delete")}
+          pendingLabel={t("Deleting…")}
+          busy={props.busy}
+          fallbackError={t("Couldn't remove user")}
+          onConfirm={props.onDelete}
         />
       </div>
     </Card>
-  )
-}
-
-function ToggleUserStatusDialog(props: {
-  user: AdminUserRow
-  busy: boolean
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  onToggleStatus: (user: AdminUserRow) => Promise<void>
-}) {
-  const isBanned = () => adminUserIsBanned(props.user)
-  const toggle = createMutation(async () => {
-    await props.onToggleStatus(props.user)
-    props.onOpenChange(false)
-  })
-
-  return (
-    <ConfirmActionDialog
-      open={props.open}
-      onOpenChange={(next) => {
-        props.onOpenChange(next)
-        if (!next) toggle.reset()
-      }}
-      title={
-        isBanned()
-          ? t("Unban {username}?", { username: props.user.username })
-          : t("Ban {username}?", { username: props.user.username })
-      }
-      description={
-        isBanned()
-          ? t(
-              "They'll be able to sign in and their clips will be visible again.",
-            )
-          : t(
-              "They won't be able to sign in and their clips will be hidden. Their data is kept and you can unban them later.",
-            )
-      }
-      confirmLabel={isBanned() ? t("Unban") : t("Ban")}
-      pendingLabel={isBanned() ? t("Unban") : t("Ban")}
-      pending={props.busy}
-      error={
-        toggle.error()
-          ? errorMessage(toggle.error(), t("Couldn't update user"))
-          : null
-      }
-      confirmVariant={isBanned() ? "primary" : "destructive"}
-      onConfirm={() => toggle.mutate()}
-    />
-  )
-}
-
-function DeleteUserDialog(props: {
-  user: AdminUserRow
-  busy: boolean
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  onDelete: (user: AdminUserRow) => Promise<void>
-}) {
-  const remove = createMutation(async () => {
-    await props.onDelete(props.user)
-    props.onOpenChange(false)
-  })
-
-  return (
-    <ConfirmDeleteDialog
-      open={props.open}
-      onOpenChange={(next) => {
-        props.onOpenChange(next)
-        if (!next) remove.reset()
-      }}
-      title={t("Delete {username}?", { username: props.user.username })}
-      description={t(
-        "This removes their sessions and clips. It can't be undone.",
-      )}
-      confirmLabel={t("Delete")}
-      pendingLabel={t("Deleting…")}
-      pending={props.busy}
-      error={
-        remove.error()
-          ? errorMessage(remove.error(), t("Couldn't remove user"))
-          : null
-      }
-      onConfirm={() => remove.mutate()}
-    />
   )
 }

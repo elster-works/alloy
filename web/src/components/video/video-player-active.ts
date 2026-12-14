@@ -1,6 +1,6 @@
 import { createEffect, createUniqueId, onSettled } from "solid-js"
 
-import { useWindowEvent } from "@/ui/hooks/use-window-event"
+import { useEventListener } from "@/ui/hooks/use-event-listener"
 
 import {
   handleVideoKeyCommand,
@@ -36,7 +36,8 @@ export function useActiveVideoPlayer(options: ActiveVideoPlayerOptions) {
     options.container()?.focus({ preventScroll: true })
   }
 
-  useWindowEvent(
+  useEventListener(
+    window,
     "keydown",
     (event) => {
       if (activeVideoPlayerId !== playerId) return

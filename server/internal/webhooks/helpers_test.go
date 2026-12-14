@@ -1,25 +1,20 @@
 package webhooks
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/santhosh-tekuri/jsonschema/v6"
-	"go.yaml.in/yaml/v3"
 
+	"github.com/zekurio/alloy/server/internal/db"
 	"github.com/zekurio/alloy/server/internal/httpx"
 	"github.com/zekurio/alloy/server/internal/logx"
 	"github.com/zekurio/alloy/server/internal/testutil"
@@ -110,20 +105,15 @@ func seedClip(t *testing.T, pool *pgxpool.Pool, seed clipSeed) clipFixture {
 		Username: seed.authorUsername, DisplayName: seed.authorDisplayName, Status: status,
 	})
 	if seed.announcementsOff {
-		if _, err := pool.Exec(ctx, `update "user" set clip_announcements_enabled = false where id = $1`, author.ID); err != nil {
-			t.Fatal(err)
-		}
+		testutil.Exec(t, pool, `update "user" set clip_announcements_enabled = false where id = $1`, author.ID)
 	}
 	f := clipFixture{AuthorID: author.ID, AuthorUsername: author.Username}
 	var gameID, gameName *string
 	if !seed.noGame {
 		f.GameSlug = "deep-rock-" + strings.ToLower(httpx.NewUUID()[:8])
-		var id string
-		if err := pool.QueryRow(ctx, `
+		id := testutil.Value[string](t, pool, `
 			insert into game (source, name, slug) values ('custom', 'Deep Rock', $1)
-			returning id`, f.GameSlug).Scan(&id); err != nil {
-			t.Fatal(err)
-		}
+			returning id`, f.GameSlug)
 		name := "Deep Rock"
 		gameID, gameName = &id, &name
 	}
@@ -133,34 +123,26 @@ func seedClip(t *testing.T, pool *pgxpool.Pool, seed clipSeed) clipFixture {
 		thumb = &key
 	}
 	published := time.Date(2026, 2, 28, 10, 0, 0, 0, time.UTC)
-	if err := pool.QueryRow(ctx, `
+	testutil.NoError(t, pool.QueryRow(ctx, `
 		insert into clip (author_id, title, description, privacy, status, media_kind, game_id, game,
 			published_at, thumb_key, duration_ms, source_key, source_content_type, width, height)
 		values ($1, 'Triple kill', 'so clean', $2, $3, 'video', $4, $5, $6, $7, 30500,
 			'clips/source.mp4', 'video/mp4', 1920, 1080)
 		returning id`,
-		author.ID, seed.privacy, seed.status, gameID, gameName, published, thumb).Scan(&f.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := pool.Exec(ctx, `
+		author.ID, seed.privacy, seed.status, gameID, gameName, published, thumb).Scan(&f.ID))
+	testutil.Exec(t, pool, `
 		insert into clip_rendition (clip_id, name, is_og, height, width, fps, storage_key, codecs, size_bytes)
 		values ($1, '1080p60', false, 1080, 1920, 60, 'r/1080.mp4', 'avc1.640028', 10),
 			($1, '720p30', $2, 720, 1280, 30, 'r/720.mp4', 'avc1.64001f', 5)`,
-		f.ID, !seed.noOG); err != nil {
-		t.Fatal(err)
-	}
+		f.ID, !seed.noOG)
 	return f
 }
 
 func insertWebhook(t *testing.T, pool *pgxpool.Pool, provider, url, secret string, enabled bool) string {
 	t.Helper()
-	var id string
-	if err := pool.QueryRow(context.Background(), `
+	return testutil.Value[string](t, pool, `
 		insert into webhook (name, provider, url, secret, enabled) values ('hook', $1, $2, $3, $4)
-		returning id`, provider, url, nullIfEmpty(secret), enabled).Scan(&id); err != nil {
-		t.Fatal(err)
-	}
-	return id
+		returning id`, provider, url, db.NullIfEmpty(secret), enabled)
 }
 
 type deliveryRow struct {
@@ -177,27 +159,12 @@ type deliveryRow struct {
 
 func deliveries(t *testing.T, pool *pgxpool.Pool, webhookID string) []deliveryRow {
 	t.Helper()
-	rows, err := pool.Query(context.Background(), `
+	rows, err := db.Collect(t.Context(), pool, pgx.RowToStructByPos[deliveryRow], `
 		select id, status, attempts, next_attempt_at, response_status, discord_message_id, error,
 			delivered_at, created_at
 		from webhook_delivery where webhook_id = $1 order by created_at, id`, webhookID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-	var out []deliveryRow
-	for rows.Next() {
-		var d deliveryRow
-		if err := rows.Scan(&d.ID, &d.Status, &d.Attempts, &d.NextAttemptAt, &d.ResponseStatus,
-			&d.MessageID, &d.Error, &d.DeliveredAt, &d.CreatedAt); err != nil {
-			t.Fatal(err)
-		}
-		out = append(out, d)
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
-	}
-	return out
+	testutil.NoError(t, err)
+	return rows
 }
 
 func onlyDelivery(t *testing.T, pool *pgxpool.Pool, webhookID string) deliveryRow {
@@ -219,12 +186,10 @@ type webhookState struct {
 func stateOf(t *testing.T, pool *pgxpool.Pool, webhookID string) webhookState {
 	t.Helper()
 	var s webhookState
-	if err := pool.QueryRow(context.Background(), `
+	testutil.NoError(t, pool.QueryRow(context.Background(), `
 		select last_delivery_at, last_delivery_status, last_delivery_error, consecutive_failures
 		from webhook where id = $1`, webhookID).Scan(
-		&s.LastDeliveryAt, &s.LastDeliveryStatus, &s.LastDeliveryError, &s.ConsecutiveFailures); err != nil {
-		t.Fatal(err)
-	}
+		&s.LastDeliveryAt, &s.LastDeliveryStatus, &s.LastDeliveryError, &s.ConsecutiveFailures))
 	return s
 }
 
@@ -287,76 +252,5 @@ func respondStatus(status int, body string) func(http.ResponseWriter, *http.Requ
 	return func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(status)
 		io.WriteString(w, body) //nolint:errcheck
-	}
-}
-
-// Webhook schemas. spectest only indexes operations under `paths`, so it
-// cannot look up the request body of a top-level `webhooks` entry; this
-// compiles the named component schemas from the same document instead.
-var (
-	specOnce     sync.Once
-	specCompiler *jsonschema.Compiler
-	specErr      error
-)
-
-const specURL = "file:///openapi.json"
-
-func webhookSchema(t *testing.T, name string) *jsonschema.Schema {
-	t.Helper()
-	specOnce.Do(func() {
-		_, file, _, _ := runtime.Caller(0)
-		data, err := os.ReadFile(filepath.Join(filepath.Dir(file), "..", "..", "..", "api", "openapi.yaml"))
-		if err != nil {
-			specErr = err
-			return
-		}
-		var doc any
-		if err := yaml.Unmarshal(data, &doc); err != nil {
-			specErr = err
-			return
-		}
-		raw, err := json.Marshal(doc)
-		if err != nil {
-			specErr = err
-			return
-		}
-		value, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
-		if err != nil {
-			specErr = err
-			return
-		}
-		c := jsonschema.NewCompiler()
-		c.DefaultDraft(jsonschema.Draft2020)
-		c.AssertFormat()
-		// Assert the formats the envelopes rely on; the rest stay
-		// annotations, as in spectest.
-		for _, name := range []string{"binary", "byte", "int32", "int64", "uri-reference", "email", "password"} {
-			c.RegisterFormat(&jsonschema.Format{Name: name, Validate: func(any) error { return nil }})
-		}
-		if err := c.AddResource(specURL, value); err != nil {
-			specErr = err
-			return
-		}
-		specCompiler = c
-	})
-	if specErr != nil {
-		t.Fatalf("load spec: %v", specErr)
-	}
-	sch, err := specCompiler.Compile(specURL + "#/components/schemas/" + name)
-	if err != nil {
-		t.Fatalf("compile %s: %v", name, err)
-	}
-	return sch
-}
-
-// checkSchema fails unless body validates against the named schema.
-func checkSchema(t *testing.T, name string, body []byte) {
-	t.Helper()
-	value, err := jsonschema.UnmarshalJSON(bytes.NewReader(body))
-	if err != nil {
-		t.Fatalf("%s: body is not JSON: %v\n%s", name, err, body)
-	}
-	if err := webhookSchema(t, name).Validate(value); err != nil {
-		t.Fatalf("%s: body does not match api/openapi.yaml: %v\n%s", name, err, body)
 	}
 }

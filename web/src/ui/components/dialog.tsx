@@ -13,22 +13,19 @@ import type { ComponentProps, JSX } from "@solidjs/web"
  *   />
  */
 import {
-  Dialog as DialogPrimitive,
   DialogBackdrop as DialogBackdropPrimitive,
-  DialogClose as DialogClosePrimitive,
   DialogContent as DialogContentPrimitive,
   DialogDescription as DialogDescriptionPrimitive,
   DialogTitle as DialogTitlePrimitive,
-  DialogTrigger as DialogTriggerPrimitive,
 } from "@ui-sdk/solid/dialog"
-import type { DialogContentState } from "@ui-sdk/solid/dialog"
 import { createContext, omit, useContext } from "solid-js"
 
 import {
   MODAL_FOOTER_BUTTON_CLASS_NAME,
   MODAL_OVERLAY_CLASS_NAME,
 } from "@/ui/lib/modal"
-import { cn } from "@/ui/lib/utils"
+import { styledProps } from "@/ui/lib/styled"
+import { cn, type WithClass } from "@/ui/lib/utils"
 
 /**
  * Dialog timing: a settled ease-out entrance, and a quicker exit so closing
@@ -48,8 +45,6 @@ const DIALOG_OVERLAY_CLASS_NAME = cn(
   "data-starting-style:opacity-0 data-ending-style:opacity-0",
 )
 
-type ClassProp = { class?: string }
-
 type DialogVariant = "default" | "secondary"
 
 // The header, body and footer read their dialog's variant from here rather
@@ -63,90 +58,65 @@ function useSecondaryDialog(): () => boolean {
   return () => variant() === "secondary"
 }
 
-function DialogRoot(props: ComponentProps<typeof DialogPrimitive>) {
-  return <DialogPrimitive {...props} />
-}
-
-function DialogTrigger(props: ComponentProps<typeof DialogTriggerPrimitive>) {
-  return <DialogTriggerPrimitive {...props} />
-}
-
-function DialogClose(props: ComponentProps<typeof DialogClosePrimitive>) {
-  return <DialogClosePrimitive {...props} />
-}
-
 /**
  * A dialog opened above another modal dims the layer beneath it too — the
  * OAuth provider dialog over Settings, a delete alert over the clip viewer —
  * so every dialog renders its own backdrop, nested or not.
  */
 function DialogOverlay(
-  props: Omit<ComponentProps<typeof DialogBackdropPrimitive>, "class"> &
-    ClassProp,
+  props: WithClass<ComponentProps<typeof DialogBackdropPrimitive>>,
 ) {
-  const rest = omit(props, "class")
   return (
     <DialogBackdropPrimitive
       data-name="dialog-overlay"
-      class={cn(DIALOG_OVERLAY_CLASS_NAME, props.class)}
-      {...rest}
+      {...styledProps(props, DIALOG_OVERLAY_CLASS_NAME)}
     />
   )
 }
 
-type DialogContentProps = Omit<
-  ComponentProps<typeof DialogContentPrimitive>,
-  "class"
-> &
-  ClassProp & {
-    disableZoom?: boolean
-    variant?: "default" | "secondary"
-  }
+type DialogContentProps = WithClass<
+  ComponentProps<typeof DialogContentPrimitive>
+> & {
+  disableZoom?: boolean
+  variant?: "default" | "secondary"
+}
 
 function DialogContent(props: DialogContentProps) {
-  const rest = omit(props, "class", "disableZoom", "variant", "children")
+  const rest = omit(props, "class", "disableZoom", "variant")
   const variant = (): DialogVariant => props.variant ?? "default"
   return (
     <>
       <DialogOverlay />
-      <DialogContentPrimitive
-        data-variant={variant()}
-        class={cn(
-          "group/dialog-content fixed z-50 overflow-hidden rounded-lg border border-border bg-surface text-foreground shadow-lg",
-          "data-[variant=secondary]:rounded-xl data-[variant=secondary]:border-border/80 data-[variant=secondary]:shadow-[0_28px_90px_-38px_rgba(0,0,0,0.82)]",
-          DIALOG_MOTION_CLASS_NAME,
-          "outline-none",
-          "top-1/2 left-1/2 w-full max-w-[440px] -translate-x-1/2 -translate-y-1/2",
-          props.disableZoom
-            ? "transition-opacity data-starting-style:opacity-0 data-ending-style:opacity-0"
-            : "transition-[opacity,scale] data-starting-style:scale-95 data-starting-style:opacity-0 data-ending-style:scale-95 data-ending-style:opacity-0",
-          props.class,
-        )}
-        {...rest}
-      >
-        {(state: DialogContentState) => (
-          <DialogVariantContext value={variant}>
-            {typeof props.children === "function"
-              ? props.children(state)
-              : props.children}
-          </DialogVariantContext>
-        )}
-      </DialogContentPrimitive>
+      <DialogVariantContext value={variant}>
+        <DialogContentPrimitive
+          data-variant={variant()}
+          class={cn(
+            "group/dialog-content fixed z-50 overflow-hidden rounded-lg border border-border bg-surface text-foreground shadow-lg",
+            "data-[variant=secondary]:rounded-xl data-[variant=secondary]:border-border/80 data-[variant=secondary]:shadow-[0_28px_90px_-38px_rgba(0,0,0,0.82)]",
+            DIALOG_MOTION_CLASS_NAME,
+            "outline-none",
+            "top-1/2 left-1/2 w-full max-w-[440px] -translate-x-1/2 -translate-y-1/2",
+            props.disableZoom
+              ? "transition-opacity data-starting-style:opacity-0 data-ending-style:opacity-0"
+              : "transition-[opacity,scale] data-starting-style:scale-95 data-starting-style:opacity-0 data-ending-style:scale-95 data-ending-style:opacity-0",
+            props.class,
+          )}
+          {...rest}
+        />
+      </DialogVariantContext>
     </>
   )
 }
 
 function DialogViewportContent(props: DialogContentProps) {
-  const rest = omit(props, "class")
   return (
     <DialogContent
       disableZoom
-      class={cn(
+      {...styledProps(
+        props,
         "h-[calc(100vh-32px)] w-[calc(100vw-32px)] max-w-none overflow-hidden rounded-[28px] p-0",
         "lg:h-[calc(100vh-48px)] lg:w-[calc(100vw-200px)]",
-        props.class,
       )}
-      {...rest}
     />
   )
 }
@@ -197,47 +167,40 @@ function DialogFooter(props: JSX.HTMLAttributes<HTMLDivElement>) {
 }
 
 function DialogTitle(
-  props: Omit<ComponentProps<typeof DialogTitlePrimitive>, "class"> & ClassProp,
+  props: WithClass<ComponentProps<typeof DialogTitlePrimitive>>,
 ) {
-  const rest = omit(props, "class")
   return (
     <DialogTitlePrimitive
-      class={cn(
+      {...styledProps(
+        props,
         "text-lg leading-tight font-semibold tracking-[var(--tracking-tight)] text-foreground",
-        props.class,
       )}
-      {...rest}
     />
   )
 }
 
 function DialogDescription(
-  props: Omit<ComponentProps<typeof DialogDescriptionPrimitive>, "class"> &
-    ClassProp,
+  props: WithClass<ComponentProps<typeof DialogDescriptionPrimitive>>,
 ) {
-  const rest = omit(props, "class")
   return (
     <DialogDescriptionPrimitive
-      class={cn(
+      {...styledProps(
+        props,
         "text-sm text-foreground-dim",
         "[&_a]:text-accent [&_a]:underline-offset-4 hover:[&_a]:underline",
-        props.class,
       )}
-      {...rest}
     />
   )
 }
 
+export { Dialog, DialogClose, DialogTrigger } from "@ui-sdk/solid/dialog"
 export {
-  DialogRoot as Dialog,
   DialogBody,
-  DialogClose,
   DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
   DialogViewportContent,
   DIALOG_MOTION_CLASS_NAME,
   DIALOG_OVERLAY_CLASS_NAME,

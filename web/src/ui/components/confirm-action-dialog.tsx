@@ -11,10 +11,12 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
+  AlertDialogTrigger,
 } from "@/ui/components/alert-dialog"
 import { CircleAlertIcon } from "@/ui/icons"
 
 interface ConfirmActionDialogProps {
+  renderTrigger?: ComponentProps<typeof AlertDialogTrigger>["render"]
   open: boolean
   onOpenChange: (open: boolean) => void
   title: JSX.Element
@@ -39,6 +41,9 @@ function ConfirmActionDialog(props: ConfirmActionDialogProps) {
         props.onOpenChange(next)
       }}
     >
+      <Show when={props.renderTrigger}>
+        {(render) => <AlertDialogTrigger render={render()} />}
+      </Show>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{props.title}</AlertDialogTitle>

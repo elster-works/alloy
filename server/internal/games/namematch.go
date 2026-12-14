@@ -42,19 +42,28 @@ var stripMarks = strings.NewReplacer("™", "", "®", "", "©", "")
 // normalizedNameKey folds case and compatibility forms, and collapses
 // punctuation and whitespace so "DOOM: Eternal™" and "doom eternal" match.
 func normalizedNameKey(name string) string {
+	return nameWords(norm.NFKC.String(stripMarks.Replace(name)), false)
+}
+
+// normalizeSearchText ranks by ASCII words, ignoring accents and ™®©.
+func normalizeSearchText(value string) string {
+	return nameWords(decomposeWithoutMarks(stripMarks.Replace(value)), true)
+}
+
+func nameWords(name string, asciiOnly bool) string {
 	var b strings.Builder
+	b.Grow(len(name))
 	pendingSpace := false
-	for _, r := range norm.NFKC.String(stripMarks.Replace(name)) {
-		switch {
-		case unicode.IsLetter(r) || unicode.IsNumber(r):
+	for _, r := range name {
+		if (!asciiOnly || r <= unicode.MaxASCII) && (unicode.IsLetter(r) || unicode.IsNumber(r)) {
 			if pendingSpace && b.Len() > 0 {
 				b.WriteByte(' ')
 			}
 			pendingSpace = false
-			b.WriteRune(r)
-		default:
+			b.WriteRune(unicode.ToLower(r))
+		} else {
 			pendingSpace = true
 		}
 	}
-	return strings.ToLower(b.String())
+	return b.String()
 }

@@ -1,72 +1,49 @@
 package mediaqueue
 
 import (
-	"time"
+	"strings"
 
 	"github.com/zekurio/alloy/server/internal/media"
 )
 
 // action is what a claimed run does.
-type action int
+type action string
 
 const (
-	actionFull action = iota
-	actionThumbnail
-	actionSkip
-	actionQuarantine
+	actionFull       action = "full"
+	actionThumbnail  action = "thumbnail"
+	actionSkip       action = "skip"
+	actionQuarantine action = "quarantine"
 )
 
-func (a action) String() string {
-	switch a {
-	case actionThumbnail:
-		return "thumbnail"
-	case actionSkip:
-		return "skip"
-	case actionQuarantine:
-		return "quarantine"
-	}
-	return "full"
+func (c *Claim) isImage() bool {
+	return c.Row.SourceContentType != nil && strings.HasPrefix(*c.Row.SourceContentType, "image/")
 }
 
-type policyInput struct {
-	force                   bool
-	status                  string
-	facts                   *media.FingerprintFacts
-	encodeFingerprint       *string
-	encodeFailedFingerprint *string
-	encodeFailedGeneration  *int
-	hasSource               bool
-	hasCut                  bool
-	hasThumbnail            bool
-	thumbnailFailed         bool
-	settings                media.Settings
-	retryFailuresGeneration int
-}
-
-// chooseAction decides between a full run, a thumbnail backfill, nothing
+// actionFor decides between a full run, a thumbnail backfill, nothing
 // (the committed media already matches the settings) and quarantine (the
 // same encode already failed in this or a later retry generation).
-func chooseAction(in policyInput) action {
-	if in.force || in.status != "ready" || in.facts == nil {
+func actionFor(c *Claim, snap *snapshot) action {
+	if c.isImage() || c.Force || c.Status != "ready" || c.Facts == nil {
 		return actionFull
 	}
-	expected := media.EncodeFingerprint(in.settings, *in.facts)
+	expected := media.EncodeFingerprint(snap.settings, *c.Facts)
 	failedGeneration := 0
-	if in.encodeFailedGeneration != nil {
-		failedGeneration = *in.encodeFailedGeneration
+	if c.EncodeFailedGeneration != nil {
+		failedGeneration = *c.EncodeFailedGeneration
 	}
-	if in.encodeFailedFingerprint != nil && *in.encodeFailedFingerprint == expected &&
-		failedGeneration >= in.retryFailuresGeneration {
+	if c.EncodeFailedFingerprint != nil && *c.EncodeFailedFingerprint == expected &&
+		failedGeneration >= snap.generation.RetryFailuresGeneration {
 		return actionQuarantine
 	}
-	if in.encodeFingerprint == nil || *in.encodeFingerprint != expected {
+	if c.EncodeFingerprint == nil || *c.EncodeFingerprint != expected {
 		return actionFull
 	}
-	needsCut := in.facts.TrimStartMs != nil && in.facts.TrimEndMs != nil
-	if in.hasCut != needsCut {
+	needsCut := c.Facts.TrimStartMs != nil && c.Facts.TrimEndMs != nil
+	if (c.Row.CutKey != nil) != needsCut {
 		return actionFull
 	}
-	if !in.hasThumbnail && !in.thumbnailFailed && in.hasSource {
+	if c.Row.ThumbKey == nil && c.Row.ThumbFailedAt == nil && c.Row.SourceKey != nil {
 		return actionThumbnail
 	}
 	return actionSkip
@@ -77,8 +54,3 @@ func chooseAction(in policyInput) action {
 // expires) still spends its attempt, so a clip that takes the server down
 // cannot do so on every boot.
 const MaxAttempts = 3
-
-// retryDelay is the backoff after a failed attempt.
-func retryDelay(attempt int) time.Duration {
-	return 30 * time.Second * time.Duration(attempt)
-}

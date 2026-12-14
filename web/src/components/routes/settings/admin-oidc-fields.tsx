@@ -1,31 +1,14 @@
 import type { ComponentProps, JSX } from "@solidjs/web"
-import { For, omit } from "solid-js"
+import { omit } from "solid-js"
 
-import type { OidcTokenAuthMethod } from "@/api/schema.gen"
 import { t } from "@/i18n"
 import { copyTextToClipboard } from "@/lib/clipboard"
-import {
-  useActionFeedback,
-  type ActionFeedback,
-} from "@/lib/use-action-feedback"
+import { useActionFeedback } from "@/lib/use-action-feedback"
 import { FeedbackButton } from "@/ui/components/feedback-button"
 import { Input } from "@/ui/components/input"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/ui/components/select"
 import { SettingRow } from "@/ui/components/setting-row"
-import { Switch } from "@/ui/components/switch"
 import { CopyIcon } from "@/ui/icons"
 import { cn } from "@/ui/lib/utils"
-
-const TOKEN_AUTH_METHODS = [
-  "client_secret_post",
-  "client_secret_basic",
-] as const satisfies readonly OidcTokenAuthMethod[]
 
 type TextRowProps = {
   id: string
@@ -75,59 +58,6 @@ export function TextRow(props: TextRowProps) {
   )
 }
 
-export function ToggleRow(props: {
-  title: string
-  hint?: JSX.Element
-  description?: JSX.Element
-  checked: boolean
-  onCheckedChange: (checked: boolean) => void
-}) {
-  return (
-    <SettingRow
-      title={props.title}
-      hint={props.hint}
-      description={props.description}
-      align={props.description ? "start" : "center"}
-    >
-      <Switch
-        checked={props.checked}
-        onCheckedChange={(checked) => props.onCheckedChange(checked)}
-      />
-    </SettingRow>
-  )
-}
-
-export function TokenAuthMethodRow(props: {
-  id: string
-  value: OidcTokenAuthMethod
-  onChange: (value: OidcTokenAuthMethod) => void
-}) {
-  return (
-    <SettingRow title={t("Token auth method")} htmlFor={props.id} stack>
-      <Select
-        value={props.value}
-        onValueChange={(next) => {
-          const method = TOKEN_AUTH_METHODS.find((option) => option === next)
-          if (method) props.onChange(method)
-        }}
-      >
-        <SelectTrigger id={props.id} size="sm" class="w-full @lg:w-56">
-          <SelectValue>{tokenAuthMethodLabel(props.value)}</SelectValue>
-        </SelectTrigger>
-        <SelectContent align="end">
-          <For each={TOKEN_AUTH_METHODS}>
-            {(method) => (
-              <SelectItem value={method}>
-                {tokenAuthMethodLabel(method)}
-              </SelectItem>
-            )}
-          </For>
-        </SelectContent>
-      </Select>
-    </SettingRow>
-  )
-}
-
 export function CallbackUrlRow(props: { id: string; value: string }) {
   const copyFeedback = useActionFeedback()
   async function copyCallbackUrl() {
@@ -165,22 +95,11 @@ export function CallbackUrlRow(props: { id: string; value: string }) {
         pendingLabel={<span class="sr-only">{t("Copying…")}</span>}
         successLabel={<span class="sr-only">{t("Copied")}</span>}
         errorLabel={<span class="sr-only">{t("Try again")}</span>}
-        title={feedbackError(copyFeedback.feedback())}
+        title={copyFeedback.feedback().message}
         onClick={() => void copyCallbackUrl()}
       >
         <CopyIcon />
       </FeedbackButton>
     </SettingRow>
   )
-}
-
-function feedbackError(feedback: ActionFeedback): string | undefined {
-  return feedback.state === "error" ? feedback.message : undefined
-}
-
-function tokenAuthMethodLabel(method: OidcTokenAuthMethod) {
-  if (method === "client_secret_basic") {
-    return t("Client secret basic")
-  }
-  return t("Client secret post")
 }

@@ -7,7 +7,7 @@ import (
 )
 
 func (a *API) getSetupStatus(w http.ResponseWriter, r *http.Request) error {
-	return httpx.OK(w, a.identity.SetupStatus(a.hasSetupAccess(r)))
+	return httpx.OK(w, a.Identity.SetupStatus(a.hasSetupAccess(r)))
 }
 
 type verifySetupTokenRequest struct {
@@ -24,12 +24,12 @@ func (a *API) verifySetupToken(w http.ResponseWriter, r *http.Request) error {
 	if err := v.Err(); err != nil {
 		return err
 	}
-	status, err := a.identity.VerifySetupToken(token)
+	status, err := a.Identity.VerifySetupToken(token)
 	if err != nil {
 		return err
 	}
 	// The access cookie rides on this response; the status already reports
 	// the access it grants.
-	http.SetCookie(w, a.identity.SetupAccessCookieFor(a.secureCookies()))
+	http.SetCookie(w, a.Identity.SetupAccessCookieFor(a.secureCookies()))
 	return httpx.OK(w, status)
 }

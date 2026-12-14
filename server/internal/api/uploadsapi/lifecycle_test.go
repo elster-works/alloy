@@ -3,7 +3,6 @@ package uploadsapi
 import (
 	"context"
 	"net/http"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -13,10 +12,8 @@ import (
 )
 
 type clipJSON struct {
-	ID              string  `json:"id"`
 	Status          string  `json:"status"`
 	SourceSizeBytes *int64  `json:"sourceSizeBytes"`
-	FailureReason   *string `json:"failureReason"`
 	ThumbVersion    *string `json:"thumbVersion"`
 	ThumbBlurHash   *string `json:"thumbBlurHash"`
 	SourceVersion   *string `json:"sourceVersion"`
@@ -32,16 +29,14 @@ func finalize(c *testutil.Client, id string) *testutil.Response {
 func TestFinalizeClip(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
-	alice, c := f.user(testutil.UserOptions{})
-	_, bob := f.user(testutil.UserOptions{})
-	_, admin := f.user(testutil.UserOptions{Role: "admin"})
+	alice, c := f.NewUser(testutil.UserOptions{})
+	_, bob := f.NewUser(testutil.UserOptions{})
+	_, admin := f.NewUser(testutil.UserOptions{Role: "admin"})
 
+	checkReply := checkOperation(t, "finalizeClip")
 	check := func(res *testutil.Response, status int, code, message string) {
 		t.Helper()
-		spectest.Check(t, res.Expect(t, status), "finalizeClip")
-		if code != "" && res.ErrorCode() != code {
-			t.Fatalf("code = %s, want %s: %s", res.ErrorCode(), code, res.Body)
-		}
+		checkReply(res, status, code)
 		if message != "" && !strings.Contains(string(res.Body), message) {
 			t.Fatalf("body = %s, want %q", res.Body, message)
 		}
@@ -50,7 +45,7 @@ func TestFinalizeClip(t *testing.T) {
 		t.Helper()
 		var status string
 		var failure *string
-		f.pool.QueryRow(context.Background(), `select status, failure_reason from clip where id = $1`, id).Scan(&status, &failure)
+		testutil.NoError(t, f.Pool.QueryRow(context.Background(), `select status, failure_reason from clip where id = $1`, id).Scan(&status, &failure))
 		if status != "failed" || failure == nil || *failure != reason {
 			t.Fatalf("clip %s: %s %v, want failed %q", id, status, failure, reason)
 		}
@@ -60,80 +55,86 @@ func TestFinalizeClip(t *testing.T) {
 	}
 
 	id := uploadSmall(t, c, []byte("video"))
-	check(finalize(f.client, id), http.StatusUnauthorized, "", "")
+	check(finalize(f.Client, id), http.StatusUnauthorized, "", "")
 	check(finalize(bob, id), http.StatusForbidden, "forbidden", "")
 	// The author only; admins get 403 too.
 	check(finalize(admin, id), http.StatusForbidden, "forbidden", "")
 	check(finalize(c, "00000000-0000-4000-8000-000000000000"), http.StatusNotFound, "", "")
 
 	res := check2(t, finalize(c, id), http.StatusOK)
-	var clip clipJSON
-	res.JSON(t, &clip)
+	clip := testutil.ReadJSON[clipJSON](t, res)
 	if clip.Status != "processing" || clip.SourceSizeBytes == nil || *clip.SourceSizeBytes != 5 {
 		t.Fatalf("clip = %+v", clip)
 	}
-	requested, wakes := f.media.snapshot()
-	if !slices.Contains(requested, id) || wakes == 0 {
-		t.Fatalf("media requested %v, wakes %d", requested, wakes)
-	}
-	var cleanup *time.Time
-	f.pool.QueryRow(context.Background(), `select upload_cleanup_at from clip where id = $1`, id).Scan(&cleanup)
+	f.media.CheckQueued(t, f.Pool, id, false)
+	cleanup := testutil.Value[*time.Time](t, f.Pool, `select upload_cleanup_at from clip where id = $1`, id)
 	if cleanup != nil {
 		t.Fatal("deadline survives finalize")
 	}
 	check(finalize(c, id), http.StatusConflict, "clip_state_conflict", "Clip is already processing")
 
-	// 1. Cancelled ticket.
+	// Cancelled ticket.
 	cancelled := createOK(t, c, videoBody(3))
 	c.Do("DELETE", "/api/v1/clips/"+cancelled+"/upload", nil).Expect(t, http.StatusNoContent)
 	check(finalize(c, cancelled), http.StatusBadRequest, "bad_request", "Upload ticket missing")
 	failedWith(cancelled, "Upload ticket missing")
 
-	// 2. Never completed.
+	// Never completed.
 	missing := createOK(t, c, videoBody(3))
 	check(finalize(c, missing), http.StatusBadRequest, "bad_request", "Upload bytes are missing")
 	failedWith(missing, "Upload bytes are missing")
 
-	// 3. Exact bytes with the ticket unused: finalize adopts them.
-	crashed := createOK(t, c, videoBody(3))
-	if _, err := f.storage.Clips.Put(f.ticket(crashed).StorageKey, strings.NewReader("abc")); err != nil {
-		t.Fatal(err)
+	// Recover a completed upload even if both deadlines passed after the
+	// storage write and before the ticket could be marked used.
+	stage := func(bytes string) string {
+		t.Helper()
+		id := createOK(t, c, videoBody(3))
+		_, err := f.storage.Clips.Put(f.ticket(id).StorageKey, strings.NewReader(bytes))
+		testutil.NoError(t, err)
+		return id
 	}
+	expire := func(id string) {
+		f.Exec(`update upload_ticket set expires_at = now() - interval '1 minute' where target_id = $1`, id)
+	}
+	crashed := stage("abc")
+	expire(crashed)
+	f.Exec(`update clip set upload_cleanup_at = now() - interval '1 second' where id = $1`, crashed)
 	check2(t, finalize(c, crashed), http.StatusOK)
 	if f.clipStatus(crashed) != "processing" {
 		t.Fatal("recovered clip not processing")
 	}
 
-	// 4. A completed ticket past the deadline complete extended.
+	// An incomplete upload needs a live ticket. After completion only the
+	// extended deadline counts. Neither a missing nor a past one grants more time.
+	short := stage("ab")
+	expire(short)
 	late := uploadSmall(t, c, []byte("abc"))
-	f.exec(`update clip set upload_cleanup_at = now() - interval '1 second' where id = $1`, late)
-	check(finalize(c, late), http.StatusGone, "gone", "Upload ticket expired")
-	failedWith(late, "Upload ticket expired")
+	f.Exec(`update clip set upload_cleanup_at = now() - interval '1 second' where id = $1`, late)
+	noDeadline := uploadSmall(t, c, []byte("abc"))
+	f.Exec(`update clip set upload_cleanup_at = null where id = $1`, noDeadline)
+	for _, id := range []string{short, late, noDeadline} {
+		check(finalize(c, id), http.StatusGone, "gone", "Upload ticket expired")
+		failedWith(id, "Upload ticket expired")
+	}
+	short = stage("ab")
+	check(finalize(c, short), http.StatusBadRequest, "bad_request", "Upload size did not match declared size")
 
-	// 5. A quota lowered during the upload.
+	// A quota lowered during the upload.
 	over := uploadSmall(t, c, []byte("abcdef"))
 	f.setQuota(alice.ID, 3)
 	check(finalize(c, over), http.StatusRequestEntityTooLarge, "storage_quota_exceeded", "")
 	failedWith(over, "Storage quota exceeded")
-	f.exec(`update "user" set storage_quota_bytes = null where id = $1`, alice.ID)
+	f.Exec(`update "user" set storage_quota_bytes = null where id = $1`, alice.ID)
 
-	// 6. Staged size differs from the clip's declared size. Only reachable
-	// through crash recovery: a used ticket must match the declared size.
-	stage := func() string {
-		id := createOK(t, c, videoBody(3))
-		if _, err := f.storage.Clips.Put(f.ticket(id).StorageKey, strings.NewReader("abc")); err != nil {
-			t.Fatal(err)
-		}
-		return id
-	}
-	resized := stage()
-	f.exec(`update clip set source_size_bytes = 4 where id = $1`, resized)
+	// After recovery, the staged object must also match the clip.
+	resized := stage("abc")
+	f.Exec(`update clip set source_size_bytes = 4 where id = $1`, resized)
 	check(finalize(c, resized), http.StatusBadRequest, "bad_request", "")
 	failedWith(resized, "Upload size did not match declared size")
 
-	// 7. Staged type differs from the clip's declared type.
-	retyped := stage()
-	f.exec(`update clip set source_content_type = 'image/png' where id = $1`, retyped)
+	// Staged type differs from the clip's declared type.
+	retyped := stage("abc")
+	f.Exec(`update clip set source_content_type = 'image/png' where id = $1`, retyped)
 	check(finalize(c, retyped), http.StatusBadRequest, "bad_request", "")
 	failedWith(retyped, "Upload content type did not match declared type")
 }
@@ -146,9 +147,9 @@ func check2(t *testing.T, res *testutil.Response, status int) *testutil.Response
 func TestFailClipUpload(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
-	alice, c := f.user(testutil.UserOptions{})
-	_, bob := f.user(testutil.UserOptions{})
-	_, admin := f.user(testutil.UserOptions{Role: "admin"})
+	alice, c := f.NewUser(testutil.UserOptions{})
+	_, bob := f.NewUser(testutil.UserOptions{})
+	_, admin := f.NewUser(testutil.UserOptions{Role: "admin"})
 	fail := func(client *testutil.Client, id string) *testutil.Response {
 		return client.Do("POST", "/api/v1/clips/"+id+"/fail", nil)
 	}
@@ -156,14 +157,14 @@ func TestFailClipUpload(t *testing.T) {
 	data := []byte("abcdef")
 	id := createOK(t, c, videoBody(int64(len(data))))
 	putPart(c, id, 1, data).Expect(t, http.StatusNoContent)
-	spectest.Check(t, fail(f.client, id).Expect(t, http.StatusUnauthorized), "failClipUpload")
+	spectest.Check(t, fail(f.Client, id).Expect(t, http.StatusUnauthorized), "failClipUpload")
 	spectest.Check(t, fail(bob, id).Expect(t, http.StatusForbidden), "failClipUpload")
 	spectest.Check(t, fail(admin, id).Expect(t, http.StatusForbidden), "failClipUpload")
 	spectest.Check(t, fail(c, "00000000-0000-4000-8000-000000000000").Expect(t, http.StatusNotFound), "failClipUpload")
 	spectest.Check(t, fail(c, id).Expect(t, http.StatusNoContent), "failClipUpload")
 	var status, reason string
 	var progress int
-	f.pool.QueryRow(context.Background(), `select status, failure_reason, encode_progress from clip where id = $1`, id).Scan(&status, &reason, &progress)
+	testutil.NoError(t, f.Pool.QueryRow(context.Background(), `select status, failure_reason, encode_progress from clip where id = $1`, id).Scan(&status, &reason, &progress))
 	if status != "failed" || reason != "Upload failed" || progress != 0 || f.ticket(id) != nil {
 		t.Fatalf("clip = %s %q %d", status, reason, progress)
 	}
@@ -171,7 +172,7 @@ func TestFailClipUpload(t *testing.T) {
 	f.setQuota(alice.ID, int64(len(data)))
 	createOK(t, c, videoBody(int64(len(data))))
 	f.waitDeletions()
-	if files := filesUnder(t, f.storage.Clips.Root(), "uploads/"+id); len(files) != 0 {
+	if files := testutil.FilesUnder(t, f.storage.Clips.Root(), "uploads/"+id); len(files) != 0 {
 		t.Fatalf("staged files left: %v", files)
 	}
 
@@ -182,7 +183,7 @@ func TestFailClipUpload(t *testing.T) {
 	}
 
 	// A processing clip can be failed too.
-	f.exec(`update "user" set storage_quota_bytes = null where id = $1`, alice.ID)
+	f.Exec(`update "user" set storage_quota_bytes = null where id = $1`, alice.ID)
 	processing := uploadSmall(t, c, []byte("xyz"))
 	finalize(c, processing).Expect(t, http.StatusOK)
 	spectest.Check(t, fail(c, processing).Expect(t, http.StatusNoContent), "failClipUpload")
@@ -194,8 +195,7 @@ func TestFailClipUpload(t *testing.T) {
 func TestExpiryWorker(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
-	ctx := context.Background()
-	_, c := f.user(testutil.UserOptions{})
+	_, c := f.NewUser(testutil.UserOptions{})
 
 	// An abandoned upload with a staged part.
 	abandoned := createOK(t, c, videoBody(10))
@@ -209,19 +209,18 @@ func TestExpiryWorker(t *testing.T) {
 	// One that is not due yet.
 	alive := createOK(t, c, videoBody(3))
 
-	f.exec(`update clip set upload_cleanup_at = now() - interval '1 second' where id = any($1::uuid[])`, []string{abandoned, adopted})
+	f.Exec(`update clip set upload_cleanup_at = now() - interval '1 second' where id = any($1::uuid[])`, []string{abandoned, adopted})
 	f.uploads.Start()
 	f.uploads.WakeExpiry()
 
-	deadline := time.Now().Add(15 * time.Second)
-	for f.clipStatus(abandoned) != "" || f.ticket(adopted).UsedAt == nil {
-		if time.Now().After(deadline) {
-			t.Fatalf("worker did not clean: abandoned %q, adopted used %v", f.clipStatus(abandoned), f.ticket(adopted).UsedAt)
+	testutil.Eventually(t, 15*time.Second, "expired uploads to be cleaned", func() (bool, string) {
+		if status := f.clipStatus(abandoned); status != "" {
+			return false, "abandoned clip still " + status
 		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	var cleanup time.Time
-	f.pool.QueryRow(ctx, `select upload_cleanup_at from clip where id = $1`, adopted).Scan(&cleanup)
+		ticket := f.ticket(adopted)
+		return ticket != nil && ticket.UsedAt != nil, "adopted ticket not marked used"
+	})
+	cleanup := testutil.Value[time.Time](t, f.Pool, `select upload_cleanup_at from clip where id = $1`, adopted)
 	if !cleanup.After(time.Now()) || f.clipStatus(adopted) != "pending" {
 		t.Fatalf("adopted clip: %s deadline %v", f.clipStatus(adopted), cleanup)
 	}
@@ -232,7 +231,7 @@ func TestExpiryWorker(t *testing.T) {
 		t.Fatal("abandoned ticket survives")
 	}
 	f.waitDeletions()
-	if files := filesUnder(t, f.storage.Clips.Root(), "uploads/"+abandoned); len(files) != 0 {
+	if files := testutil.FilesUnder(t, f.storage.Clips.Root(), "uploads/"+abandoned); len(files) != 0 {
 		t.Fatalf("abandoned files left: %v", files)
 	}
 	// The adopted clip finalizes normally.

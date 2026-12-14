@@ -14,7 +14,6 @@ import (
 // and 20 games, each with three renditions, two tags and a thumbnail.
 func seedBulk(tb testing.TB, pool *pgxpool.Pool, clips int) {
 	tb.Helper()
-	ctx := context.Background()
 	stmts := []string{
 		`insert into "user" (username, display_name, image)
 		 select 'bulk' || i, 'Bulk ' || i, '/api/v1/assets/users/' || i || '.png'
@@ -45,9 +44,7 @@ func seedBulk(tb testing.TB, pool *pgxpool.Pool, clips int) {
 		if strings.Contains(stmt, "$1") {
 			args = append(args, clips)
 		}
-		if _, err := pool.Exec(ctx, stmt, args...); err != nil {
-			tb.Fatalf("seed: %v\n%s", err, stmt)
-		}
+		testutil.Exec(tb, pool, stmt, args...)
 	}
 }
 

@@ -9,20 +9,12 @@ import type {
   MediaFilter,
 } from "@/api/schema.gen"
 
+import { queryPrefix } from "./query-keys"
+
 /**
  * Games: the catalogue grid, one game's page, its creators, and the game
  * pickers (SteamGridDB search, local search, name lookup).
  */
-
-/** `query` names of the game family; `all` is the shared prefix. */
-const gameKeys = {
-  all: "games/",
-  search: "games/catalog-search",
-  localSearch: "games/local-search",
-  list: "games/list",
-  detail: "games/detail",
-  creators: "games/creators",
-} as const
 
 // The server's maximum page size for `GET /games`.
 const GAMES_PAGE_LIMIT = 100
@@ -38,7 +30,7 @@ export const searchGames = query(
     const result = await api.searchGameCatalog({ query: { q: trimmed } })
     return result.items
   },
-  gameKeys.search,
+  `${queryPrefix.games}catalog-search`,
 )
 
 /** Search the local catalogue; blank resolves to no games, no request. */
@@ -47,7 +39,7 @@ export const searchLocalGames = query(async (q: string): Promise<GameRef[]> => {
   if (!trimmed) return []
   const result = await api.searchGames({ query: { q: trimmed } })
   return result.items
-}, gameKeys.localSearch)
+}, `${queryPrefix.games}local-search`)
 
 /** Gets or creates the catalogue row for a SteamGridDB game. */
 export function resolveGame(steamgriddbId: number): Promise<GameRef> {
@@ -69,23 +61,23 @@ export const getGamesList = query(async (): Promise<GameListItem[]> => {
     cursor = page.nextCursor ?? undefined
   } while (cursor)
   return games
-}, gameKeys.list)
+}, `${queryPrefix.games}list`)
 
 /** Refetches every game read (after an upload or a clip's game changed). */
 export function invalidateGameQueries(): void {
-  revalidate(gameKeys.all)
+  revalidate(queryPrefix.games)
 }
 
 /** One game with its clip count across all media. 404 rejects. */
 export const getGame = query(
   (slug: string): Promise<GameListItem> =>
     api.getGame({ path: { slug }, query: { media: "all" } }),
-  gameKeys.detail,
+  `${queryPrefix.games}detail`,
 )
 
 /** The top creators chip rail on a game page. */
 export const getGameCreators = query(
   (slug: string, media: MediaFilter = "all"): Promise<GameCreatorList> =>
     api.listGameCreators({ path: { slug }, query: { media } }),
-  gameKeys.creators,
+  `${queryPrefix.games}creators`,
 )

@@ -20,37 +20,15 @@ function ProgressRoot(
       {...rest}
     >
       {props.children}
-      <ProgressTrack>
-        <ProgressIndicator class={props.indicatorClassName} />
-      </ProgressTrack>
+      <ProgressTrackPrimitive class="relative h-[3px] w-full overflow-hidden rounded-full bg-neutral-200">
+        <ProgressIndicatorPrimitive
+          class={cn(
+            "h-full bg-accent transition-all",
+            props.indicatorClassName,
+          )}
+        />
+      </ProgressTrackPrimitive>
     </ProgressPrimitive>
-  )
-}
-
-function ProgressTrack(
-  props: WithClass<ComponentProps<typeof ProgressTrackPrimitive>>,
-) {
-  const rest = omit(props, "class")
-  return (
-    <ProgressTrackPrimitive
-      class={cn(
-        "relative h-[3px] w-full overflow-hidden rounded-full bg-neutral-200",
-        props.class,
-      )}
-      {...rest}
-    />
-  )
-}
-
-function ProgressIndicator(
-  props: WithClass<ComponentProps<typeof ProgressIndicatorPrimitive>>,
-) {
-  const rest = omit(props, "class")
-  return (
-    <ProgressIndicatorPrimitive
-      class={cn("h-full bg-accent transition-all", props.class)}
-      {...rest}
-    />
   )
 }
 

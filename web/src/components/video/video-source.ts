@@ -1,21 +1,9 @@
 import { t } from "@/i18n"
-export type SourceSpec =
-  | { kind: "url"; url: string }
-  | { kind: "file"; file: File }
 
-export function toSourceSpec(src: string | File): SourceSpec {
-  return src instanceof File
-    ? { kind: "file", file: src }
-    : { kind: "url", url: src }
-}
-
-export function sourceSpecKey(spec: SourceSpec): string {
-  switch (spec.kind) {
-    case "url":
-      return `url:${spec.url}`
-    case "file":
-      return `file:${spec.file.name}:${spec.file.size}:${spec.file.lastModified}`
-  }
+export function sourceKey(source: string | File): string {
+  return typeof source === "string"
+    ? `url:${source}`
+    : `file:${source.name}:${source.size}:${source.lastModified}`
 }
 
 export function mediaErrorMessage(video: HTMLVideoElement | null): string {
@@ -32,8 +20,4 @@ export function mediaErrorMessage(video: HTMLVideoElement | null): string {
     default:
       return t("Video playback failed.")
   }
-}
-
-export function isInterruptedPlayRequest(cause: unknown): boolean {
-  return cause instanceof Error && cause.name === "AbortError"
 }

@@ -23,7 +23,6 @@ import (
 //	  go test -run '^$' -bench 'Read' -benchmem ./internal/clips/
 
 type readBench struct {
-	pool     *pgxpool.Pool
 	store    *Store
 	tag      string
 	username string
@@ -46,7 +45,7 @@ func openReadBench(b *testing.B) *readBench {
 		b.Fatal(err)
 	}
 	b.Cleanup(pool.Close)
-	rb := &readBench{pool: pool, store: NewStore(pool)}
+	rb := &readBench{store: NewStore(pool)}
 	// The most used tag, a prolific author, and a ready public clip.
 	err = pool.QueryRow(ctx, `select tag from clip_tag group by tag order by count(*) desc, tag limit 1`).Scan(&rb.tag)
 	if err == nil {

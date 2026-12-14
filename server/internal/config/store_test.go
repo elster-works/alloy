@@ -50,26 +50,20 @@ func (f *fixture) row(key string) string {
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ""
 	}
-	if err != nil {
-		f.t.Fatal(err)
-	}
+	testutil.NoError(f.t, err)
 	return compactJSON(f.t, value)
 }
 
 func (f *fixture) setRow(key, value string) {
 	f.t.Helper()
-	if err := writeSetting(context.Background(), f.pool, key, json.RawMessage(value)); err != nil {
-		f.t.Fatal(err)
-	}
+	testutil.NoError(f.t, writeSetting(context.Background(), f.pool, key, json.RawMessage(value)))
 }
 
 // compactJSON normalizes key order and spacing for comparisons.
 func compactJSON(t *testing.T, raw []byte) string {
 	t.Helper()
 	parsed, err := decodeTree(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	return string(marshalJSON(parsed))
 }
 
@@ -164,9 +158,7 @@ func TestPutResetsOmittedFields(t *testing.T) {
 	// A field left out of a PUT goes back to its default (env, else
 	// built-in).
 	cfg, err := s.ReplaceUploadLimits(ctx, decode[UploadLimitsRequest](t, `{"bannerMaxBytes":3000}`))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	if cfg.UploadLimits.AvatarMaxBytes != 1000 || cfg.UploadLimits.BannerMaxBytes != 3000 {
 		t.Fatalf("limits = %+v", cfg.UploadLimits)
 	}
@@ -199,12 +191,10 @@ func TestPatchKeepsOmittedFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg, err := s.UpdateAppearance(ctx, decode[AppearanceRequest](t, `{"loginSplash":{"enabled":true}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	want := Appearance{
 		LoginSplash:  LoginSplash{Enabled: true, BlurPx: 10, DarkenOpacity: 0.8},
-		AccentColors: AccentColors{Light: ptr("#111111"), Dark: ptr("#abcdef")},
+		AccentColors: AccentColors{Light: new("#111111"), Dark: new("#abcdef")},
 	}
 	if !reflect.DeepEqual(cfg.Appearance, want) {
 		t.Fatalf("appearance = %+v", cfg.Appearance)
@@ -235,9 +225,7 @@ func TestPatchKeepsOmittedFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	tc, err := s.UpdateTranscoding(ctx, decode[TranscodingRequest](t, `{"tiers":[{"height":720,"maxFps":60,"maxrateKbps":4000}],"vaapiDevice":"  "}`), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	if tc.Transcoding.Quality != 30 || len(tc.Transcoding.Tiers) != 1 || tc.Transcoding.VAAPIDevice != DefaultVAAPIDevice {
 		t.Fatalf("transcoding = %+v", tc.Transcoding)
 	}
@@ -350,7 +338,7 @@ func TestGameIdentificationLayers(t *testing.T) {
 	// The environment sets the defaults.
 	vars := map[string]string{"ALLOY_ML_URL": " http://ml.internal:3003/ ", "ALLOY_ML_MODEL": "local-bundle"}
 	s = f.load(vars)
-	fromEnv := GameIdentification{Enabled: true, URL: ptr("http://ml.internal:3003"), Model: "local-bundle"}
+	fromEnv := GameIdentification{Enabled: true, URL: new("http://ml.internal:3003"), Model: "local-bundle"}
 	if got := s.GameIdentification(); !reflect.DeepEqual(got, fromEnv) || !got.Active() || f.row("gameIdentification") != "" {
 		t.Fatalf("from environment = %+v, row = %s", got, f.row("gameIdentification"))
 	}
@@ -358,7 +346,7 @@ func TestGameIdentificationLayers(t *testing.T) {
 	// A saved value wins; fields left out of the PATCH stay.
 	update(s, `{"model":" owner/name@main "}`)
 	cfg := update(s, `{"enabled":false}`)
-	saved := GameIdentification{Enabled: false, URL: ptr("http://ml.internal:3003"), Model: "owner/name@main"}
+	saved := GameIdentification{Enabled: false, URL: new("http://ml.internal:3003"), Model: "owner/name@main"}
 	if !reflect.DeepEqual(cfg.GameIdentification, saved) || !reflect.DeepEqual(cfg.Defaults.GameIdentification, fromEnv) ||
 		s.GameIdentification().Active() {
 		t.Fatalf("saved = %+v, defaults = %+v", cfg.GameIdentification, cfg.Defaults.GameIdentification)
@@ -405,7 +393,7 @@ func TestGameIdentificationLayers(t *testing.T) {
 	// Without the variables a saved value still applies over the built-in.
 	update(s, `{"url":"https://ml.example.com/classifier"}`)
 	s = f.load(nil)
-	want := GameIdentification{Enabled: true, URL: ptr("https://ml.example.com/classifier"), Model: builtin.Model}
+	want := GameIdentification{Enabled: true, URL: new("https://ml.example.com/classifier"), Model: builtin.Model}
 	if !reflect.DeepEqual(s.GameIdentification(), want) || !reflect.DeepEqual(s.Defaults().GameIdentification, builtin) {
 		t.Fatalf("without env = %+v", s.GameIdentification())
 	}
@@ -414,7 +402,7 @@ func TestGameIdentificationLayers(t *testing.T) {
 func TestGameIdentificationIgnoresInvalidSavedValues(t *testing.T) {
 	f := newFixture(t)
 	vars := map[string]string{"ALLOY_ML_URL": "http://ml.internal:3003"}
-	fromEnv := GameIdentification{Enabled: true, URL: ptr("http://ml.internal:3003"), Model: "zekurio/alloy-game-classifier-v1"}
+	fromEnv := GameIdentification{Enabled: true, URL: new("http://ml.internal:3003"), Model: "zekurio/alloy-game-classifier-v1"}
 
 	// A value the rules refuse, a value of the wrong type, and a row that is
 	// valid once normalized.
@@ -466,9 +454,9 @@ func TestGameIdentificationValidation(t *testing.T) {
 		body string
 		want GameIdentification
 	}{
-		{`{"url":" http://127.0.0.1:3003/ "}`, GameIdentification{Enabled: true, URL: ptr("http://127.0.0.1:3003")}},
-		{`{"url":"https://ml.example.com/classifier//"}`, GameIdentification{Enabled: true, URL: ptr("https://ml.example.com/classifier")}},
-		{`{"url":"http://[::1]:3003"}`, GameIdentification{Enabled: true, URL: ptr("http://[::1]:3003")}},
+		{`{"url":" http://127.0.0.1:3003/ "}`, GameIdentification{Enabled: true, URL: new("http://127.0.0.1:3003")}},
+		{`{"url":"https://ml.example.com/classifier//"}`, GameIdentification{Enabled: true, URL: new("https://ml.example.com/classifier")}},
+		{`{"url":"http://[::1]:3003"}`, GameIdentification{Enabled: true, URL: new("http://[::1]:3003")}},
 		{`{"url":""}`, GameIdentification{Enabled: true}},
 		{`{"url":null,"enabled":false}`, GameIdentification{}},
 		{`{"enabled":true,"model":" local-bundle "}`, GameIdentification{Enabled: true, Model: "local-bundle"}},
@@ -641,9 +629,7 @@ func TestOIDCValidationAndMerge(t *testing.T) {
 
 	cfg, err := s.ReplaceOIDC(ctx, decode[OIDCRequest](t,
 		`{"enabled":true,"clientId":" client ","displayName":" Pocket ID ","clientSecret":"x","authParams":{"evil":"1"}}`), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	// The environment's issuer applies (admins cannot clear it), auth params
 	// come from the environment only, and strings are trimmed.
 	if cfg.OIDC.IssuerURL != "https://env.example.com" || cfg.OIDC.ClientID != "client" || cfg.OIDC.DisplayName != "Pocket ID" ||
@@ -749,8 +735,15 @@ func TestTranscodingHook(t *testing.T) {
 	if got.VideoCodec != CodecHEVC || len(got.Tiers) != 3 {
 		t.Fatalf("hook saw %+v", got)
 	}
-	if !strings.Contains(f.row("mediaEncodeGeneration"), got.MediaSignature()) {
-		t.Fatal("hook write not committed")
+	signature := s.Transcoding().MediaSignature()
+	if !strings.Contains(f.row("mediaEncodeGeneration"), signature) {
+		t.Fatal("hook did not commit the active signature")
+	}
+	tier, quality := got.Clone(), got
+	tier.Tiers[0].MaxrateKbps++
+	quality.Quality++
+	if tier.MediaSignature() == signature || quality.MediaSignature() == signature {
+		t.Fatal("changing bitrate or quality must change the media signature")
 	}
 
 	// A failing hook rolls back the whole save.
@@ -832,13 +825,9 @@ func TestAdminConfigJSON(t *testing.T) {
 	f := newFixture(t)
 	s := f.load(map[string]string{"ALLOY_OIDC_CLIENT_SECRET": "x", "ALLOY_UPLOAD_TTL_SEC": "1200"})
 	raw, err := json.Marshal(s.AdminConfig())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	var got map[string]any
-	if err := json.Unmarshal(raw, &got); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, json.Unmarshal(raw, &got))
 	for _, key := range []string{"openRegistrations", "passkeyEnabled", "requireAuthToBrowse", "oidc", "limits",
 		"uploadLimits", "storage", "appearance", "transcoding", "gameIdentification", "defaults", "authBaseURL"} {
 		if _, ok := got[key]; !ok {
@@ -924,9 +913,7 @@ func TestConcurrentReadsDuringSaves(t *testing.T) {
 	stop := make(chan struct{})
 	var readers sync.WaitGroup
 	for range 8 {
-		readers.Add(1)
-		go func() {
-			defer readers.Done()
+		readers.Go(func() {
 			for {
 				select {
 				case <-stop:
@@ -946,14 +933,13 @@ func TestConcurrentReadsDuringSaves(t *testing.T) {
 				cfg := s.AdminConfig()
 				cfg.OIDC.Scopes[0] = "x"
 			}
-		}()
+		})
 	}
 
+	appearance := decode[AppearanceRequest](t, `{"loginSplash":{"enabled":true}}`)
 	var writers sync.WaitGroup
 	for i := range 4 {
-		writers.Add(1)
-		go func() {
-			defer writers.Done()
+		writers.Go(func() {
 			for j := range 5 {
 				quality := 22
 				if (i+j)%2 == 0 {
@@ -963,11 +949,11 @@ func TestConcurrentReadsDuringSaves(t *testing.T) {
 				if _, err := s.UpdateTranscoding(ctx, req, nil); err != nil {
 					t.Error(err)
 				}
-				if _, err := s.UpdateAppearance(ctx, decode[AppearanceRequest](t, `{"loginSplash":{"enabled":true}}`)); err != nil {
+				if _, err := s.UpdateAppearance(ctx, appearance); err != nil {
 					t.Error(err)
 				}
 			}
-		}()
+		})
 	}
 	writers.Wait()
 	close(stop)

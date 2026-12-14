@@ -10,7 +10,8 @@ import {
 } from "@/components/routes/profile/clips-filter-bar"
 import { t } from "@/i18n"
 import {
-  createProfileMediaList,
+  createClipList,
+  getProfileMediaPage,
   getUserClipsPage,
   type ProfileMediaParams,
 } from "@/lib/clip-queries"
@@ -63,10 +64,9 @@ function ClipsToolbar(
 }
 
 function ProfileClipsSectionBody(props: ProfileClipsSectionProps) {
-  const list = createProfileMediaList(() => ({
-    username: props.username,
-    params: mediaParams(props),
-  }))
+  const list = createClipList((cursor) =>
+    getProfileMediaPage(props.username, mediaParams(props), cursor),
+  )
   // The newest uploads across every game, which keep the game filter's
   // options listed while one game is selected. Only the first page is used,
   // and a failure here must not take the list down.

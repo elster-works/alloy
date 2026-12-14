@@ -63,28 +63,20 @@ type SlugExclude struct {
 func AvailableSlug(ctx context.Context, q db.Querier, name string, exclude SlugExclude) (string, error) {
 	base := Slug(name)
 	// base holds only [a-z0-9-], none of which LIKE treats specially.
-	rows, err := q.Query(ctx,
-		`select id::text, steamgriddb_id, slug from game where slug = $1 or slug like $1 || '-%'`, base)
-	if err != nil {
-		return "", fmt.Errorf("load taken slugs: %w", err)
-	}
-	defer rows.Close()
 	reserved := make(map[string]struct{})
-	for rows.Next() {
-		var id, slug string
-		var steamgriddbID *int32
-		if err := rows.Scan(&id, &steamgriddbID, &slug); err != nil {
-			return "", fmt.Errorf("scan taken slug: %w", err)
-		}
+	var id, slug string
+	var steamgriddbID *int32
+	err := db.ForEach(ctx, q, []any{&id, &steamgriddbID, &slug}, func() {
 		if id == exclude.GameID {
-			continue
+			return
 		}
 		if exclude.SteamGridDBID != nil && steamgriddbID != nil && *steamgriddbID == *exclude.SteamGridDBID {
-			continue
+			return
 		}
 		reserved[slug] = struct{}{}
-	}
-	if err := rows.Err(); err != nil {
+	},
+		`select id::text, steamgriddb_id, slug from game where slug = $1 or slug like $1 || '-%'`, base)
+	if err != nil {
 		return "", fmt.Errorf("load taken slugs: %w", err)
 	}
 	return pickSlug(base, reserved), nil

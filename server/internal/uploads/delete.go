@@ -11,20 +11,6 @@ import (
 	"github.com/zekurio/alloy/server/internal/storage"
 )
 
-// DeleteOptions are the extra checks of scheduled deletions. The zero value
-// deletes unconditionally.
-type DeleteOptions struct {
-	// ExpectedStatus, when set, re-checks scheduler ownership after taking
-	// the row lock: a clip in another status is left alone.
-	ExpectedStatus string
-	// ExpectedUploadCleanupAt, when set, requires the clip's upload deadline
-	// to still be exactly this one, and due, once both gates have drained.
-	ExpectedUploadCleanupAt *time.Time
-	// OwnershipStopped says the caller already holds the media-stopped gate
-	// outside the upload-stopped gate for this clip.
-	OwnershipStopped bool
-}
-
 // DeleteClipRowAndAssets is the one clip deletion: the clip delete route,
 // account deletion and the pending-upload cleanup all end here. It deletes
 // the clip row (renditions, mentions, tags and views cascade) and its
@@ -32,81 +18,51 @@ type DeleteOptions struct {
 // the storage ledger, in one transaction. After the commit it wakes the
 // deletion worker and tells the author's queue streams.
 //
-// Media work and uploads on the clip are stopped first, unless
-// opts.OwnershipStopped. Callers run it once per clip outside any
-// transaction of their own: draining the gates may wait, and must not
-// happen while another row is locked. It reports false when the clip was
-// already gone or failed an opts check.
-func (s *Service) DeleteClipRowAndAssets(ctx context.Context, clipID string, opts DeleteOptions) (bool, error) {
-	if opts.OwnershipStopped {
-		return s.deleteClipRow(ctx, clipID, opts)
-	}
+// This drains media and upload work first. Call it outside any transaction
+// holding a row lock. A missing clip returns false.
+func (s *Service) DeleteClipRowAndAssets(ctx context.Context, clipID string) (bool, error) {
 	var deleted bool
 	err := s.withClipLocks(ctx, clipID, func() error {
 		var err error
-		deleted, err = s.deleteClipRow(ctx, clipID, opts)
+		deleted, err = s.deleteClipRow(ctx, clipID, nil)
 		return err
 	})
 	return deleted, err
 }
 
-func (s *Service) deleteClipRow(ctx context.Context, clipID string, opts DeleteOptions) (bool, error) {
-	storedObjects := s.listStoredClipObjects(ctx, clipID)
+// deleteClipRow runs with both gates held. Scheduled cleanup passes the
+// deadline it selected so the locking read can reject stale work.
+func (s *Service) deleteClipRow(ctx context.Context, clipID string, deadline *time.Time) (bool, error) {
+	snapshot := storage.ClipDeletionSnapshot{ClipID: clipID, StoredObjects: s.listStoredClipObjects(ctx, clipID)}
 	var authorID string
 	var queued int
 	found := false
-	err := db.Tx(ctx, s.pool, func(tx pgx.Tx) error {
+	err := db.Tx(ctx, s.deps.Pool, func(tx pgx.Tx) error {
 		// Read under the row lock, after any active run has stopped: the run
 		// may have committed fresh objects before it saw the cancellation,
 		// and the lock keeps later changes from attaching another key after
 		// this snapshot.
-		var (
-			sourceKey, waveformKey, cutKey, thumbKey *string
-			status                                   string
-			cleanupAt                                *time.Time
-			due                                      *bool
-		)
-		err := tx.QueryRow(ctx,
-			`select author_id, source_key, waveform_key, cut_key, thumb_key, status,
-				upload_cleanup_at, upload_cleanup_at <= now()
-			 from clip where id = $1 for update`,
-			clipID,
-		).Scan(&authorID, &sourceKey, &waveformKey, &cutKey, &thumbKey, &status, &cleanupAt, &due)
+		err := tx.QueryRow(ctx, `
+			select author_id, coalesce(source_key,''), coalesce(waveform_key,''), coalesce(cut_key,''), coalesce(thumb_key,'')
+			from clip where id = $1 and ($2::timestamptz is null or (`+pendingCleanupSQL+`))
+			for update`, clipID, deadline,
+		).Scan(&authorID, &snapshot.SourceKey, &snapshot.WaveformKey, &snapshot.CutKey, &snapshot.ThumbKey)
 		if db.IsNoRows(err) {
 			return nil
 		}
 		if err != nil {
 			return fmt.Errorf("lock clip %s: %w", clipID, err)
 		}
-		if opts.ExpectedStatus != "" && status != opts.ExpectedStatus {
-			return nil
-		}
-		if opts.ExpectedUploadCleanupAt != nil &&
-			!pendingUploadCleanupStillDue(*opts.ExpectedUploadCleanupAt, cleanupAt, due != nil && *due) {
-			return nil
-		}
-
-		rows, err := tx.Query(ctx, `select storage_key from clip_rendition where clip_id = $1`, clipID)
+		snapshot.RenditionKeys, err = db.Collect(ctx, tx, pgx.RowTo[string],
+			`select storage_key from clip_rendition where clip_id = $1`, clipID)
 		if err != nil {
 			return fmt.Errorf("select renditions: %w", err)
 		}
-		renditionKeys, err := pgx.CollectRows(rows, pgx.RowTo[string])
-		if err != nil {
-			return fmt.Errorf("select renditions: %w", err)
-		}
-		intents := storage.ClipDeletionIntents(storage.ClipDeletionSnapshot{
-			ClipID:        clipID,
-			SourceKey:     deref(sourceKey),
-			WaveformKey:   deref(waveformKey),
-			CutKey:        deref(cutKey),
-			ThumbKey:      deref(thumbKey),
-			RenditionKeys: renditionKeys,
-			StoredObjects: storedObjects,
-		})
+		intents := storage.ClipDeletionIntents(snapshot)
 		// Every staged object goes with the clip; the deletion worker
 		// removes the bytes once this commits. One statement deletes the
 		// tickets and the clip, one records every deletion.
-		rows, err = tx.Query(ctx, `
+		rows, err := tx.Query(ctx, `
 			with tickets as (
 				delete from upload_ticket where target_id = $1 returning id, storage_key
 			), gone as (
@@ -131,9 +87,9 @@ func (s *Service) deleteClipRow(ctx context.Context, clipID string, opts DeleteO
 		return false, err
 	}
 	if queued > 0 {
-		s.storage.Deletions.Wake()
+		s.deps.Storage.Deletions.Wake()
 	}
-	s.hub.PublishRemove(authorID, clipID)
+	s.deps.Hub.PublishRemove(authorID, clipID)
 	return true, nil
 }
 
@@ -152,24 +108,17 @@ func (s *Service) listStoredClipObjects(ctx context.Context, clipID string) []st
 	prefix := storage.ClipAssetDir(clipID)
 	var objects []storage.ObjectRef
 	for _, namespace := range [...]storage.Namespace{storage.NamespaceClips, storage.NamespaceThumbnails} {
-		for object, err := range s.storage.Store(namespace).List(prefix) {
+		for key, err := range s.deps.Storage.Store(namespace).List(prefix) {
 			if err != nil {
-				s.log.WarnContext(ctx, "could not list stored clip objects", "clip", clipID, "namespace", string(namespace), "err", err)
+				s.deps.Logger.WarnContext(ctx, "could not list stored clip objects", "clip", clipID, "namespace", string(namespace), "err", err)
 				break
 			}
 			// A file Alloy did not name, such as one copied in by hand, is
 			// left alone.
-			if storage.ValidateKey(object.Key) == nil {
-				objects = append(objects, storage.ObjectRef{Namespace: namespace, Key: object.Key})
+			if storage.ValidateKey(key) == nil {
+				objects = append(objects, storage.ObjectRef{Namespace: namespace, Key: key})
 			}
 		}
 	}
 	return objects
-}
-
-func deref(s *string) string {
-	if s == nil {
-		return ""
-	}
-	return *s
 }

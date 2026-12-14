@@ -1,7 +1,7 @@
 import { Show } from "solid-js"
 
 import { t } from "@/i18n"
-import { Avatar, AvatarFallback, AvatarImage } from "@/ui/components/avatar"
+import type { UserAvatar } from "@/ui/components/avatar"
 import { useImageLoaded } from "@/ui/hooks/use-image-loaded"
 import { pastelAvatarColors, pastelBannerGradient } from "@/ui/lib/pastel"
 import { cn } from "@/ui/lib/utils"
@@ -34,20 +34,7 @@ export function userImageSrc(
  * Pulls a stable display label from the chosen display name, then the handle.
  */
 export function displayName(user: DisplayUser | null | undefined): string {
-  if (!user) return t("user")
-  if (user.displayName && user.displayName.trim()) {
-    return user.displayName.trim()
-  }
-  if (user.username && user.username.trim()) {
-    return user.username.trim()
-  }
-  return t("user")
-}
-
-export type UserAvatar = {
-  src?: string
-  bg: string
-  fg: string
+  return user?.displayName?.trim() || user?.username?.trim() || t("user")
 }
 
 /**
@@ -64,7 +51,7 @@ export function userAvatar(user: DisplayUser | null | undefined): UserAvatar {
   }
 }
 
-type UserChipData = {
+export type UserChipData = {
   name: string
   avatar: UserAvatar
 }
@@ -73,28 +60,6 @@ export function userChipData(
   user: DisplayUser | null | undefined,
 ): UserChipData {
   return { name: displayName(user), avatar: userAvatar(user) }
-}
-
-type AvatarSize = "sm" | "md" | "nav" | "lg" | "xl" | "2xl"
-
-interface TintedAvatarProps {
-  avatar: UserAvatar
-  alt?: string
-  size?: AvatarSize
-  class?: string
-}
-
-/** A user avatar tinted with the user's colors behind the image and icon. */
-export function TintedAvatar(props: TintedAvatarProps) {
-  const tint = () => ({ background: props.avatar.bg, color: props.avatar.fg })
-  return (
-    <Avatar size={props.size} class={props.class} style={tint()}>
-      <Show when={props.avatar.src}>
-        {(src) => <AvatarImage src={src()} alt={props.alt ?? ""} />}
-      </Show>
-      <AvatarFallback style={tint()} />
-    </Avatar>
-  )
 }
 
 interface UserBannerProps {
@@ -131,28 +96,30 @@ export function UserBanner(props: UserBannerProps) {
 function UserBannerImage(props: { src: string; fit: "cover" | "contain" }) {
   const image = useImageLoaded(() => props.src)
 
-  return (
-    <>
-      <Show
-        when={props.fit === "contain"}
-        fallback={
-          <img
-            ref={image.ref}
-            src={props.src}
-            alt=""
-            aria-hidden="true"
-            decoding="async"
-            fetchpriority="high"
-            loading="eager"
-            onLoad={image.markLoaded}
-            onError={image.markError}
-            class={cn(
+  const banner = () => (
+    <img
+      ref={image.ref}
+      src={props.src}
+      alt=""
+      aria-hidden="true"
+      decoding="async"
+      fetchpriority="high"
+      loading="eager"
+      onLoad={image.markLoaded}
+      onError={image.markError}
+      class={
+        props.fit === "contain"
+          ? "relative h-full w-auto max-w-full object-contain shadow-[0_0_48px_rgb(0_0_0/0.45)] brightness-90"
+          : cn(
               "absolute inset-0 size-full rounded-[inherit] object-cover brightness-90 transition-opacity duration-150",
               image.loaded() ? "opacity-100" : "opacity-0",
-            )}
-          />
-        }
-      >
+            )
+      }
+    />
+  )
+  return (
+    <>
+      <Show when={props.fit === "contain"} fallback={banner()}>
         <div
           class={cn(
             "bg-background absolute inset-0 flex items-center justify-center rounded-[inherit] transition-opacity duration-150",
@@ -170,18 +137,7 @@ function UserBannerImage(props: { src: string; fit: "cover" | "contain" }) {
             loading="eager"
             class="pointer-events-none absolute inset-0 size-full scale-125 object-cover opacity-50 blur-3xl"
           />
-          <img
-            ref={image.ref}
-            src={props.src}
-            alt=""
-            aria-hidden="true"
-            decoding="async"
-            fetchpriority="high"
-            loading="eager"
-            onLoad={image.markLoaded}
-            onError={image.markError}
-            class="relative h-full w-auto max-w-full object-contain shadow-[0_0_48px_rgb(0_0_0/0.45)] brightness-90"
-          />
+          {banner()}
         </div>
       </Show>
       <Show when={image.status() === "loading"}>

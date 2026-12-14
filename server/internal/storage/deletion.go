@@ -2,7 +2,6 @@ package storage
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -19,22 +18,12 @@ const (
 	deletionErrorRetry        = 5 * time.Second
 )
 
-type runResult int
-
-const (
-	runDeleted runResult = iota
-	runAdopted
-	runReferenced
-	runInterrupted
-)
-
 type pendingDeletion struct {
 	id          string
 	namespace   Namespace
 	key         string
 	abortUpload bool
-	sourceType  string
-	sourceID    string
+	source      DeletionSource
 	nextAttempt time.Time
 	attempts    int
 	revision    int
@@ -112,16 +101,19 @@ func (w *DeletionWorker) runOne(ctx context.Context) (work.RunResult, error) {
 	if err != nil || !found {
 		return work.RunResult{}, err
 	}
-	if row.nextAttempt.After(time.Now()) {
+	return w.process(ctx, row)
+}
+
+func (w *DeletionWorker) process(ctx context.Context, row pendingDeletion) (work.RunResult, error) {
+	attemptedAt := time.Now()
+	if row.nextAttempt.After(attemptedAt) {
 		return work.RunResult{NextRunAt: row.nextAttempt}, nil
 	}
-
-	attemptedAt := time.Now()
-	err = w.attempt(ctx, row, attemptedAt)
+	err := w.attempt(ctx, row, attemptedAt)
 	if err == nil {
 		return work.RunResult{Worked: true}, nil
 	}
-	if errors.Is(err, errInterrupted) || ctx.Err() != nil {
+	if ctx.Err() != nil {
 		return work.RunResult{NextRunAt: row.nextAttempt}, nil
 	}
 	recorded, recordErr := w.recordFailure(ctx, row, err.Error(), attemptedAt)
@@ -135,28 +127,19 @@ func (w *DeletionWorker) runOne(ctx context.Context) (work.RunResult, error) {
 	return work.RunResult{Worked: true}, nil
 }
 
-var errInterrupted = errors.New("storage deletion interrupted")
-
 // attempt runs one deletion and settles its ledger row. Failures of the
 // settling writes count as failures of the attempt.
 func (w *DeletionWorker) attempt(ctx context.Context, row pendingDeletion, attemptedAt time.Time) error {
-	result, err := w.storage.runDeletion(ctx, w.pool, row)
+	done, err := w.storage.runDeletion(ctx, w.pool, row)
 	if err != nil {
 		return err
 	}
-	switch result {
-	case runInterrupted:
-		return errInterrupted
-	case runReferenced:
+	if !done {
 		_, err = w.pool.Exec(ctx,
 			`update storage_deletion set next_attempt_at = $3, updated_at = $4
 			 where id = $1 and revision = $2`,
 			row.id, row.revision, attemptedAt.Add(LiveReferenceRecheck), attemptedAt)
-	default:
-		// Deleted, or a prewrite reservation whose object a row now points
-		// at: either way the intent is done. Completing an adopted
-		// reservation keeps an upload whose commit outcome was uncertain
-		// from being deferred forever.
+	} else {
 		_, err = w.pool.Exec(ctx,
 			`delete from storage_deletion where id = $1 and revision = $2`,
 			row.id, row.revision)
@@ -165,28 +148,20 @@ func (w *DeletionWorker) attempt(ctx context.Context, row pendingDeletion, attem
 }
 
 func (w *DeletionWorker) selectNext(ctx context.Context) (pendingDeletion, bool, error) {
-	var (
-		row       pendingDeletion
-		namespace string
-		sourceID  *string
-	)
+	var row pendingDeletion
 	err := w.pool.QueryRow(ctx,
-		`select id, namespace, storage_key, abort_upload, source_type, source_id,
+		`select id, namespace, storage_key, abort_upload, source_type, coalesce(source_id, ''),
 			next_attempt_at, attempts, revision
 		 from storage_deletion
 		 order by next_attempt_at, created_at
 		 limit 1`,
-	).Scan(&row.id, &namespace, &row.key, &row.abortUpload, &row.sourceType, &sourceID,
+	).Scan(&row.id, &row.namespace, &row.key, &row.abortUpload, &row.source.Type, &row.source.ID,
 		&row.nextAttempt, &row.attempts, &row.revision)
 	if db.IsNoRows(err) {
 		return row, false, nil
 	}
 	if err != nil {
 		return row, false, fmt.Errorf("select next storage deletion: %w", err)
-	}
-	row.namespace = Namespace(namespace)
-	if sourceID != nil {
-		row.sourceID = *sourceID
 	}
 	return row, true, nil
 }
@@ -199,53 +174,45 @@ func (w *DeletionWorker) recordFailure(ctx context.Context, row pendingDeletion,
 		`update storage_deletion
 		 set attempts = attempts + 1, last_error = $3, next_attempt_at = $4, updated_at = $5
 		 where id = $1 and revision = $2`,
-		row.id, row.revision, message, RetryAt(row.attempts, attemptedAt), attemptedAt)
+		row.id, row.revision, message, retryAt(row.attempts, attemptedAt), attemptedAt)
 	if err != nil {
 		return false, fmt.Errorf("record storage deletion failure: %w", err)
 	}
 	return tag.RowsAffected() > 0, nil
 }
 
-// runDeletion performs one idempotent physical deletion. Ledger transitions
-// stay with the worker, so a crash after the delete but before the commit
-// just retries into the missing-object success path.
-func (s *Storage) runDeletion(ctx context.Context, q db.Querier, row pendingDeletion) (runResult, error) {
-	if ctx.Err() != nil {
-		return runInterrupted, nil
+// runDeletion reports whether the intent is complete. A live reference
+// keeps it pending. Retrying after a crash is safe if the object is gone.
+func (s *Storage) runDeletion(ctx context.Context, q db.Querier, row pendingDeletion) (done bool, err error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
 	}
-	// A prewrite reservation exists on purpose before any row points at its
-	// object. This in-process fence is separate from the reference check: an
-	// active writer always defers the deletion, while a row found later means
-	// the reservation was adopted. A media run that holds the object's clip
-	// may still attach it, so a reservation waits for the run like any other
-	// deletion.
+	// A writer or media run may still attach the object to a row.
 	if s.writeActiveForDeletion(row.namespace, row.key) {
-		return runReferenced, nil
+		return false, nil
 	}
-	source := DeletionSource{Type: row.sourceType, ID: row.sourceID}
-	ref, err := checkReference(ctx, q, row.namespace, row.key, source)
+	ref, err := checkReference(ctx, q, row.namespace, row.key, row.source)
 	if err != nil {
-		return 0, err
-	}
-	if ref == referenceRow && row.sourceType == SourcePrewrite {
-		return runAdopted, nil
+		return false, err
 	}
 	if ref != referenceNone {
-		return runReferenced, nil
+		// An adopted reservation is complete even if its writer never
+		// learned whether the commit succeeded. Keep the object itself.
+		return ref == referenceRow && row.source.Type == SourcePrewrite, nil
 	}
-	if ctx.Err() != nil {
-		return runInterrupted, nil
+	if err := ctx.Err(); err != nil {
+		return false, err
 	}
 
 	store := s.Store(row.namespace)
 	if row.abortUpload {
 		if err := store.AbortUpload(row.key); err != nil {
-			return 0, err
+			return false, err
 		}
 		// The abort is idempotent on its own. If shutdown arrived while it
 		// ran, leave the row for the next start rather than begin a delete.
-		if ctx.Err() != nil {
-			return runInterrupted, nil
+		if err := ctx.Err(); err != nil {
+			return false, err
 		}
 	}
 	// Derived objects go first, so a retry after a crash in between still
@@ -254,14 +221,12 @@ func (s *Storage) runDeletion(ctx context.Context, q db.Querier, row pendingDele
 	if row.namespace == NamespaceThumbnails {
 		for _, key := range ThumbnailVariantKeys(row.key) {
 			if err := store.Delete(key); err != nil {
-				return 0, err
+				return false, err
 			}
 		}
 	}
-	if err := store.Delete(row.key); err != nil {
-		return 0, err
-	}
-	return runDeleted, nil
+	err = store.Delete(row.key)
+	return err == nil, err
 }
 
 // writeActiveForDeletion: a thumbnail's variants are written under the

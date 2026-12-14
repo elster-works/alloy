@@ -3,7 +3,7 @@ package adminapi
 import (
 	"net/http"
 
-	"github.com/zekurio/alloy/server/internal/api/adminapi/instance"
+	"github.com/zekurio/alloy/server/internal/clips"
 	"github.com/zekurio/alloy/server/internal/config"
 	"github.com/zekurio/alloy/server/internal/httpx"
 	"github.com/zekurio/alloy/server/internal/web/linkpreview"
@@ -28,10 +28,10 @@ func (a *API) getWellKnown(w http.ResponseWriter, r *http.Request) error {
 	if w.Header().Get("Access-Control-Allow-Origin") == "" {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 	}
-	origin := linkpreview.Origin(a.deps.PublicServerURL)
+	origin := linkpreview.Origin(a.PublicServerURL)
 	return httpx.OK(w, wellKnownDocument{
 		Product:    "alloy",
-		Version:    a.deps.Version,
+		Version:    a.Version,
 		APIVersion: 1,
 		Endpoints: wellKnownEndpoints{
 			API: origin + "/api/v1",
@@ -52,14 +52,14 @@ type instanceInfo struct {
 func (a *API) getInstance(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Cache-Control", "private, no-store")
 	return httpx.OK(w, instanceInfo{
-		Version:                   a.deps.Version,
-		UploadLimits:              a.deps.Config.UploadLimits(),
-		GameIdentificationEnabled: a.deps.Config.GameIdentification().Active(),
+		Version:                   a.Version,
+		UploadLimits:              a.Config.UploadLimits(),
+		GameIdentificationEnabled: a.Config.GameIdentification().Active(),
 	})
 }
 
 func (a *API) getPublicAuthConfig(w http.ResponseWriter, r *http.Request) error {
-	return httpx.OK(w, a.deps.PublicAuthConfig())
+	return httpx.OK(w, a.PublicAuthConfig())
 }
 
 // listLoginBackdrops picks at random on every request, so it is never
@@ -67,10 +67,10 @@ func (a *API) getPublicAuthConfig(w http.ResponseWriter, r *http.Request) error 
 // then shows the plain background.
 func (a *API) listLoginBackdrops(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Cache-Control", "no-store")
-	var items []instance.LoginBackdrop
-	if a.deps.Config.Appearance().LoginSplash.Enabled {
+	var items []clips.LoginBackdrop
+	if a.Config.Appearance().LoginSplash.Enabled {
 		var err error
-		if items, err = instance.LoginBackdrops(r.Context(), a.deps.Pool); err != nil {
+		if items, err = a.Clips.LoginBackdrops(r.Context()); err != nil {
 			return err
 		}
 	}

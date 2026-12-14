@@ -7,32 +7,9 @@ import (
 	"strings"
 	"testing"
 	"testing/iotest"
-)
 
-func TestPartExpectedBytes(t *testing.T) {
-	tests := []struct {
-		part, size, max int64
-		want            int64
-		err             error
-	}{
-		{1, 4, 10, 4, nil},
-		{2, 4, 10, 4, nil},
-		{3, 4, 10, 2, nil},
-		{4, 4, 10, 0, ErrPartOutOfRange},
-		{1, 4, 4, 4, nil},
-		{2, 4, 4, 0, ErrPartOutOfRange},
-		{0, 4, 10, 0, ErrInvalidPartNumber},
-		{-1, 4, 10, 0, ErrInvalidPartNumber},
-		{1 << 62, UploadPartSize, 1 << 40, 0, ErrPartOutOfRange},
-		{1, UploadPartSize, 1, 1, nil},
-	}
-	for _, tt := range tests {
-		got, err := PartExpectedBytes(tt.part, tt.size, tt.max)
-		if !errors.Is(err, tt.err) || got != tt.want {
-			t.Errorf("PartExpectedBytes(%d, %d, %d) = %d, %v; want %d, %v", tt.part, tt.size, tt.max, got, err, tt.want, tt.err)
-		}
-	}
-}
+	"github.com/zekurio/alloy/server/internal/testutil"
+)
 
 func readObject(t *testing.T, store *Store, key string) string {
 	t.Helper()
@@ -54,21 +31,23 @@ func TestUploadProtocol(t *testing.T) {
 		return err
 	}
 
-	// Wrong sizes are rejected and leave nothing staged for the part.
-	if err := write(1, "abcde"); !errors.Is(err, ErrPartTooLarge) {
-		t.Fatalf("oversized part: %v", err)
-	}
-	if err := write(1, "abc"); !errors.Is(err, ErrPartSizeMismatch) {
-		t.Fatalf("short part: %v", err)
-	}
-	if err := write(3, "xyz"); !errors.Is(err, ErrPartTooLarge) {
-		t.Fatalf("oversized last part: %v", err)
-	}
-	if err := write(4, "zz"); !errors.Is(err, ErrPartOutOfRange) {
-		t.Fatalf("part past the end: %v", err)
-	}
-	if err := write(0, "abcd"); !errors.Is(err, ErrInvalidPartNumber) {
-		t.Fatalf("part zero: %v", err)
+	// Invalid writes must leave nothing staged, including overflow attempts.
+	for _, tc := range []struct {
+		part int64
+		body string
+		want error
+	}{
+		{1, "abcde", ErrPartTooLarge},
+		{1, "abc", ErrPartSizeMismatch},
+		{3, "xyz", ErrPartTooLarge},
+		{4, "zz", ErrPartOutOfRange},
+		{1 << 62, "", ErrPartOutOfRange},
+		{0, "abcd", ErrInvalidPartNumber},
+		{-1, "abcd", ErrInvalidPartNumber},
+	} {
+		if err := write(tc.part, tc.body); !errors.Is(err, tc.want) {
+			t.Errorf("part %d, %d bytes: got %v, want %v", tc.part, len(tc.body), err, tc.want)
+		}
 	}
 	full, _ := store.Path(key)
 	entries, _ := os.ReadDir(full + ".parts")
@@ -83,12 +62,8 @@ func TestUploadProtocol(t *testing.T) {
 	}
 
 	// Completing with a part missing fails and publishes nothing.
-	if err := write(1, "AAAA"); err != nil {
-		t.Fatal(err)
-	}
-	if err := write(3, "cc"); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, write(1, "AAAA"))
+	testutil.NoError(t, write(3, "cc"))
 	if err := store.CompleteUpload(key, total, partSize); err == nil {
 		t.Fatal("completed with part 2 missing")
 	}
@@ -97,15 +72,9 @@ func TestUploadProtocol(t *testing.T) {
 	}
 
 	// A retried part replaces the earlier one.
-	if err := write(1, "aaaa"); err != nil {
-		t.Fatal(err)
-	}
-	if err := write(2, "bbbb"); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.CompleteUpload(key, total, partSize); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, write(1, "aaaa"))
+	testutil.NoError(t, write(2, "bbbb"))
+	testutil.NoError(t, store.CompleteUpload(key, total, partSize))
 	if got := readObject(t, store, key); got != "aaaabbbbcc" {
 		t.Fatalf("joined object = %q", got)
 	}
@@ -151,9 +120,7 @@ func TestAbortUpload(t *testing.T) {
 	if _, err := store.WriteUploadPart(key, 1, 4, 8, strings.NewReader("aaaa")); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.AbortUpload(key); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, store.AbortUpload(key))
 	full, _ := store.Path(key)
 	if _, err := os.Stat(full + ".parts"); !os.IsNotExist(err) {
 		t.Fatalf("parts survive abort: %v", err)

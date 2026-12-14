@@ -8,7 +8,8 @@ import {
 import { t } from "@/i18n"
 import { currentUser } from "@/lib/session"
 import { useOpenSettings } from "@/lib/use-open-settings"
-import { TintedAvatar, userChipData } from "@/lib/user-display"
+import { userChipData } from "@/lib/user-display"
+import { TintedAvatar } from "@/ui/components/avatar"
 import {
   Drawer,
   DrawerContent,

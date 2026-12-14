@@ -1,12 +1,10 @@
-import type { ComponentProps, JSX } from "@solidjs/web"
+import type { ComponentProps } from "@solidjs/web"
 import {
-  AlertDialog as AlertDialogPrimitive,
   AlertDialogBackdrop as AlertDialogBackdropPrimitive,
   AlertDialogClose as AlertDialogClosePrimitive,
   AlertDialogContent as AlertDialogContentPrimitive,
   AlertDialogDescription as AlertDialogDescriptionPrimitive,
   AlertDialogTitle as AlertDialogTitlePrimitive,
-  AlertDialogTrigger as AlertDialogTriggerPrimitive,
 } from "@ui-sdk/solid/alert-dialog"
 import { omit } from "solid-js"
 
@@ -15,27 +13,12 @@ import {
   DIALOG_MOTION_CLASS_NAME,
   DIALOG_OVERLAY_CLASS_NAME,
 } from "@/ui/components/dialog"
-import { cn } from "@/ui/lib/utils"
-
-type ClassProp = { class?: string }
-
-function AlertDialogRoot(props: ComponentProps<typeof AlertDialogPrimitive>) {
-  return <AlertDialogPrimitive {...props} />
-}
-
-function AlertDialogTrigger(
-  props: ComponentProps<typeof AlertDialogTriggerPrimitive>,
-) {
-  return <AlertDialogTriggerPrimitive {...props} />
-}
+import { divSlot, styledProps } from "@/ui/lib/styled"
+import type { WithClass } from "@/ui/lib/utils"
 
 function AlertDialogContent(
-  props: Omit<ComponentProps<typeof AlertDialogContentPrimitive>, "class"> &
-    ClassProp & {
-      size?: "default" | "sm"
-    },
+  props: WithClass<ComponentProps<typeof AlertDialogContentPrimitive>>,
 ) {
-  const rest = omit(props, "class", "size")
   return (
     <>
       {/* An alert's backdrop is its own part, so it can't reuse DialogOverlay. */}
@@ -44,72 +27,46 @@ function AlertDialogContent(
         class={DIALOG_OVERLAY_CLASS_NAME}
       />
       <AlertDialogContentPrimitive
-        data-size={props.size ?? "default"}
-        class={cn(
-          "group/alert-dialog-content fixed top-1/2 left-1/2 z-50 grid w-full -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl border border-border/80 bg-popover p-4 text-popover-foreground shadow-[0_24px_80px_-16px_rgba(0,0,0,0.8)] outline-none data-[size=default]:max-w-xs data-[size=sm]:max-w-xs data-[size=default]:sm:max-w-sm",
+        {...styledProps(
+          props,
+          "fixed top-1/2 left-1/2 z-50 grid w-full -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl border border-border/80 bg-popover p-4 text-popover-foreground shadow-[0_24px_80px_-16px_rgba(0,0,0,0.8)] outline-none max-w-xs sm:max-w-sm",
           "transition-[opacity,scale] data-starting-style:scale-95 data-starting-style:opacity-0 data-ending-style:scale-95 data-ending-style:opacity-0",
           DIALOG_MOTION_CLASS_NAME,
-          props.class,
         )}
-        {...rest}
       />
     </>
   )
 }
 
-function AlertDialogHeader(props: JSX.HTMLAttributes<HTMLDivElement>) {
-  const rest = omit(props, "class")
-  return (
-    <div
-      data-slot="alert-dialog-header"
-      class={cn(
-        "grid grid-rows-[auto_1fr] place-items-center gap-1.5 text-center group-data-[size=default]/alert-dialog-content:place-items-start group-data-[size=default]/alert-dialog-content:text-left",
-        props.class,
-      )}
-      {...rest}
-    />
-  )
-}
+const AlertDialogHeader = divSlot(
+  "alert-dialog-header",
+  "grid grid-rows-[auto_1fr] place-items-start gap-1.5 text-left",
+)
 
-function AlertDialogFooter(props: JSX.HTMLAttributes<HTMLDivElement>) {
-  const rest = omit(props, "class")
-  return (
-    <div
-      data-slot="alert-dialog-footer"
-      class={cn(
-        "grid grid-cols-2 gap-2 sm:flex sm:flex-row sm:justify-end",
-        props.class,
-      )}
-      {...rest}
-    />
-  )
-}
+const AlertDialogFooter = divSlot(
+  "alert-dialog-footer",
+  "grid grid-cols-2 gap-2 sm:flex sm:flex-row sm:justify-end",
+)
 
 function AlertDialogTitle(
-  props: Omit<ComponentProps<typeof AlertDialogTitlePrimitive>, "class"> &
-    ClassProp,
+  props: WithClass<ComponentProps<typeof AlertDialogTitlePrimitive>>,
 ) {
-  const rest = omit(props, "class")
   return (
     <AlertDialogTitlePrimitive
-      class={cn("font-heading text-base font-medium", props.class)}
-      {...rest}
+      {...styledProps(props, "font-heading text-base font-medium")}
     />
   )
 }
 
 function AlertDialogDescription(
-  props: Omit<ComponentProps<typeof AlertDialogDescriptionPrimitive>, "class"> &
-    ClassProp,
+  props: WithClass<ComponentProps<typeof AlertDialogDescriptionPrimitive>>,
 ) {
-  const rest = omit(props, "class")
   return (
     <AlertDialogDescriptionPrimitive
-      class={cn(
+      {...styledProps(
+        props,
         "text-sm text-balance text-muted-foreground md:text-pretty *:[a]:underline *:[a]:underline-offset-3 *:[a]:hover:text-foreground",
-        props.class,
       )}
-      {...rest}
     />
   )
 }
@@ -142,8 +99,8 @@ function AlertDialogCancel(
   )
 }
 
+export { AlertDialog, AlertDialogTrigger } from "@ui-sdk/solid/alert-dialog"
 export {
-  AlertDialogRoot as AlertDialog,
   AlertDialogAction,
   AlertDialogCancel,
   AlertDialogContent,
@@ -151,5 +108,4 @@ export {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-  AlertDialogTrigger,
 }

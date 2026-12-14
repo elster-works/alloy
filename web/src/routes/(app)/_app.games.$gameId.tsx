@@ -7,7 +7,7 @@ import { GameDetailPageInner } from "@/components/routes/game-detail/game-detail
 import { LoadErrorState } from "@/components/routes/load-error"
 import { t } from "@/i18n"
 import { GAME_BANNER_HEIGHT_CLASS } from "@/lib/banner-layout"
-import { gameClipsSort, parseGameSearch } from "@/lib/game-search"
+import { parseGameSearch } from "@/lib/game-search"
 import { isHttpNotFound } from "@/lib/http-not-found"
 import { useRouteSearch } from "@/lib/route-search"
 import { AppMain } from "@/ui/components/app-shell"
@@ -26,11 +26,7 @@ export default function GameDetailPage(props: RouteProps<"/games/:gameId">) {
     <>
       <Errored fallback={gameFailure(() => props.params.gameId)}>
         <Loading fallback={<GameLoading />}>
-          <GameDetailPageInner
-            gameId={props.params.gameId}
-            sort={gameClipsSort(search())}
-            creator={search().creator ?? null}
-          />
+          <GameDetailPageInner gameId={props.params.gameId} search={search()} />
         </Loading>
       </Errored>
       {props.children}

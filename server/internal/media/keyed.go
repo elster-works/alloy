@@ -3,6 +3,7 @@ package media
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 )
 
@@ -38,7 +39,6 @@ type keyedRun[T any] struct {
 	cancel  context.CancelFunc
 	job     func(context.Context) (T, error)
 	callers int
-	stop    func() bool // unregisters the waiting-queue cancellation hook
 	done    chan struct{}
 	value   T
 	err     error
@@ -62,103 +62,62 @@ func (w *KeyedWork[T]) Do(ctx context.Context, key string, job func(context.Cont
 	}
 	w.mu.Lock()
 	run := w.runs[key]
-	// A run whose callers have all left is already stopping, and its
-	// cancellation says nothing about the job, so it is not joined.
-	if run == nil || run.ctx.Err() != nil {
-		var err error
-		if run, err = w.startLocked(key, job); err != nil {
+	if run == nil {
+		if w.running == w.concurrency && len(w.waiting) == w.maxWaiting {
 			w.mu.Unlock()
-			return zero, err
+			return zero, ErrBusy
+		}
+		jobCtx, cancel := context.WithCancel(context.Background())
+		run = &keyedRun[T]{key: key, ctx: jobCtx, cancel: cancel, job: job, done: make(chan struct{})}
+		w.runs[key] = run
+		if w.running < w.concurrency {
+			w.running++
+			go w.exec(run)
+		} else {
+			w.waiting = append(w.waiting, run)
 		}
 	}
 	run.callers++
 	w.mu.Unlock()
 
-	defer func() {
-		w.mu.Lock()
-		run.callers--
-		last := run.callers == 0
-		w.mu.Unlock()
-		if last {
-			run.cancel()
-		}
-	}()
-
 	select {
 	case <-run.done:
 		return run.value, run.err
 	case <-ctx.Done():
+		w.mu.Lock()
+		run.callers--
+		if run.callers == 0 && w.runs[key] == run {
+			// Remove it before the next caller can join a cancelled job.
+			delete(w.runs, key)
+			if i := slices.Index(w.waiting, run); i >= 0 {
+				w.waiting = slices.Delete(w.waiting, i, i+1)
+			}
+			run.cancel()
+		}
+		w.mu.Unlock()
 		return zero, ctx.Err()
 	}
 }
 
-func (w *KeyedWork[T]) startLocked(key string, job func(context.Context) (T, error)) (*keyedRun[T], error) {
-	ctx, cancel := context.WithCancel(context.Background())
-	run := &keyedRun[T]{key: key, ctx: ctx, cancel: cancel, job: job, done: make(chan struct{})}
-	switch {
-	case w.running < w.concurrency:
-		w.running++
-		go w.exec(run)
-	case len(w.waiting) >= w.maxWaiting:
-		cancel()
-		return nil, ErrBusy
-	default:
-		w.waiting = append(w.waiting, run)
-		// A waiting run abandoned by its callers leaves the queue at once.
-		run.stop = context.AfterFunc(ctx, func() {
-			w.mu.Lock()
-			removed := w.removeWaitingLocked(run)
-			w.mu.Unlock()
-			if removed {
-				w.finish(run, *new(T), ctx.Err())
-			}
-		})
-	}
-	w.runs[key] = run
-	return run, nil
-}
-
-func (w *KeyedWork[T]) removeWaitingLocked(run *keyedRun[T]) bool {
-	for i, waiting := range w.waiting {
-		if waiting == run {
-			w.waiting = append(w.waiting[:i], w.waiting[i+1:]...)
-			return true
-		}
-	}
-	return false
-}
-
 func (w *KeyedWork[T]) exec(run *keyedRun[T]) {
-	defer w.release()
-	if err := run.ctx.Err(); err != nil {
-		w.finish(run, *new(T), err)
-		return
+	defer run.cancel()
+	run.err = run.ctx.Err()
+	if run.err == nil {
+		run.value, run.err = run.job(run.ctx)
 	}
-	value, err := run.job(run.ctx)
-	w.finish(run, value, err)
-}
 
-// release hands a finished job's slot straight to the next waiter.
-func (w *KeyedWork[T]) release() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	// An abandoned job may already have a replacement under the same key.
+	if w.runs[run.key] == run {
+		delete(w.runs, run.key)
+	}
+	close(run.done)
 	if len(w.waiting) == 0 {
 		w.running--
 		return
 	}
 	next := w.waiting[0]
-	w.waiting = w.waiting[1:]
-	next.stop()
+	w.waiting = slices.Delete(w.waiting, 0, 1)
 	go w.exec(next)
-}
-
-func (w *KeyedWork[T]) finish(run *keyedRun[T], value T, err error) {
-	run.value, run.err = value, err
-	w.mu.Lock()
-	if w.runs[run.key] == run {
-		delete(w.runs, run.key)
-	}
-	w.mu.Unlock()
-	close(run.done)
-	run.cancel()
 }

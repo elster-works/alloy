@@ -2,7 +2,6 @@ package clips
 
 import (
 	"encoding/binary"
-	"encoding/hex"
 	"fmt"
 	"math"
 	"strings"
@@ -14,66 +13,40 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/zekurio/alloy/server/internal/blurhash"
+	"github.com/zekurio/alloy/server/internal/db"
 	"github.com/zekurio/alloy/server/internal/games"
 	"github.com/zekurio/alloy/server/internal/httpx"
 	"github.com/zekurio/alloy/server/internal/users"
 )
 
-// Clip rows are decoded from PostgreSQL's binary wire format by hand instead
-// of through pgx's reflective Scan, which cost about 110 allocations per row:
-// a scan plan for every array inside the renditions record, a fresh value
-// for every nullable column and a string per text value. Here the strings
-// and nullable values of a result share a few chunks (see rowReader), so a
-// row costs its tag and rendition slices and little else.
-//
-// Every value is checked against the type and format the decoder expects
-// as it is read, so a column list that drifts from the decoder fails the
-// query instead of misreading it.
-
-// binaryResults makes a query return every column in binary format, which
-// the decoder requires.
+// Request binary columns so the decoder can skip pgx's per-column
+// scan plans. Each read checks the type and format against the query.
 var binaryResults = pgx.QueryResultFormats{pgx.BinaryFormatCode}
 
-// rowReader decodes the values of one result row in column order. The
-// first failure is kept in err and every later read returns a zero value.
-//
-// The strings and pointed-to values of the clips one reader decodes live in
-// chunks shared by the rows of the result: a slot is handed out once and
-// never reused, so a Clip's strings and pointers stay valid as long as it
-// does. A chunk is sized from what the rows decoded so far used, times the
-// rows still expected, so a page of clips holds a few right-sized
-// allocations instead of an oversized one per row (a row reserved about
-// twice the memory it used).
+// rowReader decodes columns in order and keeps the first error. Strings and
+// pointers live in append-only chunks shared across rows. We size each new
+// chunk from usage so far and the number of rows left in the page.
 type rowReader struct {
 	fields []pgconn.FieldDescription
 	vals   [][]byte
 	i      int
 	err    error
 
-	// expect is how many rows the result is expected to have (at least 1);
+	// expect is an initial estimate of the row count (zero when unknown);
 	// rows is how many reset has started.
 	expect, rows int
 
-	// arena holds the strings: a Builder only ever appends, so a string
-	// sliced from String() stays valid and unchanged. arenaUsed counts the
-	// bytes of earlier chunks too.
-	arena     strings.Builder
-	arenaUsed int
-	rowSize   int // the current row's raw size, the first chunk's estimate
-
-	strs  []string
-	i32s  []int32
-	i64s  []int64
-	times []httpx.Time
-	games []games.Ref
-	// Slots handed out so far, per kind, across every row, and the same
-	// counts when the current row started (index 0 is arena bytes).
-	nstr, ni32, ni64, ntime, ngame int
-	before                         [6]int
+	arena                  strings.Builder
+	arenaUsed, bytesBefore int
+	strs                   slots[string]
+	i32s                   slots[int32]
+	i64s                   slots[int64]
+	times                  slots[httpx.Time]
+	games                  slots[games.Ref]
 }
 
-// firstRow backs the slots of a reader's first row in one allocation, sized
-// for the most a row can use: strPtr is called at most 26 times, i32Ptr 9.
+// A single allocation covers a typical first row, before we know the mix of
+// nullable fields. Extra slots (e.g. for mentions) grow by type as needed.
 type firstRow struct {
 	strs  [26]string
 	i32s  [9]int32
@@ -82,51 +55,79 @@ type firstRow struct {
 	games [1]games.Ref
 }
 
+type slots[T any] struct {
+	free         []T
+	used, before int
+}
+
+// Each slot belongs to its result forever. Estimate the next chunk only
+// when this one fills up.
+func (s *slots[T]) put(r *rowReader, v T) *T {
+	if len(s.free) == 0 {
+		s.free = make([]T, r.chunkLen(s.before, s.used, int(unsafe.Sizeof(v))))
+	}
+	p := &s.free[0]
+	*p = v
+	s.free = s.free[1:]
+	s.used++
+	return p
+}
+
 // reset prepares the reader for the current row of rows.
-func (r *rowReader) reset(rows pgx.Rows) {
+func (r *rowReader) reset(rows pgx.CollectableRow) {
+	r.fields, r.vals = rows.FieldDescriptions(), rows.RawValues()
+	r.i, r.err = 0, nil
 	if r.rows == 0 {
 		f := new(firstRow)
-		r.strs, r.i32s, r.i64s, r.times, r.games = f.strs[:0], f.i32s[:0], f.i64s[:0], f.times[:0], f.games[:0]
+		r.strs.free, r.i32s.free, r.i64s.free = f.strs[:], f.i32s[:], f.i64s[:]
+		r.times.free, r.games.free = f.times[:], f.games[:]
+		// Estimate the string storage once from the first row's wire size.
+		size := 128
+		for _, v := range r.vals {
+			size += len(v)
+		}
+		r.arena.Grow(min(size, maxChunk))
 	}
-	r.fields = rows.FieldDescriptions()
-	r.vals = rows.RawValues()
-	r.i = 0
-	r.err = nil
 	r.rows++
-	r.expect = max(r.expect, r.rows)
-	r.before = [6]int{r.arenaUsed + r.arena.Len(), r.nstr, r.ni32, r.ni64, r.ntime, r.ngame}
-	r.rowSize = 0
-	for _, v := range r.vals {
-		r.rowSize += len(v)
+	// Unbounded queries grow their estimate as more rows arrive.
+	if r.rows > r.expect {
+		r.expect = r.rows + r.rows/2
 	}
+	r.bytesBefore = r.arenaUsed + r.arena.Len()
+	r.strs.before, r.i32s.before, r.i64s.before = r.strs.used, r.i32s.used, r.i64s.used
+	r.times.before, r.games.before = r.times.used, r.games.used
+}
+
+// readRows keeps one reader per query, sharing allocations across its rows.
+// Checking the final position catches extra columns as well as missing ones.
+func readRows[T any](expect int, decode func(*rowReader) T) pgx.RowToFunc[T] {
+	r := rowReader{expect: expect}
+	return func(row pgx.CollectableRow) (T, error) {
+		r.reset(row)
+		value := decode(&r)
+		return value, r.done()
+	}
+}
+
+func (r *rowReader) done() error {
+	if r.err == nil && r.i != len(r.vals) {
+		r.failf("row has %d columns, decoded %d", len(r.vals), r.i)
+	}
+	return r.err
 }
 
 // Chunks are at most this many bytes unless one value needs more.
 const maxChunk = 64 << 10
 
-// chunkLen returns how many slots of size bytes a new chunk of kind (an
-// index into before) gets. While the first row is decoding it is perRow, a
-// guess for one row; after that the average a finished row used times the
-// rows still to come, this one included, plus a little slack.
-func (r *rowReader) chunkLen(kind, perRow, size int) int {
-	n := perRow
+// Use the completed rows' average times the number of remaining rows,
+// plus a little slack. A large first row can grow before any row finishes.
+func (r *rowReader) chunkLen(before, initial, size int) int {
+	n := initial
 	if done := r.rows - 1; done > 0 {
-		avg := (r.before[kind] + done - 1) / done
+		avg := (before + done - 1) / done
 		n = avg*(r.expect-done) + avg/4 + 1
 	}
 	return max(1, min(n, maxChunk/size))
-}
-
-// take hands out the next slot of a chunked slice, starting a chunk of n
-// when the current one is full. Appending within capacity never moves the
-// elements, so earlier slots stay valid.
-func take[T any](s *[]T, n int) *T {
-	if len(*s) == cap(*s) {
-		*s = make([]T, 0, n)
-	}
-	var zero T
-	*s = append(*s, zero)
-	return &(*s)[len(*s)-1]
 }
 
 func (r *rowReader) failf(format string, args ...any) {
@@ -166,71 +167,36 @@ func (r *rowReader) notNull(oid uint32) []byte {
 }
 
 func (r *rowReader) str(b []byte) string {
-	if len(b) == 0 {
-		return ""
-	}
 	if r.arena.Cap()-r.arena.Len() < len(b) {
 		r.arenaUsed += r.arena.Len()
-		// Before the first row is done its raw size is the estimate: binary
-		// values carry length words, array headers and numbers that never
-		// become text, which more than covers the 20 extra bytes of a
-		// formatted UUID and the 16 of an asset version.
-		n := r.chunkLen(0, r.rowSize+128, 1)
+		n := r.chunkLen(r.bytesBefore, r.arenaUsed, 1)
 		r.arena = strings.Builder{}
 		r.arena.Grow(max(n, len(b)))
 	}
-	start := r.arena.Len()
-	r.arena.Write(b)
-	return r.arena.String()[start:]
-}
-
-// chunkLen's per-row guess is only consulted during the first row, whose
-// slots firstRow already holds; the guesses below matter only if that ever
-// stops being enough.
-
-func (r *rowReader) strPtr(s string) *string {
-	p := take(&r.strs, r.chunkLen(1, 26, 16))
-	r.nstr++
-	*p = s
-	return p
-}
-
-func (r *rowReader) i32Ptr(n int32) *int32 {
-	p := take(&r.i32s, r.chunkLen(2, 9, 4))
-	r.ni32++
-	*p = n
-	return p
+	return db.CopyString(&r.arena, b)
 }
 
 func (r *rowReader) text() string { return r.str(r.notNull(pgtype.TextOID)) }
 
-func (r *rowReader) textPtr() *string {
-	v := r.value(pgtype.TextOID)
+func (r *rowReader) textPtr() *string { return r.optionalString(r.value(pgtype.TextOID)) }
+
+func (r *rowReader) optionalString(v []byte) *string {
 	if v == nil {
 		return nil
 	}
-	return r.strPtr(r.str(v))
+	return r.strs.put(r, r.str(v))
 }
 
-// textKey reads a nullable text column without copying it, for values the
-// row only derives others from (an asset version from a storage key).
-func (r *rowReader) textKey() []byte { return r.value(pgtype.TextOID) }
+// textBytes borrows nullable text until the next row. Use str or version
+// for values that outlive the row.
+func (r *rowReader) textBytes() []byte { return r.value(pgtype.TextOID) }
 
 func (r *rowReader) uuidString(v []byte) string {
 	if len(v) != 16 {
 		r.failf("uuid of %d bytes", len(v))
 		return ""
 	}
-	var buf [36]byte
-	hex.Encode(buf[0:8], v[0:4])
-	buf[8] = '-'
-	hex.Encode(buf[9:13], v[4:6])
-	buf[13] = '-'
-	hex.Encode(buf[14:18], v[6:8])
-	buf[18] = '-'
-	hex.Encode(buf[19:23], v[8:10])
-	buf[23] = '-'
-	hex.Encode(buf[24:], v[10:16])
+	buf := httpx.FormatUUID([16]byte(v))
 	return r.str(buf[:])
 }
 
@@ -241,7 +207,7 @@ func (r *rowReader) uuidPtr() *string {
 	if v == nil {
 		return nil
 	}
-	return r.strPtr(r.uuidString(v))
+	return r.strs.put(r, r.uuidString(v))
 }
 
 func (r *rowReader) int4Of(v []byte) int32 {
@@ -259,7 +225,7 @@ func (r *rowReader) int4Ptr() *int32 {
 	if v == nil {
 		return nil
 	}
-	return r.i32Ptr(r.int4Of(v))
+	return r.i32s.put(r, r.int4Of(v))
 }
 
 func (r *rowReader) int8Ptr() *int64 {
@@ -271,24 +237,17 @@ func (r *rowReader) int8Ptr() *int64 {
 		r.failf("int8 of %d bytes", len(v))
 		return nil
 	}
-	p := take(&r.i64s, r.chunkLen(3, 1, 8))
-	r.ni64++
-	*p = int64(binary.BigEndian.Uint64(v))
-	return p
+	return r.i64s.put(r, int64(binary.BigEndian.Uint64(v)))
 }
 
-func (r *rowReader) boolOf(v []byte) bool {
+func (r *rowReader) bool() bool {
+	v := r.notNull(pgtype.BoolOID)
 	if len(v) != 1 {
 		r.failf("bool of %d bytes", len(v))
 		return false
 	}
 	return v[0] != 0
 }
-
-func (r *rowReader) bool() bool { return r.boolOf(r.notNull(pgtype.BoolOID)) }
-
-// Seconds from the Unix epoch to PostgreSQL's, 2000-01-01.
-const pgEpochUnix = 946684800
 
 func (r *rowReader) timeOf(v []byte) time.Time {
 	if len(v) != 8 {
@@ -300,7 +259,7 @@ func (r *rowReader) timeOf(v []byte) time.Time {
 		r.failf("infinite timestamptz")
 		return time.Time{}
 	}
-	return time.Unix(pgEpochUnix+us/1e6, (us%1e6)*1e3).UTC()
+	return db.Timestamp(us).UTC()
 }
 
 func (r *rowReader) timestamptz() time.Time { return r.timeOf(r.notNull(pgtype.TimestamptzOID)) }
@@ -310,10 +269,7 @@ func (r *rowReader) timestamptzPtr() *httpx.Time {
 	if v == nil {
 		return nil
 	}
-	p := take(&r.times, r.chunkLen(4, 2, 24))
-	r.ntime++
-	*p = httpx.Time(r.timeOf(v))
-	return p
+	return r.times.put(r, httpx.Time(r.timeOf(v)))
 }
 
 // version is AssetVersion of a storage key, stored in the row's arena.
@@ -326,7 +282,7 @@ func (r *rowReader) versionPtr(key []byte) *string {
 	if key == nil {
 		return nil
 	}
-	return r.strPtr(r.version(key))
+	return r.strs.put(r, r.version(key))
 }
 
 // gameRef reads the game columns behind the left join: id, steamgriddb_id,
@@ -344,8 +300,7 @@ func (r *rowReader) gameRef() *games.Ref {
 		}
 		return nil
 	}
-	g := take(&r.games, r.chunkLen(5, 1, int(unsafe.Sizeof(games.Ref{}))))
-	r.ngame++
+	g := r.games.put(r, games.Ref{})
 	g.ID = r.uuidString(id)
 	g.SteamGridDBID = r.int4Ptr()
 	g.Source = r.text()
@@ -361,181 +316,129 @@ func (r *rowReader) gameRef() *games.Ref {
 	return g
 }
 
-// array walks the elements of a binary one-dimensional array.
-type array struct {
-	data []byte
-	n    int
-}
-
-// openArray parses an array header. A NULL array reads as empty.
-func (r *rowReader) openArray(v []byte, elemOID uint32) array {
+// openArray returns the contents and length of a one-dimensional array.
+// NULL and empty arrays both read as empty.
+func (r *rowReader) openArray(v []byte, elemOID uint32) ([]byte, int) {
 	if v == nil || r.err != nil {
-		return array{}
+		return nil, 0
 	}
 	if len(v) < 12 {
 		r.failf("array of %d bytes", len(v))
-		return array{}
+		return nil, 0
 	}
 	ndim := int32(binary.BigEndian.Uint32(v))
 	if oid := binary.BigEndian.Uint32(v[8:]); oid != elemOID {
 		r.failf("array of type %d, want %d", oid, elemOID)
-		return array{}
+		return nil, 0
 	}
 	if ndim == 0 {
-		return array{}
+		return nil, 0
 	}
 	if ndim != 1 || len(v) < 20 {
 		r.failf("array of %d dimensions", ndim)
-		return array{}
+		return nil, 0
 	}
 	n := int32(binary.BigEndian.Uint32(v[12:]))
-	if n < 0 {
+	if n < 0 || int(n) > (len(v)-20)/4 {
 		r.failf("array of %d elements", n)
-		return array{}
+		return nil, 0
 	}
-	return array{data: v[20:], n: int(n)}
+	return v[20:], int(n)
 }
 
-// next returns the next element, nil for NULL.
-func (r *rowReader) next(a *array) []byte {
-	if r.err != nil {
-		return nil
+// Array elements and record fields use the same length prefix, -1 for NULL.
+func takeField(data *[]byte) ([]byte, bool) {
+	if len(*data) < 4 {
+		return nil, false
 	}
-	if len(a.data) < 4 {
-		r.failf("truncated array")
-		return nil
-	}
-	n := int32(binary.BigEndian.Uint32(a.data))
-	a.data = a.data[4:]
+	n := int32(binary.BigEndian.Uint32(*data))
+	p := (*data)[4:]
 	if n == -1 {
-		return nil
+		*data = p
+		return nil, true
 	}
-	if n < 0 || int(n) > len(a.data) {
-		r.failf("array element of %d bytes", n)
-		return nil
+	if n < 0 || int(n) > len(p) {
+		return nil, false
 	}
-	elem := a.data[:n:n]
-	a.data = a.data[n:]
-	return elem
+	*data = p[n:]
+	return p[:n:n], true
 }
 
-// record splits a binary record into its fields (nil for NULL), checking
-// each field's type.
-func (r *rowReader) record(v []byte, out [][]byte, oids []uint32) {
-	if r.err != nil {
-		return
-	}
-	if len(v) < 4 || int(binary.BigEndian.Uint32(v)) != len(out) {
+// record splits a binary record into its fields, checking each type.
+func (r *rowReader) record(data *[]byte, out [][]byte, oids ...uint32) {
+	v, ok := takeField(data)
+	if !ok || len(v) < 4 || int(binary.BigEndian.Uint32(v)) != len(out) || len(oids) != len(out) {
 		r.failf("record does not have %d fields", len(out))
 		return
 	}
 	p := v[4:]
-	for i := range out {
-		if len(p) < 8 {
+	for i, want := range oids {
+		if len(p) < 4 {
 			r.failf("truncated record")
 			return
 		}
-		oid := binary.BigEndian.Uint32(p)
-		n := int32(binary.BigEndian.Uint32(p[4:]))
-		p = p[8:]
-		if oid != oids[i] {
-			r.failf("record field %d of type %d, want %d", i, oid, oids[i])
+		if oid := binary.BigEndian.Uint32(p); oid != want {
+			r.failf("record field %d of type %d, want %d", i, oid, want)
 			return
 		}
-		if n == -1 {
-			out[i] = nil
-			continue
-		}
-		if n < 0 || int(n) > len(p) {
-			r.failf("record field of %d bytes", n)
+		p = p[4:]
+		out[i], ok = takeField(&p)
+		if !ok {
+			r.failf("truncated record field %d", i)
 			return
 		}
-		out[i] = p[:n:n]
-		p = p[n:]
 	}
 }
 
 // textArray reads a text[] column whose elements are never NULL.
 func (r *rowReader) textArray() []string {
-	a := r.openArray(r.value(pgtype.TextArrayOID), pgtype.TextOID)
-	out := make([]string, a.n)
+	a, n := r.openArray(r.value(pgtype.TextArrayOID), pgtype.TextOID)
+	out := make([]string, n)
 	for i := range out {
-		out[i] = r.str(r.next(&a))
+		v, ok := takeField(&a)
+		if !ok {
+			r.failf("truncated text array")
+			break
+		}
+		out[i] = r.str(v)
 	}
 	return out
 }
 
-var renditionFieldOIDs = []uint32{
-	pgtype.TextArrayOID, pgtype.BoolArrayOID, pgtype.Int4ArrayOID, pgtype.Int4ArrayOID,
-	pgtype.Int4ArrayOID, pgtype.TextArrayOID, pgtype.TextArrayOID,
+func (r *rowReader) records() ([]byte, int) {
+	return r.openArray(r.notNull(pgtype.RecordArrayOID), pgtype.RecordOID)
 }
 
-// renditions reads the record of parallel rendition arrays (name, is_og,
-// height, width, fps, storage_key, codecs). A clip without renditions has
-// a record of NULL arrays.
 func (r *rowReader) renditions() []Rendition {
-	var f [7][]byte
-	r.record(r.value(pgtype.RecordOID), f[:], renditionFieldOIDs)
-	names := r.openArray(f[0], pgtype.TextOID)
-	og := r.openArray(f[1], pgtype.BoolOID)
-	heights := r.openArray(f[2], pgtype.Int4OID)
-	widths := r.openArray(f[3], pgtype.Int4OID)
-	fps := r.openArray(f[4], pgtype.Int4OID)
-	keys := r.openArray(f[5], pgtype.TextOID)
-	codecs := r.openArray(f[6], pgtype.TextOID)
-	n := names.n
-	if og.n != n || heights.n != n || widths.n != n || fps.n != n || keys.n != n || codecs.n != n {
-		r.failf("rendition arrays of different lengths")
-		return []Rendition{}
-	}
+	a, n := r.records()
 	out := make([]Rendition, n)
 	for i := range out {
-		key := r.next(&keys)
+		var f [6][]byte
+		r.record(&a, f[:], pgtype.TextOID, pgtype.Int4OID, pgtype.Int4OID,
+			pgtype.Int4OID, pgtype.TextOID, pgtype.TextOID)
 		out[i] = Rendition{
-			Name:    r.str(r.next(&names)),
-			og:      r.boolOf(r.next(&og)),
-			Height:  r.int4Of(r.next(&heights)),
-			Width:   r.int4Of(r.next(&widths)),
-			FPS:     r.int4Of(r.next(&fps)),
-			key:     r.str(key),
-			Version: r.version(key),
-			Codecs:  r.str(r.next(&codecs)),
+			Name:    r.str(f[0]),
+			Height:  r.int4Of(f[1]),
+			Width:   r.int4Of(f[2]),
+			FPS:     r.int4Of(f[3]),
+			Version: r.version(f[4]),
+			Codecs:  r.str(f[5]),
 		}
 	}
 	return out
 }
 
-var mentionFieldOIDs = []uint32{
-	pgtype.UUIDArrayOID, pgtype.TextArrayOID, pgtype.TextArrayOID, pgtype.TextArrayOID,
-}
-
-// mentions reads the record of parallel mention arrays (id, username,
-// display_name, image).
 func (r *rowReader) mentions() []users.Summary {
-	var f [4][]byte
-	r.record(r.value(pgtype.RecordOID), f[:], mentionFieldOIDs)
-	ids := r.openArray(f[0], pgtype.UUIDOID)
-	names := r.openArray(f[1], pgtype.TextOID)
-	displayNames := r.openArray(f[2], pgtype.TextOID)
-	images := r.openArray(f[3], pgtype.TextOID)
-	n := ids.n
-	if names.n != n || displayNames.n != n || images.n != n {
-		r.failf("mention arrays of different lengths")
-		return []users.Summary{}
-	}
+	a, n := r.records()
 	out := make([]users.Summary, n)
 	for i := range out {
+		var f [4][]byte
+		r.record(&a, f[:], pgtype.UUIDOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID)
 		out[i] = users.Summary{
-			ID:       r.uuidString(r.next(&ids)),
-			Username: r.str(r.next(&names)),
-		}
-		if v := r.next(&displayNames); v != nil {
-			s := r.str(v)
-			out[i].DisplayName = &s
-		}
-		if v := r.next(&images); v != nil {
-			s := r.str(v)
-			out[i].Image = &s
+			ID:          r.uuidString(f[0]),
+			Username:    r.str(f[1]),
+			DisplayName: r.optionalString(f[2]),
+			Image:       r.optionalString(f[3]),
 		}
 	}
 	return out

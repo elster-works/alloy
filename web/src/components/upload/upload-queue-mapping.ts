@@ -2,207 +2,87 @@ import type { QueueClip } from "@/api/schema.gen"
 import { t } from "@/i18n"
 import { clipThumbnailUrl, clipThumbnailSrcSet } from "@/lib/clip-urls"
 import { stableHue } from "@/lib/contracts"
-import { formatBytes } from "@/lib/storage-format"
 
-import type { DeferredPublishPayload, PublishPayload } from "./new-clip-helpers"
-import { encodeStageLabel } from "./queue-progress"
-import type { QueueItem, QueueItemStatus } from "./upload-queue-types"
+import { encodeProgress } from "./queue-progress"
+import type { ActiveUpload } from "./upload-queue-store"
+import type { QueueItem } from "./upload-queue-types"
 
-export interface ActiveUpload {
-  localId: string
-  clipId?: string
-  serverClipCreated?: boolean
-  title: string
-  hue: number
-  bytesTotal: number
-  bytesLoaded: number
-  status: "preparing" | "initiating" | "uploading" | "finalizing" | "error"
-  errorMessage?: string
-  abort: AbortController
-  thumbUrl: string | null
-  thumbBlurHash: string | null
-  /** Retained after a prepared upload begins so a local failure can retry. */
-  preparedPayload?: PublishPayload
-  /** Kept for deferred uploads so a failed preparation can run again. */
-  prepare?: DeferredPublishPayload["prepare"]
-}
+type QueueProgress = Pick<QueueItem, "status" | "progress" | "label" | "detail">
 
-export function canRetryActiveUpload(entry: ActiveUpload): boolean {
-  return (
-    entry.status === "error" &&
-    (entry.preparedPayload !== undefined || entry.prepare !== undefined)
-  )
-}
-
-interface LocalRowHandlers {
-  onCancel: () => void
-  onRetry?: () => void
-}
-
-export function localToQueueItem(
-  e: ActiveUpload,
-  handlers: LocalRowHandlers,
-): QueueItem {
-  // Byte progress is uncapped: 100% means the bytes are flushed. The entry then
-  // flips to "finalizing" (an indeterminate wait for the server) and, once the
-  // server row appears, to a server-driven processing row.
-  const pct =
-    e.bytesTotal > 0
-      ? Math.min(100, Math.floor((e.bytesLoaded / e.bytesTotal) * 100))
-      : 0
-  let status: QueueItemStatus
-  let label: string
-  let detail = ""
-  let progress = 0
-  let showProgress = false
-  let indeterminate = false
-  switch (e.status) {
-    case "preparing":
-      status = "preparing"
-      label = t("Preparing…")
-      indeterminate = true
-      break
-    case "initiating":
-      status = "queued"
-      label = t("Reserving slot…")
-      indeterminate = true
-      break
-    case "uploading":
-      status = "uploading"
-      progress = pct
-      showProgress = true
-      label = t("Uploading")
-      detail =
-        e.bytesTotal > 0
-          ? `${formatBytes(e.bytesLoaded)} / ${formatBytes(e.bytesTotal)}`
-          : ""
-      break
-    case "finalizing":
-      status = "uploading"
-      label = t("Uploaded")
-      indeterminate = true
-      showProgress = true
-      break
-    case "error":
-      status = "failed"
-      label = t("Failed")
-      detail = e.errorMessage ?? t("Upload failed")
-      break
-  }
+function failed(reason?: string | null): QueueProgress {
   return {
-    id: e.clipId ?? e.localId,
-    title: e.title,
+    status: "failed",
+    label: t("Failed"),
+    detail: reason ?? t("Upload failed"),
+    progress: 0,
+  }
+}
+
+function localProgress(entry: ActiveUpload): QueueProgress {
+  switch (entry.status) {
+    case "preparing":
+      return { status: "preparing", label: t("Preparing…"), progress: null }
+    case "initiating":
+      return { status: "queued", label: t("Reserving slot…"), progress: null }
+    case "uploading":
+      // 100% means all bytes were sent. The next phase waits for the server.
+      return {
+        status: "uploading",
+        label: t("Uploading"),
+        progress:
+          entry.bytesTotal > 0
+            ? Math.min(
+                100,
+                Math.floor((entry.bytesLoaded / entry.bytesTotal) * 100),
+              )
+            : 0,
+      }
+    case "finalizing":
+      return { status: "uploading", label: t("Uploaded"), progress: null }
+    case "error":
+      return failed(entry.errorMessage)
+  }
+}
+
+export function localToQueueItem(entry: ActiveUpload): QueueItem {
+  const title = entry.draft.title
+  return {
+    id: entry.clipId,
+    title,
+    hue: stableHue(title),
     phase: "upload",
-    status,
-    progress,
-    showProgress,
-    indeterminate,
-    label,
-    detail,
-    hue: e.hue,
-    thumbUrl: e.thumbUrl,
-    thumbBlurHash: e.thumbBlurHash,
-    onCancel: handlers.onCancel,
-    onRetry: handlers.onRetry,
+    ...localProgress(entry),
   }
 }
 
-interface ServerRowHandlers {
-  onCancel?: () => void
-  onOpen?: () => void
-  onCopyLink?: () => Promise<void>
-  onRetry?: () => void
-  onDismiss?: () => void
-  thumbFallbackUrl?: string | null
-  onThumbLoad?: () => void
+function serverProgress(row: QueueClip): QueueProgress {
+  if (row.status === "pending") {
+    return { status: "queued", label: t("Awaiting upload"), progress: null }
+  }
+  // Existing playback stays ready throughout a background re-encode.
+  if (
+    row.status === "processing" ||
+    (row.status === "ready" && row.encodeActive)
+  ) {
+    const { progress, label } = encodeProgress(row)
+    return { status: "uploading", label, progress: progress || null }
+  }
+  if (row.status === "failed" || row.failureReason)
+    return failed(row.failureReason)
+  return { status: "published", label: t("Published"), progress: 100 }
 }
 
-export function serverToQueueItem(
-  row: QueueClip,
-  handlers: ServerRowHandlers,
-): QueueItem {
-  let status: QueueItemStatus
-  let label: string
-  let detail = ""
-  let progress = 0
-  let showProgress = false
-  let indeterminate = false
-  switch (row.status) {
-    case "pending":
-      status = "queued"
-      label = t("Awaiting upload")
-      indeterminate = true
-      break
-    case "processing":
-      status = "uploading"
-      // The server self-caps encodeProgress at 99 until the clip is ready, so
-      // the client never needs to cap it again; 100 only ever means published.
-      progress = Math.max(0, Math.min(100, Math.floor(row.encodeProgress)))
-      showProgress = true
-      indeterminate = progress <= 0
-      label = encodeStageLabel({
-        stage: row.encodeStage,
-        tier: row.encodeTier,
-        tierIndex: row.encodeTierIndex,
-        tierCount: row.encodeTierCount,
-      })
-      break
-    case "ready":
-      // Ready describes the committed playback. Background media work has its
-      // own state so the old rendition set stays usable until replacement.
-      if (row.encodeActive) {
-        status = "uploading"
-        progress = Math.max(0, Math.min(100, Math.floor(row.encodeProgress)))
-        showProgress = true
-        indeterminate = progress <= 0
-        label = row.encodeStage
-          ? encodeStageLabel({
-              stage: row.encodeStage,
-              tier: row.encodeTier,
-              tierIndex: row.encodeTierIndex,
-              tierCount: row.encodeTierCount,
-            })
-          : t("Re-encoding")
-        break
-      }
-      if (row.failureReason) {
-        status = "failed"
-        label = t("Failed")
-        detail = row.failureReason
-        break
-      }
-      status = "published"
-      progress = 100
-      label = t("Published")
-      break
-    case "failed":
-      status = "failed"
-      label = t("Failed")
-      detail = row.failureReason ?? t("Upload failed")
-      break
-  }
+export function serverToQueueItem(row: QueueClip): QueueItem {
   return {
     id: row.id,
     title: row.title,
     phase: row.encodeActive ? "processing" : "upload",
-    status,
-    progress,
-    showProgress,
-    indeterminate,
-    label,
-    detail,
+    ...serverProgress(row),
     hue: stableHue(row.gameId ?? row.id),
     thumbUrl: row.hasThumb ? clipThumbnailUrl(row.id, row.thumbVersion) : null,
     thumbSrcSet: row.hasThumb
       ? clipThumbnailSrcSet(row.id, row.thumbVersion)
       : null,
     thumbBlurHash: row.thumbBlurHash,
-    thumbFallbackUrl: handlers.thumbFallbackUrl,
-    onThumbLoad: handlers.onThumbLoad,
-    onCancel: handlers.onCancel,
-    onOpen: handlers.onOpen,
-    onCopyLink: handlers.onCopyLink,
-    onRetry: handlers.onRetry,
-    onDismiss: handlers.onDismiss,
   }
 }

@@ -10,6 +10,7 @@ import (
 
 	"github.com/zekurio/alloy/server/internal/db"
 	"github.com/zekurio/alloy/server/internal/storage"
+	"github.com/zekurio/alloy/server/internal/uploads"
 )
 
 // readyPatch is everything the ready commit writes besides the renditions.
@@ -34,14 +35,14 @@ var errScreenshotQuota = errors.New("Processed screenshot exceeds storage quota"
 // runs whose source (and so the playable transition) predates them. Only a
 // clip's first completed encode claims webhook announcements. It reports
 // false when the run lost the row.
-func (q *Queue) commitClipMediaReady(ctx context.Context, clipID, runID string, patch *readyPatch, renditions []renditionRecord, c completion) (bool, error) {
+func (q *Queue) commitClipMediaReady(ctx context.Context, claim *Claim, patch *readyPatch, renditions []renditionRecord) (bool, error) {
 	var result readyResult
-	err := q.withUploadActivityStopped(ctx, clipID, func() error {
-		return db.Tx(ctx, q.pool, func(tx pgx.Tx) error {
-			var err error
-			result, err = q.commitReadyTx(ctx, tx, clipID, runID, patch, renditions, c)
-			return err
+	err := q.uploads.Exclusive(claim.ID, func() error {
+		var err error
+		result, err = db.TxValue(ctx, q.pool, func(tx pgx.Tx) (readyResult, error) {
+			return q.commitReadyTx(ctx, tx, claim, patch, renditions)
 		})
+		return err
 	})
 	if err != nil {
 		if errors.Is(err, errScreenshotQuota) {
@@ -58,7 +59,8 @@ func (q *Queue) commitClipMediaReady(ctx context.Context, clipID, runID string, 
 	return result.committed, nil
 }
 
-func (q *Queue) commitReadyTx(ctx context.Context, tx pgx.Tx, clipID, runID string, patch *readyPatch, renditions []renditionRecord, c completion) (readyResult, error) {
+func (q *Queue) commitReadyTx(ctx context.Context, tx pgx.Tx, claim *Claim, patch *readyPatch, renditions []renditionRecord) (readyResult, error) {
+	clipID, runID := claim.ID, claim.RunID
 	// A processed screenshot replaces the upload's bytes, so it is checked
 	// against the owner's quota again, under the owner's row lock.
 	var quota *storage.QuotaState
@@ -77,58 +79,41 @@ func (q *Queue) commitReadyTx(ctx context.Context, tx pgx.Tx, clipID, runID stri
 		}
 	}
 
-	var (
-		current           assetKeys
-		currentSourceSize *int64
-		currentFP         *string
-	)
-	err := tx.QueryRow(ctx, `
-		select source_key, source_size_bytes, waveform_key, cut_key, thumb_key, encode_fingerprint
-		from clip where id = $1 and encode_run_id = $2 limit 1 for update`, clipID, runID).
-		Scan(&current.source, &currentSourceSize, &current.waveform, &current.cut, &current.thumb, &currentFP)
+	var keys []string
+	var reserved int64
+	var firstEncode bool
+	err := tx.QueryRow(ctx, `select `+assetKeysSQL+`, coalesce(source_size_bytes,0), encode_fingerprint is null
+		from clip where id = $1 and encode_run_id = $2 for update`, clipID, runID).Scan(&keys, &reserved, &firstEncode)
 	if db.IsNoRows(err) {
 		return readyResult{}, nil
 	}
 	if err != nil {
 		return readyResult{}, err
 	}
-	if quota != nil && quota.QuotaBytes != nil {
-		reserved := int64(0)
-		if currentSourceSize != nil {
-			reserved = *currentSourceSize
-		}
-		if storage.UploadWouldExceedQuota(*quota.QuotaBytes, quota.UsedBytes, patch.SourceSizeBytes, reserved) {
-			return readyResult{}, errScreenshotQuota
-		}
-	}
-
-	var previous []string
-	if err := tx.QueryRow(ctx, `select array(select storage_key from clip_rendition where clip_id = $1)`, clipID).Scan(&previous); err != nil {
-		return readyResult{}, err
+	if quota != nil && quota.QuotaBytes != nil &&
+		storage.UploadWouldExceedQuota(*quota.QuotaBytes, quota.UsedBytes, patch.SourceSizeBytes, reserved) {
+		return readyResult{}, errScreenshotQuota
 	}
 
 	var u update
 	patch.sourcePatch.apply(&u)
 	patch.thumbPatch.apply(&u)
-	// The source columns reset the thumbnail failure mark and the poster
-	// may set it again.
-	failedAt, _ := patch.thumbPatch.thumbFailedAt()
-	u.set("thumb_failed_at", failedAt)
-	u.raw(ClearedStageSQL)
+	u.set("thumb_failed_at", patch.ThumbFailedAt)
 	u.raw(`status = 'ready', ` + publishedAtSQL)
 	u.set("encode_fingerprint", patch.EncodeFingerprint)
-	u.raw(`encode_failed_fingerprint = null`)
-	u.set("encode_generation", c.targetGeneration)
-	u.raw(`encode_failed_generation = null, encode_progress = 100`)
-	u.raw(completeRequestSQL(u.arg(c.requestID)))
-	u.raw(`encode_run_id = null, encode_locked_at = null, failure_reason = null, updated_at = now()`)
-	ok, err := execOwned(ctx, tx, &u, clipID, runID, "mark clip ready")
+	u.raw(`encode_failed_fingerprint = null, failure_reason = null`)
+	u.finish(claim, false)
+	ok, err := u.execOwned(ctx, tx, claim, "mark clip ready")
 	if err != nil || !ok {
 		return readyResult{}, err
 	}
 
-	keys := append(derefAll([]*string{current.source, current.waveform, current.cut, current.thumb}), previous...)
-	retained := derefAll([]*string{&patch.SourceKey, patch.WaveformKey, patch.CutKey, patch.ThumbKey})
+	previous, err := db.Collect(ctx, tx, pgx.RowTo[string], `delete from clip_rendition where clip_id = $1 returning storage_key`, clipID)
+	if err != nil {
+		return readyResult{}, err
+	}
+	keys = append(keys, previous...)
+	retained := derefAll(&patch.SourceKey, patch.WaveformKey, patch.CutKey, patch.ThumbKey)
 	for _, r := range renditions {
 		retained = append(retained, r.StorageKey)
 	}
@@ -136,10 +121,10 @@ func (q *Queue) commitReadyTx(ctx context.Context, tx pgx.Tx, clipID, runID stri
 	if err := storage.EnqueueDeletions(ctx, tx, intents); err != nil {
 		return readyResult{}, err
 	}
-	if err := replaceRenditions(ctx, tx, clipID, renditions); err != nil {
+	if err := insertRenditions(ctx, tx, clipID, renditions); err != nil {
 		return readyResult{}, err
 	}
-	staged, err := deleteUploadTicketsWithStorageIntents(ctx, tx, clipID, "media source committed")
+	staged, err := uploads.DeleteUploadTicketsWithStorageIntents(ctx, tx, clipID, "media source committed")
 	if err != nil {
 		return readyResult{}, err
 	}
@@ -149,7 +134,7 @@ func (q *Queue) commitReadyTx(ctx context.Context, tx pgx.Tx, clipID, runID stri
 	// announceable. The fingerprint is written only here and never cleared,
 	// so a null read under the lock means no encode has completed before.
 	// Re-encodes and backfills therefore leave the ledger as it is.
-	if currentFP == nil && q.webhooks != nil {
+	if firstEncode && q.webhooks != nil {
 		result.webhookClaims, err = q.webhooks.ClaimClipPublishedDeliveries(ctx, tx, clipID, "")
 		if err != nil {
 			return readyResult{}, err
@@ -158,10 +143,7 @@ func (q *Queue) commitReadyTx(ctx context.Context, tx pgx.Tx, clipID, runID stri
 	return result, nil
 }
 
-func replaceRenditions(ctx context.Context, tx pgx.Tx, clipID string, renditions []renditionRecord) error {
-	if _, err := tx.Exec(ctx, `delete from clip_rendition where clip_id = $1`, clipID); err != nil {
-		return err
-	}
+func insertRenditions(ctx context.Context, tx pgx.Tx, clipID string, renditions []renditionRecord) error {
 	if len(renditions) == 0 {
 		return nil
 	}

@@ -4,82 +4,16 @@ import {
   createContext,
   createMemo,
   createSignal,
-  createUniqueId,
   flush,
   onSettled,
   useContext,
 } from "solid-js"
 
 import { t } from "@/i18n"
-import { errorMessage } from "@/lib/error-message"
-
-/**
- * What a settings card reports to the save bar. Accessors, so the bar
- * follows the card's form without the card pushing snapshots.
- */
-interface SettingsFormSnapshot {
-  /** The form has edits that differ from the saved values. */
-  dirty: Accessor<boolean>
-  /** A save is in flight. Defaults to `form.isSubmitting()` when the form has it. */
-  saving?: Accessor<boolean>
-  /** Invalid forms keep the shared save action disabled. Defaults to valid. */
-  valid?: Accessor<boolean>
-}
-
-/**
- * The form a settings card registers; only its actions are used. A
- * `createForm` form from `@/lib/form` fits as is. Anything else can pass
- * `{ handleSubmit: save, reset: discard }`.
- *
- * `handleSubmit` reports a failed save either by rejecting or, like
- * `createForm`, by resolving `false` with the cause in `submitError()`.
- * Resolving `false` without a submit error (a validation failure) is not
- * reported as a save error: the form shows its own field errors.
- */
-export interface SettingsSaveForm {
-  handleSubmit: () => Promise<unknown>
-  reset: () => void
-  submitError?: () => unknown
-  isSubmitting?: () => boolean
-}
-
-type SettingsSaveFeedback =
-  | { state: "idle" | "pending" | "success" }
-  | { state: "error"; message: string }
-
-/**
- * The shared save state of one settings dialog. Every reactive member is an
- * accessor; the rest are actions, so picking a member out of it is never a
- * reactive read.
- */
-interface SettingsSaveState {
-  /** Any registered form has unsaved edits. */
-  dirty: Accessor<boolean>
-  /** Any registered form is saving. */
-  saving: Accessor<boolean>
-  /** Every dirty registered form can currently be saved. */
-  valid: Accessor<boolean>
-  /** Number of registered forms. */
-  formCount: Accessor<number>
-  /**
-   * Bumped each time a close or tab switch is blocked by unsaved edits, so
-   * the save banner can replay its attention flash per attempt.
-   */
-  attention: Accessor<number>
-  /**
-   * Outcome of the latest save, shown by the save banner. It lives here
-   * rather than in the bar so every way of saving (the bar's button, Enter in
-   * a form) reports through the same bar.
-   */
-  feedback: Accessor<SettingsSaveFeedback>
-  requestAttention: () => void
-  /** Saves every dirty form; never rejects, failures land in `feedback`. */
-  saveAll: () => Promise<void>
-  discardAll: () => void
-}
+import type { Form } from "@/lib/form"
+import { useActionFeedback } from "@/lib/use-action-feedback"
 
 interface RegisteredForm {
-  id: string
   dirty: Accessor<boolean>
   saving: Accessor<boolean>
   valid: Accessor<boolean>
@@ -87,163 +21,87 @@ interface RegisteredForm {
   discard: () => void
 }
 
-interface SettingsSaveStore extends SettingsSaveState {
-  register: (form: RegisteredForm) => void
-  unregister: (id: string) => void
-  /** Cancels the pending feedback reset when the provider unmounts. */
-  dispose: () => void
-}
-
-function createSettingsSaveStore(): SettingsSaveStore {
+function createSettingsSaveStore() {
   // The list holds the cards' accessors, so the aggregate memos below track
   // each card's form directly; a registration only changes membership.
   const [forms, setForms] = createSignal<readonly RegisteredForm[]>([])
   const [attention, setAttention] = createSignal(0)
-  const [feedback, setFeedback] = createSignal<SettingsSaveFeedback>({
-    state: "idle",
-  })
-  let resetTimer: number | null = null
-  const clearResetTimer = () => {
-    if (resetTimer !== null) window.clearTimeout(resetTimer)
-    resetTimer = null
-  }
+  const { feedback, run, reset } = useActionFeedback()
 
-  const dirty = createMemo(() => forms().some((form) => form.dirty()))
+  const edited = createMemo(() => forms().filter((form) => form.dirty()))
+  const dirty = () => edited().length > 0
   const saving = createMemo(() => forms().some((form) => form.saving()))
-  const valid = createMemo(() =>
-    forms().every((form) => !form.dirty() || form.valid()),
-  )
-  const formCount = createMemo(() => forms().length)
+  const valid = createMemo(() => edited().every((form) => form.valid()))
 
   return {
     dirty,
     saving,
     valid,
-    formCount,
+    hasForms: () => forms().length > 0,
     attention,
     feedback,
-    register: (form) =>
-      setForms((list) => [
-        ...list.filter((entry) => entry.id !== form.id),
-        form,
-      ]),
-    unregister: (id) =>
-      setForms((list) => list.filter((entry) => entry.id !== id)),
-    requestAttention: () => setAttention((count) => count + 1),
+    register: (form: RegisteredForm) => {
+      setForms((list) => [...list, form])
+      return () => setForms((list) => list.filter((entry) => entry !== form))
+    },
+    // Every blocked close or section change replays the save bar's flash.
+    canLeave: () => {
+      if (!dirty()) return true
+      setAttention((count) => count + 1)
+      return false
+    },
     saveAll: async () => {
       if (saving() || !valid() || feedback().state === "pending") return
-      clearResetTimer()
-      setFeedback({ state: "pending" })
-      try {
-        const jobs: Promise<void>[] = []
-        for (const form of forms()) {
-          if (!form.dirty() || form.saving()) continue
-          jobs.push(form.save())
-        }
-        await Promise.all(jobs)
-        setFeedback({ state: "success" })
-        resetTimer = window.setTimeout(() => {
-          setFeedback({ state: "idle" })
-          resetTimer = null
-        }, 1400)
-      } catch (cause) {
-        setFeedback({
-          state: "error",
-          message: errorMessage(cause, t("Couldn't save changes")),
-        })
-      }
+      await run(async () => {
+        await Promise.all(edited().map((form) => form.save()))
+      }, t("Couldn't save changes"))
     },
     discardAll: () => {
-      clearResetTimer()
-      setFeedback({ state: "idle" })
-      for (const form of forms()) {
-        if (form.dirty()) form.discard()
-      }
+      reset()
+      for (const form of edited()) form.discard()
     },
-    dispose: clearResetTimer,
   }
 }
 
-const SettingsSaveStoreContext = createContext<SettingsSaveStore>()
+const SettingsSaveContext =
+  createContext<ReturnType<typeof createSettingsSaveStore>>()
 
-/**
- * Collects the dirty/save/discard state of every settings form so the dialog
- * can turn the section header into one save banner and block closing with
- * unsaved edits.
- * Lives outside the dialog content, so it survives open/close transitions.
- * Scoped per provider: the settings dialog and page can be mounted together.
- */
+// One shared bar per dialog. Keep it outside the content so it survives
+// open and close transitions and handles Enter and the Save button alike.
 export function SettingsSaveProvider(props: { children?: JSX.Element }) {
   const store = createSettingsSaveStore()
-  onSettled(() => store.dispose)
 
   return (
-    <SettingsSaveStoreContext value={store}>
-      {props.children}
-    </SettingsSaveStoreContext>
+    <SettingsSaveContext value={store}>{props.children}</SettingsSaveContext>
   )
 }
 
-/**
- * The settings save state of the enclosing dialog. Without an argument it
- * returns the whole state; with a selector it returns what the selector
- * picks, which is an accessor or an action (members are never plain values):
- *
- *   const saveAll = useSettingsSave((state) => state.saveAll)
- *   const dirty = useSettingsSave((state) => state.dirty) // dirty()
- *
- * Throws outside a {@link SettingsSaveProvider}.
- */
-export function useSettingsSave(): SettingsSaveState
-export function useSettingsSave<T>(selector: (state: SettingsSaveState) => T): T
-export function useSettingsSave<T>(
-  selector?: (state: SettingsSaveState) => T,
-): SettingsSaveState | T {
-  const store = useContext(SettingsSaveStoreContext)
-  return selector ? selector(store) : store
+export function useSettingsSave() {
+  return useContext(SettingsSaveContext)
 }
 
-/**
- * Registers a form with the settings save banner, which renders its
- * Cancel/Save controls. Forms keep no save footer of their own, so one
- * rendered outside a SettingsSaveProvider (the settings dialog and page)
- * throws instead of silently losing its only way to save. Saving submits the
- * form and Cancel resets it.
- *
- *   const form = createForm({ ... })
- *   useSettingsSaveBar(form, {
- *     dirty: () => form.isDirty(),
- *     valid: () => form.canSubmit(),
- *   })
- *
- * The form registers once the card has settled and unregisters when it
- * unmounts.
- */
-export function useSettingsSaveBar(
-  form: SettingsSaveForm,
-  snapshot: SettingsFormSnapshot,
-): void {
-  const store = useContext(SettingsSaveStoreContext)
-  const id = createUniqueId()
-  const saving = snapshot.saving ?? (() => form.isSubmitting?.() ?? false)
-  const valid = snapshot.valid ?? (() => true)
-
-  onSettled(() => {
+/** The accessor follows a replaced form without registering it again. */
+export function useSettingsSaveBar<Values>(
+  form: Accessor<Form<Values>>,
+  options: { dirty: Accessor<boolean>; valid?: Accessor<boolean> },
+) {
+  const store = useSettingsSave()
+  onSettled(() =>
     store.register({
-      id,
-      dirty: snapshot.dirty,
-      saving,
-      valid,
+      dirty: options.dirty,
+      saving: () => form().isSubmitting(),
+      valid: options.valid ?? (() => form().canSubmit()),
       save: async () => {
-        const result = await form.handleSubmit()
-        if (result !== false) return
-        // The form records its submit error in a store; apply it before reading.
+        const current = form()
+        if (await current.handleSubmit()) return
+        // Validation errors appear beside their fields. Only a failed write
+        // has a submit error to surface in the shared banner.
         flush()
-        const cause = form.submitError?.()
+        const cause = current.submitError()
         if (cause !== null && cause !== undefined) throw cause
       },
-      discard: () => form.reset(),
-    })
-    return () => store.unregister(id)
-  })
+      discard: () => form().reset(),
+    }),
+  )
+  return store
 }

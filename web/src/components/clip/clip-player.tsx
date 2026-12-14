@@ -1,6 +1,7 @@
 import { createMemo, createSignal, merge, Show } from "solid-js"
 
-import type { ClipRendition, ClipStatus, EncodeStage } from "@/api/schema.gen"
+import type { Clip, ClipRendition } from "@/api/schema.gen"
+import { mediaAspectRatio } from "@/components/clip-editor/media-stage"
 import { ImageZoomControls, useImageZoom } from "@/components/media/image-zoom"
 import {
   encodeStageLabel,
@@ -16,8 +17,9 @@ import { t } from "@/i18n"
 import {
   clipSourceFileUrl,
   clipRenditionFileUrl,
-  clipThumbnailUrl,
+  clipThumbnail,
 } from "@/lib/clip-urls"
+import { recordClipViewBestEffort } from "@/lib/clip-view-tracking"
 import { compareRenditions } from "@/lib/contracts"
 import { Button } from "@/ui/components/button"
 import { MediaPlaceholder } from "@/ui/components/media-placeholder"
@@ -26,71 +28,59 @@ import { RefreshCwIcon } from "@/ui/icons"
 import { toast } from "@/ui/lib/toast"
 import { cn } from "@/ui/lib/utils"
 
+import type { useClipRetry } from "./use-clip-retry"
+
 // Rendition names are resolution tiers ("1080p60"), so "source" never collides.
 const SOURCE_QUALITY_ID = "source"
 
-interface ClipPlayerProps {
-  /** Real clip id: drives the stream URL and the default poster. */
-  clipId: string
-  /** MIME type of the default playback asset; absent while the clip is processing. */
-  playbackContentType?: string | null
-  /** RFC 6381 source codecs; null while media processing is incomplete. */
-  sourceCodecs?: string | null
-  /** Cache-busting version of the published source; changes on republish. */
-  sourceVersion?: string | null
-  /** Committed quality tiers, highest first. Empty while none are prepared. */
-  renditions?: ClipRendition[]
-  durationMs?: number | null
-  thumbnail?: string | null
-  thumbnailBlurHash?: string | null
-  fallbackSeed?: string | number
-  status?: ClipStatus
-  encodeProgress?: number
-  /** Active encode stage, for the processing-state label over the poster. */
-  encodeStage?: EncodeStage | null
-  encodeTier?: string | null
-  encodeTierIndex?: number | null
-  encodeTierCount?: number | null
-  /** Human-readable failure detail shown in the failed state. */
-  failureReason?: string | null
-  /** Owner/admin viewers get a Retry affordance in the failed state. */
-  canRetry?: boolean
-  onRetry?: () => void
-  retryPending?: boolean
-  onPlayThreshold?: () => void
+interface PlayerFrame {
   class?: string
   maxDisplayHeight?: string
   chromeSize?: "default" | "compact"
-  autoPlay?: boolean
-  enableHorizontalSeekShortcuts?: boolean
-  /** Override the default 16:9 playback viewport. */
-  aspectRatio?: number
+  aspectRatio: number
 }
 
-const DEFAULT_ASPECT_RATIO = 16 / 9
+interface ClipPlayerProps extends PlayerFrame {
+  row: Clip
+  maxDisplayHeight: string
+  retry: ReturnType<typeof useClipRetry>
+}
+
+/** Only screenshots size the viewing frame to the source. */
+export function clipPageAspectRatio(row: Clip) {
+  return row.mediaKind === "image"
+    ? mediaAspectRatio(row.width, row.height)
+    : 16 / 9
+}
 
 function ClipPlayer(props: ClipPlayerProps) {
   const screenshotKey = () =>
-    props.playbackContentType?.startsWith("image/") && props.status === "ready"
-      ? `${props.clipId}:${props.sourceVersion}`
+    props.row.playbackContentType?.startsWith("image/") &&
+    props.row.status === "ready"
+      ? `${props.row.id}:${props.row.sourceVersion}`
       : null
   return (
     <Show
       when={screenshotKey()}
       keyed
-      fallback={<VideoClipPlayer {...props} />}
+      fallback={
+        <ClipPlayback
+          {...props}
+          poster={clipThumbnail(props.row)}
+          onPlayThreshold={() => recordClipViewBestEffort(props.row.id)}
+          autoPlay
+          enableHorizontalSeekShortcuts={false}
+        />
+      }
     >
       <ScreenshotPlayer {...props} />
     </Show>
   )
 }
 
-function ScreenshotPlayer(input: ClipPlayerProps) {
-  const props = merge({ maxDisplayHeight: "70dvh" }, input)
-  const [naturalRatio, setNaturalRatio] = createSignal(1)
+function ScreenshotPlayer(props: ClipPlayerProps) {
   // Nothing in a viewer scrolls under a screenshot, so the wheel zooms.
   const view = useImageZoom(undefined, { plainWheel: true })
-  const ratio = () => props.aspectRatio ?? naturalRatio()
   const [failed, setFailed] = createSignal(false)
   return (
     <div
@@ -99,12 +89,12 @@ function ScreenshotPlayer(input: ClipPlayerProps) {
         props.class,
       )}
       style={{
-        "aspect-ratio": ratio(),
+        "aspect-ratio": props.aspectRatio,
         "max-height": props.maxDisplayHeight,
         "max-width":
           props.maxDisplayHeight === "100%"
             ? undefined
-            : `min(100%, calc(${props.maxDisplayHeight} * ${ratio()}))`,
+            : `min(100%, calc(${props.maxDisplayHeight} * ${props.aspectRatio}))`,
       }}
     >
       <Show
@@ -136,19 +126,13 @@ function ScreenshotPlayer(input: ClipPlayerProps) {
           <div ref={view.contentRef} class="h-full w-full" style={view.style()}>
             <img
               src={clipSourceFileUrl(
-                props.clipId,
-                props.sourceVersion ?? undefined,
+                props.row.id,
+                props.row.sourceVersion ?? undefined,
               )}
               alt={t("Screenshot")}
               class="h-full w-full object-contain"
               draggable={false}
-              onLoad={(event) => {
-                setNaturalRatio(
-                  event.currentTarget.naturalWidth /
-                    event.currentTarget.naturalHeight,
-                )
-                props.onPlayThreshold?.()
-              }}
+              onLoad={() => recordClipViewBestEffort(props.row.id)}
               onError={() => setFailed(true)}
             />
           </div>
@@ -181,26 +165,30 @@ function ScreenshotPlayer(input: ClipPlayerProps) {
   )
 }
 
-function VideoClipPlayer(input: ClipPlayerProps) {
-  const props = merge(
-    {
-      renditions: [],
-      durationMs: null,
-      encodeProgress: 0,
-      encodeStage: null,
-      encodeTier: null,
-      encodeTierIndex: null,
-      encodeTierCount: null,
-      failureReason: null,
-      canRetry: false,
-      retryPending: false,
-    },
-    input,
+// The editor can show an unpublished screenshot with only the source and
+// status fields. The viewers pass the complete clip, including encoding data.
+type PlaybackMedia = Pick<
+  Clip,
+  "id" | "playbackContentType" | "sourceVersion" | "status" | "failureReason"
+> &
+  Partial<Clip>
+
+function ClipPlayback(
+  props: PlayerFrame & {
+    row: PlaybackMedia
+    poster?: string
+    retry?: ClipPlayerProps["retry"]
+    onPlayThreshold?: () => void
+    autoPlay?: boolean
+    enableHorizontalSeekShortcuts?: boolean
+  },
+) {
+  const media = merge(
+    { renditions: [], durationMs: null, encodeProgress: 0, encodeStage: null },
+    () => props.row,
   )
-  const poster = () =>
-    props.thumbnail === undefined
-      ? clipThumbnailUrl(props.clipId)
-      : (props.thumbnail ?? undefined)
+  const poster = () => props.poster
+  const seed = () => media.gameId ?? media.id
 
   // Poster shown while the clip has no playable media yet (processing/failed).
   const pendingPoster = useImageLoaded(poster)
@@ -216,67 +204,58 @@ function VideoClipPlayer(input: ClipPlayerProps) {
   })
   const scopedSelection = createMemo(() => {
     const current = selection()
-    return current.clipId === props.clipId
+    return current.clipId === media.id
       ? current
-      : { clipId: props.clipId, name: SOURCE_QUALITY_ID, pinned: false }
+      : { clipId: media.id, name: SOURCE_QUALITY_ID, pinned: false }
   })
   const selectedQualityId = () => scopedSelection().name
   const pinQuality = (name: string) =>
-    setSelection({ clipId: props.clipId, name, pinned: true })
+    setSelection({ clipId: media.id, name, pinned: true })
   const fallbackQuality = (name: string) =>
-    setSelection({ clipId: props.clipId, name, pinned: false })
+    setSelection({ clipId: media.id, name, pinned: false })
 
   // v1 reports the playback type from the upload on, before a source is
   // published (pending, processing, failed uploads); a null `sourceVersion`
   // says there is no source to play yet.
   const remotelyPlayable = () =>
-    props.renditions.length > 0 ||
-    (Boolean(props.playbackContentType) && props.sourceVersion !== null)
+    media.renditions.length > 0 ||
+    (Boolean(media.playbackContentType) && media.sourceVersion !== null)
 
   // Renditions follow the admin ladder's order, which both the quality menu
   // and stall fallback (one step down the list) rely on.
   const sources = createMemo((): RenditionSource[] => [
     {
       name: SOURCE_QUALITY_ID,
-      url: clipSourceFileUrl(props.clipId, props.sourceVersion ?? undefined),
-      codecs: props.sourceCodecs ?? "",
-      contentType: props.playbackContentType ?? "video/mp4",
+      url: clipSourceFileUrl(media.id, media.sourceVersion ?? undefined),
+      codecs: media.sourceCodecs ?? "",
+      contentType: media.playbackContentType ?? "video/mp4",
     },
-    ...props.renditions.toSorted(compareRenditions).map((rendition) => ({
+    ...media.renditions.toSorted(compareRenditions).map((rendition) => ({
       name: rendition.name,
-      url: clipRenditionFileUrl(
-        props.clipId,
-        rendition.name,
-        rendition.version,
-      ),
+      url: clipRenditionFileUrl(media.id, rendition.name, rendition.version),
       codecs: rendition.codecs,
       contentType: "video/mp4",
     })),
   ])
 
-  const renditionPlayback = createMemo((): RenditionPlayback => ({
-    sources: sources(),
-    selected: selectedQualityId(),
+  const playback = createMemo((): RenditionPlayback => ({
+    ...resolvePlayback(sources(), selectedQualityId()),
     pinned: scopedSelection().pinned,
     onFallback: fallbackQuality,
   }))
-
-  const playback = createMemo(() =>
-    resolvePlayback(sources(), selectedQualityId()),
-  )
 
   const qualityOptions = createMemo(() =>
     playback().playable.map((source) => {
       if (source.name === SOURCE_QUALITY_ID) {
         return { id: source.name, label: t("Source") }
       }
-      const rendition = props.renditions.find(
+      const rendition = media.renditions.find(
         (candidate) => candidate.name === source.name,
       )
       return {
         id: source.name,
         label: rendition
-          ? renditionQualityLabel(rendition, props.renditions)
+          ? renditionQualityLabel(rendition, media.renditions)
           : source.name,
       }
     }),
@@ -284,12 +263,10 @@ function VideoClipPlayer(input: ClipPlayerProps) {
 
   const handlePlaybackError = (message: string) => {
     toast.error(message, {
-      id: `clip-playback-${props.clipId}`,
+      id: `clip-playback-${media.id}`,
       duration: 10_000,
     })
   }
-
-  const aspectRatio = () => props.aspectRatio ?? DEFAULT_ASPECT_RATIO
 
   return (
     <Show
@@ -298,18 +275,18 @@ function VideoClipPlayer(input: ClipPlayerProps) {
         <div
           class={props.class}
           style={{
-            "aspect-ratio": aspectRatio(),
+            "aspect-ratio": props.aspectRatio,
             "max-height": props.maxDisplayHeight,
             width: props.maxDisplayHeight
-              ? `min(100%, calc(${props.maxDisplayHeight} * ${aspectRatio()}))`
+              ? `min(100%, calc(${props.maxDisplayHeight} * ${props.aspectRatio}))`
               : undefined,
           }}
         >
           <div class="relative grid size-full place-items-center overflow-hidden text-sm text-white/80">
             <MediaPlaceholder
-              seed={props.fallbackSeed ?? props.clipId}
-              blurHash={props.thumbnailBlurHash}
-              aspectRatio={aspectRatio()}
+              seed={seed()}
+              blurHash={media.thumbBlurHash}
+              aspectRatio={props.aspectRatio}
               class={cn(
                 "transition-opacity duration-200 ease-out",
                 pendingPoster.loaded() ? "opacity-0" : "opacity-100",
@@ -331,41 +308,36 @@ function VideoClipPlayer(input: ClipPlayerProps) {
             <div aria-hidden="true" class="absolute inset-0 bg-black/45" />
             <div class="relative z-10 flex w-full max-w-xs flex-col items-center gap-3 px-6 text-center">
               <Show
-                when={props.status === "failed"}
+                when={media.status === "failed"}
                 fallback={
                   <>
                     <span class="text-sm font-medium text-white/90">
-                      {encodeStageLabel({
-                        stage: props.encodeStage,
-                        tier: props.encodeTier,
-                        tierIndex: props.encodeTierIndex,
-                        tierCount: props.encodeTierCount,
-                      })}
-                      {props.encodeProgress > 0
-                        ? ` · ${props.encodeProgress}%`
+                      {encodeStageLabel(media)}
+                      {media.encodeProgress > 0
+                        ? ` · ${media.encodeProgress}%`
                         : ""}
                     </span>
                     <QueueProgressBar
-                      value={props.encodeProgress}
-                      indeterminate={props.encodeProgress <= 0}
+                      value={media.encodeProgress}
+                      indeterminate={media.encodeProgress <= 0}
                       class="w-full"
                     />
                   </>
                 }
               >
                 <span class="text-sm text-white/85">
-                  {props.failureReason ?? t("Playback unavailable.")}
+                  {media.failureReason ?? t("Playback unavailable.")}
                 </span>
-                <Show when={props.canRetry && props.onRetry}>
+                <Show when={props.retry?.canRetry()}>
                   <Button
                     type="button"
                     variant="secondary"
                     size="sm"
-                    onClick={() => props.onRetry?.()}
-                    disabled={props.retryPending}
+                    onClick={() => props.retry?.onRetry()}
+                    disabled={props.retry?.retryPending()}
                   >
                     <RefreshCwIcon />
-                    {props.retryPending ? t("Retrying…") : t("Retry")}
+                    {props.retry?.retryPending() ? t("Retrying…") : t("Retry")}
                   </Button>
                 </Show>
               </Show>
@@ -376,15 +348,15 @@ function VideoClipPlayer(input: ClipPlayerProps) {
     >
       <VideoPlayer
         src={sources()[0]?.url ?? ""}
-        renditionPlayback={renditionPlayback()}
+        renditionPlayback={playback()}
         poster={poster()}
-        posterBlurHash={props.thumbnailBlurHash}
-        fallbackSeed={props.fallbackSeed ?? props.clipId}
-        aspectRatio={aspectRatio()}
+        posterBlurHash={media.thumbBlurHash}
+        fallbackSeed={seed()}
+        aspectRatio={props.aspectRatio}
         maxDisplayHeight={props.maxDisplayHeight}
         durationHint={
-          props.durationMs !== null && props.durationMs > 0
-            ? props.durationMs / 1000
+          media.durationMs !== null && media.durationMs > 0
+            ? media.durationMs / 1000
             : undefined
         }
         chromeSize={props.chromeSize}
@@ -393,7 +365,7 @@ function VideoClipPlayer(input: ClipPlayerProps) {
         // cut version into the identity turns that swap into a clean "new
         // media" reset instead of resuming the old playhead partway into the
         // new cut. Quality switches share the version and still resume.
-        sourceIdentity={`${props.clipId}:${props.sourceVersion ?? ""}`}
+        sourceIdentity={`${media.id}:${media.sourceVersion ?? ""}`}
         qualityOptions={qualityOptions()}
         selectedQualityId={playback().active?.name ?? selectedQualityId()}
         onSelectQuality={pinQuality}
@@ -442,4 +414,4 @@ function renditionCodecLabel(codecs: string): string | null {
   return videoCodec.toUpperCase()
 }
 
-export { ClipPlayer }
+export { ClipPlayer, ClipPlayback }

@@ -46,17 +46,8 @@ export function cx(...inputs: ClassValue[]): string {
   return tokens.join(" ")
 }
 
-export function sliderValue(
-  value: number | readonly number[],
-  fallback = 0,
-): number {
-  return isSliderRange(value) ? (value[0] ?? fallback) : value
-}
-
-function isSliderRange(
-  value: number | readonly number[],
-): value is readonly number[] {
-  return Array.isArray(value)
+export function sliderValue(value: number | readonly number[]): number {
+  return typeof value === "number" ? value : (value[0] ?? 0)
 }
 
 // --- Token collection -------------------------------------------------------
@@ -65,14 +56,13 @@ const MERGE_CACHE_LIMIT = 1024
 const mergeCache = new Map<string, string>()
 
 function collectTokens(value: ClassValue, out: string[]): void {
-  if (value === null || value === undefined || value === false) return
-  if (value === true) return
+  if (!value || value === true) return
   if (typeof value === "string") {
     for (const token of value.split(/\s+/)) if (token) out.push(token)
     return
   }
   if (typeof value === "number" || typeof value === "bigint") {
-    if (value) out.push(String(value))
+    out.push(String(value))
     return
   }
   if (isClassList(value)) {
@@ -105,16 +95,14 @@ function mergeClassTokens(tokens: readonly string[]): string[] {
     const token = tokens[index]
     if (token === undefined) continue
     const parsed = parseClass(token)
-    if (!parsed) {
-      kept.push(token)
-      continue
-    }
-    const scope = parsed.scope
-    const key = `${scope}${parsed.group}`
-    if (taken.has(key)) continue
-    taken.add(key)
-    for (const covered of CONFLICTS.get(parsed.group) ?? []) {
-      taken.add(`${scope}${covered}`)
+    if (parsed) {
+      const { group, scope } = parsed
+      const key = scope + group
+      if (taken.has(key)) continue
+      taken.add(key)
+      for (const covered of CONFLICTS.get(group) ?? []) {
+        taken.add(scope + covered)
+      }
     }
     kept.push(token)
   }
@@ -128,8 +116,8 @@ interface ParsedClass {
 }
 
 function parseClass(token: string): ParsedClass | null {
-  const segments = splitVariants(token)
-  let utility = segments.pop() ?? ""
+  const segments = token.includes(":") ? splitVariants(token) : []
+  let utility = segments.pop() ?? token
   let important = false
   if (utility.startsWith("!")) {
     important = true
@@ -138,12 +126,10 @@ function parseClass(token: string): ParsedClass | null {
     important = true
     utility = utility.slice(0, -1)
   }
-  if (utility.startsWith("-") && /^-[a-z]/.test(utility)) {
-    utility = utility.slice(1)
-  }
+  if (/^-[a-z]/.test(utility)) utility = utility.slice(1)
   const group = classGroup(utility)
   if (!group) return null
-  const variants = segments.toSorted().join(":")
+  const variants = segments.sort().join(":")
   return { scope: `${variants}|${important ? "!" : ""}|`, group }
 }
 
@@ -193,153 +179,34 @@ const KEYWORD_GROUPS = new Map<string, string>([
   ["shrink", "shrink"],
   ["transition", "transition"],
   ["border", "border-w"],
-  ["rounded", "rounded"],
   ["shadow", "shadow"],
   ["ring", "ring-w"],
   ["outline", "outline-style"],
 ])
 
-const ROUNDED_SIDES = [
-  "t",
-  "r",
-  "b",
-  "l",
-  "s",
-  "e",
-  "tl",
-  "tr",
-  "br",
-  "bl",
-  "ss",
-  "se",
-  "es",
-  "ee",
-]
-const BORDER_SIDES = ["x", "y", "t", "r", "b", "l", "s", "e"]
-
-for (const side of BORDER_SIDES)
-  KEYWORD_GROUPS.set(`border-${side}`, `border-w-${side}`)
-for (const side of ROUNDED_SIDES)
-  KEYWORD_GROUPS.set(`rounded-${side}`, `rounded-${side}`)
-
 /** Design-system utilities that set several properties; never merged. */
 const UNMERGED = new Set(["font-display", "font-narrow"])
 
-/** Prefixes whose value never changes the group, longest first at lookup. */
-const SIMPLE_PREFIXES = [
-  "p",
-  "px",
-  "py",
-  "pt",
-  "pr",
-  "pb",
-  "pl",
-  "ps",
-  "pe",
-  "m",
-  "mx",
-  "my",
-  "mt",
-  "mr",
-  "mb",
-  "ml",
-  "ms",
-  "me",
-  "gap",
-  "gap-x",
-  "gap-y",
-  "space-x",
-  "space-y",
-  "w",
-  "min-w",
-  "max-w",
-  "h",
-  "min-h",
-  "max-h",
-  "size",
-  "inset",
-  "inset-x",
-  "inset-y",
-  "top",
-  "right",
-  "bottom",
-  "left",
-  "start",
-  "end",
-  "z",
-  "order",
-  "basis",
-  "grow",
-  "shrink",
-  "opacity",
-  "cursor",
-  "pointer-events",
-  "select",
-  "aspect",
-  "duration",
-  "ease",
-  "delay",
-  "animate",
-  "translate-x",
-  "translate-y",
-  "scale",
-  "scale-x",
-  "scale-y",
-  "rotate",
-  "items",
-  "self",
-  "justify",
-  "justify-items",
-  "justify-self",
-  "place-items",
-  "place-content",
-  "place-self",
-  "leading",
-  "tracking",
-  "whitespace",
-  "break",
-  "line-clamp",
-  "overflow",
-  "overflow-x",
-  "overflow-y",
-  "overscroll",
-  "appearance",
-  "field-sizing",
-  "backdrop-blur",
-  "blur",
-  "col-span",
-  "row-span",
-  "grid-cols",
-  "grid-rows",
-  "grid-flow",
-  "columns",
-  "list",
-  "underline-offset",
-  "outline-offset",
-  "origin",
-  "will-change",
-  "touch",
-  "resize",
-  "mix-blend",
-  "transition",
-  "fill",
-  "animation-duration",
-  "fill-mode",
-  "fade-in",
-  "zoom-in",
-  "slide-in-from-top",
-  "slide-in-from-bottom",
-  "slide-in-from-left",
-  "slide-in-from-right",
-]
+/** These utilities always conflict with others of the same prefix. */
+const SIMPLE_PREFIXES = wordSet(
+  "space-x space-y min-w max-w min-h max-h aspect",
+  "z order basis flex grow shrink",
+  "items self justify justify-items justify-self place-items place-content place-self",
+  "col-span row-span grid-cols grid-rows grid-flow columns",
+  "leading tracking whitespace break line-clamp list underline-offset",
+  "opacity fill outline-offset mix-blend backdrop-blur blur",
+  "appearance field-sizing cursor pointer-events select overscroll touch resize",
+  "translate-x translate-y rotate origin will-change",
+  "duration ease delay transition animate animation-duration fill-mode fade-in zoom-in",
+  "slide-in-from-top slide-in-from-bottom slide-in-from-left slide-in-from-right",
+)
 
-type GroupResolver = (value: string) => string | null
+type GroupResolver = (value: string) => string
 
 const SPECIAL_PREFIXES = new Map<string, GroupResolver>([
   ["text", textGroup],
   ["bg", backgroundGroup],
   ["font", fontGroup],
-  ["flex", (value) => (value ? "flex" : null)],
   ["object", objectGroup],
   ["content", contentGroup],
   ["ring", (value) => (isWidth(value) ? "ring-w" : "ring-color")],
@@ -352,54 +219,75 @@ const SPECIAL_PREFIXES = new Map<string, GroupResolver>([
   ["stroke", (value) => (isWidth(value) ? "stroke-w" : "stroke-color")],
   ["decoration", decorationGroup],
   ["border", (value) => borderGroup("", value)],
-  ...BORDER_SIDES.map((side): [string, GroupResolver] => [
-    `border-${side}`,
-    (value) => borderGroup(`-${side}`, value),
-  ]),
-  ["rounded", () => "rounded"],
-  ...ROUNDED_SIDES.map((side): [string, GroupResolver] => [
-    `rounded-${side}`,
-    () => `rounded-${side}`,
-  ]),
 ])
 
-const PREFIXES = [
-  ...new Set([...SIMPLE_PREFIXES, ...SPECIAL_PREFIXES.keys()]),
-].toSorted((first, second) => second.length - first.length)
-
 const CONFLICTS = new Map<string, readonly string[]>([
-  ["p", ["px", "py", "pt", "pr", "pb", "pl", "ps", "pe"]],
-  ["px", ["pr", "pl", "ps", "pe"]],
-  ["py", ["pt", "pb"]],
-  ["m", ["mx", "my", "mt", "mr", "mb", "ml", "ms", "me"]],
-  ["mx", ["mr", "ml", "ms", "me"]],
-  ["my", ["mt", "mb"]],
-  ["gap", ["gap-x", "gap-y"]],
-  ["size", ["w", "h"]],
-  [
-    "inset",
-    ["inset-x", "inset-y", "top", "right", "bottom", "left", "start", "end"],
-  ],
-  ["inset-x", ["right", "left", "start", "end"]],
-  ["inset-y", ["top", "bottom"]],
-  ["overflow", ["overflow-x", "overflow-y"]],
-  ["scale", ["scale-x", "scale-y"]],
   // A font size sets its line height too, so it replaces an earlier leading.
   ["font-size", ["leading"]],
-  ["rounded", ROUNDED_SIDES.map((side) => `rounded-${side}`)],
   ["rounded-t", ["rounded-tl", "rounded-tr"]],
   ["rounded-r", ["rounded-tr", "rounded-br"]],
   ["rounded-b", ["rounded-br", "rounded-bl"]],
   ["rounded-l", ["rounded-tl", "rounded-bl"]],
   ["rounded-s", ["rounded-ss", "rounded-es"]],
   ["rounded-e", ["rounded-se", "rounded-ee"]],
-  ["border-w", BORDER_SIDES.map((side) => `border-w-${side}`)],
-  ["border-w-x", ["border-w-r", "border-w-l"]],
-  ["border-w-y", ["border-w-t", "border-w-b"]],
-  ["border-color", BORDER_SIDES.map((side) => `border-color-${side}`)],
-  ["border-color-x", ["border-color-r", "border-color-l"]],
-  ["border-color-y", ["border-color-t", "border-color-b"]],
 ])
+
+/** Register a shorthand and all the more specific utilities it replaces. */
+function shorthand(name: string, covered: string[]): void {
+  SIMPLE_PREFIXES.add(name)
+  for (const prefix of covered) SIMPLE_PREFIXES.add(prefix)
+  CONFLICTS.set(name, covered)
+}
+
+const SIDES = ["x", "y", "t", "r", "b", "l", "s", "e"]
+for (const name of ["p", "m"]) {
+  shorthand(
+    name,
+    SIDES.map((side) => name + side),
+  )
+  shorthand(
+    name + "x",
+    ["r", "l", "s", "e"].map((side) => name + side),
+  )
+  shorthand(name + "y", [name + "t", name + "b"])
+}
+for (const name of ["gap", "overflow", "scale"]) {
+  shorthand(name, [name + "-x", name + "-y"])
+}
+shorthand("size", ["w", "h"])
+shorthand("inset", [
+  "inset-x",
+  "inset-y",
+  "top",
+  "right",
+  "bottom",
+  "left",
+  "start",
+  "end",
+])
+shorthand("inset-x", ["right", "left", "start", "end"])
+shorthand("inset-y", ["top", "bottom"])
+
+const ROUNDED_SIDES = "t r b l s e tl tr br bl ss se es ee"
+  .split(" ")
+  .map((side) => `rounded-${side}`)
+shorthand("rounded", ROUNDED_SIDES)
+for (const name of ["rounded", ...ROUNDED_SIDES]) KEYWORD_GROUPS.set(name, name)
+
+for (const side of SIDES) {
+  KEYWORD_GROUPS.set(`border-${side}`, `border-w-${side}`)
+  SPECIAL_PREFIXES.set(`border-${side}`, (value) =>
+    borderGroup(`-${side}`, value),
+  )
+}
+for (const name of ["border-w", "border-color"]) {
+  CONFLICTS.set(
+    name,
+    SIDES.map((side) => `${name}-${side}`),
+  )
+  CONFLICTS.set(`${name}-x`, [`${name}-r`, `${name}-l`])
+  CONFLICTS.set(`${name}-y`, [`${name}-t`, `${name}-b`])
+}
 
 function classGroup(utility: string): string | null {
   if (UNMERGED.has(utility)) return null
@@ -411,83 +299,35 @@ function classGroup(utility: string): string | null {
   const keyword = KEYWORD_GROUPS.get(utility)
   if (keyword) return keyword
 
-  for (const prefix of PREFIXES) {
-    if (!utility.startsWith(`${prefix}-`)) continue
-    const value = utility.slice(prefix.length + 1)
-    if (!value) continue
-    const special = SPECIAL_PREFIXES.get(prefix)
-    if (special) {
-      const group = special(value)
-      if (group) return group
-      continue
-    }
-    return prefix
+  // Try the longest prefix first. Skip a trailing dash with no value.
+  for (
+    let end = utility.lastIndexOf("-", utility.length - 2);
+    end > 0;
+    end = utility.lastIndexOf("-", end - 1)
+  ) {
+    const prefix = utility.slice(0, end)
+    if (SIMPLE_PREFIXES.has(prefix)) return prefix
+    const resolve = SPECIAL_PREFIXES.get(prefix)
+    if (resolve) return resolve(utility.slice(end + 1))
   }
   return null
 }
 
-const FONT_SIZES = new Set([
-  "2xs",
-  "xs",
-  "sm",
-  "base",
-  "md",
-  "lg",
-  "xl",
-  "2xl",
-  "3xl",
-  "4xl",
-  "5xl",
-  "6xl",
-  "7xl",
-  "8xl",
-  "9xl",
-])
-const FONT_WEIGHTS = new Set([
-  "thin",
-  "extralight",
-  "light",
-  "normal",
-  "medium",
-  "semibold",
-  "bold",
-  "extrabold",
-  "black",
-])
-const SHADOW_SIZES = new Set([
-  "2xs",
-  "xs",
-  "sm",
-  "md",
-  "lg",
-  "xl",
-  "2xl",
-  "none",
-  "inner",
-])
-const BG_POSITIONS = new Set([
-  "bottom",
-  "center",
-  "left",
-  "left-bottom",
-  "left-top",
-  "right",
-  "right-bottom",
-  "right-top",
-  "top",
-])
-const ALIGN_CONTENT = new Set([
-  "normal",
-  "center",
-  "start",
-  "end",
-  "between",
-  "around",
-  "evenly",
-  "baseline",
-  "stretch",
-])
-const LINE_STYLES = new Set(["solid", "dashed", "dotted", "double"])
+const FONT_SIZES = wordSet(
+  "2xs xs sm base md lg xl 2xl 3xl 4xl 5xl 6xl 7xl 8xl 9xl",
+)
+const FONT_WEIGHTS = wordSet(
+  "thin extralight light normal medium semibold bold extrabold black",
+)
+const SHADOW_SIZES = wordSet("2xs xs sm md lg xl 2xl none inner")
+const BG_POSITIONS = wordSet(
+  "bottom center left left-bottom left-top right right-bottom right-top top",
+)
+const ALIGN_CONTENT = wordSet(
+  "normal center start end between around evenly baseline stretch",
+)
+const LINE_STYLES = wordSet("solid dashed dotted double")
+const BORDER_STYLES = new Set([...LINE_STYLES, "none", "hidden"])
 
 function textGroup(value: string): string {
   if (["left", "center", "right", "justify", "start", "end"].includes(value)) {
@@ -495,7 +335,10 @@ function textGroup(value: string): string {
   }
   if (["wrap", "nowrap", "balance", "pretty"].includes(value))
     return "text-wrap"
-  const [size = ""] = splitModifier(value)
+  // Ignore a line-height modifier, preserving slashes inside arbitrary sizes.
+  const size = value.startsWith("[")
+    ? value.slice(0, value.lastIndexOf("]") + 1)
+    : (value.split("/", 1)[0] ?? "")
   if (FONT_SIZES.has(size) || isArbitraryLength(size)) return "font-size"
   return "text-color"
 }
@@ -531,20 +374,15 @@ function contentGroup(value: string): string {
 }
 
 function outlineGroup(value: string): string {
-  if (value === "none" || value === "hidden" || LINE_STYLES.has(value)) {
-    return "outline-style"
-  }
+  if (BORDER_STYLES.has(value)) return "outline-style"
   return isWidth(value) ? "outline-w" : "outline-color"
 }
 
 function shadowGroup(value: string): string {
-  if (SHADOW_SIZES.has(value)) return "shadow"
-  if (value.startsWith("[")) {
-    return /^\[(inset_)?-?(\d*\.?\d+[a-z]*|0)_/.test(value)
-      ? "shadow"
-      : "shadow-color"
-  }
-  return "shadow-color"
+  return SHADOW_SIZES.has(value) ||
+    /^\[(inset_)?-?(\d*\.?\d+[a-z]*|0)_/.test(value)
+    ? "shadow"
+    : "shadow-color"
 }
 
 function decorationGroup(value: string): string {
@@ -556,24 +394,9 @@ function decorationGroup(value: string): string {
 }
 
 function borderGroup(side: string, value: string): string {
-  if (
-    !side &&
-    (value === "hidden" || value === "none" || LINE_STYLES.has(value))
-  ) {
-    return "border-style"
-  }
+  if (!side && BORDER_STYLES.has(value)) return "border-style"
   if (!side && value.startsWith("spacing")) return "border-spacing"
   return isWidth(value) ? `border-w${side}` : `border-color${side}`
-}
-
-/** `bg-danger/40` -> ["danger", "40"]; brackets are left whole. */
-function splitModifier(value: string): string[] {
-  if (value.startsWith("[")) {
-    const close = value.lastIndexOf("]")
-    return [value.slice(0, close + 1), value.slice(close + 2)]
-  }
-  const slash = value.indexOf("/")
-  return slash < 0 ? [value] : [value.slice(0, slash), value.slice(slash + 1)]
 }
 
 /** A bare number (`2`), or an arbitrary length (`[1.5px]`, `[length:...]`). */
@@ -590,6 +413,10 @@ function isArbitraryLength(value: string): boolean {
       inner,
     ) || /^(calc|min|max|clamp)\(/.test(inner)
   )
+}
+
+function wordSet(...groups: string[]): Set<string> {
+  return new Set(groups.flatMap((group) => group.split(" ")))
 }
 
 function words(group: string, list: string): [string, string][] {

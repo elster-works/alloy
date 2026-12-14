@@ -58,25 +58,14 @@ func (s *Service) Trim(ctx context.Context, viewer *auth.User, clipID string, re
 	if err != nil {
 		return nil, err
 	}
-	row, err := loadMutable(ctx, s.pool, clipID, viewer, mutableRule{statuses: []string{clips.StatusReady}})
+	row, err := clips.LoadMutable(ctx, s.Pool, clipID, viewer, clips.MutationRule{Statuses: []string{clips.StatusReady}})
 	if err != nil {
 		return nil, err
 	}
-	if row.MediaKind == clips.MediaImage {
-		return nil, httpx.BadRequest("This operation requires a video")
+	sourceKey, durationMs, err := row.VideoSource()
+	if err != nil {
+		return nil, err
 	}
-	if row.SourceKey == nil {
-		return nil, httpx.BadRequest("Clip has no source media")
-	}
-	sourceKey := *row.SourceKey
-	duration := row.SourceDurationMs
-	if duration == nil {
-		duration = row.DurationMs
-	}
-	if duration == nil || *duration <= 0 {
-		return nil, httpx.BadRequest("Clip duration is unknown")
-	}
-	durationMs := int64(*duration)
 
 	resolved := clips.ResolveTrimRange(startMs, endMs, durationMs)
 	if resolved.Kind == clips.TrimInvalid {
@@ -84,14 +73,14 @@ func (s *Service) Trim(ctx context.Context, viewer *auth.User, clipID string, re
 	}
 	// A full-range request clears an existing trim; without one to clear
 	// there is nothing to do.
-	if resolved.Kind == clips.TrimFull && row.TrimStartMs == nil && row.TrimEndMs == nil && row.CutKey == nil {
+	if resolved.Kind == clips.TrimFull && row.TrimStartMs == nil && row.TrimEndMs == nil && !row.HasCut {
 		return nil, httpx.BadRequest("The trim covers the whole clip")
 	}
 	partial := resolved.Kind == clips.TrimPartial
 	// A stale client must not turn an unchanged edit point into a full
 	// re-encode; re-encoding is its own explicit action.
-	if partial && row.CutKey != nil && row.TrimStartMs != nil && row.TrimEndMs != nil &&
-		int64(*row.TrimStartMs) == resolved.StartMs && int64(*row.TrimEndMs) == resolved.EndMs {
+	if partial && row.HasCut && row.TrimStartMs != nil && row.TrimEndMs != nil &&
+		*row.TrimStartMs == resolved.StartMs && *row.TrimEndMs == resolved.EndMs {
 		return nil, httpx.BadRequest("The trim is unchanged")
 	}
 	var trimStart, trimEnd *int64
@@ -99,7 +88,7 @@ func (s *Service) Trim(ctx context.Context, viewer *auth.User, clipID string, re
 		trimStart, trimEnd = &resolved.StartMs, &resolved.EndMs
 	}
 
-	queued, err := db.TxValue(ctx, s.pool, func(tx pgx.Tx) (int, error) {
+	queued, err := db.TxValue(ctx, s.Pool, func(tx pgx.Tx) (int, error) {
 		// Locked as the poster route locks it, so a poster picked meanwhile
 		// is either seen here or rejected once the clip is processing.
 		var thumbKey *string
@@ -107,7 +96,7 @@ func (s *Service) Trim(ctx context.Context, viewer *auth.User, clipID string, re
 		err := tx.QueryRow(ctx, `select thumb_key, thumb_time_ms from clip where id = $1 for update`, clipID).
 			Scan(&thumbKey, &thumbTimeMs)
 		if db.IsNoRows(err) {
-			return 0, errBusy()
+			return 0, clips.ProcessingConflict()
 		}
 		if err != nil {
 			return 0, fmt.Errorf("lock clip poster: %w", err)
@@ -126,7 +115,6 @@ func (s *Service) Trim(ctx context.Context, viewer *auth.User, clipID string, re
 		// encoding its ladder, whose commit would clobber this trim.
 		tag, err := tx.Exec(ctx, `
 			update clip set trim_start_ms = $4, trim_end_ms = $5, status = 'processing',
-				encode_progress = 0, encode_attempt = 0, failure_reason = null,
 				thumb_key = case when $6 then null else thumb_key end,
 				thumb_blur_hash = case when $6 then null else thumb_blur_hash end,
 				thumb_time_ms = case when $6 then null else thumb_time_ms end,
@@ -138,7 +126,7 @@ func (s *Service) Trim(ctx context.Context, viewer *auth.User, clipID string, re
 			return 0, fmt.Errorf("trim clip: %w", err)
 		}
 		if tag.RowsAffected() == 0 {
-			return 0, errBusy()
+			return 0, clips.ProcessingConflict()
 		}
 
 		// The accepted trim makes every rendition stale, so their rows go
@@ -155,8 +143,8 @@ func (s *Service) Trim(ctx context.Context, viewer *auth.User, clipID string, re
 		if err := storage.EnqueueDeletions(ctx, tx, intents); err != nil {
 			return 0, err
 		}
-		if _, err := s.media.RequestClipMedia(ctx, tx, clipID, false, false); err != nil {
-			return 0, fmt.Errorf("request clip media: %w", err)
+		if _, err := clips.RequestMedia(ctx, tx, clipID, clips.MediaOptions{}); err != nil {
+			return 0, err
 		}
 		return len(intents), nil
 	})
@@ -164,21 +152,17 @@ func (s *Service) Trim(ctx context.Context, viewer *auth.User, clipID string, re
 		return nil, err
 	}
 	if queued > 0 {
-		s.storage.Deletions.Wake()
+		s.Storage.Deletions.Wake()
 	}
-	s.media.WakeClipMediaWorker()
-	s.publishUpsert(ctx, row.AuthorID, clipID)
-	return s.loadUpdated(ctx, clipID)
+	s.Media.Wake()
+	return s.updatedClip(ctx, row.AuthorID, clipID)
 }
 
 // deleteRenditions removes a clip's rendition rows and returns their
 // storage keys.
 func deleteRenditions(ctx context.Context, tx pgx.Tx, clipID string) ([]string, error) {
-	rows, err := tx.Query(ctx, `delete from clip_rendition where clip_id = $1 returning storage_key`, clipID)
-	if err != nil {
-		return nil, fmt.Errorf("delete renditions: %w", err)
-	}
-	keys, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	keys, err := db.Collect(ctx, tx, pgx.RowTo[string],
+		`delete from clip_rendition where clip_id = $1 returning storage_key`, clipID)
 	if err != nil {
 		return nil, fmt.Errorf("delete renditions: %w", err)
 	}

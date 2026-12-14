@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/zekurio/alloy/server/internal/db"
 	"github.com/zekurio/alloy/server/internal/httpx"
 )
 
@@ -90,11 +91,10 @@ func (s *Service) lookupOne(ctx context.Context, name string, indexed []indexedC
 	upstream, err := s.SearchSteamGridDB(ctx, name)
 	if err != nil {
 		s.log.Warn("SteamGridDB lookup failed", "name", name, "err", err)
-		return fallbackIndexed(name, indexed)
 	}
 	upstream = uniqueSearchResults(upstream)
 
-	exact := filterResults(upstream, func(r SearchResult) bool { return exactNameKey(r.Name) == exactNameKey(name) })
+	exact := filterResults(upstream, name, exactNameKey)
 	if result, ok := s.steamGridDBResult(ctx, name, exact, indexed); ok {
 		return result
 	}
@@ -103,29 +103,12 @@ func (s *Service) lookupOne(ctx context.Context, name string, indexed []indexedC
 		return indexedResult(name, match.game, ReasonIndexedNormalized)
 	}
 
-	normalized := filterResults(upstream, func(r SearchResult) bool {
-		return normalizedNameKey(r.Name) == normalizedNameKey(name)
-	})
+	normalized := filterResults(upstream, name, normalizedNameKey)
 	if result, ok := s.steamGridDBResult(ctx, name, normalized, indexed); ok {
 		return result
 	}
 
 	if len(exact) > 1 || len(normalized) > 1 || len(indexed) > 1 {
-		return LookupResult{Name: name, Reason: ReasonAmbiguous}
-	}
-	return LookupResult{Name: name, Reason: ReasonNoMatch}
-}
-
-// fallbackIndexed answers from local candidates alone, when SteamGridDB
-// could not be asked.
-func fallbackIndexed(name string, indexed []indexedCandidate) LookupResult {
-	if match := confidentMatch(indexed, matchExact); match != nil {
-		return indexedResult(name, match.game, ReasonIndexedExact)
-	}
-	if match := confidentMatch(indexed, matchNormalized); match != nil {
-		return indexedResult(name, match.game, ReasonIndexedNormalized)
-	}
-	if len(indexed) > 1 {
 		return LookupResult{Name: name, Reason: ReasonAmbiguous}
 	}
 	return LookupResult{Name: name, Reason: ReasonNoMatch}
@@ -196,42 +179,29 @@ const (
 // the candidates with personal history, or else among those with any clips.
 // Ties are not confident.
 func confidentMatch(candidates []indexedCandidate, mode matchMode) *indexedCandidate {
-	var matches []indexedCandidate
-	for _, candidate := range candidates {
-		if mode == matchAny || (mode == matchExact && candidate.exact) || (mode == matchNormalized && candidate.normalized) {
-			matches = append(matches, candidate)
+	for _, personalOnly := range []bool{true, false} {
+		var best *indexedCandidate
+		tied := false
+		for i := range candidates {
+			c := &candidates[i]
+			if personalOnly && c.personalScore == 0 {
+				continue
+			}
+			if (mode == matchExact && !c.exact) || (mode == matchNormalized && !c.normalized) {
+				continue
+			}
+			switch {
+			case best == nil || c.score > best.score:
+				best, tied = c, false
+			case c.score == best.score:
+				tied = true
+			}
+		}
+		if best != nil && !tied {
+			return best
 		}
 	}
-	switch len(matches) {
-	case 0:
-		return nil
-	case 1:
-		return &matches[0]
-	}
-	if best := uniqueBestScore(matches, func(c indexedCandidate) bool { return c.personalScore > 0 }); best != nil {
-		return best
-	}
-	return uniqueBestScore(matches, func(c indexedCandidate) bool { return c.score > 0 })
-}
-
-func uniqueBestScore(candidates []indexedCandidate, keep func(indexedCandidate) bool) *indexedCandidate {
-	var best, second *indexedCandidate
-	for i := range candidates {
-		candidate := &candidates[i]
-		if !keep(*candidate) {
-			continue
-		}
-		switch {
-		case best == nil || candidate.score > best.score:
-			best, second = candidate, best
-		case second == nil || candidate.score > second.score:
-			second = candidate
-		}
-	}
-	if best == nil || (second != nil && second.score >= best.score) {
-		return nil
-	}
-	return best
+	return nil
 }
 
 func uniqueSearchResults(results []SearchResult) []SearchResult {
@@ -247,10 +217,14 @@ func uniqueSearchResults(results []SearchResult) []SearchResult {
 	return out
 }
 
-func filterResults(results []SearchResult, keep func(SearchResult) bool) []SearchResult {
+func filterResults(results []SearchResult, name string, key func(string) string) []SearchResult {
+	if len(results) == 0 {
+		return nil
+	}
+	want := key(name)
 	var out []SearchResult
 	for _, result := range results {
-		if keep(result) {
+		if key(result.Name) == want {
 			out = append(out, result)
 		}
 	}
@@ -266,9 +240,11 @@ func filterResults(results []SearchResult, keep func(SearchResult) bool) []Searc
 func (s *Service) lookupIndexed(ctx context.Context, queries []string, viewerID string) (map[string][]indexedCandidate, error) {
 	matches := make(map[string][]indexedCandidate, len(queries))
 	exactKeys := make([]string, len(queries))
+	normalizedQueries := make([]string, len(queries))
 	patterns := make([]string, len(queries))
 	for i, name := range queries {
 		exactKeys[i] = exactNameKey(name)
+		normalizedQueries[i] = normalizedNameKey(name)
 		// Left unescaped: the pattern only prefilters rows for the exact and
 		// normalized comparisons below, and a `_` wildcard is what lets
 		// "Half_Life" reach "Half-Life".
@@ -280,48 +256,21 @@ func (s *Service) lookupIndexed(ctx context.Context, queries []string, viewerID 
 		viewer = &viewerID
 	}
 
-	rows, err := s.pool.Query(ctx,
-		`select `+RefColumns+`,
-			coalesce(array_remove(array_agg(distinct c.game), null), array[]::text[]),
-			count(distinct c.id)::int,
-			count(distinct case when c.author_id = $3::uuid then c.id end)::int,
-			count(distinct cv.clip_id)::int
-		 from game g
-		 left join clip c on c.game_id = g.id
-		 left join clip_view cv on cv.clip_id = c.id and cv.user_id = $3::uuid
-		 where lower(g.name) = any($1) or lower(c.game) = any($1)
-			or g.name ilike any($2) or c.game ilike any($2)
-		 group by g.id`,
-		exactKeys, patterns, viewer)
-	if err != nil {
-		return nil, fmt.Errorf("look up indexed games: %w", err)
-	}
-	defer rows.Close()
-
-	normalizedQueries := make([]string, len(queries))
-	for i, name := range queries {
-		normalizedQueries[i] = normalizedNameKey(name)
-	}
-	for rows.Next() {
-		var ref RefRow
-		var clipNames []string
-		var clipCount, viewerClips, viewerViews int
-		if err := rows.Scan(append(ref.ScanTargets(), &clipNames, &clipCount, &viewerClips, &viewerViews)...); err != nil {
-			return nil, fmt.Errorf("scan indexed game: %w", err)
-		}
+	var ref RefRow
+	var clipNames []string
+	var clipCount, viewerClips, viewerViews int
+	targets := append(ref.ScanTargets(), &clipNames, &clipCount, &viewerClips, &viewerViews)
+	err := db.ForEach(ctx, s.pool, targets, func() {
 		game := *ref.Ref()
-		searchable := make([]string, 0, 1+len(clipNames))
-		searchable = append(searchable, game.Name)
-		for _, clipName := range clipNames {
-			if clipName != "" {
-				searchable = append(searchable, clipName)
+		exactNames := make([]string, 1, 1+len(clipNames))
+		normalizedNames := make([]string, 1, 1+len(clipNames))
+		exactNames[0] = exactNameKey(game.Name)
+		normalizedNames[0] = normalizedNameKey(game.Name)
+		for _, name := range clipNames {
+			if name != "" {
+				exactNames = append(exactNames, exactNameKey(name))
+				normalizedNames = append(normalizedNames, normalizedNameKey(name))
 			}
-		}
-		exactNames := make([]string, len(searchable))
-		normalizedNames := make([]string, len(searchable))
-		for i, candidate := range searchable {
-			exactNames[i] = exactNameKey(candidate)
-			normalizedNames[i] = normalizedNameKey(candidate)
 		}
 		personal := viewerClips*100 + viewerViews*10
 		for i := range queries {
@@ -338,18 +287,32 @@ func (s *Service) lookupIndexed(ctx context.Context, queries []string, viewerID 
 				personalScore: personal,
 			})
 		}
-	}
-	if err := rows.Err(); err != nil {
+	},
+		`select `+RefColumns+`,
+			coalesce(array_remove(array_agg(distinct c.game), null), array[]::text[]),
+			count(distinct c.id)::int,
+			count(distinct case when c.author_id = $3::uuid then c.id end)::int,
+			count(distinct cv.clip_id)::int
+		 from game g
+		 left join clip c on c.game_id = g.id
+		 left join clip_view cv on cv.clip_id = c.id and cv.user_id = $3::uuid
+		 where lower(g.name) = any($1) or lower(c.game) = any($1)
+			or g.name ilike any($2) or c.game ilike any($2)
+		 group by g.id`,
+		exactKeys, patterns, viewer)
+	if err != nil {
 		return nil, fmt.Errorf("look up indexed games: %w", err)
 	}
-	// The order only makes logs and tests deterministic: every decision
-	// above is a unique maximum, which ordering cannot change.
+	// MatchNames takes the first match. LookupByName requires a unique best score.
 	for _, candidates := range matches {
 		slices.SortFunc(candidates, func(a, b indexedCandidate) int {
 			if a.score != b.score {
 				return b.score - a.score
 			}
-			return cmp.Or(strings.Compare(strings.ToLower(a.game.Name), strings.ToLower(b.game.Name)), strings.Compare(a.game.ID, b.game.ID))
+			return cmp.Or(
+				strings.Compare(strings.ToLower(a.game.Name), strings.ToLower(b.game.Name)),
+				strings.Compare(a.game.ID, b.game.ID),
+			)
 		})
 	}
 	return matches, nil

@@ -7,10 +7,8 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 
-	"golang.org/x/text/unicode/norm"
-
+	"github.com/zekurio/alloy/server/internal/db"
 	"github.com/zekurio/alloy/server/internal/httpx"
 )
 
@@ -43,6 +41,29 @@ func (s *Service) SearchSteamGridDB(ctx context.Context, query string) ([]Search
 		return nil, err
 	}
 	return rankSearchResults(results, trimmed), nil
+}
+
+// ListedBySteamGridDBIDs finds catalogue hits with public videos. Read the
+// count and refresh metadata together so no second lookup is needed.
+func (s *Service) ListedBySteamGridDBIDs(ctx context.Context, ids []int32) (map[int32]ListItem, error) {
+	hits := make(map[int32]ListItem)
+	var c cachedRow
+	var count int
+	err := db.ForEach(ctx, s.pool, append(c.scanTargets(), &count), func() {
+		s.maybeRefresh(&c)
+		hits[*c.row.SteamGridDBID] = ListItem{Ref: *c.row.Ref(), ClipCount: count}
+	},
+		`select `+cachedColumns+`, k.n
+		 from game g
+		 cross join lateral (
+			select count(*)::int as n from clip c
+			where c.game_id = g.id and `+CountedClipConditions(MediaVideo)+`
+		 ) k
+		 where g.steamgriddb_id = any($1) and k.n > 0`, ids)
+	if err != nil {
+		return nil, fmt.Errorf("load SteamGridDB search games: %w", err)
+	}
+	return hits, nil
 }
 
 // SearchCatalog is the game picker autocomplete (searchGameCatalog): ranked
@@ -111,22 +132,14 @@ type searchArtwork struct{ icon, logo *string }
 // are the source of truth (an admin may have replaced the icon), and reading
 // them costs no upstream call.
 func (s *Service) knownSearchArtwork(ctx context.Context, ids []int32) (map[int32]searchArtwork, error) {
-	rows, err := s.pool.Query(ctx,
+	known := make(map[int32]searchArtwork, len(ids))
+	var id int32
+	var artwork searchArtwork
+	err := db.ForEach(ctx, s.pool, []any{&id, &artwork.icon, &artwork.logo}, func() {
+		known[id] = artwork
+	},
 		`select steamgriddb_id, icon_url, logo_url from game where steamgriddb_id = any($1)`, ids)
 	if err != nil {
-		return nil, fmt.Errorf("load known search artwork: %w", err)
-	}
-	defer rows.Close()
-	known := make(map[int32]searchArtwork, len(ids))
-	for rows.Next() {
-		var id int32
-		var artwork searchArtwork
-		if err := rows.Scan(&id, &artwork.icon, &artwork.logo); err != nil {
-			return nil, fmt.Errorf("scan known search artwork: %w", err)
-		}
-		known[id] = artwork
-	}
-	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("load known search artwork: %w", err)
 	}
 	return known, nil
@@ -140,14 +153,14 @@ func (s *Service) upstreamSearchArtwork(ctx context.Context, id int32) (icon, lo
 		s.log.Warn("failed to fetch icon", "steamgriddbId", id, "err", iconFetch.err)
 		return nil, nil
 	}
-	if iconFetch.asset != nil {
-		return iconFetch.url(), nil
+	if iconFetch.url != nil {
+		return iconFetch.url, nil
 	}
 	logoFetch := s.sgdb.firstAsset(ctx, id, RoleLogo)
 	if logoFetch.err != nil {
 		s.log.Warn("failed to fetch logo", "steamgriddbId", id, "err", logoFetch.err)
 	}
-	return nil, logoFetch.url()
+	return nil, logoFetch.url
 }
 
 // BrowseArtwork lists the SteamGridDB artwork an admin can apply to one role
@@ -222,26 +235,4 @@ func searchResultScore(result SearchResult, normalizedQuery string) int {
 		score -= 160
 	}
 	return score
-}
-
-// normalizeSearchText folds a title for ranking: accents and ™®© dropped,
-// every run of other non-ASCII-alphanumerics turned into one space.
-func normalizeSearchText(value string) string {
-	var b strings.Builder
-	pendingSpace := false
-	for _, r := range norm.NFKD.String(stripMarks.Replace(value)) {
-		switch {
-		case r >= 0x300 && r <= 0x36f:
-			continue
-		case r < unicode.MaxASCII && (unicode.IsLetter(r) || unicode.IsDigit(r)):
-			if pendingSpace && b.Len() > 0 {
-				b.WriteByte(' ')
-			}
-			pendingSpace = false
-			b.WriteRune(unicode.ToLower(r))
-		default:
-			pendingSpace = true
-		}
-	}
-	return b.String()
 }

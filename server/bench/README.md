@@ -12,9 +12,10 @@ From `server/`:
 nix develop -c go run ./bench seed --database-url "$DATABASE_URL" --name alloy_bench_seed --storage ../data/bench/storage
 ```
 
-Recreates `alloy_bench_seed`, applies the embedded migrations, inserts deterministic
-rows, and generates real MP4/JPEG/WebP media plus `seed.json` and
-`sessions.json`. `data/bench/` is git-ignored.
+Recreates `alloy_bench_seed`, applies the embedded migrations and inserts
+deterministic rows. It runs `ANALYZE` so clones start with the same query
+planner statistics, then writes `seed.json` and `sessions.json` alongside the
+generated MP4, JPEG and WebP files. `data/bench/` is git-ignored.
 
 ## Run
 

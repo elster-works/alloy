@@ -5,7 +5,7 @@ import type {
   AdminConfig,
   UpdateAdminAuthConfigRequest,
 } from "@/api/schema.gen"
-import { useAdminConfigMutation } from "@/components/routes/settings/admin-config-context"
+import { useAdminToggle } from "@/components/routes/settings/admin-config-context"
 import {
   SettingsSections,
   SettingsSubsection,
@@ -45,20 +45,13 @@ const AUTH_TOGGLES: {
 ]
 
 export function AuthSettingsContent(props: { config: AdminConfig }) {
-  const toggle = useAdminConfigMutation(
+  const { toggle, pending, error } = useAdminToggle(
     (change: { key: AuthToggleKey; enabled: boolean }) => {
       const body: UpdateAdminAuthConfigRequest = {}
       body[change.key] = change.enabled
       return api.updateAdminAuthConfig({ body })
     },
-    { authConfigChanged: true },
   )
-  const pendingToggle = () =>
-    toggle.isPending() ? (toggle.variables()?.key ?? null) : null
-
-  function setToggle(key: AuthToggleKey, enabled: boolean) {
-    if (!toggle.isPending()) toggle.mutate({ key, enabled })
-  }
 
   return (
     <Section>
@@ -75,16 +68,16 @@ export function AuthSettingsContent(props: { config: AdminConfig }) {
                         // The switch shows the saved value, which follows
                         // once the save lands.
                         details.cancel()
-                        setToggle(item.key, enabled)
+                        void toggle({ key: item.key, enabled })
                       }}
-                      disabled={pendingToggle() === item.key}
+                      disabled={pending()?.key === item.key}
                     />
                   </SettingRow>
                 )}
               </For>
             </SettingRows>
             <SignUpNotice config={props.config} />
-            <Show when={toggle.error()}>
+            <Show when={error()}>
               {(error) => (
                 <Callout tone="destructive" class="mt-3 text-xs">
                   <CircleAlertIcon />

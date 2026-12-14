@@ -16,6 +16,12 @@ func Check(t testing.TB, res *testutil.Response, operationID string) *testutil.R
 	return res
 }
 
+// CheckError verifies the expected error and the operation's response schema.
+func CheckError(t testing.TB, res *testutil.Response, operationID string, status int, code string) *testutil.Response {
+	t.Helper()
+	return Check(t, res.ExpectError(t, status, code), operationID)
+}
+
 // Request fails the test unless body is a legal JSON request body for
 // operationID, and returns body so the check sits inline:
 //

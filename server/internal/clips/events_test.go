@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/zekurio/alloy/server/internal/logx"
@@ -11,143 +12,86 @@ import (
 )
 
 func TestHubConcurrentPublishers(t *testing.T) {
-	hub := NewHub(nil, logx.Discard())
-	const publishers, perPublisher = 8, 400
-	// In total the publishers send far more than SubscriberBuffer events;
-	// they pause briefly every few events so readers that keep up never lag.
-	var subs []*Subscription
-	for i := 0; i < 3; i++ {
-		subs = append(subs, hub.Subscribe("alice"))
-	}
-	bob := hub.Subscribe("bob")
-	defer bob.Close()
+	synctest.Test(t, func(t *testing.T) {
+		hub := NewHub(nil, logx.Discard())
+		const publishers, perPublisher = 8, 400
+		// A stalled subscriber must not block other readers or publishers.
+		stalled := hub.Subscribe("alice")
+		bob := hub.Subscribe("bob")
+		defer bob.Close()
 
-	var readers sync.WaitGroup
-	results := make([][]QueueProgress, len(subs))
-	for i, sub := range subs {
-		readers.Add(1)
-		go func() {
-			defer readers.Done()
-			for event := range sub.Events() {
-				results[i] = append(results[i], event.(QueueProgress))
-				if len(results[i]) == publishers*perPublisher {
-					return
+		var wg sync.WaitGroup
+		var streams [3][publishers * perPublisher]QueueProgress
+		for i := range streams {
+			sub := hub.Subscribe("alice")
+			wg.Go(func() {
+				defer sub.Close()
+				for n := range streams[i] {
+					msg, ok := <-sub.Events()
+					if !ok {
+						t.Errorf("healthy reader %d dropped at event %d", i, n)
+						return
+					}
+					streams[i][n] = msg.(QueueProgress)
 				}
-			}
-		}()
-	}
-
-	var wg sync.WaitGroup
-	for p := 0; p < publishers; p++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for n := 0; n < perPublisher; n++ {
-				hub.PublishProgress("alice", string(rune('a'+p)), n)
-				if n%10 == 0 {
-					time.Sleep(time.Millisecond)
+			})
+		}
+		for p := range publishers {
+			wg.Go(func() {
+				for n := 0; n < perPublisher; n++ {
+					hub.PublishProgress("alice", string(rune('a'+p)), n)
+					if n%10 == 0 {
+						time.Sleep(time.Millisecond) // let healthy readers drain before the next batch
+					}
 				}
+			})
+		}
+		wg.Wait()
+
+		if streams[0] != streams[1] || streams[0] != streams[2] {
+			t.Fatal("readers received events in different orders")
+		}
+		next := make(map[string]int, publishers)
+		for _, e := range streams[0] {
+			if e.EncodeProgress != next[e.ID] {
+				t.Fatalf("publisher %s sent %d, want %d", e.ID, e.EncodeProgress, next[e.ID])
 			}
-		}()
-	}
-	wg.Wait()
-	readers.Wait()
+			next[e.ID]++
+		}
+		if len(next) != publishers {
+			t.Fatalf("publisher counts %v", next)
+		}
 
-	for i, events := range results {
-		if subs[i].Lagged() {
-			t.Fatalf("subscriber %d lagged", i)
+		select {
+		case <-stalled.Done():
+		default:
+			t.Fatal("stalled reader still subscribed")
 		}
-		if len(events) != publishers*perPublisher {
-			t.Fatalf("subscriber %d got %d events", i, len(events))
+		if n := len(stalled.Events()); n != SubscriberBuffer {
+			t.Fatalf("stalled reader buffered %d events", n)
 		}
-		// Each publisher's events arrive in publish order.
-		last := map[string]int{}
-		for _, e := range events {
-			if prev, ok := last[e.ID]; ok && e.EncodeProgress != prev+1 {
-				t.Fatalf("subscriber %d: publisher %s jumped %d -> %d", i, e.ID, prev, e.EncodeProgress)
-			}
-			last[e.ID] = e.EncodeProgress
+		// Draining must terminate. Closing an already dropped reader is safe.
+		for range stalled.Events() {
 		}
-	}
-	select {
-	case e := <-bob.Events():
-		t.Fatalf("bob received alice's event %v", e)
-	default:
-	}
-	for _, sub := range subs {
-		sub.Close()
-		sub.Close() // idempotent
-	}
-	hub.PublishRemove("alice", "x") // nobody left; must not panic
-	if n := hub.total.Load(); n != 1 {
-		t.Fatalf("total = %d, want 1", n)
-	}
-}
+		stalled.Close()
+		stalled.Close()
 
-func TestHubStalledSubscriber(t *testing.T) {
-	hub := NewHub(nil, logx.Discard())
-	stalled := hub.Subscribe("alice")
-	healthy := hub.Subscribe("alice")
-	defer healthy.Close()
-
-	const total = SubscriberBuffer * 3
-	received := make(chan int, 1)
-	go func() {
-		n := 0
-		for range healthy.Events() {
-			n++
-			if n == total {
-				break
-			}
+		select {
+		case e := <-bob.Events():
+			t.Fatalf("bob received alice's event %v", e)
+		default:
 		}
-		received <- n
-	}()
-
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		for i := 0; i < total; i++ {
-			hub.PublishProgress("alice", "c", i%100)
-			if i%64 == 0 {
-				time.Sleep(time.Millisecond)
-			}
+		hub.PublishRemove("alice", "x") // nobody left; must not panic
+		if n := hub.total.Load(); n != 1 {
+			t.Fatalf("total = %d, want 1", n)
 		}
-	}()
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("a stalled subscriber blocked the publisher")
-	}
-	select {
-	case n := <-received:
-		if n != total {
-			t.Fatalf("healthy subscriber got %d of %d", n, total)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("healthy subscriber starved")
-	}
-
-	if !stalled.Lagged() {
-		t.Fatal("stalled subscriber not marked lagged")
-	}
-	// The buffered events are still readable, then the channel is closed.
-	n := 0
-	for range stalled.Events() {
-		n++
-	}
-	if n != SubscriberBuffer {
-		t.Fatalf("stalled subscriber drained %d, want %d", n, SubscriberBuffer)
-	}
-	stalled.Close() // already removed by the hub; must not panic
-	if healthy.Lagged() {
-		t.Fatal("healthy subscriber lagged")
-	}
+	})
 }
 
 func TestHubPublishUpsert(t *testing.T) {
 	pool := testutil.DB(t)
 	ctx := context.Background()
-	counter := &countingQuerier{q: pool}
+	counter := &testutil.CountingQuerier{Querier: pool}
 	hub := NewHub(counter, logx.Discard())
 	author := testutil.CreateUser(t, pool, testutil.UserOptions{})
 	active := insertClip(t, pool, seedClip{Author: author.ID, Title: "active", Status: StatusProcessing})
@@ -156,7 +100,7 @@ func TestHubPublishUpsert(t *testing.T) {
 	// Nobody listens: no database reads.
 	hub.PublishUpsert(ctx, author.ID, active)
 	hub.PublishUpsertByID(ctx, active)
-	if n := counter.count.Load(); n != 0 {
+	if n := counter.Count.Load(); n != 0 {
 		t.Fatalf("publishing without subscribers ran %d queries", n)
 	}
 
@@ -201,7 +145,3 @@ func TestHubPublishUpsert(t *testing.T) {
 	default:
 	}
 }
-
-// Lagged reports whether the hub dropped this subscription for falling
-// behind.
-func (s *Subscription) Lagged() bool { return s.lagged.Load() }

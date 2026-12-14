@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,9 +15,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zekurio/alloy/server/internal/clips"
 	"github.com/zekurio/alloy/server/internal/httpx"
+	"github.com/zekurio/alloy/server/internal/spectest"
 	"github.com/zekurio/alloy/server/internal/testutil"
-	"github.com/zekurio/alloy/server/internal/web/linkpreview"
 )
 
 // reannounceKey is a fresh ledger key, as an admin re-announce passes.
@@ -92,6 +94,12 @@ func TestGenericDeliveryIsSignedAndMatchesSpec(t *testing.T) {
 		t.Fatalf("claimed %d", n)
 	}
 
+	// A cancelled worker step must leave this delivery for the live worker.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if r, err := s.deliverNextPending(ctx); !errors.Is(err, context.Canceled) || r.Worked {
+		t.Fatalf("cancelled step = %+v, %v", r, err)
+	}
 	if res := runOnce(t, s); !res.Worked {
 		t.Fatalf("runOnce: %+v", res)
 	}
@@ -115,16 +123,16 @@ func TestGenericDeliveryIsSignedAndMatchesSpec(t *testing.T) {
 	if got, want := req.Header.Get(SignatureHeader), "sha256="+hex.EncodeToString(mac.Sum(nil)); got != want {
 		t.Errorf("signature %q, want %q", got, want)
 	}
-	checkSchema(t, "WebhookClipPublishedPayload", req.Body)
+	schema, invalid := spectest.CheckPayload(t, "WebhookClipPublishedPayload", req.Body)
+	// Unlike API responses, webhook links cannot be relative.
+	invalid["clip"].(map[string]any)["url"] = "/relative"
+	if schema.Validate(invalid) == nil {
+		t.Error("webhook schema accepted a relative clip URL")
+	}
 
 	var body ClipPublishedPayload
-	if err := json.Unmarshal(req.Body, &body); err != nil {
-		t.Fatal(err)
-	}
-	var thumbKey string
-	if err := pool.QueryRow(context.Background(), `select thumb_key from clip where id = $1`, clip.ID).Scan(&thumbKey); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, json.Unmarshal(req.Body, &body))
+	thumbKey := testutil.Value[string](t, pool, `select thumb_key from clip where id = $1`, clip.ID)
 	wantURL := testOrigin + "/games/" + clip.GameSlug + "/clips/" + clip.ID
 	switch {
 	case body.Event != EventClipPublished || body.DeliveryID != d.ID:
@@ -137,9 +145,9 @@ func TestGenericDeliveryIsSignedAndMatchesSpec(t *testing.T) {
 		t.Errorf("clip %+v", body.Clip)
 	case *body.Clip.DurationMs != 30500:
 		t.Errorf("duration %v", *body.Clip.DurationMs)
-	case *body.Clip.ThumbnailURL != testOrigin+"/api/v1/clips/"+clip.ID+"/media/thumbnail?v="+linkpreview.AssetVersion(thumbKey):
+	case *body.Clip.ThumbnailURL != testOrigin+"/api/v1/clips/"+clip.ID+"/media/thumbnail?v="+clips.AssetVersion(thumbKey):
 		t.Errorf("thumbnail %s", *body.Clip.ThumbnailURL)
-	case *body.Clip.VideoURL != testOrigin+"/api/v1/clips/"+clip.ID+"/media/renditions/720p30?v="+linkpreview.AssetVersion("r/720.mp4"):
+	case *body.Clip.VideoURL != testOrigin+"/api/v1/clips/"+clip.ID+"/media/renditions/720p30?v="+clips.AssetVersion("r/720.mp4"):
 		t.Errorf("video %s", *body.Clip.VideoURL)
 	case body.Clip.PublishedAt == nil || !time.Time(*body.Clip.PublishedAt).Equal(time.Date(2026, 2, 28, 10, 0, 0, 0, time.UTC)):
 		t.Errorf("publishedAt %v", body.Clip.PublishedAt)
@@ -175,11 +183,9 @@ func TestUnsignedGenericAndUncategorisedClip(t *testing.T) {
 	if _, ok := req.Header[http.CanonicalHeaderKey(SignatureHeader)]; ok {
 		t.Errorf("unsigned delivery carries %s", SignatureHeader)
 	}
-	checkSchema(t, "WebhookClipPublishedPayload", req.Body)
+	spectest.CheckPayload(t, "WebhookClipPublishedPayload", req.Body)
 	var body ClipPublishedPayload
-	if err := json.Unmarshal(req.Body, &body); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, json.Unmarshal(req.Body, &body))
 	if body.Clip.URL != testOrigin+"/games/uncategorised/clips/"+clip.ID || body.Clip.Game != "Uncategorised" ||
 		body.Clip.ThumbnailURL != nil || body.Author.DisplayName != nil {
 		t.Errorf("clip %+v author %+v", body.Clip, body.Author)
@@ -209,7 +215,7 @@ func TestMessageProviderPostsEditsAndReplaces(t *testing.T) {
 			t.Errorf("message provider got %s", h)
 		}
 	}
-	checkSchema(t, "WebhookMessagePayload", req.Body)
+	spectest.CheckPayload(t, "WebhookMessagePayload", req.Body)
 	var msg struct{ Content string }
 	json.Unmarshal(req.Body, &msg) //nolint:errcheck
 	if msg.Content != testOrigin+"/games/"+clip.GameSlug+"/clips/"+clip.ID {
@@ -267,221 +273,207 @@ func TestMessageProviderPostsEditsAndReplaces(t *testing.T) {
 	}
 }
 
-func TestOptOutStopsPendingRetry(t *testing.T) {
+type deliveryFixture struct {
+	*Service
+	clock          *clock
+	rc             *receiver
+	clipID, hookID string
+}
+
+func queueDelivery(t *testing.T, timeout time.Duration, secret string) deliveryFixture {
+	t.Helper()
 	pool := testutil.DB(t)
-	clock := newClock()
-	s := newTestService(t, pool, clock, 0)
-	rc := newReceiver(t)
-	rc.setRespond(respondStatus(500, "retry"))
+	c, rc := newClock(), newReceiver(t)
+	s := newTestService(t, pool, c, timeout)
 	clip := seedClip(t, pool, clipSeed{})
-	hook := insertWebhook(t, pool, ProviderGeneric, rc.URL, "", true)
-	claim(t, s, clip.ID, "")
-	runOnce(t, s)
-	if _, err := pool.Exec(t.Context(), `update "user" set clip_announcements_enabled=false where id=(select author_id from clip where id=$1)`, clip.ID); err != nil {
-		t.Fatal(err)
+	hook := insertWebhook(t, pool, ProviderGeneric, rc.URL, secret, true)
+	if n := claim(t, s, clip.ID, ""); n != 1 {
+		t.Fatalf("claimed %d deliveries, want one", n)
 	}
-	clock.Advance(30 * time.Second)
-	runOnce(t, s)
-	if d := onlyDelivery(t, pool, hook); d.Status != "failed" || d.Attempts != 1 || len(rc.got()) != 1 {
+	return deliveryFixture{Service: s, clock: c, rc: rc, clipID: clip.ID, hookID: hook}
+}
+
+func TestOptOutStopsPendingRetry(t *testing.T) {
+	f := queueDelivery(t, 0, "")
+	f.rc.setRespond(respondStatus(500, "retry"))
+	runOnce(t, f.Service)
+	testutil.Exec(t, f.pool, `update "user" set clip_announcements_enabled=false where id=(select author_id from clip where id=$1)`, f.clipID)
+	f.clock.Advance(30 * time.Second)
+	runOnce(t, f.Service)
+	if d := onlyDelivery(t, f.pool, f.hookID); d.Status != "failed" || d.Attempts != 1 || len(f.rc.got()) != 1 {
 		t.Fatalf("retried after opt-out: %+v", d)
 	}
 }
 
 func TestRetryScheduleAndGiveUp(t *testing.T) {
-	pool := testutil.DB(t)
-	c := newClock()
-	s := newTestService(t, pool, c, 0)
-	rc := newReceiver(t)
-	rc.setRespond(respondStatus(500, "boom"))
-	clip := seedClip(t, pool, clipSeed{})
-	hook := insertWebhook(t, pool, ProviderGeneric, rc.URL, "", true)
-	claim(t, s, clip.ID, "")
+	f := queueDelivery(t, 0, "")
+	f.rc.setRespond(respondStatus(500, "boom"))
 
 	deliveryID := ""
 	for attempt := 1; attempt <= MaxAttempts; attempt++ {
-		if res := runOnce(t, s); !res.Worked {
+		if res := runOnce(t, f.Service); !res.Worked {
 			t.Fatalf("attempt %d did not run: %+v", attempt, res)
 		}
-		d := onlyDelivery(t, pool, hook)
+		d := onlyDelivery(t, f.pool, f.hookID)
 		if deliveryID == "" {
 			deliveryID = d.ID
 		}
-		if got := rc.last(t).Header.Get(DeliveryHeader); got != deliveryID {
+		if got := f.rc.last(t).Header.Get(DeliveryHeader); got != deliveryID {
 			t.Fatalf("attempt %d delivery header %s, want stable %s", attempt, got, deliveryID)
 		}
-		st := stateOf(t, pool, hook)
+		st := stateOf(t, f.pool, f.hookID)
 		if d.Attempts != attempt || *d.ResponseStatus != 500 || *d.Error != "500: boom" ||
 			st.ConsecutiveFailures != attempt || *st.LastDeliveryError != "500: boom" {
 			t.Fatalf("attempt %d: delivery %+v state %+v", attempt, d, st)
 		}
 		if attempt < MaxAttempts {
-			want := c.Now().Add(time.Duration(attempt) * 30 * time.Second)
+			want := f.clock.Now().Add(time.Duration(attempt) * 30 * time.Second)
 			if d.Status != "pending" || !d.NextAttemptAt.Equal(want) {
 				t.Fatalf("attempt %d: %s next %v, want pending at %v", attempt, d.Status, d.NextAttemptAt, want)
 			}
 			// Not due yet: the worker reports when it will be.
-			if res := runOnce(t, s); res.Worked || !res.NextRunAt.Equal(want) {
+			if res := runOnce(t, f.Service); res.Worked || !res.NextRunAt.Equal(want) {
 				t.Fatalf("attempt %d early run: %+v", attempt, res)
 			}
-			c.Advance(time.Duration(attempt) * 30 * time.Second)
+			f.clock.Advance(time.Duration(attempt) * 30 * time.Second)
 		} else if d.Status != "failed" {
 			t.Fatalf("after %d attempts status %s, want failed", attempt, d.Status)
 		}
 	}
-	if n := len(rc.got()); n != MaxAttempts {
+	if n := len(f.rc.got()); n != MaxAttempts {
 		t.Fatalf("receiver got %d requests, want %d", n, MaxAttempts)
 	}
-	c.Advance(time.Hour)
-	if res := runOnce(t, s); res.Worked || !res.NextRunAt.IsZero() {
+	f.clock.Advance(time.Hour)
+	if res := runOnce(t, f.Service); res.Worked || !res.NextRunAt.IsZero() {
 		t.Fatalf("gave-up delivery still scheduled: %+v", res)
 	}
 	// The ledger row stays, so the clip is never claimed again for it.
-	if n := claim(t, s, clip.ID, ""); n != 0 {
+	if n := claim(t, f.Service, f.clipID, ""); n != 0 {
 		t.Fatalf("re-claim after give-up: %d", n)
 	}
 }
 
 func TestRetryAfterTimeoutThenSuccess(t *testing.T) {
-	pool := testutil.DB(t)
-	c := newClock()
-	s := newTestService(t, pool, c, 150*time.Millisecond)
-	rc := newReceiver(t)
-	rc.setRespond(func(w http.ResponseWriter, r *http.Request) {
+	f := queueDelivery(t, 150*time.Millisecond, "")
+	f.rc.setRespond(func(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
 		case <-time.After(5 * time.Second):
 		}
 	})
-	clip := seedClip(t, pool, clipSeed{})
-	hook := insertWebhook(t, pool, ProviderGeneric, rc.URL, "", true)
-	claim(t, s, clip.ID, "")
 
-	runOnce(t, s)
-	d := onlyDelivery(t, pool, hook)
+	runOnce(t, f.Service)
+	d := onlyDelivery(t, f.pool, f.hookID)
 	if d.Status != "pending" || d.ResponseStatus != nil || !strings.Contains(*d.Error, "timed out") ||
-		!d.NextAttemptAt.Equal(c.Now().Add(30*time.Second)) {
+		!d.NextAttemptAt.Equal(f.clock.Now().Add(30*time.Second)) {
 		t.Fatalf("after timeout: %+v (error %q)", d, deref(d.Error))
 	}
-	if st := stateOf(t, pool, hook); st.LastDeliveryStatus != nil || st.ConsecutiveFailures != 1 {
+	if st := stateOf(t, f.pool, f.hookID); st.LastDeliveryStatus != nil || st.ConsecutiveFailures != 1 {
 		t.Fatalf("state %+v", st)
 	}
 
-	rc.setRespond(respondStatus(201, ""))
-	c.Advance(30 * time.Second)
-	runOnce(t, s)
-	d = onlyDelivery(t, pool, hook)
+	f.rc.setRespond(respondStatus(201, ""))
+	f.clock.Advance(30 * time.Second)
+	runOnce(t, f.Service)
+	d = onlyDelivery(t, f.pool, f.hookID)
 	if d.Status != "succeeded" || d.Attempts != 2 || d.Error != nil {
 		t.Fatalf("after retry: %+v", d)
 	}
-	if st := stateOf(t, pool, hook); st.ConsecutiveFailures != 0 || *st.LastDeliveryStatus != 201 || st.LastDeliveryError != nil {
+	if st := stateOf(t, f.pool, f.hookID); st.ConsecutiveFailures != 0 || *st.LastDeliveryStatus != 201 || st.LastDeliveryError != nil {
 		t.Fatalf("state after success %+v", st)
 	}
 }
 
 func TestRetryAfterHoldsWholeQueue(t *testing.T) {
-	pool := testutil.DB(t)
-	c := newClock()
-	s := newTestService(t, pool, c, 0)
-	rc := newReceiver(t)
-	hook := insertWebhook(t, pool, ProviderGeneric, rc.URL, "", true)
-	first := seedClip(t, pool, clipSeed{})
-	second := seedClip(t, pool, clipSeed{})
-	claim(t, s, first.ID, "")
-	claim(t, s, second.ID, "")
+	f := queueDelivery(t, 0, "")
+	second := seedClip(t, f.pool, clipSeed{})
+	claim(t, f.Service, second.ID, "")
 
-	rc.setRespond(func(w http.ResponseWriter, _ *http.Request) {
+	header := func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Retry-After", "120")
 		w.WriteHeader(429)
-	})
-	runOnce(t, s)
-	want := c.Now().Add(120 * time.Second)
-	for _, d := range deliveries(t, pool, hook) {
-		if d.Status != "pending" || d.NextAttemptAt.Before(want) {
-			t.Fatalf("delivery %+v not held until %v", d, want)
+	}
+	// The body cannot request less than a second or more than 15 minutes.
+	// Even the last failed attempt must hold the other queued delivery.
+	for attempt := 1; attempt <= MaxAttempts; attempt++ {
+		delay := time.Second
+		switch attempt {
+		case 1:
+			f.rc.setRespond(header)
+			delay = 120 * time.Second
+		case MaxAttempts:
+			f.rc.setRespond(respondStatus(429, `{"retry_after":3600}`))
+			delay = 15 * time.Minute
+		default:
+			f.rc.setRespond(respondStatus(429, `{"retry_after":0.25,"global":false}`))
 		}
-	}
-	if res := runOnce(t, s); res.Worked {
-		t.Fatal("held queue delivered early")
-	}
-
-	// A body retry_after below the floor is clamped to one second.
-	c.Advance(120 * time.Second)
-	rc.setRespond(respondStatus(429, `{"retry_after":0.25,"global":false}`))
-	runOnce(t, s)
-	held := deliveries(t, pool, hook)
-	if !held[0].NextAttemptAt.Equal(c.Now().Add(time.Second)) || held[1].NextAttemptAt.Before(c.Now().Add(time.Second)) {
-		t.Fatalf("retry_after not clamped to 1s: %+v", held)
+		runOnce(t, f.Service)
+		want := f.clock.Now().Add(delay)
+		rows := deliveries(t, f.pool, f.hookID)
+		if len(rows) != 2 || rows[0].Attempts != attempt || rows[1].Attempts != 0 || !rows[1].NextAttemptAt.Equal(want) {
+			t.Fatalf("attempt %d: queue not held until %v: %+v", attempt, want, rows)
+		}
+		if res := runOnce(t, f.Service); res.Worked || !res.NextRunAt.Equal(want) {
+			t.Fatalf("attempt %d: expected next run at %v, got %+v", attempt, want, res)
+		}
+		f.clock.Advance(delay)
 	}
 }
 
 func TestRedirectIsNotFollowed(t *testing.T) {
-	pool := testutil.DB(t)
-	c := newClock()
-	s := newTestService(t, pool, c, 0)
+	f := queueDelivery(t, 0, "secret")
 	var stolen atomic.Int32
 	target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { stolen.Add(1) }))
 	t.Cleanup(target.Close)
-	rc := newReceiver(t)
-	rc.setRespond(func(w http.ResponseWriter, r *http.Request) {
+	f.rc.setRespond(func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, target.URL+"/steal", http.StatusTemporaryRedirect)
 	})
-	clip := seedClip(t, pool, clipSeed{})
-	hook := insertWebhook(t, pool, ProviderGeneric, rc.URL, "secret", true)
-	claim(t, s, clip.ID, "")
 
-	runOnce(t, s)
+	runOnce(t, f.Service)
 	if stolen.Load() != 0 {
 		t.Fatal("redirect was followed")
 	}
-	d := onlyDelivery(t, pool, hook)
+	d := onlyDelivery(t, f.pool, f.hookID)
 	if d.Status != "pending" || d.ResponseStatus != nil || !strings.Contains(*d.Error, "redirect") ||
-		strings.Contains(*d.Error, rc.URL) {
+		strings.Contains(*d.Error, f.rc.URL) {
 		t.Fatalf("delivery %+v (error %q)", d, deref(d.Error))
 	}
-	if !d.NextAttemptAt.Equal(c.Now().Add(30 * time.Second)) {
+	if !d.NextAttemptAt.Equal(f.clock.Now().Add(30 * time.Second)) {
 		t.Fatalf("redirect not retried on schedule: %v", d.NextAttemptAt)
 	}
 }
 
 func TestDeletedWebhookMidRetry(t *testing.T) {
-	pool := testutil.DB(t)
-	c := newClock()
-	s := newTestService(t, pool, c, 0)
-	rc := newReceiver(t)
-	rc.setRespond(respondStatus(500, ""))
-	clip := seedClip(t, pool, clipSeed{})
-	hook := insertWebhook(t, pool, ProviderGeneric, rc.URL, "", true)
-	claim(t, s, clip.ID, "")
+	f := queueDelivery(t, 0, "")
+	f.rc.setRespond(respondStatus(500, ""))
 
-	runOnce(t, s)
-	if d := onlyDelivery(t, pool, hook); d.Status != "pending" || *d.Error != "Endpoint responded 500" {
+	runOnce(t, f.Service)
+	if d := onlyDelivery(t, f.pool, f.hookID); d.Status != "pending" || *d.Error != "Endpoint responded 500" {
 		t.Fatalf("delivery %+v", d)
 	}
-	if err := s.Delete(context.Background(), hook); err != nil {
-		t.Fatal(err)
-	}
-	c.Advance(time.Minute)
-	if res := runOnce(t, s); res.Worked || !res.NextRunAt.IsZero() {
+	testutil.NoError(t, f.Delete(t.Context(), f.hookID))
+	f.clock.Advance(time.Minute)
+	if res := runOnce(t, f.Service); res.Worked || !res.NextRunAt.IsZero() {
 		t.Fatalf("deleted webhook still delivers: %+v", res)
 	}
-	if n := len(rc.got()); n != 1 {
+	if n := len(f.rc.got()); n != 1 {
 		t.Fatalf("receiver got %d requests", n)
 	}
 
 	// Deleted while its request is in flight: the result has nowhere to go
 	// and is dropped without error.
-	hook = insertWebhook(t, pool, ProviderGeneric, rc.URL, "", true)
-	claim(t, s, clip.ID, "")
-	rc.setRespond(func(w http.ResponseWriter, _ *http.Request) {
-		if _, err := pool.Exec(context.Background(), `delete from webhook where id = $1`, hook); err != nil {
+	f.hookID = insertWebhook(t, f.pool, ProviderGeneric, f.rc.URL, "", true)
+	claim(t, f.Service, f.clipID, "")
+	f.rc.setRespond(func(w http.ResponseWriter, _ *http.Request) {
+		if _, err := f.pool.Exec(context.Background(), `delete from webhook where id = $1`, f.hookID); err != nil {
 			t.Error(err)
 		}
 		w.WriteHeader(500)
 	})
-	if res := runOnce(t, s); !res.Worked {
+	if res := runOnce(t, f.Service); !res.Worked {
 		t.Fatalf("in-flight run: %+v", res)
 	}
-	if rows := deliveries(t, pool, hook); len(rows) != 0 {
+	if rows := deliveries(t, f.pool, f.hookID); len(rows) != 0 {
 		t.Fatalf("rows survived: %+v", rows)
 	}
 }
@@ -495,9 +487,7 @@ func TestUnannounceableClipIsDroppedAndPausedWebhookHolds(t *testing.T) {
 	active := insertWebhook(t, pool, ProviderGeneric, rc.URL, "", true)
 	claim(t, s, clip.ID, "")
 
-	if _, err := pool.Exec(context.Background(), `update clip set privacy = 'unlisted' where id = $1`, clip.ID); err != nil {
-		t.Fatal(err)
-	}
+	testutil.Exec(t, pool, `update clip set privacy = 'unlisted' where id = $1`, clip.ID)
 	runOnce(t, s)
 	if len(rc.got()) != 0 {
 		t.Fatal("unannounceable clip was sent")
@@ -513,9 +503,7 @@ func TestUnannounceableClipIsDroppedAndPausedWebhookHolds(t *testing.T) {
 	}
 
 	// Re-enabling releases the held delivery.
-	if _, err := pool.Exec(context.Background(), `update clip set privacy = 'public' where id = $1`, clip.ID); err != nil {
-		t.Fatal(err)
-	}
+	testutil.Exec(t, pool, `update clip set privacy = 'public' where id = $1`, clip.ID)
 	enabled := true
 	if _, err := s.Update(context.Background(), paused, UpdateInput{Enabled: &enabled}); err != nil {
 		t.Fatal(err)
@@ -546,12 +534,9 @@ func TestWorkerStartWakeStop(t *testing.T) {
 		t.Fatal("worker did not deliver after wake")
 	}
 	s.Stop()
-	deadline := time.Now().Add(5 * time.Second)
-	for onlyDelivery(t, pool, hook).Status != "succeeded" {
-		if time.Now().After(deadline) {
-			t.Fatal("delivery not recorded")
-		}
-		time.Sleep(10 * time.Millisecond)
+	// Stop waits for the in-flight response to be recorded.
+	if d := onlyDelivery(t, pool, hook); d.Status != "succeeded" || d.Attempts != 1 || len(rc.got()) != 1 {
+		t.Fatalf("delivery after stop: %+v", d)
 	}
 }
 
@@ -568,9 +553,17 @@ func TestServiceTestSendsTestEnvelopes(t *testing.T) {
 		t.Fatalf("generic test: %+v %v", res, err)
 	}
 	req := rc.last(t)
-	checkSchema(t, "WebhookTestPayload", req.Body)
+	testSchema, invalid := spectest.CheckPayload(t, "WebhookTestPayload", req.Body)
+	for key, bad := range map[string]string{"event": EventClipPublished, "timestamp": "x", "deliveryId": "not-a-uuid"} {
+		original := invalid[key]
+		invalid[key] = bad
+		if testSchema.Validate(invalid) == nil {
+			t.Errorf("test payload accepted invalid %s", key)
+		}
+		invalid[key] = original
+	}
 	var body TestPayload
-	json.Unmarshal(req.Body, &body) //nolint:errcheck
+	testutil.NoError(t, json.Unmarshal(req.Body, &body))
 	if body.Event != EventTest || req.Header.Get(EventHeader) != EventTest ||
 		req.Header.Get(DeliveryHeader) != body.DeliveryID || !time.Time(body.Timestamp).Equal(c.Now()) ||
 		req.Header.Get(SignatureHeader) != Sign(req.Body, "k") {
@@ -582,7 +575,11 @@ func TestServiceTestSendsTestEnvelopes(t *testing.T) {
 		t.Fatalf("discord test: %+v %v", res, err)
 	}
 	req = rc.last(t)
-	checkSchema(t, "WebhookMessagePayload", req.Body)
+	messageSchema, message := spectest.CheckPayload(t, "WebhookMessagePayload", req.Body)
+	delete(message, "content")
+	if messageSchema.Validate(message) == nil {
+		t.Error("message schema accepted missing content")
+	}
 	if string(req.Body) != `{"content":"`+TestMessageContent+`"}` || req.Query.Get("wait") != "true" {
 		t.Fatalf("test message %s %v", req.Body, req.Query)
 	}

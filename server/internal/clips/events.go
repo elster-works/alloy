@@ -78,7 +78,7 @@ type Hub struct {
 }
 
 type hubShard struct {
-	mu   sync.RWMutex
+	mu   sync.Mutex
 	subs map[string]map[*Subscription]struct{}
 }
 
@@ -101,8 +101,6 @@ type Subscription struct {
 	authorID string
 	ch       chan QueueEvent
 	done     chan struct{}
-	lagged   atomic.Bool
-	closed   bool // guarded by the shard's write lock
 }
 
 // Subscribe opens a subscription to authorID's queue. Subscribe before
@@ -134,27 +132,26 @@ func (s *Subscription) Events() <-chan QueueEvent { return s.ch }
 func (s *Subscription) Done() <-chan struct{} { return s.done }
 
 // Close unsubscribes. It is safe to call more than once.
-func (s *Subscription) Close() { s.hub.remove(s) }
-
-func (h *Hub) remove(sub *Subscription) {
-	shard := h.shard(sub.authorID)
+func (s *Subscription) Close() {
+	shard := s.hub.shard(s.authorID)
 	shard.mu.Lock()
-	defer shard.mu.Unlock()
-	if sub.closed {
+	shard.remove(s)
+	shard.mu.Unlock()
+}
+
+// The shard lock protects both membership and channel sends.
+func (shard *hubShard) remove(sub *Subscription) {
+	set := shard.subs[sub.authorID]
+	if _, open := set[sub]; !open {
 		return
 	}
-	sub.closed = true
-	if set := shard.subs[sub.authorID]; set != nil {
-		delete(set, sub)
-		if len(set) == 0 {
-			delete(shard.subs, sub.authorID)
-		}
+	delete(set, sub)
+	if len(set) == 0 {
+		delete(shard.subs, sub.authorID)
 	}
-	// Sends happen only under the read lock and closes only under the write
-	// lock, so no publisher can send on the closed channel.
 	close(sub.ch)
 	close(sub.done)
-	h.total.Add(-1)
+	sub.hub.total.Add(-1)
 }
 
 func (h *Hub) hasSubscribers(authorID string) bool {
@@ -162,9 +159,9 @@ func (h *Hub) hasSubscribers(authorID string) bool {
 		return false
 	}
 	shard := h.shard(authorID)
-	shard.mu.RLock()
+	shard.mu.Lock()
 	n := len(shard.subs[authorID])
-	shard.mu.RUnlock()
+	shard.mu.Unlock()
 	return n > 0
 }
 
@@ -173,23 +170,22 @@ func (h *Hub) publish(authorID string, event QueueEvent) {
 		return
 	}
 	shard := h.shard(authorID)
-	var lagging []*Subscription
-	shard.mu.RLock()
+	// Deliver each event in the same order to all of this author's streams.
+	// Dropping a full subscription under the same lock closes it before the
+	// next publish, even if its reader starts draining it again.
+	dropped := 0
+	shard.mu.Lock()
 	for sub := range shard.subs[authorID] {
-		if sub.lagged.Load() {
-			continue
-		}
 		select {
 		case sub.ch <- event:
 		default:
-			sub.lagged.Store(true)
-			lagging = append(lagging, sub)
+			shard.remove(sub)
+			dropped++
 		}
 	}
-	shard.mu.RUnlock()
-	for _, sub := range lagging {
+	shard.mu.Unlock()
+	for range dropped {
 		h.log.Warn("queue subscriber fell behind; closing its stream", "user", authorID)
-		h.remove(sub)
 	}
 }
 

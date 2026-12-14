@@ -1,153 +1,77 @@
 import { createMemo, createSignal, type Accessor } from "solid-js"
 
-import type { GameRef, UserSummary } from "@/api/schema.gen"
-import {
-  CLIP_DESCRIPTION_MAX,
-  normalizeClipDescription,
-  normalizeClipTitle,
-} from "@/lib/clip-fields"
+import type { UpdateClipRequest } from "@/api/schema.gen"
+import { CLIP_DESCRIPTION_MAX, type ClipMetadata } from "@/lib/clip-fields"
 
-// The clip editors (server clip dialog, web upload, and the metadata sheet)
-// all drive the same title/description/game/mentions/tags form. Tags are
-// canonical `string[]` here to match ClipMetadataEditor; callers that keep a
-// space-separated string convert at the edge.
-interface ClipMetadataDraftValues {
-  title: string
-  description: string
-  game: GameRef | null
-  mentions: UserSummary[]
-  tags: string[]
-}
-
-// Only the fields needed to tell a draft apart from what's saved. Callers whose
-// saved snapshot lives elsewhere (the query cache) pass it here so dirty
-// tracking follows the real source of truth without a shadow copy.
-interface ClipMetadataBaseline {
-  title: string
-  description: string
-  gameId: string | null
-  mentionIds: string[]
-  tags: string[]
-}
-
-/**
- * One draft field: it follows `initial` until it is edited, then keeps the
- * edit. Wrapped in an object so `null` (no game) still counts as an edit.
- */
+/** Follow the saved field until edited. A cleared game (null) is an edit. */
 function draftField<T>(initial: Accessor<T>) {
   const [edit, setEdit] = createSignal<{ value: T } | null>(null)
-  return {
-    value: (): T => {
-      const edited = edit()
-      return edited ? edited.value : initial()
-    },
-    set: (value: T) => setEdit({ value }),
+  const value = () => {
+    const current = edit()
+    return current ? current.value : initial()
   }
+  return [value, (next: T) => setEdit({ value: next })] as const
 }
 
 /**
- * Owns the clip-metadata draft: the editable fields plus the normalized values,
- * validation, and per-field dirty tracking every editor recomputes by hand.
- *
- * Every field follows `initial` until it is edited, so callers may rebuild
- * `initial` freely; editors remount per clip (keyed by id), so a new clip
- * starts a fresh draft. `baseline` is read for dirty tracking — omit it for
- * the upload flow, which has nothing to compare against and only needs the
- * normalized values and validation. Every field and flag is an accessor.
+ * Editors remount per clip. Untouched fields keep following the latest row
+ * while edits survive a refresh. New uploads use the normalized values directly.
  */
-export function useClipMetadataDraft(
-  initial: Accessor<ClipMetadataDraftValues>,
-  baseline?: Accessor<ClipMetadataBaseline | undefined>,
-) {
-  const titleField = draftField(() => initial().title)
-  const descriptionField = draftField(() => initial().description)
-  const gameField = draftField(() => initial().game)
-  const mentionsField = draftField(() => initial().mentions)
-  const tagsField = draftField(() => initial().tags)
+export function useClipMetadataDraft(initial: Accessor<ClipMetadata>) {
+  const saved = createMemo(initial)
+  const [title, setTitle] = draftField(() => saved().title)
+  const [description, setDescription] = draftField(() => saved().description)
+  const [gameValue, setGame] = draftField(() => saved().game)
+  const [mentions, setMentions] = draftField(() => saved().mentions)
+  const [tags, setTags] = draftField(() => saved().tags)
+  // The combobox needs a stable reference when a refetch returns the same game.
+  const game = createMemo(gameValue, { equals: (a, b) => a?.id === b?.id })
 
-  const title = titleField.value
-  const description = descriptionField.value
-  const mentions = mentionsField.value
-  const tags = tagsField.value
-  // A game the user hasn't picked keeps following `initial` after other
-  // edits, so a capture's game lookup that resolves mid-edit still lands.
-  // Matching by id keeps the value referentially stable while `initial` is
-  // rebuilt, which the game combobox needs.
-  const game = createMemo(() => gameField.value(), {
-    equals: (a, b) => (a?.id ?? null) === (b?.id ?? null),
-  })
+  const normalized = createMemo(() => ({
+    title: title().trim(),
+    description: description().trim(),
+    game: game(),
+    mentions: mentions(),
+    tags: tags(),
+  }))
 
-  const normalizedTitle = createMemo(() => normalizeClipTitle(title()))
-  const normalizedDescription = createMemo(() =>
-    normalizeClipDescription(description()),
-  )
-  const mentionIds = createMemo(() => mentions().map((mention) => mention.id))
-
-  const titleInvalid = () => normalizedTitle().length === 0
-  const descriptionInvalid = () =>
-    normalizedDescription().length > CLIP_DESCRIPTION_MAX
-
-  const saved = () => baseline?.()
-  // An empty title is invalid rather than a savable change: excluding it keeps
-  // "dirty" meaning "has pending edits", matching every editor's save guard.
-  const titleChanged = createMemo(() => {
+  // The pending PATCH also drives the unsaved-changes guard. An empty title
+  // is invalid and cannot be saved on its own.
+  const changes = createMemo(() => {
     const base = saved()
-    return (
-      base !== undefined &&
-      normalizedTitle().length > 0 &&
-      normalizedTitle() !== normalizeClipTitle(base.title)
-    )
+    const value = normalized()
+    const patch: UpdateClipRequest = {}
+    if (value.title && value.title !== base.title.trim()) {
+      patch.title = value.title
+    }
+    if (value.description !== base.description.trim()) {
+      patch.description = value.description
+    }
+    if (value.game?.id !== base.game?.id) patch.gameId = value.game?.id ?? null
+    const ids = value.mentions.map((user) => user.id)
+    const savedIds = base.mentions.map((user) => user.id)
+    if (!sameIdSet(ids, savedIds)) patch.mentionedUserIds = ids
+    if (!sameIdSet(value.tags, base.tags)) patch.tags = value.tags
+    return Object.keys(patch).length ? patch : null
   })
-  const descriptionChanged = createMemo(() => {
-    const base = saved()
-    return (
-      base !== undefined &&
-      normalizedDescription() !== normalizeClipDescription(base.description)
-    )
-  })
-  const gameChanged = createMemo(() => {
-    const base = saved()
-    return base !== undefined && (game()?.id ?? null) !== base.gameId
-  })
-  const mentionsChanged = createMemo(() => {
-    const base = saved()
-    return base !== undefined && !sameIdSet(mentionIds(), base.mentionIds)
-  })
-  const tagsChanged = createMemo(() => {
-    const base = saved()
-    return base !== undefined && !sameIdSet(tags(), base.tags)
-  })
-  const dirty = createMemo(
-    () =>
-      titleChanged() ||
-      descriptionChanged() ||
-      gameChanged() ||
-      mentionsChanged() ||
-      tagsChanged(),
-  )
 
   return {
-    setTitle: titleField.set,
-    setDescription: descriptionField.set,
-    setGame: gameField.set,
-    setMentions: mentionsField.set,
-    setTags: tagsField.set,
     title,
+    setTitle,
     description,
+    setDescription,
     game,
+    setGame,
     mentions,
+    setMentions,
     tags,
-    normalizedTitle,
-    normalizedDescription,
-    mentionIds,
-    titleInvalid,
-    descriptionInvalid,
-    titleChanged,
-    descriptionChanged,
-    gameChanged,
-    mentionsChanged,
-    tagsChanged,
-    dirty,
+    setTags,
+    normalized,
+    titleInvalid: () => !normalized().title,
+    descriptionInvalid: () =>
+      normalized().description.length > CLIP_DESCRIPTION_MAX,
+    changes,
+    dirty: () => changes() !== null,
   }
 }
 

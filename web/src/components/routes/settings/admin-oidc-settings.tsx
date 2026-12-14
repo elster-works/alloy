@@ -1,5 +1,4 @@
-import type { JSX } from "@solidjs/web"
-import { createSignal, Show } from "solid-js"
+import { createSignal, For, Show } from "solid-js"
 
 import { api, apiUrl } from "@/api/client"
 import type {
@@ -8,86 +7,89 @@ import type {
   OidcTokenAuthMethod,
   ReplaceAdminOidcConfigRequest,
 } from "@/api/schema.gen"
+import { createAdminForm } from "@/components/routes/settings/admin-config-context"
 import {
-  createSavedForm,
-  useAdminConfigMutation,
-} from "@/components/routes/settings/admin-config-context"
-import { SettingsSubsection } from "@/components/routes/settings/settings-panel"
-import { useSettingsSaveBar } from "@/components/routes/settings/settings-save-context"
-import { t } from "@/i18n"
+  ChoiceRow,
+  SettingsSubsection,
+  ToggleRow,
+} from "@/components/routes/settings/settings-panel"
+import { message, t } from "@/i18n"
+import { fieldValues } from "@/lib/field-values"
 import { Button } from "@/ui/components/button"
 import { Callout } from "@/ui/components/callout"
 import { SettingRows } from "@/ui/components/setting-row"
 import { ChevronDownIcon, InfoIcon } from "@/ui/icons"
 
-import {
-  CallbackUrlRow,
-  TextRow,
-  ToggleRow,
-  TokenAuthMethodRow,
-} from "./admin-oidc-fields"
+import { CallbackUrlRow, TextRow } from "./admin-oidc-fields"
 
-/** Text fields hold only a saved value; empty shows the default instead. */
+const TOKEN_AUTH_METHODS = [
+  "client_secret_post",
+  "client_secret_basic",
+] as const satisfies readonly OidcTokenAuthMethod[]
+
+const TOGGLES = [
+  "enabled",
+  "allowSignUp",
+  "manageUsernames",
+  "pkce",
+  "fetchUserInfo",
+] as const
+const ENDPOINTS = [
+  ["authorizationUrl", message("Authorization URL")],
+  ["tokenUrl", message("Token URL")],
+  ["userInfoUrl", message("User info URL")],
+] as const
+const CLAIMS = [
+  [
+    "uidClaim",
+    message("UID claim"),
+    message("Provider account ID. Changing this breaks existing links."),
+  ],
+  [
+    "usernameClaim",
+    message("Username claim"),
+    message("Username for new accounts, and synced on sign-in when managed."),
+  ],
+  [
+    "avatarClaim",
+    message("Avatar claim"),
+    message("Avatar URL imported if none is set."),
+  ],
+  [
+    "quotaClaim",
+    message("Quota claim"),
+    message("Storage quota in GiB for new accounts."),
+  ],
+  [
+    "roleClaim",
+    message("Role claim"),
+    message("Sets admin or user role on sign-in."),
+  ],
+] as const
+
+/** Blank inputs show defaults. Only explicit overrides are submitted. */
 const TEXT_FIELDS = [
   "displayName",
   "clientId",
   "issuerUrl",
-  "authorizationUrl",
-  "tokenUrl",
-  "userInfoUrl",
-  "uidClaim",
-  "usernameClaim",
-  "avatarClaim",
-  "quotaClaim",
-  "roleClaim",
+  ...ENDPOINTS.map(([key]) => key),
+  ...CLAIMS.map(([key]) => key),
 ] as const
 
+type ToggleKey = (typeof TOGGLES)[number]
 type TextFieldKey = (typeof TEXT_FIELDS)[number]
-type ToggleKey =
-  | "enabled"
-  | "allowSignUp"
-  | "manageUsernames"
-  | "pkce"
-  | "fetchUserInfo"
-
-type OidcDraft = { [Key in TextFieldKey]: string } & {
-  [Key in ToggleKey]: boolean
-} & {
-  scopes: string
-  tokenAuthMethod: OidcTokenAuthMethod
-  clientSecret: string
-  /** Drop the secret saved here, so the environment's applies again. */
-  dropSecret: boolean
-}
+type OidcDraft = Pick<AdminOidcConfig, ToggleKey | "tokenAuthMethod"> &
+  Record<TextFieldKey, string> & {
+    scopes: string
+    clientSecret: string
+    /** Drop the secret saved here, so the environment's applies again. */
+    dropSecret: boolean
+  }
 
 type SetDraftField = <K extends keyof OidcDraft>(
   key: K,
   value: OidcDraft[K],
 ) => void
-
-/** A draft with every field blank; `draftFromConfig` fills it in. */
-const EMPTY_DRAFT: OidcDraft = {
-  displayName: "",
-  clientId: "",
-  issuerUrl: "",
-  authorizationUrl: "",
-  tokenUrl: "",
-  userInfoUrl: "",
-  uidClaim: "",
-  usernameClaim: "",
-  avatarClaim: "",
-  quotaClaim: "",
-  roleClaim: "",
-  enabled: false,
-  allowSignUp: false,
-  manageUsernames: false,
-  pkce: false,
-  fetchUserInfo: false,
-  scopes: "",
-  tokenAuthMethod: "client_secret_post",
-  clientSecret: "",
-  dropSecret: false,
-}
 
 function textValue(value: string | undefined, defaultValue?: string): string {
   return value === undefined || value === defaultValue ? "" : value
@@ -97,24 +99,14 @@ function draftFromConfig(
   config: AdminOidcConfig,
   defaults: AdminOidcConfig,
 ): OidcDraft {
-  const draft: OidcDraft = { ...EMPTY_DRAFT }
-  for (const key of TEXT_FIELDS) {
-    draft[key] = textValue(config[key], defaults[key])
+  return {
+    ...fieldValues(TEXT_FIELDS, (key) => textValue(config[key], defaults[key])),
+    ...fieldValues(TOGGLES, (key) => config[key]),
+    scopes: textValue(config.scopes.join(" "), defaults.scopes.join(" ")),
+    tokenAuthMethod: config.tokenAuthMethod,
+    clientSecret: "",
+    dropSecret: false,
   }
-  const scopes = config.scopes.join(" ")
-  draft.enabled = config.enabled
-  draft.allowSignUp = config.allowSignUp
-  draft.manageUsernames = config.manageUsernames
-  draft.pkce = config.pkce
-  draft.fetchUserInfo = config.fetchUserInfo
-  draft.scopes = scopes === defaults.scopes.join(" ") ? "" : scopes
-  draft.tokenAuthMethod = config.tokenAuthMethod
-  return draft
-}
-
-function sameDraft(a: OidcDraft, b: OidcDraft): boolean {
-  const other: { [key: string]: string | boolean } = b
-  return Object.entries(a).every(([key, value]) => other[key] === value)
 }
 
 /**
@@ -123,11 +115,7 @@ function sameDraft(a: OidcDraft, b: OidcDraft): boolean {
  */
 function patchFromDraft(draft: OidcDraft): ReplaceAdminOidcConfigRequest {
   const patch: ReplaceAdminOidcConfigRequest = {
-    enabled: draft.enabled,
-    allowSignUp: draft.allowSignUp,
-    manageUsernames: draft.manageUsernames,
-    pkce: draft.pkce,
-    fetchUserInfo: draft.fetchUserInfo,
+    ...fieldValues(TOGGLES, (key) => draft[key]),
     tokenAuthMethod: draft.tokenAuthMethod,
   }
   for (const key of TEXT_FIELDS) {
@@ -144,27 +132,23 @@ function patchFromDraft(draft: OidcDraft): ReplaceAdminOidcConfigRequest {
 
 export function OidcSettings(props: { config: AdminConfig }) {
   const defaults = () => props.config.defaults.oidc
-  const saved = () => draftFromConfig(props.config.oidc, defaults())
-  const saveOidc = useAdminConfigMutation(
-    (body: ReplaceAdminOidcConfigRequest) =>
-      api.replaceAdminOidcConfig({ body }),
-    { authConfigChanged: true },
-  )
   const [advancedOpen, setAdvancedOpen] = createSignal(false)
-  // Rebuilt from the saved provider whenever it changes; other saves (such as
-  // the sign-in switches above) keep edits.
-  const { form, saveForm } = createSavedForm<OidcDraft>(saved, {
-    onSubmit: async (value, current) => {
-      const updated = await saveOidc.mutateAsync(patchFromDraft(value))
-      current.reset(draftFromConfig(updated.oidc, updated.defaults.oidc))
-    },
+  const { values: draft, setValue: setField } = createAdminForm({
+    draft: (config) => draftFromConfig(config.oidc, config.defaults.oidc),
+    save: (value) =>
+      api.replaceAdminOidcConfig({ body: patchFromDraft(value) }),
+    authConfigChanged: true,
   })
-  const draft = () => form().values
-  const setField: SetDraftField = (key, value) => form().setValue(key, value)
 
-  useSettingsSaveBar(saveForm, {
-    dirty: () => !sameDraft(draft(), saved()),
-    saving: saveOidc.isPending,
+  const toggle = (name: ToggleKey) => ({
+    checked: draft()[name],
+    onCheckedChange: (checked: boolean) => setField(name, checked),
+  })
+  const textField = (name: TextFieldKey) => ({
+    id: `oidc-${name}`,
+    value: draft()[name],
+    placeholder: defaults()[name],
+    onChange: (value: string) => setField(name, value),
   })
 
   return (
@@ -177,47 +161,31 @@ export function OidcSettings(props: { config: AdminConfig }) {
         )}
       >
         <SettingRows>
-          <ToggleRow
-            title={t("Enabled")}
-            checked={draft().enabled}
-            onCheckedChange={(enabled) => setField("enabled", enabled)}
-          />
+          <ToggleRow title={t("Enabled")} {...toggle("enabled")} />
           <ToggleRow
             title={t("Create accounts")}
             hint={t(
               "Create an account on first sign-in. When off, only linked accounts can sign in.",
             )}
-            checked={draft().allowSignUp}
-            onCheckedChange={(allowSignUp) =>
-              setField("allowSignUp", allowSignUp)
-            }
+            {...toggle("allowSignUp")}
           />
           <ToggleRow
             title={t("Manage usernames")}
             hint={t(
               "Sync usernames from the provider on sign-in and lock local edits.",
             )}
-            checked={draft().manageUsernames}
-            onCheckedChange={(manageUsernames) =>
-              setField("manageUsernames", manageUsernames)
-            }
+            {...toggle("manageUsernames")}
           />
-          <FieldRow
-            field="displayName"
-            draft={draft()}
-            defaults={defaults()}
-            onChange={setField}
+          <TextRow
+            {...textField("displayName")}
             title={t("Display name")}
             hint={t("Shown on the button as Continue with {name}.", {
               name: draft().displayName.trim() || defaults().displayName,
             })}
             maxlength={64}
           />
-          <FieldRow
-            field="issuerUrl"
-            draft={draft()}
-            defaults={defaults()}
-            onChange={setField}
+          <TextRow
+            {...textField("issuerUrl")}
             title={t("Issuer URL")}
             hint={
               defaults().issuerUrl
@@ -229,14 +197,7 @@ export function OidcSettings(props: { config: AdminConfig }) {
             type="url"
             wide
           />
-          <FieldRow
-            field="clientId"
-            draft={draft()}
-            defaults={defaults()}
-            onChange={setField}
-            title={t("Client ID")}
-            wide
-          />
+          <TextRow {...textField("clientId")} title={t("Client ID")} wide />
           <ClientSecretRow
             config={props.config.oidc}
             defaults={defaults()}
@@ -276,33 +237,11 @@ export function OidcSettings(props: { config: AdminConfig }) {
       >
         <Show when={advancedOpen()}>
           <SettingRows>
-            <FieldRow
-              field="authorizationUrl"
-              draft={draft()}
-              defaults={defaults()}
-              onChange={setField}
-              title={t("Authorization URL")}
-              type="url"
-              wide
-            />
-            <FieldRow
-              field="tokenUrl"
-              draft={draft()}
-              defaults={defaults()}
-              onChange={setField}
-              title={t("Token URL")}
-              type="url"
-              wide
-            />
-            <FieldRow
-              field="userInfoUrl"
-              draft={draft()}
-              defaults={defaults()}
-              onChange={setField}
-              title={t("User info URL")}
-              type="url"
-              wide
-            />
+            <For each={ENDPOINTS}>
+              {([key, label]) => (
+                <TextRow {...textField(key)} title={t(label)} type="url" wide />
+              )}
+            </For>
             <TextRow
               id="oidc-scopes"
               title={t("Scopes")}
@@ -311,102 +250,38 @@ export function OidcSettings(props: { config: AdminConfig }) {
               placeholder={defaults().scopes.join(" ")}
               onChange={(scopes) => setField("scopes", scopes)}
             />
-            <TokenAuthMethodRow
+            <ChoiceRow
+              title={t("Token auth method")}
               id="oidc-token-auth"
+              triggerClass="w-full @lg:w-56"
               value={draft().tokenAuthMethod}
+              options={TOKEN_AUTH_METHODS}
+              getOptionLabel={(method) =>
+                method === "client_secret_basic"
+                  ? t("Client secret basic")
+                  : t("Client secret post")
+              }
               onChange={(method) => setField("tokenAuthMethod", method)}
             />
             <ToggleRow
               title={t("PKCE")}
               hint={t("Proof Key for Code Exchange.")}
-              checked={draft().pkce}
-              onCheckedChange={(pkce) => setField("pkce", pkce)}
+              {...toggle("pkce")}
             />
             <ToggleRow
               title={t("Fetch user info")}
               hint={t("Also read claims from the user info endpoint.")}
-              checked={draft().fetchUserInfo}
-              onCheckedChange={(fetchUserInfo) =>
-                setField("fetchUserInfo", fetchUserInfo)
-              }
+              {...toggle("fetchUserInfo")}
             />
-            <FieldRow
-              field="uidClaim"
-              draft={draft()}
-              defaults={defaults()}
-              onChange={setField}
-              title={t("UID claim")}
-              hint={t(
-                "Provider account ID. Changing this breaks existing links.",
+            <For each={CLAIMS}>
+              {([key, label, hint]) => (
+                <TextRow {...textField(key)} title={t(label)} hint={t(hint)} />
               )}
-            />
-            <FieldRow
-              field="usernameClaim"
-              draft={draft()}
-              defaults={defaults()}
-              onChange={setField}
-              title={t("Username claim")}
-              hint={t(
-                "Username for new accounts, and synced on sign-in when managed.",
-              )}
-            />
-            <FieldRow
-              field="avatarClaim"
-              draft={draft()}
-              defaults={defaults()}
-              onChange={setField}
-              title={t("Avatar claim")}
-              hint={t("Avatar URL imported if none is set.")}
-            />
-            <FieldRow
-              field="quotaClaim"
-              draft={draft()}
-              defaults={defaults()}
-              onChange={setField}
-              title={t("Quota claim")}
-              hint={t("Storage quota in GiB for new accounts.")}
-            />
-            <FieldRow
-              field="roleClaim"
-              draft={draft()}
-              defaults={defaults()}
-              onChange={setField}
-              title={t("Role claim")}
-              hint={t("Sets admin or user role on sign-in.")}
-            />
+            </For>
           </SettingRows>
         </Show>
       </SettingsSubsection>
     </>
-  )
-}
-
-/** One of the TEXT_FIELDS: the draft's value, with its default as placeholder. */
-function FieldRow(props: {
-  field: TextFieldKey
-  draft: OidcDraft
-  defaults: AdminOidcConfig
-  onChange: SetDraftField
-  title: string
-  hint?: JSX.Element
-  description?: JSX.Element
-  type?: "url"
-  wide?: boolean
-  maxlength?: number
-}) {
-  return (
-    <TextRow
-      id={`oidc-${props.field}`}
-      title={props.title}
-      hint={props.hint}
-      description={props.description}
-      type={props.type}
-      wide={props.wide}
-      maxlength={props.maxlength}
-      value={props.draft[props.field]}
-      placeholder={props.defaults[props.field]}
-      onChange={(value) => props.onChange(props.field, value)}
-    />
   )
 }
 

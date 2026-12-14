@@ -8,7 +8,6 @@ import {
   Errored,
   For,
   Loading,
-  onSettled,
   Show,
 } from "solid-js"
 
@@ -34,7 +33,7 @@ import { t } from "@/i18n"
 import { errorMessage } from "@/lib/error-message"
 import { currentUser } from "@/lib/session"
 import { userChipData } from "@/lib/user-display"
-import { Avatar, AvatarFallback, AvatarImage } from "@/ui/components/avatar"
+import { TintedAvatar } from "@/ui/components/avatar"
 import { Callout } from "@/ui/components/callout"
 import {
   Dialog,
@@ -50,6 +49,7 @@ import {
 import { List, ListItemButton } from "@/ui/components/list"
 import { LoadingState } from "@/ui/components/loading-state"
 import { ScrollArea } from "@/ui/components/scroll-area"
+import { useBeforeUnload } from "@/ui/hooks/use-event-listener"
 import { useIsMobile } from "@/ui/hooks/use-mobile"
 import { ArrowLeftIcon, SearchIcon, XIcon } from "@/ui/icons"
 import { cn } from "@/ui/lib/utils"
@@ -106,28 +106,6 @@ function usePreloadSettingsPanels(categories: Accessor<SettingsCategory[]>) {
   })
 }
 
-/**
- * Leaving with unsaved edits is blocked however it is attempted, including the
- * browser's back button and the back gesture phones use to leave a section.
- */
-function useBlockUnsavedNavigation() {
-  const save = useSettingsSave()
-  useBeforeLeave((event) => {
-    if (!save.dirty() || event.defaultPrevented) return
-    event.preventDefault()
-    save.requestAttention()
-  })
-  createEffect(
-    () => save.dirty(),
-    (dirty) => {
-      if (!dirty) return
-      const block = (event: BeforeUnloadEvent) => event.preventDefault()
-      window.addEventListener("beforeunload", block)
-      return () => window.removeEventListener("beforeunload", block)
-    },
-  )
-}
-
 function SettingsDialogRoot(props: SettingsDialogProps) {
   const categories = useSettingsCategories()
   const open = () => props.section !== null && categories().length > 0
@@ -137,7 +115,10 @@ function SettingsDialogRoot(props: SettingsDialogProps) {
   )
 
   const save = useSettingsSave()
-  useBlockUnsavedNavigation()
+  useBeforeLeave((event) => {
+    if (!event.defaultPrevented && !save.canLeave()) event.preventDefault()
+  })
+  useBeforeUnload(save.dirty)
   // Mounted while closed too, so the panels are ready before it first opens.
   usePreloadSettingsPanels(categories)
 
@@ -146,14 +127,8 @@ function SettingsDialogRoot(props: SettingsDialogProps) {
       open={open()}
       onOpenChange={(next, details) => {
         if (next) return
-        // Closing with unsaved edits (Escape, outside click, the X) is
-        // blocked; the save bar shakes to point at Save/Cancel instead.
-        if (save.dirty()) {
-          details.cancel()
-          save.requestAttention()
-          return
-        }
-        props.onClose()
+        if (save.canLeave()) props.onClose()
+        else details.cancel()
       }}
     >
       {/* Opening lands focus on the sheet itself rather than the search
@@ -274,12 +249,7 @@ function SettingsMobileHeader(props: {
         </header>
       }
     >
-      <SettingsSaveHeader
-        class="h-13 px-1"
-        titleClassName={MOBILE_HEADER_TITLE_CLASS_NAME}
-        bannerClassName="px-3"
-        compact
-      >
+      <SettingsSaveHeader titleClassName={MOBILE_HEADER_TITLE_CLASS_NAME}>
         {content()}
       </SettingsSaveHeader>
     </Show>
@@ -376,10 +346,6 @@ function SettingsOverview(props: {
   )
 }
 
-function avatarTint(avatar: { bg: string; fg: string }) {
-  return { background: avatar.bg, color: avatar.fg }
-}
-
 /** The profile section's row on the overview, shown as the account it edits. */
 function SettingsOverviewProfileRow(props: {
   hint: string | null
@@ -389,16 +355,11 @@ function SettingsOverviewProfileRow(props: {
 
   return (
     <ListItemButton class="min-h-16" onClick={() => props.onOpen()}>
-      <Avatar
+      <TintedAvatar
         size="lg"
         class="!size-10 shrink-0"
-        style={avatarTint(chip().avatar)}
-      >
-        <Show when={chip().avatar.src}>
-          {(src) => <AvatarImage src={src()} alt="" />}
-        </Show>
-        <AvatarFallback style={avatarTint(chip().avatar)} />
-      </Avatar>
+        avatar={chip().avatar}
+      />
       <span class="flex min-w-0 flex-1 flex-col">
         <span class="text-md truncate font-semibold">{chip().name}</span>
         <span class="text-foreground-dim truncate text-sm">
@@ -416,24 +377,13 @@ function SettingsSectionView(props: {
   onNavigate: (section: string) => void
   onBack: () => void
 }) {
-  const [scroller, setScroller] = createSignal<HTMLDivElement | null>(null)
-  let scrollElement: HTMLDivElement | undefined
-  onSettled(() => {
-    setScroller(scrollElement ?? null)
+  const [scroller, setScroller] = createSignal<HTMLDivElement | null>(null, {
+    ownedWrite: true,
   })
   const save = useSettingsSave()
-  // Leaving a section unmounts its panel and would silently drop its edits,
-  // so it gets the same unsaved-changes guard as closing.
-  const guarded = (leave: () => void) => {
-    if (save.dirty()) {
-      save.requestAttention()
-      return
-    }
-    leave()
-  }
   const navigateTo = (sectionId: string) => {
-    if (sectionId === props.active.id) return
-    guarded(() => props.onNavigate(sectionId))
+    if (sectionId !== props.active.id && save.canLeave())
+      props.onNavigate(sectionId)
   }
   const search = useSettingsSearch(() => props.categories)
   const title = () => props.active.title ?? props.active.label
@@ -442,7 +392,7 @@ function SettingsSectionView(props: {
   createEffect(
     () => props.active.id,
     () => {
-      scrollElement?.scrollTo({ top: 0 })
+      scroller()?.scrollTo({ top: 0 })
     },
     { defer: true },
   )
@@ -560,7 +510,9 @@ function SettingsSectionView(props: {
                 type="button"
                 aria-label={t("Go back")}
                 class={mobileSurfaceCloseButtonClassName}
-                onClick={() => guarded(props.onBack)}
+                onClick={() => {
+                  if (save.canLeave()) props.onBack()
+                }}
               >
                 <ArrowLeftIcon />
               </button>
@@ -570,7 +522,7 @@ function SettingsSectionView(props: {
 
         <ScrollArea
           class="flex-1"
-          viewportRef={(element) => (scrollElement = element)}
+          viewportRef={setScroller}
           viewportClass="px-5 py-6 md:px-10 md:py-8 max-md:pb-[max(1.5rem,env(safe-area-inset-bottom))]"
         >
           {/* Keyed so each section fades in rather than snapping over the

@@ -13,31 +13,20 @@ import (
 	"github.com/zekurio/alloy/server/internal/webhooks"
 )
 
-// Deps lists what the handlers need.
-type Deps struct {
+// API is the handler set.
+type API struct {
 	Sessions *auth.Sessions
 	Webhooks *webhooks.Service
 }
 
-// API is the handler set.
-type API struct {
-	sessions *auth.Sessions
-	webhooks *webhooks.Service
-}
-
-// New builds the handlers.
-func New(d Deps) *API {
-	return &API{sessions: d.Sessions, webhooks: d.Webhooks}
-}
-
 // Register adds the operations to r.
-func (a *API) Register(r *httpx.Router) {
-	admin := httpx.Use(a.sessions.RequireAdmin())
+func (a API) Register(r *httpx.Router) {
+	admin := httpx.Use(a.Sessions.RequireAdmin())
 	r.Handle("listAdminWebhooks", "GET", "/admin/webhooks", a.list, admin)
 	r.Handle("createAdminWebhook", "POST", "/admin/webhooks", a.create, admin)
-	r.Handle("updateAdminWebhook", "PATCH", "/admin/webhooks/{webhookId}", a.update, admin)
-	r.Handle("deleteAdminWebhook", "DELETE", "/admin/webhooks/{webhookId}", a.delete, admin)
-	r.Handle("testAdminWebhook", "POST", "/admin/webhooks/{webhookId}/test", a.test, admin)
+	r.Handle("updateAdminWebhook", "PATCH", "/admin/webhooks/{webhookId}", httpx.WithUUID("webhookId", a.update), admin)
+	r.Handle("deleteAdminWebhook", "DELETE", "/admin/webhooks/{webhookId}", httpx.WithUUID("webhookId", a.delete), admin)
+	r.Handle("testAdminWebhook", "POST", "/admin/webhooks/{webhookId}/test", httpx.WithUUID("webhookId", a.test), admin)
 }
 
 // adminWebhook is the AdminWebhook schema. Credentials never round-trip:
@@ -83,7 +72,7 @@ type testResult struct {
 }
 
 func (a *API) list(w http.ResponseWriter, r *http.Request) error {
-	rows, err := a.webhooks.List(r.Context())
+	rows, err := a.Webhooks.List(r.Context())
 	if err != nil {
 		return err
 	}
@@ -132,7 +121,7 @@ func (a *API) create(w http.ResponseWriter, r *http.Request) error {
 	if err := v.Err(); err != nil {
 		return err
 	}
-	created, err := a.webhooks.Create(r.Context(), in)
+	created, err := a.Webhooks.Create(r.Context(), in)
 	if err != nil {
 		return mapError(err)
 	}
@@ -146,11 +135,7 @@ type updateBody struct {
 	Enabled httpx.Optional[bool]   `json:"enabled"`
 }
 
-func (a *API) update(w http.ResponseWriter, r *http.Request) error {
-	id, err := httpx.PathUUID(r, "webhookId")
-	if err != nil {
-		return err
-	}
+func (a *API) update(w http.ResponseWriter, r *http.Request, id string) error {
 	var body updateBody
 	if err := httpx.DecodeJSON(r, &body); err != nil {
 		return err
@@ -184,30 +169,22 @@ func (a *API) update(w http.ResponseWriter, r *http.Request) error {
 	if err := v.Err(); err != nil {
 		return err
 	}
-	updated, err := a.webhooks.Update(r.Context(), id, in)
+	updated, err := a.Webhooks.Update(r.Context(), id, in)
 	if err != nil {
 		return mapError(err)
 	}
 	return httpx.OK(w, toAdminWebhook(&updated))
 }
 
-func (a *API) delete(w http.ResponseWriter, r *http.Request) error {
-	id, err := httpx.PathUUID(r, "webhookId")
-	if err != nil {
-		return err
-	}
-	if err := a.webhooks.Delete(r.Context(), id); err != nil {
+func (a *API) delete(w http.ResponseWriter, r *http.Request, id string) error {
+	if err := a.Webhooks.Delete(r.Context(), id); err != nil {
 		return mapError(err)
 	}
 	return httpx.NoContent(w)
 }
 
-func (a *API) test(w http.ResponseWriter, r *http.Request) error {
-	id, err := httpx.PathUUID(r, "webhookId")
-	if err != nil {
-		return err
-	}
-	result, err := a.webhooks.Test(r.Context(), id)
+func (a *API) test(w http.ResponseWriter, r *http.Request, id string) error {
+	result, err := a.Webhooks.Test(r.Context(), id)
 	if err != nil {
 		return mapError(err)
 	}

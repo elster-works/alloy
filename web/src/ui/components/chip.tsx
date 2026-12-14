@@ -1,5 +1,5 @@
-import type { ComponentProps, JSX } from "@solidjs/web"
-import { merge, omit, Show } from "solid-js"
+import type { ComponentProps } from "@solidjs/web"
+import { omit } from "solid-js"
 
 import { cn, type ClassValue } from "@/ui/lib/utils"
 
@@ -17,26 +17,30 @@ const chipClassName = cn(
   "[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
 )
 
-type ChipProps = Omit<ComponentProps<"button">, "class"> & {
+type ChipProps<Tag extends "button" | "a"> = Omit<
+  ComponentProps<Tag>,
+  "class"
+> & {
   class?: ClassValue
-  /** Renders another element with the chip's props, e.g. a link. */
-  render?: (props: ComponentProps<"button">) => JSX.Element
 }
 
-function Chip(props: ChipProps) {
-  const rest = omit(props, "class", "render")
-  const elementProps = merge({ type: "button" as const }, rest, {
-    get class() {
-      return cn(chipClassName, props.class)
-    },
-    "data-slot": "chip",
-  })
-
+export function Chip(props: ChipProps<"button">) {
   return (
-    <Show when={props.render} fallback={<button {...elementProps} />}>
-      {(render) => <>{render()(elementProps)}</>}
-    </Show>
+    <button
+      type="button"
+      {...omit(props, "class")}
+      data-slot="chip"
+      class={cn(chipClassName, props.class)}
+    />
   )
 }
 
-export { Chip }
+export function ChipLink(props: ChipProps<"a">) {
+  return (
+    <a
+      {...omit(props, "class")}
+      data-slot="chip"
+      class={cn(chipClassName, props.class)}
+    />
+  )
+}

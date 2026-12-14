@@ -68,10 +68,7 @@ func Evaluate(policy Policy, viewer *auth.User, subject Subject) (Decision, erro
 	isAdmin := active && viewer.IsAdmin()
 	bypass := isOwner || isAdmin
 
-	if subject.AuthorDisabled && !bypass {
-		return Decision{}, httpx.NotFound()
-	}
-	if subject.Privacy == PrivacyPrivate && !bypass {
+	if !bypass && (subject.AuthorDisabled || subject.Privacy == PrivacyPrivate) {
 		return Decision{}, httpx.NotFound()
 	}
 	if subject.Status != StatusReady && !(policy.ownerMayReadUnready() && bypass) {
@@ -88,19 +85,15 @@ func (c *Clip) subject() Subject {
 // Media is the server-side view of a clip that media routes serve from,
 // with the viewer's granted access.
 type Media struct {
+	Subject
+	Decision
 	ID                string
-	AuthorID          string
 	Title             string
-	MediaKind         string
-	Privacy           string
-	Status            string
 	SourceKey         *string
 	SourceContentType *string
 	CutKey            *string
-	CutCodecs         *string
 	WaveformKey       *string
 	ThumbKey          *string
-	Decision
 }
 
 // CanManage reports whether the viewer owns the clip or is an admin; the
@@ -116,10 +109,7 @@ func (m *Media) Playback() (Asset, bool) {
 // Original returns the uncut stored source, which the owner's trim editor
 // needs to expand a previous cut.
 func (m *Media) Original() (Asset, bool) {
-	if m.SourceKey == nil || m.SourceContentType == nil || *m.SourceContentType == "" {
-		return Asset{}, false
-	}
-	return Asset{Key: *m.SourceKey, ContentType: *m.SourceContentType}, true
+	return playbackAsset(m.SourceKey, m.SourceContentType, nil)
 }
 
 // Waveform returns the compact uncut source audio for the trim editor.
@@ -142,32 +132,6 @@ func (m *Media) DownloadFilename() string {
 	return DownloadFilename(m.ID, m.Title, m.SourceContentType)
 }
 
-// MediaRendition is one committed rendition with its storage key.
-type MediaRendition struct {
-	Name   string
-	OG     bool
-	Height int32
-	Width  int32
-	FPS    int32
-	Key    string
-	Codecs string
-}
-
-// Asset returns the rendition's MP4.
-func (r *MediaRendition) Asset() Asset { return Asset{Key: r.Key, ContentType: "video/mp4"} }
-
-const mediaColumns = `c.id, c.author_id, c.title, c.media_kind, c.privacy, c.status,
-	c.source_key, c.source_content_type, c.cut_key, c.cut_codecs, c.waveform_key, c.thumb_key,
-	u.disabled_at is not null`
-
-func mediaTargets(m *Media, authorDisabled *bool) []any {
-	return []any{
-		&m.ID, &m.AuthorID, &m.Title, &m.MediaKind, &m.Privacy, &m.Status,
-		&m.SourceKey, &m.SourceContentType, &m.CutKey, &m.CutCodecs, &m.WaveformKey, &m.ThumbKey,
-		authorDisabled,
-	}
-}
-
 // Access loads the clip's media row and applies policy for viewer (nil when
 // signed out) in one query. A missing or hidden clip is a 404 *httpx.Error.
 func (s *Store) Access(ctx context.Context, clipID string, viewer *auth.User, policy Policy) (*Media, error) {
@@ -175,67 +139,51 @@ func (s *Store) Access(ctx context.Context, clipID string, viewer *auth.User, po
 		return nil, httpx.NotFound()
 	}
 	var m Media
-	var authorDisabled bool
-	err := s.q.QueryRow(ctx,
-		`select `+mediaColumns+`
-		 from clip c join "user" u on u.id = c.author_id
-		 where c.id = $1`, clipID,
-	).Scan(mediaTargets(&m, &authorDisabled)...)
+	err := s.q.QueryRow(ctx, `
+		select c.id, c.author_id, c.title, c.privacy, c.status, u.disabled_at is not null,
+		       c.source_key, c.source_content_type, c.cut_key, c.waveform_key, c.thumb_key
+		from clip c join "user" u on u.id = c.author_id
+		where c.id = $1`, clipID,
+	).Scan(&m.ID, &m.AuthorID, &m.Title, &m.Privacy, &m.Status, &m.AuthorDisabled,
+		&m.SourceKey, &m.SourceContentType, &m.CutKey, &m.WaveformKey, &m.ThumbKey)
 	if db.IsNoRows(err) {
 		return nil, httpx.NotFound()
 	}
 	if err != nil {
 		return nil, fmt.Errorf("load clip media %s: %w", clipID, err)
 	}
-	decision, err := Evaluate(policy, viewer, Subject{
-		AuthorID: m.AuthorID, Privacy: m.Privacy, Status: m.Status, AuthorDisabled: authorDisabled,
-	})
+	m.Decision, err = Evaluate(policy, viewer, m.Subject)
 	if err != nil {
 		return nil, err
 	}
-	m.Decision = decision
 	return &m, nil
 }
 
-// AccessRendition is Access plus the named rendition, in one query. A clip
-// the viewer may see without that rendition is a 404 "Rendition
-// unavailable".
-func (s *Store) AccessRendition(ctx context.Context, clipID, name string, viewer *auth.User, policy Policy) (*Media, *MediaRendition, error) {
+// AccessRendition returns a playback asset and its Cache-Control. Check
+// access to the clip before revealing whether the rendition exists.
+func (s *Store) AccessRendition(ctx context.Context, clipID, name string, viewer *auth.User) (Asset, string, error) {
 	if !httpx.IsUUID(clipID) {
-		return nil, nil, httpx.NotFound()
+		return Asset{}, "", httpx.NotFound()
 	}
-	var m Media
-	var authorDisabled bool
-	var r struct {
-		Name               *string
-		OG                 *bool
-		Height, Width, FPS *int32
-		Key, Codecs        *string
-	}
-	targets := append(mediaTargets(&m, &authorDisabled), &r.Name, &r.OG, &r.Height, &r.Width, &r.FPS, &r.Key, &r.Codecs)
-	err := s.q.QueryRow(ctx,
-		`select `+mediaColumns+`, r.name, r.is_og, r.height, r.width, r.fps, r.storage_key, r.codecs
-		 from clip c join "user" u on u.id = c.author_id
-		 left join clip_rendition r on r.clip_id = c.id and r.name = $2
-		 where c.id = $1`, clipID, name,
-	).Scan(targets...)
+	var subject Subject
+	var key *string
+	err := s.q.QueryRow(ctx, `
+		select c.author_id, c.privacy, c.status, u.disabled_at is not null, r.storage_key
+		from clip c join "user" u on u.id = c.author_id
+		left join clip_rendition r on r.clip_id = c.id and r.name = $2
+		where c.id = $1`, clipID, name,
+	).Scan(&subject.AuthorID, &subject.Privacy, &subject.Status, &subject.AuthorDisabled, &key)
 	if db.IsNoRows(err) {
-		return nil, nil, httpx.NotFound()
+		return Asset{}, "", httpx.NotFound()
 	}
 	if err != nil {
-		return nil, nil, fmt.Errorf("load clip rendition %s/%s: %w", clipID, name, err)
+		return Asset{}, "", fmt.Errorf("load clip rendition %s/%s: %w", clipID, name, err)
 	}
-	decision, err := Evaluate(policy, viewer, Subject{
-		AuthorID: m.AuthorID, Privacy: m.Privacy, Status: m.Status, AuthorDisabled: authorDisabled,
-	})
-	if err != nil {
-		return nil, nil, err
+	if _, err := Evaluate(PolicyStream, viewer, subject); err != nil {
+		return Asset{}, "", err
 	}
-	m.Decision = decision
-	if r.Name == nil {
-		return &m, nil, httpx.NotFound("Rendition unavailable")
+	if key == nil {
+		return Asset{}, "", httpx.NotFound("Rendition unavailable")
 	}
-	return &m, &MediaRendition{
-		Name: *r.Name, OG: *r.OG, Height: *r.Height, Width: *r.Width, FPS: *r.FPS, Key: *r.Key, Codecs: *r.Codecs,
-	}, nil
+	return Asset{Key: *key, ContentType: "video/mp4"}, MediaCacheControl(subject.Privacy), nil
 }

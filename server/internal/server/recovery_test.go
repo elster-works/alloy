@@ -18,9 +18,7 @@ func TestAccountDeletionSurvivesRestart(t *testing.T) {
 	open := func() *server.App {
 		t.Helper()
 		a, err := server.New(ctx, e, logx.Discard())
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, err)
 		return a
 	}
 	first := open()
@@ -53,23 +51,14 @@ func TestAccountDeletionSurvivesRestart(t *testing.T) {
 	active := identity.StatusActive
 	_, err := second.Identity.UpdateUserAsAdmin(ctx, pending, identity.AdminUserPatch{Status: &active})
 	conflict(err)
-	if err := second.Start(ctx); err != nil {
-		t.Fatal(err)
-	}
-	deadline := time.Now().Add(10 * time.Second)
-	for {
+	testutil.NoError(t, second.Start(ctx))
+	testutil.Eventually(t, 10*time.Second, "account deletion to resume", func() (bool, string) {
 		var gone, kept bool
 		err := second.DB.QueryRow(ctx, `select not exists(select from "user" where id=$1) and not exists(select from clip where author_id=$1),
    exists(select from "user" u join clip c on c.author_id=u.id where u.id=$2 and u.admin_suspended_at is not null and u.deletion_requested_at is null)`, pending, suspended).Scan(&gone, &kept)
 		if err != nil || !kept {
 			t.Fatalf("suspended account disturbed: %v", err)
 		}
-		if gone {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("deletion did not resume")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+		return gone, "account still present"
+	})
 }

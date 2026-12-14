@@ -2,11 +2,8 @@ package webhooks
 
 import (
 	"net/http"
-	"strings"
 	"testing"
 	"time"
-
-	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 func TestURLProblem(t *testing.T) {
@@ -78,24 +75,6 @@ func TestRetryAfter(t *testing.T) {
 		got, ok := retryAfter(tc.header, []byte(tc.body), now)
 		if ok != tc.ok || got != tc.want {
 			t.Errorf("%s: retryAfter = %v, %v; want %v, %v", tc.name, got, ok, tc.want, tc.ok)
-		}
-	}
-}
-
-// The local schema check must reject what the spec forbids, or the
-// envelope tests prove nothing.
-func TestWebhookSchemaCheckRejectsBadBodies(t *testing.T) {
-	for name, body := range map[string]string{
-		"WebhookClipPublishedPayload": `{"event":"clip.published","deliveryId":"not-a-uuid","timestamp":"x","clip":{},"author":{}}`,
-		"WebhookTestPayload":          `{"event":"clip.published","deliveryId":"6f1c6f43-6c1d-4e83-9d43-6f6a5b6c7d8e","timestamp":"2026-01-01T00:00:00.000Z"}`,
-		"WebhookMessagePayload":       `{}`,
-	} {
-		value, err := jsonschema.UnmarshalJSON(strings.NewReader(body))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if webhookSchema(t, name).Validate(value) == nil {
-			t.Errorf("%s accepted %s", name, body)
 		}
 	}
 }

@@ -23,9 +23,7 @@ func newTestStorage(t *testing.T) (*Storage, *pgxpool.Pool) {
 	pool := testutil.DB(t)
 	e := testutil.Env(t, "postgres://unused/db", nil)
 	s, err := New(e.Storage, pool, logx.Discard())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	return s, pool
 }
 
@@ -52,19 +50,13 @@ func readLedger(t *testing.T, pool *pgxpool.Pool, namespace Namespace, key strin
 	if db.IsNoRows(err) {
 		return row, false
 	}
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	return row, true
 }
 
 func ledgerCount(t *testing.T, pool *pgxpool.Pool) int {
 	t.Helper()
-	var n int
-	if err := pool.QueryRow(context.Background(), `select count(*) from storage_deletion`).Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	return n
+	return testutil.Value[int](t, pool, `select count(*) from storage_deletion`)
 }
 
 func TestEnqueueInsideTransaction(t *testing.T) {
@@ -91,9 +83,7 @@ func TestEnqueueInsideTransaction(t *testing.T) {
 		_, err := EnqueueDeletion(ctx, tx, input)
 		return err
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	row, ok := readLedger(t, pool, NamespaceClips, input.Key)
 	if !ok || row.reason != "clip deleted" || row.sourceID != nil || row.revision != 1 || row.attempts != 0 {
 		t.Fatalf("committed intent = %+v, %v", row, ok)
@@ -118,9 +108,7 @@ func TestEnqueueMergesIntents(t *testing.T) {
 		Namespace: NamespaceClips, Key: key, Reason: "  expired  ",
 		Source: DeletionSource{Type: "upload-expiry"}, RunAt: later,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	row, _ := readLedger(t, pool, NamespaceClips, key)
 	if !row.abortUpload || row.reason != "expired" || row.sourceType != "upload-expiry" || row.sourceID != nil ||
 		!row.nextAttempt.Equal(first.nextAttempt) || row.revision != 2 {
@@ -133,9 +121,7 @@ func TestEnqueueMergesIntents(t *testing.T) {
 		{Namespace: NamespaceAssets, Key: "k.webp", Reason: "two", Source: DeletionSource{Type: "b"}, RunAt: later.Add(time.Hour)},
 		{Namespace: NamespaceThumbnails, Key: "k.webp", Reason: "three", Source: DeletionSource{Type: "c"}},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	row, _ = readLedger(t, pool, NamespaceAssets, "k.webp")
 	if !row.abortUpload || row.reason != "two" || row.sourceType != "b" || !row.nextAttempt.Equal(later) {
 		t.Fatalf("batch merge = %+v", row)
@@ -175,18 +161,14 @@ func TestAdoptWritesCancelsReservations(t *testing.T) {
 	ctx := context.Background()
 	writes := []ObjectRef{{NamespaceAssets, "01/23/x/avatar-1.webp"}, {NamespaceThumbnails, "01/23/x/thumb-1.jpg"}}
 	before := time.Now()
-	if err := s.ReserveWrites(ctx, writes, "attempt-1"); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, s.ReserveWrites(ctx, writes, "attempt-1"))
 	row, ok := readLedger(t, pool, NamespaceAssets, writes[0].Key)
 	if !ok || row.sourceType != SourcePrewrite || *row.sourceID != "attempt-1" || row.reason != "pending upload" ||
 		row.nextAttempt.Before(before.Add(reservationDelay-time.Millisecond)) {
 		t.Fatalf("reservation = %+v", row)
 	}
 	err := db.Tx(ctx, pool, func(tx pgx.Tx) error { return AdoptWrites(ctx, tx, writes[:1]) })
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	if _, ok := readLedger(t, pool, NamespaceAssets, writes[0].Key); ok {
 		t.Fatal("adopted reservation remains")
 	}
@@ -209,18 +191,14 @@ func insertClip(t *testing.T, pool *pgxpool.Pool, authorID string, columns map[s
 	err := pool.QueryRow(context.Background(),
 		`insert into clip (`+strings.Join(names, ", ")+`) values (`+strings.Join(placeholders, ", ")+`) returning id`,
 		args...).Scan(&id)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	return id
 }
 
 func runOnce(t *testing.T, s *Storage) work.RunResult {
 	t.Helper()
 	result, err := s.Deletions.runOne(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	return result
 }
 
@@ -234,9 +212,7 @@ func putObject(t *testing.T, store *Store, key string) {
 func exists(t *testing.T, store *Store, key string) bool {
 	t.Helper()
 	ok, err := store.Exists(key)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	return ok
 }
 
@@ -257,9 +233,7 @@ func TestDeletionRemovesUnreferencedObject(t *testing.T) {
 		{Namespace: NamespaceThumbnails, Key: thumb, Reason: "clip deleted", Source: DeletionSource{Type: "clip"}},
 		StagedUploadDeletionIntent(upload, "upload cancelled", DeletionSource{Type: "upload-ticket"}),
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 
 	if r := runOnce(t, s); !r.Worked {
 		t.Fatalf("first run = %+v", r)
@@ -296,6 +270,28 @@ func TestDeletionSkipsReferencedObject(t *testing.T) {
 	putObject(t, s.Clips, key)
 	if _, err := EnqueueDeletion(ctx, pool, DeletionInput{Namespace: NamespaceClips, Key: key, Reason: "r", Source: DeletionSource{Type: "t"}}); err != nil {
 		t.Fatal(err)
+	}
+	// Shutdown between selecting and deleting must leave the object and
+	// its original deadline intact for the next worker.
+	pending, found, err := s.Deletions.selectNext(ctx)
+	if err != nil || !found {
+		t.Fatalf("select deletion: found=%v err=%v", found, err)
+	}
+	// A failed reference check must never authorize deleting the object.
+	tx, err := pool.Begin(ctx)
+	testutil.NoError(t, err)
+	testutil.NoError(t, tx.Rollback(ctx))
+	if done, err := s.runDeletion(ctx, tx, pending); done || !errors.Is(err, pgx.ErrTxClosed) || !exists(t, s.Clips, key) {
+		t.Fatalf("deletion after failed lookup: done=%v err=%v", done, err)
+	}
+	stopped, cancel := context.WithCancel(ctx)
+	cancel()
+	result, err := s.Deletions.process(stopped, pending)
+	testutil.NoError(t, err)
+	unchanged, ok := readLedger(t, pool, NamespaceClips, key)
+	if result.Worked || !result.NextRunAt.Equal(pending.nextAttempt) || !ok ||
+		unchanged.attempts != 0 || !unchanged.nextAttempt.Equal(pending.nextAttempt) || !exists(t, s.Clips, key) {
+		t.Fatalf("interrupted deletion: result=%+v ledger=%+v", result, unchanged)
 	}
 	// The key is referenced again (in another case) after the intent.
 	insertClip(t, pool, user.ID, map[string]any{"source_key": strings.ToUpper(key)})
@@ -387,12 +383,8 @@ func TestPrewriteReservation(t *testing.T) {
 
 	// A row now points at the object: the reservation is adopted, the
 	// object kept.
-	if _, err := pool.Exec(ctx, `update "user" set image = $2 where id = $1`, user.ID, UserAssetURL(key, time.Now())); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := pool.Exec(ctx, `update storage_deletion set next_attempt_at = now()`); err != nil {
-		t.Fatal(err)
-	}
+	testutil.Exec(t, pool, `update "user" set image = $2 where id = $1`, user.ID, UserAssetURL(key, time.Now()))
+	testutil.Exec(t, pool, `update storage_deletion set next_attempt_at = now()`)
 	if r := runOnce(t, s); !r.Worked {
 		t.Fatalf("run = %+v", r)
 	}
@@ -425,7 +417,11 @@ func TestDeletionBackoffAfterFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for attempt := 1; attempt <= 3; attempt++ {
+	for _, tc := range []struct{ previous, seconds int }{
+		{0, 5}, {1, 10}, {2, 20}, {5, 160}, {9, 2560}, {10, 3600}, {50, 3600},
+	} {
+		testutil.Exec(t, pool, `update storage_deletion set attempts = $1, next_attempt_at = now() - interval '1 second'`, tc.previous)
+		attempt := tc.previous + 1
 		before := time.Now()
 		if r := runOnce(t, s); !r.Worked {
 			t.Fatalf("attempt %d: run = %+v", attempt, r)
@@ -434,22 +430,17 @@ func TestDeletionBackoffAfterFailure(t *testing.T) {
 		if !ok || row.attempts != attempt || row.lastError == nil || *row.lastError == "" {
 			t.Fatalf("attempt %d: row = %+v", attempt, row)
 		}
-		wantDelay := RetryAt(attempt-1, time.Time{}).Sub(time.Time{})
+		wantDelay := time.Duration(tc.seconds) * time.Second
 		if row.nextAttempt.Before(before.Add(wantDelay-time.Millisecond)) || row.nextAttempt.After(time.Now().Add(wantDelay)) {
 			t.Fatalf("attempt %d: next attempt %v not %v after %v", attempt, row.nextAttempt, wantDelay, before)
 		}
-		if _, err := pool.Exec(ctx, `update storage_deletion set next_attempt_at = now() - interval '1 second'`); err != nil {
-			t.Fatal(err)
-		}
 	}
+	testutil.Exec(t, pool, `update storage_deletion set next_attempt_at = now() - interval '1 second'`)
 
 	// A failure recorded against a revision a producer has since replaced
 	// is dropped: the new intent owns the row.
-	var row pendingDeletion
 	row, _, err := s.Deletions.selectNext(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	if _, err := EnqueueDeletion(ctx, pool, DeletionInput{Namespace: NamespaceClips, Key: key, Reason: "again", Source: DeletionSource{Type: "t"}}); err != nil {
 		t.Fatal(err)
 	}

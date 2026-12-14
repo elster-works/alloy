@@ -121,18 +121,16 @@ export function useThemeInspector(
 
     const root = document.documentElement
     root.setAttribute("data-theme-inspecting", "")
-    document.addEventListener("pointerover", hover, true)
-    document.addEventListener("pointerdown", swallow, true)
-    document.addEventListener("mousedown", swallow, true)
-    document.addEventListener("click", click, true)
-    document.addEventListener("keydown", escape, true)
+    const listeners = new AbortController()
+    const options = { capture: true, signal: listeners.signal }
+    document.addEventListener("pointerover", hover, options)
+    document.addEventListener("pointerdown", swallow, options)
+    document.addEventListener("mousedown", swallow, options)
+    document.addEventListener("click", click, options)
+    document.addEventListener("keydown", escape, options)
     return () => {
       root.removeAttribute("data-theme-inspecting")
-      document.removeEventListener("pointerover", hover, true)
-      document.removeEventListener("pointerdown", swallow, true)
-      document.removeEventListener("mousedown", swallow, true)
-      document.removeEventListener("click", click, true)
-      document.removeEventListener("keydown", escape, true)
+      listeners.abort()
       setRect(null)
     }
   })

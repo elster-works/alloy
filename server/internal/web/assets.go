@@ -52,81 +52,66 @@ type variant struct {
 	encoding      []string // nil for identity
 }
 
-func headerValue(v string) []string { return []string{v}[:1:1] }
+func headerValue(v string) []string { return []string{v} }
 
-// contentType picks the Content-Type from a file name. .webmanifest is
-// precompressible but has no entry, so it stays application/octet-stream.
-func contentType(name string) string {
-	switch {
-	case strings.HasSuffix(name, ".html"):
-		return "text/html; charset=utf-8"
-	case strings.HasSuffix(name, ".css"):
-		return "text/css; charset=utf-8"
-	case strings.HasSuffix(name, ".js"), strings.HasSuffix(name, ".mjs"):
-		return "text/javascript; charset=utf-8"
-	case strings.HasSuffix(name, ".json"):
-		return "application/json; charset=utf-8"
-	case strings.HasSuffix(name, ".png"):
-		return "image/png"
-	case strings.HasSuffix(name, ".jpg"), strings.HasSuffix(name, ".jpeg"):
-		return "image/jpeg"
-	case strings.HasSuffix(name, ".svg"):
-		return "image/svg+xml"
-	case strings.HasSuffix(name, ".webp"):
-		return "image/webp"
-	case strings.HasSuffix(name, ".ico"):
-		return "image/x-icon"
-	case strings.HasSuffix(name, ".txt"):
-		return "text/plain; charset=utf-8"
-	case strings.HasSuffix(name, ".woff2"):
-		return "font/woff2"
-	case strings.HasSuffix(name, ".woff"):
-		return "font/woff"
-	}
-	return "application/octet-stream"
+// Keep the compression flags in sync with the precompress plugin in web/vite.config.ts.
+var assetTypes = map[string]struct {
+	contentType     string
+	precompressible bool
+}{
+	".html":        {"text/html; charset=utf-8", false},
+	".css":         {"text/css; charset=utf-8", true},
+	".js":          {"text/javascript; charset=utf-8", true},
+	".mjs":         {"text/javascript; charset=utf-8", false},
+	".json":        {"application/json; charset=utf-8", true},
+	".png":         {"image/png", false},
+	".jpg":         {"image/jpeg", false},
+	".jpeg":        {"image/jpeg", false},
+	".svg":         {"image/svg+xml", true},
+	".webp":        {"image/webp", false},
+	".ico":         {"image/x-icon", false},
+	".txt":         {"text/plain; charset=utf-8", true},
+	".woff2":       {"font/woff2", false},
+	".woff":        {"font/woff", false},
+	".webmanifest": {"application/octet-stream", true},
 }
 
-// precompressible lists the extensions the web build writes .br and .gz
-// variants for (the precompress plugin in web/vite.config.ts).
-func precompressible(name string) bool {
-	for _, ext := range [...]string{".css", ".js", ".json", ".svg", ".txt", ".webmanifest"} {
-		if strings.HasSuffix(name, ext) {
-			return true
-		}
+func newFile(path, cacheControl string, lookup func(string) (int64, bool)) *file {
+	size, ok := lookup(path)
+	if !ok {
+		return nil
 	}
-	return false
-}
-
-func newFile(path, name string, size int64, cacheControl string) *file {
-	return &file{
+	kind := assetTypes[filepath.Ext(path)]
+	if kind.contentType == "" {
+		kind.contentType = "application/octet-stream"
+	}
+	f := &file{
 		cacheControl:    headerValue(cacheControl),
-		contentType:     headerValue(contentType(name)),
-		precompressible: precompressible(name),
+		contentType:     headerValue(kind.contentType),
+		precompressible: kind.precompressible,
 		identity:        variant{path: path, contentLength: headerValue(strconv.FormatInt(size, 10))},
 	}
+	if kind.precompressible {
+		compressed := func(path, encoding string) *variant {
+			size, ok := lookup(path)
+			if !ok {
+				return nil
+			}
+			return &variant{path: path, contentLength: headerValue(strconv.FormatInt(size, 10)), encoding: headerValue(encoding)}
+		}
+		f.br = compressed(path+".br", "br")
+		f.gzip = compressed(path+".gz", "gzip")
+	}
+	return f
 }
 
-func (f *file) addVariants(sizes func(path string) (int64, bool)) {
-	if !f.precompressible {
-		return
-	}
-	if size, ok := sizes(f.identity.path + ".br"); ok {
-		f.br = &variant{path: f.identity.path + ".br", contentLength: headerValue(strconv.FormatInt(size, 10)), encoding: headerValue("br")}
-	}
-	if size, ok := sizes(f.identity.path + ".gz"); ok {
-		f.gzip = &variant{path: f.identity.path + ".gz", contentLength: headerValue(strconv.FormatInt(size, 10)), encoding: headerValue("gzip")}
-	}
-}
-
-// indexAssets lists every regular file under <dist>/assets once, keyed by its
-// request path ("/assets/..."). Requests are answered from this map alone, so
-// no request input ever reaches a filesystem path, and nothing outside the
-// directory can be named.
+// indexFiles maps request paths to the build's assets and fixed root files.
+// Requests never contribute to a filesystem path.
 //
 // A .br or .gz file next to a precompressible file is only a variant of it and
 // is not served directly; a request for it gets the 404. Symlinks to regular
 // files are followed, symlinked directories are not.
-func indexAssets(dist string) (map[string]*file, error) {
+func indexFiles(dist string) (map[string]*file, error) {
 	root := filepath.Join(dist, "assets")
 	sizes := map[string]int64{}
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
@@ -159,33 +144,22 @@ func indexAssets(dist string) (map[string]*file, error) {
 		size, ok := sizes[path]
 		return size, ok
 	}
-	variants := map[string]bool{}
+	files := make(map[string]*file, len(sizes)+len(staticFiles))
 	for path := range sizes {
-		if precompressible(path) {
-			variants[path+".br"] = true
-			variants[path+".gz"] = true
-		}
-	}
-	files := make(map[string]*file, len(sizes))
-	for path, size := range sizes {
-		if variants[path] {
-			continue
+		if ext := filepath.Ext(path); ext == ".br" || ext == ".gz" {
+			base := strings.TrimSuffix(path, ext)
+			if _, ok := sizes[base]; ok && assetTypes[filepath.Ext(base)].precompressible {
+				continue
+			}
 		}
 		rel, err := filepath.Rel(dist, path)
 		if err != nil {
 			return nil, fmt.Errorf("index web assets: %w", err)
 		}
-		route := "/" + filepath.ToSlash(rel)
-		f := newFile(path, route, size, assetCacheControl)
-		f.addVariants(lookup)
-		files[route] = f
+		files["/"+filepath.ToSlash(rel)] = newFile(path, assetCacheControl, lookup)
 	}
-	return files, nil
-}
 
-// indexStatic resolves the fixed files. A missing one maps to nil, which
-// answers 404 rather than the app shell.
-func indexStatic(dist string) (map[string]*file, error) {
+	// Reserve missing root files too, so they get a 404 instead of the app shell.
 	stat := func(path string) (int64, bool) {
 		info, err := os.Stat(path)
 		if err != nil || !info.Mode().IsRegular() {
@@ -193,17 +167,8 @@ func indexStatic(dist string) (map[string]*file, error) {
 		}
 		return info.Size(), true
 	}
-	files := make(map[string]*file, len(staticFiles))
 	for _, s := range staticFiles {
-		path := filepath.Join(dist, s.file)
-		size, ok := stat(path)
-		if !ok {
-			files[s.route] = nil
-			continue
-		}
-		f := newFile(path, s.file, size, staticCacheControl)
-		f.addVariants(stat)
-		files[s.route] = f
+		files[s.route] = newFile(filepath.Join(dist, s.file), staticCacheControl, stat)
 	}
 	return files, nil
 }
@@ -213,21 +178,16 @@ func indexStatic(dist string) (map[string]*file, error) {
 // entry whose first q parameter is zero is refused. Any other q accepts;
 // q-values do not rank, and '*' is not expanded.
 func acceptedEncodings(header string) (br, gzip bool) {
-	for header != "" {
+	for header != "" && !(br && gzip) {
 		var entry string
 		entry, header, _ = strings.Cut(header, ",")
-		entry = strings.TrimSpace(entry)
-		coding, params, _ := strings.Cut(entry, ";")
-		isBr := strings.EqualFold(coding, "br")
-		isGzip := !isBr && strings.EqualFold(coding, "gzip")
-		if !isBr && !isGzip {
-			continue
+		coding, params, _ := strings.Cut(strings.TrimSpace(entry), ";")
+		switch {
+		case strings.EqualFold(coding, "br"):
+			br = br || !refusedByQuality(params)
+		case strings.EqualFold(coding, "gzip"):
+			gzip = gzip || !refusedByQuality(params)
 		}
-		if refusedByQuality(params) {
-			continue
-		}
-		br = br || isBr
-		gzip = gzip || isGzip
 	}
 	return br, gzip
 }
@@ -256,7 +216,7 @@ func refusedByQuality(params string) bool {
 // pointless, and http.ServeContent would add them.
 func serveFile(w http.ResponseWriter, r *http.Request, f *file) error {
 	v := &f.identity
-	if f.precompressible && (f.br != nil || f.gzip != nil) {
+	if f.br != nil || f.gzip != nil {
 		br, gzip := acceptedEncodings(r.Header.Get("Accept-Encoding"))
 		switch {
 		case br && f.br != nil:

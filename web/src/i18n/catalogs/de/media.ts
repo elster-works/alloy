@@ -211,7 +211,6 @@ export const MEDIA_MESSAGES = {
   "Screenshot exceeds {limit}": "Der Screenshot ist größer als {limit}",
   "Screenshot preview": "Screenshot-Vorschau",
   Screenshots: "Screenshots",
-  "Search clips and games...": "Clips und Spiele suchen...",
   "Search failed": "Suche fehlgeschlagen",
   "Search...": "Suchen...",
   Seek: "Spulen",

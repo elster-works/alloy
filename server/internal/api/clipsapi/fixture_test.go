@@ -2,7 +2,6 @@ package clipsapi_test
 
 import (
 	"context"
-	"net/http"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -11,14 +10,12 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/zekurio/alloy/server/internal/api/clipsapi"
-	"github.com/zekurio/alloy/server/internal/auth"
 	"github.com/zekurio/alloy/server/internal/clipops"
 	"github.com/zekurio/alloy/server/internal/clipops/clipopstest"
 	"github.com/zekurio/alloy/server/internal/clips"
 	"github.com/zekurio/alloy/server/internal/games"
 	"github.com/zekurio/alloy/server/internal/httpx"
 	"github.com/zekurio/alloy/server/internal/logx"
-	"github.com/zekurio/alloy/server/internal/spectest"
 	"github.com/zekurio/alloy/server/internal/storage"
 	"github.com/zekurio/alloy/server/internal/testutil"
 )
@@ -35,20 +32,13 @@ func (c *statementCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ p
 func (c *statementCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
 type fixture struct {
-	t        *testing.T
-	pool     *pgxpool.Pool
+	testutil.Site
 	stmts    *statementCounter
 	storage  *storage.Storage
 	hub      *clips.Hub
 	media    *clipopstest.Media
 	hooks    *clipopstest.Webhooks
-	ops      *clipops.Service
-	sessions *auth.Sessions
 	shutdown chan struct{}
-	client   *testutil.Client
-	// handler is the full stack f.client talks to, for tests that need
-	// their own server.
-	handler http.Handler
 }
 
 func newFixture(t *testing.T) *fixture { return newFixtureWith(t, 0) }
@@ -73,49 +63,39 @@ func newFixtureOpts(t *testing.T, opts fixtureOptions) *fixture {
 	t.Helper()
 	url := testutil.DatabaseURL(t)
 	cfg, err := pgxpool.ParseConfig(url)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	cfg.ConnConfig.RuntimeParams["timezone"] = "UTC"
 	stmts := &statementCounter{}
 	cfg.ConnConfig.Tracer = stmts
 	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	t.Cleanup(pool.Close)
 
 	log := logx.Discard()
 	st, err := storage.New(testutil.Env(t, url, nil).Storage, pool, log)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	gameService := games.New(games.Options{Pool: pool, Logger: log})
 	t.Cleanup(gameService.Close)
 	f := &fixture{
-		t:        t,
-		pool:     pool,
 		stmts:    stmts,
 		storage:  st,
 		hub:      clips.NewHub(pool, log),
 		media:    &clipopstest.Media{},
 		hooks:    &clipopstest.Webhooks{},
-		sessions: testutil.Sessions(pool),
 		shutdown: make(chan struct{}),
 	}
-	f.ops = clipops.New(clipops.Deps{
+	sessions := testutil.Sessions(pool)
+	ops := &clipops.Service{
 		Pool: pool, Storage: st, Games: gameService, Hub: f.hub,
-		Media: f.media, Uploads: clipopstest.NewUploads(pool, st, f.hub, f.media, log), Webhooks: f.hooks, Log: log,
-	})
-	api := clipsapi.New(clipsapi.Deps{
-		Pool: pool, Sessions: f.sessions, Clips: clips.NewStore(pool), Hub: f.hub, Ops: f.ops,
-		Shutdown: f.shutdown, Heartbeat: opts.heartbeat, MaxStreams: opts.maxStreams, Log: log,
-	})
+		Media: f.media, Uploads: clipopstest.NewUploads(pool, st, f.hub, f.media, log), Webhooks: f.hooks,
+	}
 	router := httpx.NewRouter("/api/v1")
-	api.Register(router)
+	clipsapi.API{
+		Pool: pool, Sessions: sessions, Clips: clips.NewStore(pool), Hub: f.hub, Ops: ops,
+		Shutdown: f.shutdown, Heartbeat: opts.heartbeat, MaxStreams: opts.maxStreams, Log: log,
+	}.Register(router)
 
-	var handler http.Handler = router
-	handler = f.sessions.Attach(handler)
+	handler := sessions.Attach(router)
 	handler = httpx.PrivateByDefault(handler)
 	handler = httpx.CSRF(nil, handler)
 	handler = httpx.SecureHeaders(handler)
@@ -125,26 +105,10 @@ func newFixtureOpts(t *testing.T, opts fixtureOptions) *fixture {
 		timeouts = *opts.timeouts
 	}
 	handler = httpx.ObserveWithTimeouts(log, timeouts, handler)
-	f.handler = handler
-	f.client = testutil.Serve(t, handler)
+	f.Site = testutil.ServeSite(t, pool, handler)
 
-	spectest.AssertRoutesInSpec(t, router.Routes())
 	return f
 }
-
-// user creates an account and returns it with a client signed in as it.
-func (f *fixture) user(opts testutil.UserOptions) (auth.User, *testutil.Client) {
-	f.t.Helper()
-	u := testutil.CreateUser(f.t, f.pool, opts)
-	return u, f.client.As(testutil.SessionCookie(f.t, f.pool, u.ID))
-}
-
-// anon returns a client without cookies.
-func (f *fixture) anon() *testutil.Client {
-	return f.client.As(&http.Cookie{Name: "unrelated", Value: "1", Path: "/"})
-}
-
-func ptr[T any](v T) *T { return &v }
 
 // clipSeed describes a clip row. Zero values give a ready, public video of
 // 30 s with a committed source, published an hour ago.
@@ -170,7 +134,7 @@ type clipSeed struct {
 }
 
 func (f *fixture) clip(s clipSeed) string {
-	f.t.Helper()
+	f.T.Helper()
 	if s.Title == "" {
 		s.Title = "clip"
 	}
@@ -184,10 +148,9 @@ func (f *fixture) clip(s clipSeed) string {
 		s.MediaKind = clips.MediaVideo
 	}
 	if s.DurationMs == nil && s.MediaKind == clips.MediaVideo {
-		s.DurationMs = ptr(int32(30000))
+		s.DurationMs = new(int32(30000))
 	}
-	var id string
-	err := f.pool.QueryRow(context.Background(), `
+	id := testutil.Value[string](f.T, f.Pool, `
 		insert into clip (author_id, title, privacy, status, media_kind, duration_ms, source_duration_ms,
 			trim_start_ms, trim_end_ms, cut_key, thumb_key, thumb_time_ms, failure_reason,
 			encode_run_id, encode_request_id, published_at, queue_dismissed_at)
@@ -199,16 +162,13 @@ func (f *fixture) clip(s clipSeed) string {
 		s.Author, s.Title, s.Privacy, s.Status, s.MediaKind, s.DurationMs,
 		s.TrimStartMs, s.TrimEndMs, s.CutKey, s.ThumbKey, s.ThumbTimeMs, s.FailureReason,
 		s.EncodeRun, s.EncodeRequest, s.Unpublished, s.Dismissed,
-	).Scan(&id)
-	if err != nil {
-		f.t.Fatalf("insert clip: %v", err)
-	}
+	)
 	if !s.NoSource {
 		key := s.SourceKey
 		if key == "" {
 			key = storage.ClipAssetDir(id) + "/source.mp4"
 		}
-		f.exec(`update clip set source_key = $2, source_content_type = $3, source_size_bytes = 1234 where id = $1`,
+		f.Exec(`update clip set source_key = $2, source_content_type = $3, source_size_bytes = 1234 where id = $1`,
 			id, key, sourceContentType(s.MediaKind))
 	}
 	return id
@@ -221,40 +181,18 @@ func sourceContentType(kind string) string {
 	return "video/mp4"
 }
 
-func (f *fixture) exec(sql string, args ...any) {
-	f.t.Helper()
-	if _, err := f.pool.Exec(context.Background(), sql, args...); err != nil {
-		f.t.Fatalf("%s: %v", sql, err)
-	}
-}
-
 func (f *fixture) rendition(clipID, name string, og bool) string {
-	f.t.Helper()
+	f.T.Helper()
 	key := storage.ClipAssetDir(clipID) + "/" + name + ".mp4"
-	f.exec(`insert into clip_rendition (clip_id, name, is_og, height, width, fps, storage_key, codecs, size_bytes)
+	f.Exec(`insert into clip_rendition (clip_id, name, is_og, height, width, fps, storage_key, codecs, size_bytes)
 		values ($1, $2, $3, 720, 1280, 60, $4, 'avc1.64001f', 100)`, clipID, name, og, key)
 	return key
 }
 
 func (f *fixture) game(name, slug string) string {
-	f.t.Helper()
-	var id string
-	err := f.pool.QueryRow(context.Background(),
-		`insert into game (source, name, slug) values ('custom', $1, $2) returning id`, name, slug).Scan(&id)
-	if err != nil {
-		f.t.Fatalf("insert game: %v", err)
-	}
-	return id
-}
-
-// queryValue scans one value.
-func queryValue[T any](f *fixture, sql string, args ...any) T {
-	f.t.Helper()
-	var v T
-	if err := f.pool.QueryRow(context.Background(), sql, args...).Scan(&v); err != nil {
-		f.t.Fatalf("%s: %v", sql, err)
-	}
-	return v
+	f.T.Helper()
+	return testutil.Value[string](f.T, f.Pool,
+		`insert into game (source, name, slug) values ('custom', $1, $2) returning id`, name, slug)
 }
 
 // statements runs fn and returns how many statements it sent.

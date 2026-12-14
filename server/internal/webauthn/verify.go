@@ -3,9 +3,9 @@ package webauthn
 import (
 	"bytes"
 	"crypto/sha256"
-	"encoding/base64"
-	"encoding/hex"
 	"time"
+
+	"github.com/zekurio/alloy/server/internal/httpx"
 )
 
 // Device types, stored in user_passkey.device_type.
@@ -37,11 +37,10 @@ type Registration struct {
 	UserVerified bool
 }
 
-// Credential is the stored passkey an assertion is checked against: the
-// user_passkey columns credential_id, public_key and counter.
+// Credential holds the decoded COSE public key and signature counter for
+// the passkey identified by the assertion.
 type Credential struct {
-	ID        string
-	PublicKey string
+	PublicKey []byte
 	Counter   int64
 }
 
@@ -63,30 +62,11 @@ func VerifyRegistration(resp *RegistrationResponse, challenge string, ctx Contex
 	if len(resp.checked()) > 0 {
 		return nil, verificationErrorf("Registration response was malformed")
 	}
-	if resp.ID == "" {
-		return nil, verificationErrorf("Missing credential ID")
-	}
-	if resp.ID != resp.RawID {
-		return nil, verificationErrorf("Credential ID was not base64url-encoded")
-	}
-	if resp.Type != "public-key" {
-		return nil, verificationErrorf(`Unexpected credential type, expected "public-key"`)
-	}
-
-	client, clientRaw, err := decodeClientData(resp.ClientDataJSON)
+	client, err := resp.checkClient(createType, challenge, ctx)
 	if err != nil {
 		return nil, err
 	}
-	if !jsonEquals(client.typ, "webauthn.create") {
-		return nil, verificationErrorf("Unexpected registration response type")
-	}
-	if !jsonEquals(client.challenge, challenge) {
-		return nil, verificationErrorf("Unexpected registration response challenge")
-	}
-	if !jsonEquals(client.origin, ctx.Origin) {
-		return nil, verificationErrorf("Unexpected registration response origin, expected %q", ctx.Origin)
-	}
-	if err := checkTokenBinding(client.tokenBinding, "present", "supported", "not-supported"); err != nil {
+	if err := client.checkTokenBinding("not-supported"); err != nil {
 		return nil, err
 	}
 
@@ -122,7 +102,7 @@ func VerifyRegistration(resp *RegistrationResponse, challenge string, ctx Contex
 		return nil, verificationErrorf("No credential ID was provided by authenticator")
 	}
 
-	clientDataHash := sha256.Sum256(clientRaw)
+	clientDataHash := sha256.Sum256(client.raw)
 	format, _ := fmtValue.text()
 	verified, err := verifyAttestation(format, attestationInput{
 		stmt:           stmt,
@@ -141,13 +121,14 @@ func VerifyRegistration(resp *RegistrationResponse, challenge string, ctx Contex
 	if err != nil {
 		return nil, err
 	}
+	aaguid := httpx.FormatUUID([16]byte(parsed.aaguid))
 	return &Registration{
 		CredentialID: encodeBase64URL(parsed.credentialID),
 		PublicKey:    parsed.publicKey,
 		Counter:      parsed.counter,
 		DeviceType:   deviceType,
 		BackedUp:     parsed.bs(),
-		AAGUID:       formatAAGUID(parsed.aaguid),
+		AAGUID:       string(aaguid[:]),
 		Transports:   resp.Transports,
 		Format:       format,
 		UserVerified: parsed.uv(),
@@ -161,37 +142,9 @@ func VerifyAuthentication(resp *AuthenticationResponse, challenge string, ctx Co
 	if len(resp.checked()) > 0 {
 		return nil, verificationErrorf("Authentication response was malformed")
 	}
-	if resp.ID == "" {
-		return nil, verificationErrorf("Missing credential ID")
-	}
-	if resp.ID != resp.RawID {
-		return nil, verificationErrorf("Credential ID was not base64url-encoded")
-	}
-	if resp.Type != "public-key" {
-		return nil, verificationErrorf(`Unexpected credential type, expected "public-key"`)
-	}
-
-	client, clientRaw, err := decodeClientData(resp.ClientDataJSON)
+	client, err := resp.checkClient(getType, challenge, ctx)
 	if err != nil {
 		return nil, err
-	}
-	if !jsonEquals(client.typ, "webauthn.get") {
-		return nil, verificationErrorf("Unexpected authentication response type")
-	}
-	if !jsonEquals(client.challenge, challenge) {
-		return nil, verificationErrorf("Unexpected authentication response challenge")
-	}
-	// No top origin is expected: a cross-origin assertion is refused when
-	// the browser names its top origin (Safari does not, and passes), and a
-	// top origin without crossOrigin violates the spec.
-	if jsonTruthy(client.topOrigin) {
-		if jsonTruthy(client.crossOrigin) {
-			return nil, verificationErrorf("Detected cross-origin authentication response")
-		}
-		return nil, verificationErrorf("Unexpected top origin within a non-cross-origin authentication response")
-	}
-	if !jsonEquals(client.origin, ctx.Origin) {
-		return nil, verificationErrorf("Unexpected authentication response origin, expected %q", ctx.Origin)
 	}
 	if !isBase64URL(resp.AuthenticatorData) {
 		return nil, verificationErrorf("Credential response authenticatorData was not a base64url string")
@@ -199,7 +152,7 @@ func VerifyAuthentication(resp *AuthenticationResponse, challenge string, ctx Co
 	if !isBase64URL(resp.Signature) {
 		return nil, verificationErrorf("Credential response signature was not a base64url string")
 	}
-	if err := checkTokenBinding(client.tokenBinding, "present", "supported", "notSupported"); err != nil {
+	if err := client.checkTokenBinding("notSupported"); err != nil {
 		return nil, err
 	}
 
@@ -221,7 +174,7 @@ func VerifyAuthentication(resp *AuthenticationResponse, challenge string, ctx Co
 		return nil, verificationErrorf("User verification required, but user could not be verified")
 	}
 
-	clientDataHash := sha256.Sum256(clientRaw)
+	clientDataHash := sha256.Sum256(client.raw)
 	signed := concat(authData, clientDataHash[:])
 	signature, ok := decodeBase64URL(resp.Signature)
 	if !ok {
@@ -236,12 +189,8 @@ func VerifyAuthentication(resp *AuthenticationResponse, challenge string, ctx Co
 		return nil, verificationErrorf("Response counter value %d was lower than expected %d", counter, cred.Counter)
 	}
 
-	publicKey, err := decodeStoredPublicKey(cred.PublicKey)
-	if err != nil {
-		return nil, err
-	}
-	key, used, err := decodeCBORFirst(publicKey)
-	if err != nil || used != len(publicKey) {
+	key, used, err := decodeCBORFirst(cred.PublicKey)
+	if err != nil || used != len(cred.PublicKey) {
 		return nil, verificationErrorf("Stored credential public key was not valid CBOR")
 	}
 	credential, err := parseCredentialKey(key)
@@ -263,16 +212,6 @@ func VerifyAuthentication(resp *AuthenticationResponse, challenge string, ctx Co
 	}, nil
 }
 
-// decodeStoredPublicKey reads user_passkey.public_key: unpadded URL-safe
-// alphabet only.
-func decodeStoredPublicKey(s string) ([]byte, error) {
-	out, err := base64.RawURLEncoding.DecodeString(s)
-	if err != nil {
-		return nil, verificationErrorf("Invalid base64url")
-	}
-	return out, nil
-}
-
 func matchRPID(hash []byte, rpID string) bool {
 	want := sha256.Sum256([]byte(rpID))
 	return bytes.Equal(hash, want[:])
@@ -288,9 +227,4 @@ func backupFlags(a authenticatorData) (string, error) {
 		return DeviceSingle, nil
 	}
 	return DeviceMulti, nil
-}
-
-func formatAAGUID(b []byte) string {
-	h := hex.EncodeToString(b)
-	return h[0:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:32]
 }

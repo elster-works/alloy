@@ -6,51 +6,18 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/http"
 	"net/netip"
 	"net/url"
-	"strconv"
-	"strings"
 	"syscall"
-	"time"
+
+	"github.com/zekurio/alloy/server/internal/remoteimage"
 )
 
-const (
-	remoteImageTimeout      = 10 * time.Second
-	remoteImageMaxBytes     = 10 << 20
-	remoteImageMaxRedirects = 5
-)
+const remoteImageMaxBytes = 10 << 20
 
-// privatePrefixes is address space an attacker-influenced URL must never
-// reach from the server: unspecified, RFC 1918/6598 private, loopback,
-// link-local and IPv6 unique-local. IPv4-mapped IPv6 (a classic guard
-// bypass encoding) is unwrapped to its IPv4 address before the check.
-var privatePrefixes = []netip.Prefix{
-	netip.MustParsePrefix("0.0.0.0/8"),
-	netip.MustParsePrefix("10.0.0.0/8"),
-	netip.MustParsePrefix("100.64.0.0/10"),
-	netip.MustParsePrefix("127.0.0.0/8"),
-	netip.MustParsePrefix("169.254.0.0/16"),
-	netip.MustParsePrefix("172.16.0.0/12"),
-	netip.MustParsePrefix("192.168.0.0/16"),
-	netip.MustParsePrefix("::/128"),
-	netip.MustParsePrefix("::1/128"),
-	netip.MustParsePrefix("fc00::/7"),
-	netip.MustParsePrefix("fe80::/10"),
-}
-
-// IsPublicAddress reports whether addr is outside privatePrefixes.
+// IsPublicAddress also checks scoped IPv6 addresses without their zone.
 func IsPublicAddress(addr netip.Addr) bool {
-	addr = addr.Unmap().WithZone("")
-	if !addr.IsValid() {
-		return false
-	}
-	for _, prefix := range privatePrefixes {
-		if prefix.Contains(addr) {
-			return false
-		}
-	}
-	return true
+	return remoteimage.IsPublicAddress(addr.WithZone(""))
 }
 
 // resolver is the DNS resolver the guard uses; tests replace it.
@@ -98,7 +65,7 @@ func guardedDial(ctx context.Context, network, address string) (net.Conn, error)
 	if err != nil {
 		return nil, err
 	}
-	dialer := &net.Dialer{Timeout: remoteImageTimeout, Control: publicOnlyControl}
+	dialer := &net.Dialer{Timeout: remoteimage.Timeout, Control: publicOnlyControl}
 	var firstErr error
 	for _, addr := range addrs {
 		conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(addr.String(), port))
@@ -124,25 +91,10 @@ func publicOnlyControl(_, address string, _ syscall.RawConn) error {
 	return nil
 }
 
-// Remote fetch transports. Neither uses an environment proxy: a proxy would
-// make the guarded dial check the proxy instead of the target.
+// Separate connection pools keep open requests out of the guarded path.
 var (
-	guardedTransport = &http.Transport{
-		DialContext:           guardedDial,
-		TLSHandshakeTimeout:   remoteImageTimeout,
-		ResponseHeaderTimeout: remoteImageTimeout,
-		MaxIdleConns:          8,
-		IdleConnTimeout:       30 * time.Second,
-		ForceAttemptHTTP2:     true,
-	}
-	openTransport = &http.Transport{
-		DialContext:           (&net.Dialer{Timeout: remoteImageTimeout}).DialContext,
-		TLSHandshakeTimeout:   remoteImageTimeout,
-		ResponseHeaderTimeout: remoteImageTimeout,
-		MaxIdleConns:          8,
-		IdleConnTimeout:       30 * time.Second,
-		ForceAttemptHTTP2:     true,
-	}
+	guardedTransport = remoteimage.Transport(guardedDial, 8)
+	openTransport    = remoteimage.Transport((&net.Dialer{Timeout: remoteimage.Timeout}).DialContext, 8)
 )
 
 // RemoteImageOptions configures FetchRemoteImage.
@@ -181,35 +133,12 @@ func FetchRemoteImage(ctx context.Context, rawURL string, dst io.Writer, opts Re
 		return "", fmt.Errorf("%s: URL must use http or https", label)
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, remoteImageTimeout)
-	defer cancel()
-
 	transport := guardedTransport
 	if opts.AllowPrivate {
 		transport = openTransport
 	}
-	client := &http.Client{
-		Transport: transport,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if opts.RefuseRedirects {
-				return fmt.Errorf("%s: redirect refused", label)
-			}
-			if len(via) > remoteImageMaxRedirects {
-				return fmt.Errorf("%s: too many redirects", label)
-			}
-			if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
-				return fmt.Errorf("%s: URL must use http or https", label)
-			}
-			return nil
-		},
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
-	if err != nil {
-		return "", fmt.Errorf("%s: %w", label, err)
-	}
-	req.Header.Set("Accept", "image/*")
-	req.Header.Set("User-Agent", "Alloy")
-	resp, err := client.Do(req)
+	client := remoteimage.Client(transport, label, !opts.RefuseRedirects)
+	info, err := remoteimage.Copy(ctx, client, u, dst, maxBytes)
 	if err != nil {
 		var urlErr *url.Error
 		if errors.As(err, &urlErr) {
@@ -217,27 +146,5 @@ func FetchRemoteImage(ctx context.Context, rawURL string, dst io.Writer, opts Re
 		}
 		return "", fmt.Errorf("%s: %w", label, err)
 	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return "", fmt.Errorf("%s: fetch failed with status %d", label, resp.StatusCode)
-	}
-	contentType := resp.Header.Get("Content-Type")
-	if !strings.HasPrefix(strings.ToLower(contentType), "image/") {
-		return "", fmt.Errorf("%s: expected image content type", label)
-	}
-	if length := resp.Header.Get("Content-Length"); length != "" {
-		if n, err := strconv.ParseInt(length, 10, 64); err == nil && n > maxBytes {
-			return "", fmt.Errorf("%s: image exceeds byte limit", label)
-		}
-	}
-	n, err := io.Copy(dst, io.LimitReader(resp.Body, maxBytes+1))
-	if err != nil {
-		return "", fmt.Errorf("%s: %w", label, err)
-	}
-	if n > maxBytes {
-		return "", fmt.Errorf("%s: image exceeds byte limit", label)
-	}
-	mediaType, _, _ := strings.Cut(contentType, ";")
-	return strings.ToLower(strings.TrimSpace(mediaType)), nil
+	return info.ContentType, nil
 }

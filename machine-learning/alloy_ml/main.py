@@ -7,9 +7,9 @@ import logging
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import Body, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import PlainTextResponse
 from pydantic import ValidationError
 
@@ -49,54 +49,48 @@ def create_app(
 
     `clock` times the hold after a failed download; tests replace it.
     """
-    runtime_settings = settings or Settings()
-    cache = ModelCache(runtime_settings, clock=clock)
+    settings = settings or Settings()
+    cache = ModelCache(settings, clock=clock)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         try:
             await cache.start()
-            if model := runtime_settings.machine_learning_preload_model:
+            if model := settings.machine_learning_preload_model:
                 logger.info("Preloading model '%s'", model)
                 await cache.preload(model)
             yield
         finally:
             await cache.stop()
 
-    api = FastAPI(
-        title="alloy-ml",
-        version=__version__,
-        lifespan=lifespan,
-    )
-    api.state.settings = runtime_settings
+    api = FastAPI(title="alloy-ml", version=__version__, lifespan=lifespan)
+    api.state.settings = settings
     api.state.cache = cache
 
     @api.get("/ping", response_class=PlainTextResponse)
     async def ping() -> PlainTextResponse:
         return PlainTextResponse("pong")
 
-    @api.get("/info", response_model=InfoResponse)
+    @api.get("/info")
     async def info() -> InfoResponse:
         return InfoResponse(
             status="ok",
             version=__version__,
-            defaultModel=runtime_settings.machine_learning_default_model,
+            defaultModel=settings.machine_learning_default_model,
             loadedModels=cache.loaded_models(),
             availableProviders=select_execution_providers(),
-            cacheFolder=str(runtime_settings.machine_learning_cache_folder),
+            cacheFolder=str(settings.machine_learning_cache_folder),
         )
 
-    @api.post("/models/prepare", response_model=PrepareResponse)
-    async def prepare_model(
-        body: PrepareRequest | None = Body(default=None),
-    ) -> PrepareResponse:
-        model_name = (
-            body.modelName if body is not None else None
-        ) or runtime_settings.machine_learning_default_model
+    @api.post("/models/prepare")
+    async def prepare_model(body: PrepareRequest | None = None) -> PrepareResponse:
+        name = body.modelName if body else None
         try:
-            status = await cache.prepare(model_name)
+            status = await cache.prepare(
+                name or settings.machine_learning_default_model
+            )
         except InvalidModelNameError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise HTTPException(400, str(exc)) from exc
 
         config = status.config
         return PrepareResponse(
@@ -116,44 +110,15 @@ def create_app(
 
     @api.post("/predict")
     async def predict(
-        entries: str | None = Form(default=None),
-        images: list[UploadFile] | None = File(default=None),
+        entries: Annotated[str | None, Form()] = None,
+        images: Annotated[list[UploadFile] | None, File()] = None,
     ) -> dict[str, Any]:
         model_name, options = _parse_entries(
             entries,
-            default_model=runtime_settings.machine_learning_default_model,
+            default_model=settings.machine_learning_default_model,
         )
 
-        if not images:
-            raise HTTPException(
-                status_code=400,
-                detail="At least one image file is required in 'images'.",
-            )
-        if len(images) > MAX_FRAMES_PER_REQUEST:
-            raise HTTPException(
-                status_code=400,
-                detail=f"At most {MAX_FRAMES_PER_REQUEST} image frames are allowed per request.",
-            )
-
-        frames: list[bytes] = []
-        try:
-            for upload in images:
-                payload = await upload.read(MAX_FRAME_BYTES + 1)
-                if not payload:
-                    raise HTTPException(
-                        status_code=400,
-                        detail="Uploaded image file is empty.",
-                    )
-                if len(payload) > MAX_FRAME_BYTES:
-                    raise HTTPException(
-                        status_code=413,
-                        detail=f"Image frame exceeds maximum size of {MAX_FRAME_BYTES} bytes.",
-                    )
-                frames.append(payload)
-        finally:
-            for upload in images:
-                await upload.close()
-
+        frames = await _read_frames(images)
         try:
             result = await cache.predict(
                 model_name,
@@ -162,18 +127,44 @@ def create_app(
                 min_score=options.minScore,
             )
         except (InvalidImageError, InvalidModelNameError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise HTTPException(400, str(exc)) from exc
         except ModelNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
+            raise HTTPException(404, str(exc)) from exc
         except ModelUnavailableError as exc:
             # Includes ModelDownloadingError: the request does not wait.
-            raise HTTPException(status_code=503, detail=str(exc)) from exc
+            raise HTTPException(503, str(exc)) from exc
         except InvalidBundleError as exc:
-            raise HTTPException(status_code=500, detail=str(exc)) from exc
+            raise HTTPException(500, str(exc)) from exc
 
         return {"game-classification": result}
 
     return api
+
+
+async def _read_frames(images: list[UploadFile] | None) -> list[bytes]:
+    if not images:
+        raise HTTPException(400, "At least one image file is required in 'images'.")
+
+    frames = []
+    try:
+        if len(images) > MAX_FRAMES_PER_REQUEST:
+            raise HTTPException(
+                400,
+                f"At most {MAX_FRAMES_PER_REQUEST} image frames are allowed per request.",
+            )
+        for upload in images:
+            payload = await upload.read(MAX_FRAME_BYTES + 1)
+            if not payload:
+                raise HTTPException(400, "Uploaded image file is empty.")
+            if len(payload) > MAX_FRAME_BYTES:
+                raise HTTPException(
+                    413, f"Image frame exceeds maximum size of {MAX_FRAME_BYTES} bytes."
+                )
+            frames.append(payload)
+        return frames
+    finally:
+        for upload in images:
+            await upload.close()
 
 
 def _parse_entries(
@@ -185,24 +176,14 @@ def _parse_entries(
         return default_model, ClassificationOptions()
 
     try:
-        decoded = json.loads(raw_entries)
+        parsed = PredictEntries.model_validate(json.loads(raw_entries))
     except json.JSONDecodeError as exc:
-        raise HTTPException(
-            status_code=422,
-            detail=f"Invalid JSON in 'entries': {exc.msg}",
-        ) from exc
-
-    try:
-        parsed = PredictEntries.model_validate(decoded)
+        raise HTTPException(422, f"Invalid JSON in 'entries': {exc.msg}") from exc
     except ValidationError as exc:
-        raise HTTPException(
-            status_code=422,
-            detail=exc.errors(),
-        ) from exc
+        raise HTTPException(422, exc.errors()) from exc
 
     task = parsed.game_classification
     if task is None:
         return default_model, ClassificationOptions()
 
-    model_name = task.detection.modelName or default_model
-    return model_name, task.detection.options
+    return task.detection.modelName or default_model, task.detection.options

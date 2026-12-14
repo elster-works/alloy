@@ -14,9 +14,7 @@ const (
 	sourcePhaseCost   = 1
 	posterPhaseCost   = 0.4
 	finalizePhaseCost = 0.4
-	// basePhaseCost is source + poster + finalize, kept as an exact literal
-	// because the float sum (1 + 0.4 + 0.4) drifts off 1.8.
-	basePhaseCost = 1.8
+	basePhaseCost     = sourcePhaseCost + posterPhaseCost + finalizePhaseCost
 )
 
 // tierCost is a tier's share of the progress bar.

@@ -1,5 +1,4 @@
-import { onSettled } from "solid-js"
-import type { Accessor } from "solid-js"
+import { createSignal, onSettled, type Accessor } from "solid-js"
 
 import {
   exitFullscreenBestEffort,
@@ -7,15 +6,16 @@ import {
   requestFullscreenBestEffort,
 } from "@/lib/fullscreen"
 import {
+  applyPlayerVolume,
   flushPlayerVolume,
   readPlayerVolume,
   writePlayerVolume,
 } from "@/lib/player-volume"
-import { useDocumentEvent } from "@/ui/hooks/use-document-event"
+import { useEventListener } from "@/ui/hooks/use-event-listener"
 
-import type { PlayerCoreProps } from "./video-player-core-types"
 import type { VideoKeyCommand } from "./video-player-shell"
 import type { PlayerStore } from "./video-player-store"
+import type { VideoPlayerProps } from "./video-player-types"
 
 interface VideoPlayerControlsOptions {
   store: PlayerStore
@@ -24,11 +24,10 @@ interface VideoPlayerControlsOptions {
   getDuration: () => number
   isCoarsePointer: Accessor<boolean>
   pauseInternal: () => void
-  playerRef: () => PlayerCoreProps["playerRef"]
+  playerRef: () => VideoPlayerProps["playerRef"]
   playInternal: (reportBlocked?: boolean) => Promise<void>
   seekInternal: (targetSec: number, keepPlaying?: boolean) => void
   setChromeVisible: (visible: boolean) => void
-  shortcutBounds: () => PlayerCoreProps["shortcutBounds"]
   video: () => HTMLVideoElement | undefined
 }
 
@@ -45,14 +44,14 @@ export function useVideoPlayerControls(options: VideoPlayerControlsOptions) {
   }
 
   const setVolume = (next: number) => {
-    const clamped = Math.max(0, Math.min(1, next))
-    const nextMuted = clamped > 0 ? false : readPlayerVolume().muted
-    const element = video()
-    if (element) {
-      element.volume = clamped
-      element.muted = nextMuted
+    const volume = Math.max(0, Math.min(1, next))
+    const value = {
+      volume,
+      muted: volume > 0 ? false : readPlayerVolume().muted,
     }
-    writePlayerVolume({ volume: clamped, muted: nextMuted })
+    const element = video()
+    if (element) applyPlayerVolume(element, value)
+    writePlayerVolume(value)
   }
 
   const setPlaybackRate = (playbackRate: number) => {
@@ -67,14 +66,12 @@ export function useVideoPlayerControls(options: VideoPlayerControlsOptions) {
     if (!playerRef) return
     playerRef({
       play: () => playInternal(),
-      pause: () => pauseInternal(),
-      seek: (seconds: number, keepPlaying?: boolean) =>
-        seekInternal(seconds, keepPlaying),
+      pause: pauseInternal,
+      seek: seekInternal,
       getCurrentTime: options.getCurrentTime,
       getDuration: options.getDuration,
       setVolume,
       setMuted,
-      setPlaybackRate,
     })
     return () => playerRef(null)
   })
@@ -111,11 +108,15 @@ export function useVideoPlayerControls(options: VideoPlayerControlsOptions) {
   // Entering or leaving fullscreen re-reveals the chrome, and on touch
   // devices releases the orientation lock so the clip can rotate. Other
   // elements' fullscreen changes fire here too, hence the remembered state.
+  const [fullscreenContainer, setFullscreenContainer] =
+    createSignal<HTMLDivElement | null>(null)
   let wasFullscreen = false
-  useDocumentEvent("fullscreenchange", () => {
-    const fullscreen = isFullscreenElement(options.container())
+  useEventListener(document, "fullscreenchange", () => {
+    const element = options.container()
+    const fullscreen = isFullscreenElement(element)
     if (fullscreen === wasFullscreen) return
     wasFullscreen = fullscreen
+    setFullscreenContainer(fullscreen && element ? element : null)
     if (fullscreen && options.isCoarsePointer()) unlockOrientation()
     options.setChromeVisible(true)
   })
@@ -126,16 +127,8 @@ export function useVideoPlayerControls(options: VideoPlayerControlsOptions) {
     seekBy,
     seekTo: (seconds) =>
       seekInternal(Number.isFinite(seconds) ? seconds : store.get().duration),
-    seekPercent: (percent) => {
-      const bounds = options.shortcutBounds()
-      const start = Math.max(0, bounds?.start ?? 0)
-      const end =
-        bounds?.end !== undefined && Number.isFinite(bounds.end)
-          ? bounds.end
-          : store.get().duration
-      const span = Math.max(0, end - start)
-      seekInternal(start + span * Math.min(1, Math.max(0, percent)))
-    },
+    seekPercent: (percent) =>
+      seekInternal(store.get().duration * Math.min(1, Math.max(0, percent))),
     volumeBy,
     toggleFullscreen,
   }
@@ -145,6 +138,7 @@ export function useVideoPlayerControls(options: VideoPlayerControlsOptions) {
     setPlaybackRate,
     setVolume,
     finishVolumeChange: flushPlayerVolume,
+    fullscreenContainer,
     toggleFullscreen,
     toggleMute,
     togglePlay,

@@ -6,6 +6,7 @@ import type {
   Clip,
   ClipPage,
   MediaFilter,
+  QueueClip,
   UpdateClipRequest,
 } from "@/api/schema.gen"
 import { t } from "@/i18n"
@@ -18,27 +19,28 @@ import {
   hasQueryEntry,
   setQueryValue,
 } from "./clip-query-cache"
-import { clipKeys } from "./clip-query-keys"
 import { errorMessage } from "./error-message"
+import { getFeedChips } from "./feed-queries"
 import {
   createInfiniteList,
   type InfiniteList,
   type ListEdit,
 } from "./infinite-list"
+import { queryPrefix } from "./query-keys"
 import { retryRateLimited } from "./retry-rate-limited"
 import { usePolling } from "./use-polling"
-import { invalidateStorageUsage, userKeys } from "./user-queries"
+import {
+  getStorageUsage,
+  getUserProfile,
+  invalidateStorageUsage,
+} from "./user-queries"
 
 /**
  * Clip reads and writes.
  *
- * Reads are router `query` functions; read them through `createMemo` under a
- * `<Loading>`. Writes are plain async functions that do the request and then
- * the cache work: they emit on `clipListEdits` (every mounted clip list
- * applies it in place), replace or revalidate the detail read, and revalidate
- * list keys only when membership changed. Wrap them in an `action` or call
- * them from a handler; they reject on failure, except the three that toast
- * their own (noted on each).
+ * Read router queries through `createMemo` under a `<Loading>`. Writes patch
+ * mounted lists and the detail cache, refreshing lists when membership can
+ * change. They reject on failure unless documented otherwise.
  */
 
 /** A clip as lists, cards and the viewer hold it. */
@@ -53,12 +55,16 @@ export type ClipRow = Clip
  */
 export const clipListEdits = createChannel<ListEdit<Clip>>()
 
-// Other families' prefixes, spelled here so this module imports none of the
-// list modules (they import `clipListEdits` from here).
-const FEED_KEY = "feed/"
-const TAG_KEY = "tags/"
-const SEARCH_KEY = "search/"
-const GAME_KEY = "games/"
+/** All clip lists share identity and in-place edits, regardless of the query. */
+export function createClipList(
+  page: (cursor: string | null) => Promise<ClipPage>,
+): InfiniteList<Clip> {
+  return createInfiniteList({
+    page,
+    id: (clip) => clip.id,
+    edits: clipListEdits,
+  })
+}
 
 // ---------------------------------------------------------------------------
 // Detail
@@ -66,7 +72,7 @@ const GAME_KEY = "games/"
 /** One clip by id, with `mentions`. 401/403/404 reject with `ApiError`. */
 export const getClip = query(
   (clipId: string): Promise<Clip> => api.getClip({ path: { clipId } }),
-  clipKeys.detail,
+  `${queryPrefix.clips}detail`,
 )
 
 /** How often a clip that is still encoding re-polls. */
@@ -152,129 +158,53 @@ export interface ProfileMediaParams {
   game?: string
 }
 
-/** One page of a profile's media; `cursor` is null for the first page. */
-const getProfileMediaPage = query(
-  (
-    username: string,
-    params: ProfileMediaParams,
-    cursor: string | null,
-  ): Promise<ClipPage> =>
-    api.listUserClips({
-      path: { username },
-      query: {
-        tab: params.tab,
-        media: params.media,
-        sort: params.sort,
-        game: params.game,
-        limit: PROFILE_MEDIA_PAGE_LIMIT,
-        cursor: cursor ?? undefined,
-      },
-    }),
-  clipKeys.profileMedia,
-)
-
-interface ProfileMediaListInput {
-  username: string
-  params: ProfileMediaParams
-}
-
-/** A profile media tab as a "load more" list that follows clip edits. */
-export function createProfileMediaList(
-  input: Accessor<ProfileMediaListInput>,
-): InfiniteList<Clip> {
-  return createInfiniteList({
-    page: (cursor) => {
-      const { username, params } = input()
-      return getProfileMediaPage(username, params, cursor)
-    },
-    id: (clip) => clip.id,
-    edits: clipListEdits,
+function userMediaPage(
+  username: string,
+  filters: ProfileMediaParams,
+  limit: number,
+  cursor: string | null,
+): Promise<ClipPage> {
+  return api.listUserClips({
+    path: { username },
+    query: { ...filters, limit, cursor: cursor ?? undefined },
   })
 }
 
-/**
- * One page of every clip a user uploaded, all media kinds, in listing order
- * (the library). `cursor` is null for the first page.
- */
+export const getProfileMediaPage = query(
+  (username: string, params: ProfileMediaParams, cursor: string | null) =>
+    userMediaPage(username, params, PROFILE_MEDIA_PAGE_LIMIT, cursor),
+  `${queryPrefix.clips}profile-media`,
+)
+
+/** The library includes every media kind uploaded by the user. */
 export const getUserClipsPage = query(
-  (
-    username: string,
-    sort: UserClipsSort,
-    cursor: string | null,
-  ): Promise<ClipPage> =>
-    api.listUserClips({
-      path: { username },
-      query: {
-        media: "all",
-        sort,
-        limit: USER_CLIPS_PAGE_LIMIT,
-        cursor: cursor ?? undefined,
-      },
-    }),
-  clipKeys.userClips,
+  (username: string, sort: UserClipsSort, cursor: string | null) =>
+    userMediaPage(
+      username,
+      { media: "all", sort },
+      USER_CLIPS_PAGE_LIMIT,
+      cursor,
+    ),
+  `${queryPrefix.clips}user`,
 )
 
-interface UserClipsListInput {
-  username: string
-  sort?: UserClipsSort
-}
+// These lists can change membership when privacy, game or tags change.
+const listingKeys = [
+  queryPrefix.feed,
+  queryPrefix.tags,
+  queryPrefix.search,
+  queryPrefix.games,
+]
 
-/** A user's uploads as a "load more" list that follows clip edits. */
-export function createUserClipsList(
-  input: Accessor<UserClipsListInput>,
-): InfiniteList<Clip> {
-  return createInfiniteList({
-    page: (cursor) => {
-      const { username, sort } = input()
-      return getUserClipsPage(username, sort ?? "recent", cursor)
-    },
-    id: (clip) => clip.id,
-    edits: clipListEdits,
-  })
-}
-
-// ---------------------------------------------------------------------------
-// Invalidation
-
-/**
- * Refetches every clip read and everything a clip change can reshape: feeds,
- * tag pages, search, game counts, storage usage. Lists on screen start over
- * from page one, so prefer an edit on `clipListEdits` when only fields of
- * known clips changed.
- */
+/** Mounted lists start over from page one. Prefer `clipListEdits` for field changes. */
 export function invalidateClipCaches(): void {
-  revalidate([
-    clipKeys.all,
-    FEED_KEY,
-    TAG_KEY,
-    SEARCH_KEY,
-    GAME_KEY,
-    userKeys.storage,
-  ])
+  revalidate([queryPrefix.clips, ...listingKeys, getStorageUsage.key])
 }
 
-/**
- * Refetches the clip family and storage usage (an upload finished or was
- * removed).
- */
+/** An upload finished or was removed. */
 export function invalidateClips(): void {
-  revalidate([clipKeys.all, userKeys.storage])
+  revalidate([queryPrefix.clips, getStorageUsage.key])
 }
-
-/** Lists whose membership depends on privacy, game or tags. */
-function revalidateListingsOf(input: UpdateClipRequest): void {
-  if (
-    input.privacy === undefined &&
-    input.gameId === undefined &&
-    input.tags === undefined
-  ) {
-    return
-  }
-  revalidate([FEED_KEY, TAG_KEY, SEARCH_KEY, GAME_KEY])
-}
-
-// ---------------------------------------------------------------------------
-// Writes
 
 /** The fields of an update that are also clip fields, for the optimistic edit. */
 function optimisticPatch(input: UpdateClipRequest): Partial<Clip> {
@@ -308,7 +238,19 @@ export async function updateClip(
     throw cause
   }
   applyClipRow(row)
-  revalidateListingsOf(input)
+  if (
+    input.privacy !== undefined ||
+    input.gameId !== undefined ||
+    input.tags !== undefined
+  ) {
+    revalidate(listingKeys)
+  }
+  return row
+}
+
+function applyMediaChange(row: Clip): Clip {
+  applyClipRow(row)
+  invalidateStorageUsage()
   return row
 }
 
@@ -320,10 +262,7 @@ export async function trimClip(
   clipId: string,
   range: { startMs: number; endMs: number },
 ): Promise<Clip> {
-  const row = await api.trimClip({ path: { clipId }, body: range })
-  applyClipRow(row)
-  invalidateStorageUsage()
-  return row
+  return applyMediaChange(await api.trimClip({ path: { clipId }, body: range }))
 }
 
 /** Replaces a screenshot's image with an edited one. */
@@ -339,23 +278,22 @@ export async function updateClipImage(
       body: file,
     }),
   )
-  applyClipRow(row)
-  invalidateStorageUsage()
-  return row
+  return applyMediaChange(row)
 }
 
-const ENCODE_FIELDS = [
-  "status",
-  "encodeActive",
-  "encodeProgress",
-  "encodeStage",
-  "encodeTier",
-  "encodeTierIndex",
-  "encodeTierCount",
-  "failureReason",
-] as const
-
-type EncodeFields = Pick<Clip, (typeof ENCODE_FIELDS)[number]>
+/** The fields changed by live progress updates and restored on a failed retry. */
+export function clipEncodeFields(row: Clip | QueueClip) {
+  return {
+    status: row.status,
+    encodeActive: row.encodeActive,
+    encodeProgress: row.encodeProgress,
+    encodeStage: row.encodeStage,
+    encodeTier: row.encodeTier,
+    encodeTierIndex: row.encodeTierIndex,
+    encodeTierCount: row.encodeTierCount,
+    failureReason: row.failureReason,
+  }
+}
 
 /**
  * Re-runs media processing. Shows the clip as encoding at once (a ready clip
@@ -365,19 +303,7 @@ type EncodeFields = Pick<Clip, (typeof ENCODE_FIELDS)[number]>
  */
 export async function reEncodeClip(clipId: string): Promise<Clip | null> {
   const current = cachedQueryValue(getClip, clipId)
-  let previous: EncodeFields | null = null
-  if (current) {
-    previous = {
-      status: current.status,
-      encodeActive: current.encodeActive,
-      encodeProgress: current.encodeProgress,
-      encodeStage: current.encodeStage,
-      encodeTier: current.encodeTier,
-      encodeTierIndex: current.encodeTierIndex,
-      encodeTierCount: current.encodeTierCount,
-      failureReason: current.failureReason,
-    }
-  }
+  const previous = current && clipEncodeFields(current)
   const pending: Partial<Clip> = {
     encodeActive: true,
     encodeProgress: 0,
@@ -395,10 +321,7 @@ export async function reEncodeClip(clipId: string): Promise<Clip | null> {
     setQueryValue(getClip, [clipId], { ...current, ...pending })
   }
   try {
-    const row = await api.reEncodeClip({ path: { clipId } })
-    applyClipRow(row)
-    invalidateStorageUsage()
-    return row
+    return applyMediaChange(await api.reEncodeClip({ path: { clipId } }))
   } catch (cause) {
     if (current && previous) {
       clipListEdits.emit({ id: clipId, patch: previous })
@@ -450,5 +373,10 @@ export async function deleteClip(clipId: string): Promise<void> {
     invalidateClipCaches()
     throw cause
   }
-  revalidate([userKeys.storage, userKeys.profile, GAME_KEY, FEED_KEY + "chips"])
+  revalidate([
+    getStorageUsage.key,
+    getUserProfile.key,
+    queryPrefix.games,
+    getFeedChips.key,
+  ])
 }

@@ -6,16 +6,10 @@ import { ContentEmptyState } from "@/components/feedback/empty-state"
 import { ListFooter } from "@/components/feedback/list-footer"
 import { LoadErrorState } from "@/components/routes/load-error"
 import { t } from "@/i18n"
-import {
-  createFeedList,
-  feedFilterId,
-  getFeedPage,
-  type FeedFilter,
-} from "@/lib/feed-queries"
+import { createClipList } from "@/lib/clip-queries"
+import { feedFilterId, getFeedPage, type FeedFilter } from "@/lib/feed-queries"
 import { LoadingState } from "@/ui/components/loading-state"
 import { cn } from "@/ui/lib/utils"
-
-import { FEED_PAGE_LIMIT } from "./home-feed"
 
 type FeedSectionProps = {
   filter: FeedFilter
@@ -47,7 +41,7 @@ export function useIsFeedEmpty(
   return createDeferred(
     async () => {
       try {
-        const page = await getFeedPage(filter(), sort(), null, FEED_PAGE_LIMIT)
+        const page = await getFeedPage(filter(), sort(), null)
         return page.items.length === 0
       } catch {
         return false
@@ -59,11 +53,9 @@ export function useIsFeedEmpty(
 
 function FeedSectionBody(props: FeedSectionProps) {
   const feedId = () => `${feedFilterId(props.filter)}:${props.sort}`
-  const list = createFeedList(() => ({
-    filter: props.filter,
-    sort: props.sort,
-    limit: FEED_PAGE_LIMIT,
-  }))
+  const list = createClipList((cursor) =>
+    getFeedPage(props.filter, props.sort, cursor),
+  )
   const hasRows = () => list.items().length > 0
   const isRefreshing = () => hasRows() && list.refreshing()
   return (
@@ -117,11 +109,7 @@ export function FeedSection(props: FeedSectionProps) {
           </section>
         }
       >
-        <FeedSectionBody
-          filter={props.filter}
-          sort={props.sort}
-          viewerId={props.viewerId}
-        />
+        <FeedSectionBody {...props} />
       </Loading>
     </Errored>
   )

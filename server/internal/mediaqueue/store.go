@@ -7,12 +7,14 @@ package mediaqueue
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/zekurio/alloy/server/internal/db"
 	"github.com/zekurio/alloy/server/internal/storage"
+	"github.com/zekurio/alloy/server/internal/uploads"
 )
 
 // sourcePatch is the committed source and the facts probed from it.
@@ -89,37 +91,15 @@ func (p *thumbPatch) apply(u *update) {
 	u.set("thumb_time_ms", p.ThumbTimeMs)
 }
 
-// thumbFailedAt is the thumb_failed_at a commit of p writes: its mark, else
-// null when it commits a poster, else unchanged (ok false).
-func (p *thumbPatch) thumbFailedAt() (value *time.Time, ok bool) {
-	if p.ThumbFailedAt != nil {
-		return p.ThumbFailedAt, true
-	}
-	if p.ThumbKey != nil {
-		return nil, true
-	}
-	return nil, false
-}
-
-// runStillPresent reports whether the row still holds the run's lease.
-func (q *Queue) runStillPresent(ctx context.Context, clipID, runID string) (bool, error) {
-	var exists bool
-	err := q.pool.QueryRow(ctx, `select exists (select 1 from clip where id = $1 and encode_run_id = $2)`, clipID, runID).Scan(&exists)
-	if err != nil {
-		return false, fmt.Errorf("check media run lease: %w", err)
-	}
-	return exists, nil
-}
-
 // beginProcessing resets progress at the start of the run body.
-func (q *Queue) beginProcessing(ctx context.Context, clipID, runID string) (bool, error) {
+func (q *Queue) beginProcessing(ctx context.Context, c *Claim) (bool, error) {
 	var u update
 	u.raw(keepReadyStatusSQL + `, encode_progress = 0, failure_reason = null, updated_at = now()`)
-	return execOwned(ctx, q.pool, &u, clipID, runID, "begin media processing")
+	return u.execOwned(ctx, q.pool, c, "begin media processing")
 }
 
 // commitStage persists the active encode stage labels and announces them.
-func (q *Queue) commitStage(ctx context.Context, clipID, runID, stage string, tier *stageTier) (bool, error) {
+func (q *Queue) commitStage(ctx context.Context, c *Claim, stage string, tier *stageTier) (bool, error) {
 	var u update
 	u.set("encode_stage", stage)
 	if tier != nil {
@@ -130,79 +110,62 @@ func (q *Queue) commitStage(ctx context.Context, clipID, runID, stage string, ti
 		u.raw(`encode_tier = null, encode_tier_index = null, encode_tier_count = null`)
 	}
 	u.raw(`updated_at = now()`)
-	ok, err := execOwned(ctx, q.pool, &u, clipID, runID, "commit media stage")
+	ok, err := u.execOwned(ctx, q.pool, c, "commit media stage")
 	if err != nil || !ok {
 		return ok, err
 	}
-	q.hub.PublishUpsertByID(ctx, clipID)
+	q.hub.PublishUpsertByID(ctx, c.ID)
 	if q.onStage != nil {
-		q.onStage(ctx, clipID, stage, tier)
+		q.onStage(ctx, c.ID, stage, tier)
 	}
 	return true, nil
 }
 
 // commitProgress persists a progress percentage; true when the row advanced.
-func (q *Queue) commitProgress(ctx context.Context, clipID, runID string, pct int) (bool, error) {
+func (q *Queue) commitProgress(ctx context.Context, c *Claim, pct int) (bool, error) {
 	tag, err := q.pool.Exec(ctx, `
 		update clip set encode_progress = $3, updated_at = now()
-		where id = $1 and encode_run_id = $2 and encode_progress < $3`, clipID, runID, pct)
+		where id = $1 and encode_run_id = $2 and encode_progress < $3`, c.ID, c.RunID, pct)
 	if err != nil {
 		return false, fmt.Errorf("commit media progress: %w", err)
 	}
 	return tag.RowsAffected() > 0, nil
 }
 
-// assetKeys are the asset key columns of a clip row.
-type assetKeys struct {
-	source, waveform, cut, thumb *string
-}
-
-// assetReplacement is commitAssetReplacement's input.
 type assetReplacement struct {
-	columns func(u *update)
-	// replaced picks the current keys this write may displace.
-	replaced     func(current assetKeys) []*string
-	retainedKeys []*string
-	reason       string
-	// alsoQueue queues deletions of its own in the transaction and returns
-	// their count.
-	alsoQueue func(tx pgx.Tx) (int, error)
+	update
+	previousKeysSQL string
+	retained        []string
+	reason          string
+	releaseUpload   bool
 }
 
-// commitAssetReplacement locks the row the run still owns, applies the
-// columns, and queues deletion of the displaced assets the retained keys no
-// longer reference, all in one transaction. It reports false when the run
-// lost the row.
-func (q *Queue) commitAssetReplacement(ctx context.Context, clipID, runID string, r assetReplacement) (bool, error) {
+// Lock the row and return its displaced keys in the same statement. The
+// update and deletion intents must commit together, even on a lost lease.
+func (q *Queue) commitAssetReplacement(ctx context.Context, c *Claim, r *assetReplacement) (bool, error) {
+	var owned bool
 	queued := 0
-	owned := false
 	err := db.Tx(ctx, q.pool, func(tx pgx.Tx) error {
-		var current assetKeys
-		err := tx.QueryRow(ctx, `
-			select source_key, waveform_key, cut_key, thumb_key from clip
-			where id = $1 and encode_run_id = $2 limit 1 for update`, clipID, runID).
-			Scan(&current.source, &current.waveform, &current.cut, &current.thumb)
+		sql := `with previous as (
+			select id, ` + r.previousKeysSQL + ` as keys from clip where ` + r.owner(c) + ` for update
+		)
+		update clip set ` + strings.Join(r.assigns, ", ") + `, updated_at = now()
+		from previous where clip.id = previous.id returning previous.keys`
+		var previous []string
+		err := tx.QueryRow(ctx, sql, r.args...).Scan(&previous)
 		if db.IsNoRows(err) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		var u update
-		r.columns(&u)
-		u.raw(`updated_at = now()`)
-		ok, err := execOwned(ctx, tx, &u, clipID, runID, "commit media assets")
-		if err != nil || !ok {
-			return err
-		}
-		intents := storage.MediaAssetDeletionIntents(
-			derefAll(r.replaced(current)), derefAll(r.retainedKeys), r.reason, runSource(runID))
+		intents := storage.MediaAssetDeletionIntents(previous, r.retained, r.reason, runSource(c.RunID))
 		if err := storage.EnqueueDeletions(ctx, tx, intents); err != nil {
 			return err
 		}
 		queued = len(intents)
-		if r.alsoQueue != nil {
-			n, err := r.alsoQueue(tx)
+		if r.releaseUpload {
+			n, err := uploads.DeleteUploadTicketsWithStorageIntents(ctx, tx, c.ID, "media source committed")
 			if err != nil {
 				return err
 			}
@@ -220,67 +183,61 @@ func (q *Queue) commitAssetReplacement(ctx context.Context, clipID, runID string
 	return owned, nil
 }
 
-// commitSource commits the source facts and the current cut and waveform,
-// and releases the staged upload the source came from.
-func (q *Queue) commitSource(ctx context.Context, clipID, runID string, patch *sourcePatch) (bool, error) {
+func (q *Queue) commitSource(ctx context.Context, c *Claim, patch *sourcePatch) (bool, error) {
+	r := assetReplacement{
+		previousKeysSQL: `array_remove(array[source_key,waveform_key,cut_key], null)`,
+		retained:        derefAll(&patch.SourceKey, patch.WaveformKey, patch.CutKey),
+		reason:          "media source replaced",
+		releaseUpload:   true,
+	}
+	patch.apply(&r.update)
+	r.raw(`thumb_failed_at = null`)
 	var owned bool
-	err := q.withUploadActivityStopped(ctx, clipID, func() error {
+	err := q.uploads.Exclusive(c.ID, func() error {
 		var err error
-		owned, err = q.commitAssetReplacement(ctx, clipID, runID, assetReplacement{
-			columns: func(u *update) {
-				patch.apply(u)
-				u.raw(`thumb_failed_at = null`)
-			},
-			replaced:     func(c assetKeys) []*string { return []*string{c.source, c.waveform, c.cut} },
-			retainedKeys: []*string{&patch.SourceKey, patch.WaveformKey, patch.CutKey},
-			reason:       "media source replaced",
-			alsoQueue: func(tx pgx.Tx) (int, error) {
-				return deleteUploadTicketsWithStorageIntents(ctx, tx, clipID, "media source committed")
-			},
-		})
+		owned, err = q.commitAssetReplacement(ctx, c, &r)
 		return err
 	})
 	return owned, err
 }
 
-// commitThumb commits the poster.
-func (q *Queue) commitThumb(ctx context.Context, clipID, runID string, patch *thumbPatch) (bool, error) {
-	return q.commitAssetReplacement(ctx, clipID, runID, assetReplacement{
-		columns: func(u *update) {
-			patch.apply(u)
-			if failedAt, ok := patch.thumbFailedAt(); ok {
-				u.set("thumb_failed_at", failedAt)
-			}
-		},
-		replaced:     func(c assetKeys) []*string { return []*string{c.thumb} },
-		retainedKeys: []*string{patch.ThumbKey},
-		reason:       "media thumbnail replaced",
-	})
+func (q *Queue) commitThumb(ctx context.Context, c *Claim, patch *thumbPatch) (bool, error) {
+	r := assetReplacement{
+		previousKeysSQL: `array_remove(array[thumb_key], null)`,
+		retained:        derefAll(patch.ThumbKey),
+		reason:          "media thumbnail replaced",
+	}
+	patch.apply(&r.update)
+	if patch.ThumbKey != nil || patch.ThumbFailedAt != nil {
+		r.set("thumb_failed_at", patch.ThumbFailedAt)
+	}
+	return q.commitAssetReplacement(ctx, c, &r)
 }
 
-// finishedLease settles a run that published its assets.
-func finishedLease(u *update, c completion) {
-	u.raw(ClearedStageSQL)
-	u.raw(completeRequestSQL(u.arg(c.requestID)))
-	u.set("encode_generation", c.targetGeneration)
-	u.raw(`encode_failed_generation = null, encode_progress = 100, encode_run_id = null,
-		encode_locked_at = null, failure_reason = null, updated_at = now()`)
+// finish settles a completed or skipped run. A quarantined encode keeps
+// the progress and generation of its last attempt.
+func (u *update) finish(c *Claim, quarantined bool) {
+	u.raw(releasedLeaseSQL)
+	u.raw(completeRequestSQL(u.arg(c.RequestID)))
+	if quarantined {
+		u.set("encode_failed_generation", c.TargetGeneration)
+		return
+	}
+	u.set("encode_generation", c.TargetGeneration)
+	u.raw(`encode_failed_generation = null, encode_progress = 100`)
 }
 
-// finishThumbnailBackfill clears a thumbnail-only run after success.
-func (q *Queue) finishThumbnailBackfill(ctx context.Context, clipID, runID string, c completion) (bool, error) {
+// finishThumbnailBackfill settles a poster run. Permanent extraction failures
+// leave a mark so that reconciliation won't keep requesting the same poster.
+func (q *Queue) finishThumbnailBackfill(ctx context.Context, c *Claim, failed bool) (bool, error) {
 	var u update
-	finishedLease(&u, c)
-	return execOwned(ctx, q.pool, &u, clipID, runID, "finish thumbnail backfill")
-}
-
-// commitThumbFailed marks content as permanently unsuitable for poster
-// extraction and settles the run.
-func (q *Queue) commitThumbFailed(ctx context.Context, clipID, runID string, c completion) (bool, error) {
-	var u update
-	finishedLease(&u, c)
-	u.raw(`thumb_failed_at = now()`)
-	return execOwned(ctx, q.pool, &u, clipID, runID, "commit thumbnail failure")
+	u.finish(c, false)
+	u.raw(`failure_reason = null`)
+	if failed {
+		u.raw(`thumb_failed_at = now()`)
+		return u.execOwned(ctx, q.pool, c, "commit thumbnail failure")
+	}
+	return u.execOwned(ctx, q.pool, c, "finish thumbnail backfill")
 }
 
 // commitPlayable makes the row publicly playable once its source and poster
@@ -289,41 +246,34 @@ func (q *Queue) commitThumbFailed(ctx context.Context, clipID, runID string, c c
 // published_at here. It leaves encode_progress alone: only the ready commit
 // owns the full encode result, and it announces the clip once the link
 // preview rendition is reachable.
-func (q *Queue) commitPlayable(ctx context.Context, clipID, runID string) (bool, error) {
+func (q *Queue) commitPlayable(ctx context.Context, c *Claim) (bool, error) {
 	var u update
 	u.raw(`status = 'ready', ` + publishedAtSQL + `, updated_at = now()`)
-	return execOwned(ctx, q.pool, &u, clipID, runID, "commit playable clip")
+	return u.execOwned(ctx, q.pool, c, "commit playable clip")
 }
 
-// currentAssets are the asset keys a clip row points at now.
-type currentAssets struct {
-	keys       assetKeys
-	renditions []string
-}
+const assetKeysSQL = `array_remove(array[source_key, waveform_key, cut_key, thumb_key], null)`
 
-// currentAssetKeys reads what the row points at now, so a failing run never
-// deletes live assets. nil when the clip is gone.
-func (q *Queue) currentAssetKeys(ctx context.Context, clipID string) (*currentAssets, error) {
-	var out currentAssets
-	err := q.pool.QueryRow(ctx, `
-		select c.source_key, c.waveform_key, c.cut_key, c.thumb_key,
-			array(select r.storage_key from clip_rendition r where r.clip_id = c.id)
-		from clip c where c.id = $1`, clipID).
-		Scan(&out.keys.source, &out.keys.waveform, &out.keys.cut, &out.keys.thumb, &out.renditions)
+// currentAssetKeys reads the keys a failed run must leave alone.
+func (q *Queue) currentAssetKeys(ctx context.Context, clipID string) ([]string, error) {
+	var keys []string
+	err := q.pool.QueryRow(ctx, `select `+assetKeysSQL+` ||
+			array(select storage_key from clip_rendition where clip_id = $1)
+		from clip where id = $1`, clipID).Scan(&keys)
 	if db.IsNoRows(err) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read current clip assets: %w", err)
 	}
-	return &out, nil
+	return keys, nil
 }
 
 func runSource(runID string) storage.DeletionSource {
 	return storage.DeletionSource{Type: storage.SourceMediaRun, ID: runID}
 }
 
-func derefAll(keys []*string) []string {
+func derefAll(keys ...*string) []string {
 	out := make([]string, 0, len(keys))
 	for _, key := range keys {
 		if key != nil {
@@ -332,5 +282,3 @@ func derefAll(keys []*string) []string {
 	}
 	return out
 }
-
-func ptr[T any](v T) *T { return &v }

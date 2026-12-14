@@ -17,9 +17,7 @@ import (
 func emptyDatabase(t *testing.T) *pgx.Conn {
 	t.Helper()
 	conn, err := pgx.Connect(t.Context(), testutil.EmptyDatabaseURL(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	t.Cleanup(func() { conn.Close(context.Background()) })
 	return conn
 }
@@ -70,9 +68,7 @@ func TestMigrationHistory(t *testing.T) {
 }
 
 func TestDatabaseSession(t *testing.T) {
-	pool := testutil.DB(t)
-	var zone string
-	if err := pool.QueryRow(t.Context(), "show timezone").Scan(&zone); err != nil || zone != "UTC" {
-		t.Fatalf("session time zone %q: %v", zone, err)
+	if zone := testutil.Value[string](t, testutil.DB(t), "show timezone"); zone != "UTC" {
+		t.Fatalf("session time zone %q", zone)
 	}
 }

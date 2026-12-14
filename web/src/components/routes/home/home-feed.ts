@@ -1,15 +1,11 @@
 import type { FeedSort, MediaFilter } from "@/api/schema.gen"
 import { getFeedChips, getFeedPage, type FeedFilter } from "@/lib/feed-queries"
 import {
-  homeFeedFilter,
-  homeFeedSort,
-  parseHomeSearch,
-  type HomeSearch,
-} from "@/lib/home-search"
+  DEFAULT_CLIP_SORT,
+  parseFeedSearch,
+  type FeedSearch,
+} from "@/lib/feed-search"
 import { parseSearch } from "@/lib/route-search"
-
-/** Rows per feed page; the route preload and the page must agree on it. */
-export const FEED_PAGE_LIMIT = 20
 
 interface HomeFeed {
   filter: FeedFilter
@@ -17,10 +13,12 @@ interface HomeFeed {
 }
 
 /** What the home feed (or `/screenshots`) lists for a search. */
-export function homeFeed(search: HomeSearch, media: MediaFilter): HomeFeed {
+export function homeFeed(search: FeedSearch, media: MediaFilter): HomeFeed {
   return {
-    filter: { ...homeFeedFilter(search), media },
-    sort: homeFeedSort(search),
+    filter: search.game
+      ? { kind: "game", gameId: search.game, media }
+      : { kind: "all", media },
+    sort: search.sort ?? DEFAULT_CLIP_SORT,
   }
 }
 
@@ -31,9 +29,9 @@ export function homeFeed(search: HomeSearch, media: MediaFilter): HomeFeed {
  */
 export function preloadHomeFeed(locationSearch: string, media: MediaFilter) {
   const { filter, sort } = homeFeed(
-    parseHomeSearch(parseSearch(locationSearch)),
+    parseFeedSearch(parseSearch(locationSearch)),
     media,
   )
   void getFeedChips(media)
-  void getFeedPage(filter, sort, null, FEED_PAGE_LIMIT)
+  void getFeedPage(filter, sort, null)
 }

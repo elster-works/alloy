@@ -1,17 +1,7 @@
 import { api } from "@/api/client"
-import type { CreateClipResponse } from "@/api/schema.gen"
 import { clientLogger } from "@/lib/client-log"
-import { randomId } from "@/lib/random-id"
 
-import { uploadClipSource } from "./clip-upload"
 import type { PublishPayload } from "./new-clip-helpers"
-import type { ActiveUpload } from "./upload-queue-mapping"
-
-/** One run of an upload: reads its latest entry and writes changes back. */
-export interface UploadAttempt {
-  current: () => ActiveUpload
-  update: (change: Partial<ActiveUpload>) => void
-}
 
 export async function deleteUploadClipBestEffort(
   clipId: string,
@@ -42,18 +32,11 @@ export async function markUploadFailedBestEffort(
   }
 }
 
-export async function startUpload(
-  payload: PublishPayload,
-  attempt: UploadAttempt,
-  invalidateClips: () => void,
-): Promise<{ clipId: string; completion: Promise<void> }> {
-  const localClipId = attempt.current().clipId ?? randomId()
-  attempt.update({ clipId: localClipId })
-
+export function reserveUpload(clientClipId: string, payload: PublishPayload) {
   const image = payload.contentType.startsWith("image/")
-  const created = await api.createClip({
+  return api.createClip({
     body: {
-      clientClipId: localClipId,
+      clientClipId,
       contentType: payload.contentType,
       sizeBytes: payload.sizeBytes,
       title: payload.title,
@@ -74,39 +57,4 @@ export async function startUpload(
       trimEndMs: image ? undefined : payload.trimEndMs,
     },
   })
-  const { clipId } = created
-
-  attempt.update({ clipId, serverClipCreated: true })
-  attempt.current().abort.signal.throwIfAborted()
-  attempt.update({ status: "uploading" })
-  void invalidateClips()
-
-  return {
-    clipId,
-    completion: completeUpload(payload, created, attempt, invalidateClips),
-  }
-}
-
-async function completeUpload(
-  payload: PublishPayload,
-  created: CreateClipResponse,
-  attempt: UploadAttempt,
-  invalidateClips: () => void,
-): Promise<void> {
-  const { clipId } = created
-  const signal = attempt.current().abort.signal
-
-  await uploadClipSource(
-    created,
-    payload.file,
-    (loaded, total) => {
-      attempt.update({ bytesLoaded: loaded, bytesTotal: total })
-    },
-    signal,
-  )
-  attempt.update({ status: "finalizing" })
-
-  // Publishes the joined source: `pending` -> `processing`.
-  await api.finalizeClip({ path: { clipId } })
-  void invalidateClips()
 }

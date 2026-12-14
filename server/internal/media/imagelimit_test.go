@@ -9,10 +9,11 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/zekurio/alloy/server/internal/testutil"
 )
 
 // largePNG writes a PNG of w×h that compresses to almost nothing, like the
@@ -28,7 +29,8 @@ func largePNG(t *testing.T, tools *Tools, dir string, w, h int) string {
 func liveChildren(t *testing.T) int {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
-		t.Fatal(err)
+		t.Error(err)
+		return 0
 	}
 	self := strconv.Itoa(os.Getpid())
 	n := 0
@@ -58,9 +60,7 @@ func TestImageJobsNeverExceedTheLimit(t *testing.T) {
 	dir := t.TempDir()
 	in := largePNG(t, tools, dir, 4000, 4000)
 	header, err := ValidateImageFile(in, ContentTypePNG, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	const slots, jobs = 2, 6
 	tools.images = newJobLimiter(slots, jobs)
 
@@ -82,14 +82,9 @@ func TestImageJobsNeverExceedTheLimit(t *testing.T) {
 		}
 	}()
 
-	var wg sync.WaitGroup
-	errs := make([]error, jobs)
-	for i := range jobs {
-		wg.Go(func() {
-			errs[i] = tools.TransformImage(context.Background(), in, header, filepath.Join(dir, "out-"+strconv.Itoa(i)+".webp"), UserAvatar)
-		})
-	}
-	wg.Wait()
+	errs := testutil.Concurrent(jobs, func(i int) error {
+		return tools.TransformImage(t.Context(), in, header, filepath.Join(dir, "out-"+strconv.Itoa(i)+".webp"), UserAvatar)
+	})
 	close(stop)
 	<-sampled
 	for i, err := range errs {
@@ -97,7 +92,7 @@ func TestImageJobsNeverExceedTheLimit(t *testing.T) {
 			t.Errorf("job %d: %v", i, err)
 		}
 	}
-	if got := peak.Load(); got > slots || got < slots {
+	if got := peak.Load(); got != slots {
 		t.Fatalf("peak live ffmpeg children = %d, want exactly %d", got, slots)
 	}
 	if tools.images.running() != 0 || tools.images.queued() != 0 {
@@ -110,9 +105,7 @@ func fullLimiter(t *testing.T, tools *Tools, slots, maxWaiting int) {
 	t.Helper()
 	tools.images = newJobLimiter(slots, maxWaiting)
 	for range slots {
-		if err := tools.images.acquire(context.Background()); err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, tools.images.acquire(context.Background()))
 	}
 }
 
@@ -127,16 +120,15 @@ func waitQueued(t *testing.T, l *jobLimiter, n int) {
 	}
 }
 
-func TestCancelledImageWaiterLeavesTheQueue(t *testing.T) {
+func TestFullImageQueueFailsFast(t *testing.T) {
 	tools := testTools(t)
 	dir := t.TempDir()
 	in := largePNG(t, tools, dir, 64, 64)
 	header, err := ValidateImageFile(in, ContentTypePNG, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	fullLimiter(t, tools, 1, 2)
+	testutil.NoError(t, err)
+	fullLimiter(t, tools, 1, 1)
 
+	// A cancelled job leaves no file and immediately frees its waiting place.
 	ctx, cancel := context.WithCancel(context.Background())
 	out := filepath.Join(dir, "cancelled.webp")
 	done := make(chan error, 1)
@@ -158,27 +150,10 @@ func TestCancelledImageWaiterLeavesTheQueue(t *testing.T) {
 		t.Fatal("the cancelled job ran ffmpeg")
 	}
 
-	// The slot it never took is still there for the next job.
-	tools.images.release()
-	if err := tools.TransformImage(context.Background(), in, header, out, UserAvatar); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestFullImageQueueFailsFast(t *testing.T) {
-	tools := testTools(t)
-	dir := t.TempDir()
-	in := largePNG(t, tools, dir, 64, 64)
-	header, err := ValidateImageFile(in, ContentTypePNG, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	fullLimiter(t, tools, 1, 1)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	waiter := make(chan error, 1)
-	go func() { waiter <- tools.TransformImage(ctx, in, header, filepath.Join(dir, "waiter.webp"), UserAvatar) }()
+	go func() {
+		waiter <- tools.TransformImage(t.Context(), in, header, filepath.Join(dir, "waiter.webp"), UserAvatar)
+	}()
 	waitQueued(t, tools.images, 1)
 
 	start := time.Now()
@@ -199,9 +174,7 @@ func TestFullImageQueueFailsFast(t *testing.T) {
 
 	// Released, the queued job runs.
 	tools.images.release()
-	if err := <-waiter; err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, <-waiter)
 }
 
 func largeJPEG(t *testing.T, tools *Tools, dir string) string {
@@ -213,9 +186,7 @@ func largeJPEG(t *testing.T, tools *Tools, dir string) string {
 	// generate bypasses the full limiter: it is test setup, not a job.
 	ctx, cancel := context.WithTimeout(WithoutImageLimit(context.Background()), time.Minute)
 	defer cancel()
-	if err := tools.runFFmpegQuiet(ctx, []string{"-f", "lavfi", "-i", "testsrc2=s=320x180", "-frames:v", "1", "-update", "1", path}, time.Minute, Process{}); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, tools.runFFmpegQuiet(ctx, []string{"-f", "lavfi", "-i", "testsrc2=s=320x180", "-frames:v", "1", "-update", "1", path}, time.Minute, Process{}))
 	return path
 }
 
@@ -238,7 +209,6 @@ func TestPosterHoldsOneImageSlotAndBypassSkipsTheLimit(t *testing.T) {
 	// With one free slot, a poster that tries several candidates takes it
 	// once and never queues behind itself.
 	tools.images.release()
-	tools.images.maxWaiting = 0
 	black := testVideo(t, tools, t.TempDir(), "color=c=black:s=320x240:r=30:d=3")
 	if poster, err := tools.ExtractPoster(context.Background(), black, dir, PosterOptions{DurationMs: 3000}); err != nil || poster == nil {
 		t.Fatalf("multi-candidate poster: %v %v", poster, err)

@@ -263,6 +263,45 @@ type Values struct {
 	GameIdentification GameIdentification
 }
 
+func (v *Values) section(section Section) sectionValue {
+	switch section {
+	case SectionAuth:
+		return &v.Auth
+	case SectionOIDC:
+		return &v.OIDC
+	case SectionAppearance:
+		return &v.Appearance
+	case SectionTranscoding:
+		return &v.Transcoding
+	case SectionUploadLimits:
+		return &v.UploadLimits
+	case SectionLimits:
+		return &v.Limits
+	case SectionGameIdentification:
+		return &v.GameIdentification
+	}
+	panic("config: unknown section " + string(section))
+}
+
+func (values *Values) setSection(resolved sectionValue) {
+	switch v := resolved.(type) {
+	case *Auth:
+		values.Auth = *v
+	case *OIDC:
+		values.OIDC = v.Clone()
+	case *Appearance:
+		values.Appearance = v.Clone()
+	case *Transcoding:
+		values.Transcoding = v.Clone()
+	case *UploadLimits:
+		values.UploadLimits = *v
+	case *Limits:
+		values.Limits = v.Clone()
+	case *GameIdentification:
+		values.GameIdentification = v.Clone()
+	}
+}
+
 // Clone returns a deep copy.
 func (v Values) Clone() Values {
 	v.OIDC = v.OIDC.Clone()

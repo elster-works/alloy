@@ -1,13 +1,10 @@
 import type { ComponentProps } from "@solidjs/web"
 import {
-  Menu,
   MenuContent,
   MenuItem,
   MenuItemIndicator,
-  MenuRadioGroup,
   MenuRadioItem,
   MenuSeparator,
-  MenuTrigger,
 } from "@ui-sdk/solid/menu"
 import { omit } from "solid-js"
 
@@ -17,28 +14,17 @@ import {
   type PopupAnchor,
 } from "@/ui/components/popover"
 import { CheckIcon } from "@/ui/icons"
-import { cn } from "@/ui/lib/utils"
-
-type ClassProp = { class?: string }
-
-function DropdownMenu(props: ComponentProps<typeof Menu>) {
-  return <Menu {...props} />
-}
-
-function DropdownMenuTrigger(props: ComponentProps<typeof MenuTrigger>) {
-  return <MenuTrigger {...props} />
-}
+import { styledProps } from "@/ui/lib/styled"
+import { cn, type WithClass } from "@/ui/lib/utils"
 
 function DropdownMenuContent(
-  props: Omit<
-    ComponentProps<typeof MenuContent>,
-    "class" | "anchor" | "container"
-  > &
-    ClassProp & {
-      anchor?: PopupAnchor
-      /** Renders the menu into this element, like the player while fullscreen. */
-      portalContainer?: ComponentProps<typeof MenuContent>["container"]
-    },
+  props: WithClass<
+    Omit<ComponentProps<typeof MenuContent>, "anchor" | "container">
+  > & {
+    anchor?: PopupAnchor
+    /** Renders the menu into this element, like the player while fullscreen. */
+    portalContainer?: ComponentProps<typeof MenuContent>["container"]
+  },
 ) {
   const rest = omit(
     props,
@@ -74,10 +60,9 @@ function DropdownMenuContent(
 
 /** `onSelect` runs when the item is chosen, by pointer or keyboard. */
 function DropdownMenuItem(
-  props: Omit<ComponentProps<typeof MenuItem>, "class" | "onClick"> &
-    ClassProp & {
-      variant?: "default" | "destructive"
-    },
+  props: WithClass<Omit<ComponentProps<typeof MenuItem>, "onClick">> & {
+    variant?: "default" | "destructive"
+  },
 ) {
   const rest = omit(props, "class", "variant")
   return (
@@ -122,12 +107,8 @@ function ItemCheck() {
   )
 }
 
-function DropdownMenuRadioGroup(props: ComponentProps<typeof MenuRadioGroup>) {
-  return <MenuRadioGroup {...props} />
-}
-
 function DropdownMenuRadioItem(
-  props: Omit<ComponentProps<typeof MenuRadioItem>, "class"> & ClassProp,
+  props: WithClass<ComponentProps<typeof MenuRadioItem>>,
 ) {
   const rest = omit(props, "class", "children")
   return (
@@ -139,23 +120,19 @@ function DropdownMenuRadioItem(
 }
 
 function DropdownMenuSeparator(
-  props: Omit<ComponentProps<typeof MenuSeparator>, "class"> & ClassProp,
+  props: WithClass<ComponentProps<typeof MenuSeparator>>,
 ) {
-  const rest = omit(props, "class")
-  return (
-    <MenuSeparator
-      class={cn("-mx-1 my-1 h-px bg-border", props.class)}
-      {...rest}
-    />
-  )
+  return <MenuSeparator {...styledProps(props, "-mx-1 my-1 h-px bg-border")} />
 }
 
 export {
-  DropdownMenu,
+  Menu as DropdownMenu,
+  MenuRadioGroup as DropdownMenuRadioGroup,
+  MenuTrigger as DropdownMenuTrigger,
+} from "@ui-sdk/solid/menu"
+export {
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
-  DropdownMenuTrigger,
 }

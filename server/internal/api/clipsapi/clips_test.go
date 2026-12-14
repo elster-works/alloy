@@ -1,6 +1,7 @@
 package clipsapi_test
 
 import (
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -19,34 +20,24 @@ func clipPath(id string, suffix ...string) string {
 	return "/api/v1/clips/" + id + strings.Join(suffix, "")
 }
 
-func expectError(t *testing.T, res *testutil.Response, status int, code, operationID string) {
-	t.Helper()
-	res.Expect(t, status)
-	spectest.Check(t, res, operationID)
-	if got := res.ErrorCode(); got != code {
-		t.Fatalf("error code %q, want %q: %s", got, code, res.Body)
-	}
-}
-
 func TestGetClip(t *testing.T) {
 	f := newFixture(t)
-	owner, ownerClient := f.user(testutil.UserOptions{})
-	_, otherClient := f.user(testutil.UserOptions{})
-	_, adminClient := f.user(testutil.UserOptions{Role: "admin"})
-	disabled, disabledClient := f.user(testutil.UserOptions{Status: "disabled"})
-	mentioned := testutil.CreateUser(t, f.pool, testutil.UserOptions{})
-	anon := f.anon()
+	owner, ownerClient := f.NewUser(testutil.UserOptions{})
+	_, otherClient := f.NewUser(testutil.UserOptions{})
+	_, adminClient := f.NewUser(testutil.UserOptions{Role: "admin"})
+	disabled, disabledClient := f.NewUser(testutil.UserOptions{Status: "disabled"})
+	mentioned := testutil.CreateUser(t, f.Pool, testutil.UserOptions{})
+	anon := f.NewBrowser()
 
 	public := f.clip(clipSeed{Author: owner.ID, Title: "public"})
-	f.exec(`insert into clip_mention (clip_id, mentioned_user_id) values ($1, $2)`, public, mentioned.ID)
+	f.Exec(`insert into clip_mention (clip_id, mentioned_user_id) values ($1, $2)`, public, mentioned.ID)
 	unlisted := f.clip(clipSeed{Author: owner.ID, Privacy: clips.PrivacyUnlisted})
 	private := f.clip(clipSeed{Author: owner.ID, Privacy: clips.PrivacyPrivate})
 	processing := f.clip(clipSeed{Author: owner.ID, Status: clips.StatusProcessing, Unpublished: true})
 	byDisabled := f.clip(clipSeed{Author: disabled.ID})
 
 	res := spectest.Check(t, anon.Get(clipPath(public)).Expect(t, http.StatusOK), "getClip")
-	var body clips.Clip
-	res.JSON(t, &body)
+	body := testutil.ReadJSON[clips.Clip](t, res)
 	if body.ID != public || body.Mentions == nil || len(*body.Mentions) != 1 || (*body.Mentions)[0].ID != mentioned.ID {
 		t.Fatalf("clip = %+v", body)
 	}
@@ -83,7 +74,7 @@ func TestGetClip(t *testing.T) {
 			}
 		})
 	}
-	expectError(t, anon.Get(clipPath("not-a-uuid")), 400, "validation_failed", "getClip")
+	spectest.CheckError(t, anon.Get(clipPath("not-a-uuid")), "getClip", 400, "validation_failed")
 
 	// One statement anonymous; the session lookup adds one.
 	if n := f.statements(func() { anon.Get(clipPath(public)).Expect(t, 200) }); n != 1 {
@@ -96,29 +87,29 @@ func TestGetClip(t *testing.T) {
 
 func TestUpdateClip(t *testing.T) {
 	f := newFixture(t)
-	owner, ownerClient := f.user(testutil.UserOptions{})
-	_, otherClient := f.user(testutil.UserOptions{})
-	_, adminClient := f.user(testutil.UserOptions{Role: "admin"})
-	disabled, disabledClient := f.user(testutil.UserOptions{Status: "disabled"})
-	friend := testutil.CreateUser(t, f.pool, testutil.UserOptions{})
+	owner, ownerClient := f.NewUser(testutil.UserOptions{})
+	_, otherClient := f.NewUser(testutil.UserOptions{})
+	_, adminClient := f.NewUser(testutil.UserOptions{Role: "admin"})
+	disabled, disabledClient := f.NewUser(testutil.UserOptions{Status: "disabled"})
+	friend := testutil.CreateUser(t, f.Pool, testutil.UserOptions{})
 	gameID := f.game("Custom Game", "custom-game")
 
 	id := f.clip(clipSeed{Author: owner.ID, Privacy: clips.PrivacyPrivate, Unpublished: true})
-	f.exec(`insert into clip_tag (clip_id, tag) values ($1, 'old')`, id)
+	f.Exec(`insert into clip_tag (clip_id, tag) values ($1, 'old')`, id)
 	sub := f.hub.Subscribe(owner.ID)
 	defer sub.Close()
 
+	title := strings.Repeat("😀", 50) // 100 UTF-16 code units
 	body := map[string]any{
-		"title":            "  New title  ",
+		"title":            "\u0085" + title + "\u3000",
 		"description":      "  hello  ",
 		"gameId":           strings.ToUpper(gameID),
 		"mentionedUserIds": []string{strings.ToUpper(friend.ID), friend.ID, owner.ID, missingID},
 		"tags":             []string{"#Ace", "ace", "Clutch!", "#"},
 	}
 	res := spectest.Check(t, ownerClient.Do("PATCH", clipPath(id), spectest.Request(t, "updateClip", body)).Expect(t, 200), "updateClip")
-	var got clips.Clip
-	res.JSON(t, &got)
-	if got.Title != "New title" || got.Description == nil || *got.Description != "hello" ||
+	got := testutil.ReadJSON[clips.Clip](t, res)
+	if got.Title != title || got.Description == nil || *got.Description != "hello" ||
 		got.GameID == nil || *got.GameID != gameID || got.Game == nil || *got.Game != "Custom Game" ||
 		got.GameRef == nil || strings.Join(got.Tags, ",") != "ace,clutch" ||
 		got.Mentions == nil || len(*got.Mentions) != 1 || (*got.Mentions)[0].ID != friend.ID {
@@ -134,7 +125,7 @@ func TestUpdateClip(t *testing.T) {
 		"description": "   ", "gameId": nil, "mentionedUserIds": []string{}, "tags": []string{},
 	}).Expect(t, 200)
 	res.JSON(t, &got)
-	if got.Title != "New title" || got.Description != nil || got.GameID != nil || got.Game != nil ||
+	if got.Title != title || got.Description != nil || got.GameID != nil || got.Game != nil ||
 		len(got.Tags) != 0 || len(*got.Mentions) != 0 {
 		t.Fatalf("cleared clip = %+v", got)
 	}
@@ -184,7 +175,7 @@ func TestUpdateClip(t *testing.T) {
 
 	for name, body := range map[string]any{
 		"blank title":      map[string]any{"title": "   "},
-		"long title":       map[string]any{"title": strings.Repeat("x", 101)},
+		"long title":       map[string]any{"title": title + "x"},
 		"null title":       map[string]any{"title": nil},
 		"null description": map[string]any{"description": nil},
 		"long description": map[string]any{"description": strings.Repeat("x", 2001)},
@@ -198,31 +189,31 @@ func TestUpdateClip(t *testing.T) {
 		"null mentions":    map[string]any{"mentionedUserIds": nil},
 	} {
 		t.Run(name, func(t *testing.T) {
-			expectError(t, ownerClient.Do("PATCH", clipPath(id), body), 400, "validation_failed", "updateClip")
+			spectest.CheckError(t, ownerClient.Do("PATCH", clipPath(id), body), "updateClip", 400, "validation_failed")
 		})
 	}
-	expectError(t, ownerClient.Do("PATCH", clipPath(id), map[string]any{"gameId": missingID}), 400, "bad_request", "updateClip")
-	expectError(t, ownerClient.Do("PATCH", clipPath("x"), map[string]any{}), 400, "validation_failed", "updateClip")
-	expectError(t, f.anon().Do("PATCH", clipPath(id), map[string]any{}), 401, "unauthorized", "updateClip")
-	expectError(t, otherClient.Do("PATCH", clipPath(id), map[string]any{"title": "x"}), 403, "forbidden", "updateClip")
+	spectest.CheckError(t, ownerClient.Do("PATCH", clipPath(id), map[string]any{"gameId": missingID}), "updateClip", 400, "bad_request")
+	spectest.CheckError(t, ownerClient.Do("PATCH", clipPath("x"), map[string]any{}), "updateClip", 400, "validation_failed")
+	spectest.CheckError(t, f.NewBrowser().Do("PATCH", clipPath(id), map[string]any{}), "updateClip", 401, "unauthorized")
+	spectest.CheckError(t, otherClient.Do("PATCH", clipPath(id), map[string]any{"title": "x"}), "updateClip", 403, "forbidden")
 	ownClip := f.clip(clipSeed{Author: disabled.ID})
-	expectError(t, disabledClient.Do("PATCH", clipPath(ownClip), map[string]any{"title": "x"}), 403, "forbidden", "updateClip")
-	expectError(t, ownerClient.Do("PATCH", clipPath(missingID), map[string]any{"title": "x"}), 404, "not_found", "updateClip")
+	spectest.CheckError(t, disabledClient.Do("PATCH", clipPath(ownClip), map[string]any{"title": "x"}), "updateClip", 403, "forbidden")
+	spectest.CheckError(t, ownerClient.Do("PATCH", clipPath(missingID), map[string]any{"title": "x"}), "updateClip", 404, "not_found")
 }
 
 func TestDeleteClip(t *testing.T) {
 	f := newFixture(t)
-	owner, ownerClient := f.user(testutil.UserOptions{})
-	_, otherClient := f.user(testutil.UserOptions{})
-	_, adminClient := f.user(testutil.UserOptions{Role: "admin"})
+	owner, ownerClient := f.NewUser(testutil.UserOptions{})
+	_, otherClient := f.NewUser(testutil.UserOptions{})
+	_, adminClient := f.NewUser(testutil.UserOptions{Role: "admin"})
 
 	id := f.clip(clipSeed{Author: owner.ID})
-	dir := strings.TrimSuffix(queryValue[string](f, `select source_key from clip where id = $1`, id), "/source.mp4")
+	dir := strings.TrimSuffix(testutil.Value[string](t, f.Pool, `select source_key from clip where id = $1`, id), "/source.mp4")
 	thumbKey := dir + "/thumb-1.jpg"
-	f.exec(`update clip set thumb_key = $2, waveform_key = $3 where id = $1`, id, thumbKey, dir+"/waveform.m4a")
+	f.Exec(`update clip set thumb_key = $2, waveform_key = $3 where id = $1`, id, thumbKey, dir+"/waveform.m4a")
 	renditionKey := f.rendition(id, "720p60", true)
 	stagedKey := dir + "/upload.mp4"
-	f.exec(`insert into upload_ticket (owner_id, target_id, storage_key, content_type, expected_bytes, expires_at)
+	f.Exec(`insert into upload_ticket (owner_id, target_id, storage_key, content_type, expected_bytes, expires_at)
 		values ($1, $2, $3, 'video/mp4', 10, now() + interval '1 hour')`, owner.ID, id, stagedKey)
 	for _, key := range []string{dir + "/source.mp4", dir + "/orphan-run.mp4"} {
 		if _, err := f.storage.Clips.Put(key, strings.NewReader("bytes")); err != nil {
@@ -230,35 +221,29 @@ func TestDeleteClip(t *testing.T) {
 		}
 	}
 	// A file Alloy did not name is not queued.
-	if err := os.WriteFile(filepath.Join(f.storage.Clips.Root(), dir, "hand copied?.mp4"), []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, os.WriteFile(filepath.Join(f.storage.Clips.Root(), dir, "hand copied?.mp4"), []byte("x"), 0o644))
 	if _, err := f.storage.Thumbnails.Put(thumbKey, strings.NewReader("jpg")); err != nil {
 		t.Fatal(err)
 	}
 	sub := f.hub.Subscribe(owner.ID)
 	defer sub.Close()
 
-	expectError(t, otherClient.Do("DELETE", clipPath(id), nil), 403, "forbidden", "deleteClip")
+	spectest.CheckError(t, otherClient.Do("DELETE", clipPath(id), nil), "deleteClip", 403, "forbidden")
 	spectest.Check(t, ownerClient.Do("DELETE", clipPath(id), nil).Expect(t, 204), "deleteClip")
 
-	if n := queryValue[int](f, `select count(*) from clip where id = $1`, id); n != 0 {
+	if n := f.Count(`select count(*) from clip where id = $1`, id); n != 0 {
 		t.Fatal("clip row survived")
 	}
-	if n := queryValue[int](f, `select count(*) from upload_ticket where target_id = $1`, id); n != 0 {
+	if n := f.Count(`select count(*) from upload_ticket where target_id = $1`, id); n != 0 {
 		t.Fatal("upload ticket survived")
 	}
-	rows, err := f.pool.Query(t.Context(), `select namespace, storage_key, abort_upload from storage_deletion`)
-	if err != nil {
-		t.Fatal(err)
-	}
+	rows, err := f.Pool.Query(t.Context(), `select namespace, storage_key, abort_upload from storage_deletion`)
+	testutil.NoError(t, err)
 	queued := map[string]bool{}
 	for rows.Next() {
 		var ns, key string
 		var abort bool
-		if err := rows.Scan(&ns, &key, &abort); err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, rows.Scan(&ns, &key, &abort))
 		queued[ns+":"+key] = abort
 	}
 	want := map[string]bool{
@@ -269,34 +254,29 @@ func TestDeleteClip(t *testing.T) {
 		"clips:" + stagedKey:               true,
 		"thumbnails:" + thumbKey:           false,
 	}
-	if len(queued) != len(want) {
+	if !maps.Equal(queued, want) {
 		t.Fatalf("queued %v, want %v", queued, want)
-	}
-	for key, abort := range want {
-		if got, ok := queued[key]; !ok || got != abort {
-			t.Fatalf("queued %v, want %v", queued, want)
-		}
 	}
 	if e, ok := nextEvent(t, sub).(clips.QueueRemove); !ok || e.ID != id {
 		t.Fatalf("event = %#v", e)
 	}
-	_, _, mediaStopped := f.media.Snapshot()
+	_, mediaStopped := f.media.Snapshot()
 	if len(mediaStopped) != 1 || mediaStopped[0] != id {
 		t.Fatalf("media stopped for %v", mediaStopped)
 	}
 
-	expectError(t, ownerClient.Do("DELETE", clipPath(id), nil), 404, "not_found", "deleteClip")
+	spectest.CheckError(t, ownerClient.Do("DELETE", clipPath(id), nil), "deleteClip", 404, "not_found")
 	other := f.clip(clipSeed{Author: owner.ID, Status: clips.StatusPending, NoSource: true})
 	spectest.Check(t, adminClient.Do("DELETE", clipPath(other), nil).Expect(t, 204), "deleteClip")
-	expectError(t, ownerClient.Do("DELETE", clipPath("x"), nil), 400, "validation_failed", "deleteClip")
-	expectError(t, f.anon().Do("DELETE", clipPath(missingID), nil), 401, "unauthorized", "deleteClip")
+	spectest.CheckError(t, ownerClient.Do("DELETE", clipPath("x"), nil), "deleteClip", 400, "validation_failed")
+	spectest.CheckError(t, f.NewBrowser().Do("DELETE", clipPath(missingID), nil), "deleteClip", 401, "unauthorized")
 }
 
 func TestDismissClipFromQueue(t *testing.T) {
 	f := newFixture(t)
-	owner, ownerClient := f.user(testutil.UserOptions{})
-	_, adminClient := f.user(testutil.UserOptions{Role: "admin"})
-	disabled, disabledClient := f.user(testutil.UserOptions{Status: "disabled"})
+	owner, ownerClient := f.NewUser(testutil.UserOptions{})
+	_, adminClient := f.NewUser(testutil.UserOptions{Role: "admin"})
+	disabled, disabledClient := f.NewUser(testutil.UserOptions{Status: "disabled"})
 	idle := f.clip(clipSeed{Author: owner.ID})
 	active := f.clip(clipSeed{Author: owner.ID, Status: clips.StatusProcessing, Unpublished: true})
 	sub := f.hub.Subscribe(owner.ID)
@@ -306,10 +286,10 @@ func TestDismissClipFromQueue(t *testing.T) {
 	if e, ok := nextEvent(t, sub).(clips.QueueRemove); !ok || e.ID != idle {
 		t.Fatalf("idle dismissal event = %#v", e)
 	}
-	first := queryValue[time.Time](f, `select queue_dismissed_at from clip where id = $1`, idle)
+	first := testutil.Value[time.Time](t, f.Pool, `select queue_dismissed_at from clip where id = $1`, idle)
 	ownerClient.Do("POST", clipPath(idle, "/queue-dismissal"), nil).Expect(t, 204)
 	nextEvent(t, sub)
-	if again := queryValue[time.Time](f, `select queue_dismissed_at from clip where id = $1`, idle); !again.Equal(first) {
+	if again := testutil.Value[time.Time](t, f.Pool, `select queue_dismissed_at from clip where id = $1`, idle); !again.Equal(first) {
 		t.Fatalf("dismissal time moved from %v to %v", first, again)
 	}
 
@@ -318,18 +298,18 @@ func TestDismissClipFromQueue(t *testing.T) {
 		t.Fatalf("active dismissal event = %#v", e)
 	}
 
-	expectError(t, adminClient.Do("POST", clipPath(active, "/queue-dismissal"), nil), 404, "not_found", "dismissClipFromQueue")
-	expectError(t, ownerClient.Do("POST", clipPath(missingID, "/queue-dismissal"), nil), 404, "not_found", "dismissClipFromQueue")
-	expectError(t, ownerClient.Do("POST", clipPath("x", "/queue-dismissal"), nil), 400, "validation_failed", "dismissClipFromQueue")
-	expectError(t, f.anon().Do("POST", clipPath(idle, "/queue-dismissal"), nil), 401, "unauthorized", "dismissClipFromQueue")
+	spectest.CheckError(t, adminClient.Do("POST", clipPath(active, "/queue-dismissal"), nil), "dismissClipFromQueue", 404, "not_found")
+	spectest.CheckError(t, ownerClient.Do("POST", clipPath(missingID, "/queue-dismissal"), nil), "dismissClipFromQueue", 404, "not_found")
+	spectest.CheckError(t, ownerClient.Do("POST", clipPath("x", "/queue-dismissal"), nil), "dismissClipFromQueue", 400, "validation_failed")
+	spectest.CheckError(t, f.NewBrowser().Do("POST", clipPath(idle, "/queue-dismissal"), nil), "dismissClipFromQueue", 401, "unauthorized")
 	own := f.clip(clipSeed{Author: disabled.ID})
-	expectError(t, disabledClient.Do("POST", clipPath(own, "/queue-dismissal"), nil), 403, "forbidden", "dismissClipFromQueue")
+	spectest.CheckError(t, disabledClient.Do("POST", clipPath(own, "/queue-dismissal"), nil), "dismissClipFromQueue", 403, "forbidden")
 }
 
 func TestReannounceClip(t *testing.T) {
 	f := newFixture(t)
-	owner, ownerClient := f.user(testutil.UserOptions{})
-	_, adminClient := f.user(testutil.UserOptions{Role: "admin"})
+	owner, ownerClient := f.NewUser(testutil.UserOptions{})
+	_, adminClient := f.NewUser(testutil.UserOptions{Role: "admin"})
 	id := f.clip(clipSeed{Author: owner.ID})
 
 	f.hooks.SetResult(2)
@@ -341,13 +321,13 @@ func TestReannounceClip(t *testing.T) {
 	}
 
 	f.hooks.SetResult(0)
-	expectError(t, adminClient.Do("POST", clipPath(missingID, "/reannounce"), nil), 409, "conflict", "reannounceClip")
-	expectError(t, adminClient.Do("POST", clipPath("x", "/reannounce"), nil), 400, "validation_failed", "reannounceClip")
-	expectError(t, ownerClient.Do("POST", clipPath(id, "/reannounce"), nil), 403, "forbidden", "reannounceClip")
-	expectError(t, f.anon().Do("POST", clipPath(id, "/reannounce"), nil), 401, "unauthorized", "reannounceClip")
+	spectest.CheckError(t, adminClient.Do("POST", clipPath(missingID, "/reannounce"), nil), "reannounceClip", 409, "conflict")
+	spectest.CheckError(t, adminClient.Do("POST", clipPath("x", "/reannounce"), nil), "reannounceClip", 400, "validation_failed")
+	spectest.CheckError(t, ownerClient.Do("POST", clipPath(id, "/reannounce"), nil), "reannounceClip", 403, "forbidden")
+	spectest.CheckError(t, f.NewBrowser().Do("POST", clipPath(id, "/reannounce"), nil), "reannounceClip", 401, "unauthorized")
 	// Three per minute per IP.
 	res := adminClient.Do("POST", clipPath(id, "/reannounce"), nil)
-	expectError(t, res, 429, "rate_limited", "reannounceClip")
+	spectest.CheckError(t, res, "reannounceClip", 429, "rate_limited")
 	if res.Header.Get("Retry-After") == "" {
 		t.Fatal("no Retry-After")
 	}

@@ -1,4 +1,10 @@
-import { api, ApiError, apiUrl, isApiError } from "@/api/client"
+import {
+  api,
+  ApiError,
+  apiErrorFromResponse,
+  apiUrl,
+  isApiError,
+} from "@/api/client"
 import type { CreateClipResponse } from "@/api/schema.gen"
 import { isAbortError } from "@/lib/error-message"
 
@@ -30,15 +36,8 @@ class UploadTransportError extends Error {
   }
 }
 
-function abortError(message = "Upload aborted"): DOMException {
-  return new DOMException(message, "AbortError")
-}
-
-export function throwIfAborted(
-  signal: AbortSignal | undefined,
-  message = "Upload aborted",
-): void {
-  if (signal?.aborted) throw abortError(message)
+function abortError(): DOMException {
+  return new DOMException("Upload aborted", "AbortError")
 }
 
 /**
@@ -52,7 +51,7 @@ export async function uploadClipSource(
   { clipId, ticket }: CreateClipResponse,
   body: Blob,
   onProgress: (loaded: number, total: number) => void,
-  signal?: AbortSignal,
+  signal: AbortSignal = new AbortController().signal,
 ): Promise<void> {
   const chunkSize = ticket.chunkSizeBytes
   const partCount = Math.max(1, Math.ceil(body.size / chunkSize))
@@ -60,16 +59,12 @@ export async function uploadClipSource(
   // One part failing for good stops the others still in flight.
   const parts = new AbortController()
   const stopParts = () => parts.abort()
-  signal?.addEventListener("abort", stopParts, { once: true })
-  const loadedByPart = Array.from({ length: partCount }, () => 0)
-  const report = () =>
-    onProgress(
-      loadedByPart.reduce((sum, loaded) => sum + loaded, 0),
-      body.size,
-    )
+  signal.addEventListener("abort", stopParts, { once: true })
+  let loaded = 0
 
   let completed = false
   try {
+    if (signal.aborted) throw abortError()
     let next = 0
     const worker = async () => {
       while (next < partCount) {
@@ -78,26 +73,22 @@ export async function uploadClipSource(
         const start = index * chunkSize
         const end = Math.min(start + chunkSize, body.size)
         const chunk = body.slice(start, end)
-        // Parts are addressed by number and the server replaces a part
-        // atomically, so a failed part is re-sent on the same ticket.
+        const url = apiUrl("uploadClipPart", {
+          path: { clipId, partNumber: index + 1 },
+        })
+        // Keep only this part's contribution to the total. Resending it
+        // replaces the old bytes, so reset its contribution on each try.
+        let previous = 0
+        const report = (bytes: number) => {
+          loaded += bytes - previous
+          previous = bytes
+          onProgress(loaded, body.size)
+        }
         await withTransientRetry(() => {
-          loadedByPart[index] = 0
-          report()
-          return uploadPart(
-            apiUrl("uploadClipPart", {
-              path: { clipId, partNumber: index + 1 },
-            }),
-            chunk,
-            expiresAtMs,
-            (loaded) => {
-              loadedByPart[index] = loaded
-              report()
-            },
-            parts.signal,
-          )
+          report(0)
+          return uploadPart(url, chunk, expiresAtMs, report, parts.signal)
         }, parts.signal)
-        loadedByPart[index] = end - start
-        report()
+        report(chunk.size)
       }
     }
     const workers = Array.from(
@@ -109,7 +100,7 @@ export async function uploadClipSource(
         }),
     )
     const results = await Promise.allSettled(workers)
-    throwIfAborted(signal)
+    if (signal.aborted) throw abortError()
     // Report the first real failure, not the aborts it caused in siblings.
     const failures = results.flatMap((result) =>
       result.status === "rejected" ? [result.reason] : [],
@@ -129,117 +120,60 @@ export async function uploadClipSource(
     if (!completed) void cancelUploadTicket(clipId)
     throw cause
   } finally {
-    signal?.removeEventListener("abort", stopParts)
+    signal.removeEventListener("abort", stopParts)
   }
 }
 
-function uploadPart(
+async function uploadPart(
   url: string,
   body: Blob,
   expiresAtMs: number,
   onProgress: (loaded: number) => void,
-  signal?: AbortSignal,
+  signal: AbortSignal,
 ): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
-    const xhr = new XMLHttpRequest()
-    let settled = false
-    const abortRequest = () => xhr.abort()
-    const settle = (fn: () => void) => {
-      if (settled) return
-      settled = true
-      signal?.removeEventListener("abort", abortRequest)
-      fn()
-    }
-
-    try {
-      // Same origin, so the session cookie goes along without withCredentials.
-      xhr.open("PUT", url)
-      xhr.setRequestHeader("Content-Type", "application/octet-stream")
-      xhr.setRequestHeader("Accept", "application/json")
-    } catch (cause) {
-      settle(() => reject(toError(cause, "Could not prepare upload request")))
-      return
-    }
-
-    xhr.upload.onprogress = (event) => {
-      if (event.lengthComputable) onProgress(event.loaded)
-    }
-    xhr.onload = () => {
-      if (xhr.status >= 200 && xhr.status < 300) {
-        settle(resolve)
-        return
-      }
-      settle(() => reject(apiErrorFromXhr(xhr)))
-    }
-    xhr.onerror = () =>
-      settle(() =>
-        reject(new UploadTransportError("Network error during upload")),
-      )
-    xhr.ontimeout = () =>
-      settle(() => reject(new UploadTransportError("Upload timed out")))
-    xhr.onabort = () => settle(() => reject(abortError()))
-    if (signal) {
-      if (signal.aborted) {
-        settle(() => reject(abortError()))
-        return
-      }
-      signal.addEventListener("abort", abortRequest, { once: true })
-    }
-    try {
-      xhr.timeout = ticketTimeoutMs(expiresAtMs)
-      xhr.send(body)
-    } catch (cause) {
-      settle(() => reject(toError(cause, "Could not start upload")))
-    }
-  })
-}
-
-/**
- * The `ApiError` for a non-2xx `XMLHttpRequest` answer, read the same way
- * the typed client reads a `fetch` response: the `{ error: { code, message,
- * details } }` envelope when there is one, else `http_<status>`.
- */
-function apiErrorFromXhr(xhr: XMLHttpRequest): ApiError {
-  let code = `http_${xhr.status}`
-  let message = xhr.statusText || `HTTP ${xhr.status}`
-  let details: unknown
+  if (signal.aborted) throw abortError()
+  const xhr = new XMLHttpRequest()
+  const abort = () => xhr.abort()
   try {
-    const payload: unknown = JSON.parse(xhr.responseText)
-    if (
-      typeof payload === "object" &&
-      payload !== null &&
-      "error" in payload &&
-      typeof payload.error === "object" &&
-      payload.error !== null &&
-      "code" in payload.error &&
-      typeof payload.error.code === "string"
-    ) {
-      const error = payload.error
-      code = payload.error.code
-      if ("message" in error && typeof error.message === "string") {
-        message = error.message || message
-      }
-      if ("details" in error) details = error.details
-    }
-  } catch {
-    // A proxy or crash answered without the JSON envelope.
+    // Same origin, so the session cookie goes along without withCredentials.
+    xhr.open("PUT", url)
+    xhr.setRequestHeader("Content-Type", "application/octet-stream")
+    xhr.setRequestHeader("Accept", "application/json")
+  } catch (cause) {
+    throw toError(cause, "Could not prepare upload request")
   }
-  const retryAfter = Number(xhr.getResponseHeader("Retry-After"))
-  return new ApiError(
-    xhr.status,
-    code,
-    message,
-    details,
-    Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : null,
-  )
+  signal.addEventListener("abort", abort, { once: true })
+  try {
+    await new Promise<void>((resolve, reject) => {
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable) onProgress(event.loaded)
+      }
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) resolve()
+        else reject(apiErrorFromResponse(xhr, xhr.responseText))
+      }
+      xhr.onerror = () =>
+        reject(new UploadTransportError("Network error during upload"))
+      xhr.ontimeout = () => reject(new UploadTransportError("Upload timed out"))
+      xhr.onabort = () => reject(abortError())
+      try {
+        xhr.timeout = ticketTimeoutMs(expiresAtMs)
+        xhr.send(body)
+      } catch (cause) {
+        reject(toError(cause, "Could not start upload"))
+      }
+    })
+  } finally {
+    signal.removeEventListener("abort", abort)
+  }
 }
 
 async function withTransientRetry<T>(
   run: () => Promise<T>,
-  signal?: AbortSignal,
+  signal: AbortSignal,
 ): Promise<T> {
   for (let attempt = 1; ; attempt += 1) {
-    throwIfAborted(signal)
+    if (signal.aborted) throw abortError()
     let delayMs = UPLOAD_RETRY_BASE_DELAY_MS * 2 ** (attempt - 1)
     try {
       return await run()
@@ -266,17 +200,18 @@ function isTransientUploadError(cause: unknown): boolean {
   return cause.status === 408 || cause.status === 429 || cause.status >= 500
 }
 
-function waitBeforeRetry(delayMs: number, signal?: AbortSignal): Promise<void> {
+function waitBeforeRetry(delayMs: number, signal: AbortSignal): Promise<void> {
   return new Promise<void>((resolve, reject) => {
+    if (signal.aborted) throw abortError()
     const onAbort = () => {
       clearTimeout(timer)
       reject(abortError())
     }
     const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort)
+      signal.removeEventListener("abort", onAbort)
       resolve()
     }, delayMs)
-    signal?.addEventListener("abort", onAbort, { once: true })
+    signal.addEventListener("abort", onAbort, { once: true })
   })
 }
 

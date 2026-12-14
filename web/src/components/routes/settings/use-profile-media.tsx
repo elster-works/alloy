@@ -1,8 +1,8 @@
-import type { Accessor } from "solid-js"
-import { createMemo, createSignal } from "solid-js"
+import { type Accessor, createSignal } from "solid-js"
 
 import { api } from "@/api/client"
 import { ImageCropDialog } from "@/components/media/image-crop-dialog"
+import { createImagePicker } from "@/components/media/image-file-picker"
 import { t } from "@/i18n"
 import { errorMessage } from "@/lib/error-message"
 import { refreshAfterWrite } from "@/lib/refresh-after-write"
@@ -11,17 +11,12 @@ import { currentUser, loadSession, setCurrentUser } from "@/lib/session"
 import { userImageSrc } from "@/lib/user-display"
 import { invalidateProfileIdentityCaches } from "@/lib/user-queries"
 
-import { MediaDropdownContent, type MediaKind } from "./profile-media-controls"
+export type MediaKind = "avatar" | "banner"
 
-// Profile settings only ever crop in "avatar" or "banner" mode.
 type ProfileMediaInput = {
   image: Accessor<string>
   banner: Accessor<string>
 }
-
-type ProfileMediaChange =
-  | { kind: "upload"; mode: MediaKind; blob: Blob }
-  | { kind: "remove"; mode: MediaKind }
 
 /**
  * Re-reads the session and every cached read that shows the user's name or
@@ -41,102 +36,23 @@ function applyToSession(mode: MediaKind, src: string | null): void {
   )
 }
 
-/**
- * Opens a dropdown at the pointer instead of under its trigger, so a menu on
- * a wide banner appears where it was clicked.
- */
-function createClickAnchor() {
-  const [open, setOpen] = createSignal(false)
-  let isOpen = false
-  let point = { x: 0, y: 0 }
-  // Read on every position check, so it follows the last press.
-  const anchor = {
-    getBoundingClientRect: () =>
-      DOMRect.fromRect({ x: point.x, y: point.y, width: 1, height: 1 }),
+async function writeMedia(
+  mode: MediaKind,
+  blob?: Blob,
+): Promise<string | null> {
+  if (blob) {
+    const user = await retryRateLimited(() =>
+      mode === "avatar"
+        ? api.putMyAvatar({ body: blob })
+        : api.putMyBanner({ body: blob }),
+    )
+    return mode === "avatar" ? user.image : user.banner
   }
-  return {
-    anchor,
-    open,
-    onOpenChange: (next: boolean) => {
-      isOpen = next
-      setOpen(next)
-    },
-    onTriggerPointerDown: (event: PointerEvent) => {
-      if (isOpen) return
-      point = { x: event.clientX, y: event.clientY }
-    },
-  }
-}
-
-export type ClickAnchor = ReturnType<typeof createClickAnchor>
-
-function createProfileMediaInputs(
-  onSelect: (file: File, mode: MediaKind) => void,
-) {
-  let avatarInput: HTMLInputElement | undefined
-  let bannerInput: HTMLInputElement | undefined
-
-  function openFilePicker(mode: MediaKind) {
-    const input = mode === "avatar" ? avatarInput : bannerInput
-    input?.click()
-  }
-
-  function handleFileSelect(input: HTMLInputElement, mode: MediaKind) {
-    const file = input.files?.[0]
-    if (!file) return
-    // Reset the input so the same file can be re-selected.
-    input.value = ""
-    onSelect(file, mode)
-  }
-
-  // Hidden file inputs — reused for avatar and banner.
-  const fileInputs = () => (
-    <>
-      <input
-        ref={(element) => (avatarInput = element)}
-        type="file"
-        accept="image/jpeg,image/png,image/webp"
-        class="hidden"
-        onChange={(e) => handleFileSelect(e.currentTarget, "avatar")}
-      />
-      <input
-        ref={(element) => (bannerInput = element)}
-        type="file"
-        accept="image/jpeg,image/png,image/webp"
-        class="hidden"
-        onChange={(e) => handleFileSelect(e.currentTarget, "banner")}
-      />
-    </>
-  )
-
-  return { fileInputs, openFilePicker }
-}
-
-function changeFailure(change: ProfileMediaChange): string {
-  if (change.kind === "upload") return t("Upload failed")
-  return change.mode === "avatar"
-    ? t("Couldn't remove avatar")
-    : t("Couldn't remove banner")
-}
-
-async function runChange(change: ProfileMediaChange): Promise<string | null> {
-  if (change.kind === "upload") {
-    const user =
-      change.mode === "avatar"
-        ? await retryRateLimited(() => api.putMyAvatar({ body: change.blob }))
-        : await retryRateLimited(() => api.putMyBanner({ body: change.blob }))
-    return change.mode === "avatar" ? user.image : user.banner
-  }
-  if (change.mode === "avatar") await api.deleteMyAvatar()
+  if (mode === "avatar") await api.deleteMyAvatar()
   else await api.deleteMyBanner()
   return null
 }
 
-/**
- * All profile media state and writes: avatar/banner uploads (with crop),
- * removals, the hidden file inputs, and the per-zone change/remove dropdown
- * menus.
- */
 export function useProfileMedia(input: ProfileMediaInput) {
   // The shown avatar and banner: the inputs, overridden by a write's result
   // until the inputs change. The result is the only truth if the refresh
@@ -148,13 +64,8 @@ export function useProfileMedia(input: ProfileMediaInput) {
   const [cropFile, setCropFile] = createSignal<File | null>(null)
   const [cropMode, setCropMode] = createSignal<MediaKind>("avatar")
   const [uploading, setUploading] = createSignal(false)
-  const [failure, setFailure] = createSignal<{
-    change: ProfileMediaChange
-    cause: unknown
-  } | null>(null)
-  const bannerAnchor = createClickAnchor()
-  const avatarAnchor = createClickAnchor()
-  const { fileInputs, openFilePicker } = createProfileMediaInputs(
+  const [error, setError] = createSignal<string | null>(null)
+  const { fileInput, openFilePicker } = createImagePicker<MediaKind>(
     (file, mode) => {
       setCropMode(mode)
       setCropFile(file)
@@ -162,60 +73,42 @@ export function useProfileMedia(input: ProfileMediaInput) {
   )
 
   /** Rejects when the write fails, after recording the failure. */
-  async function change(next: ProfileMediaChange): Promise<void> {
+  async function change(mode: MediaKind, blob?: Blob): Promise<void> {
     if (uploading()) return
     setUploading(true)
-    setFailure(null)
+    setError(null)
     try {
-      const src = await runChange(next)
-      if (next.mode === "avatar") setImage(src ?? "")
+      const src = await writeMedia(mode, blob)
+      if (mode === "avatar") setImage(src ?? "")
       else setBanner(src ?? "")
-      applyToSession(next.mode, src)
+      applyToSession(mode, src)
       // The write already saved; a failed refresh must not leave the crop
       // dialog open so Apply uploads the same image again.
       void refreshAfterWrite("profile", refreshProfile)
     } catch (cause) {
-      setFailure({ change: next, cause })
+      const fallback = blob
+        ? t("Upload failed")
+        : mode === "avatar"
+          ? t("Couldn't remove avatar")
+          : t("Couldn't remove banner")
+      setError(errorMessage(cause, fallback))
       throw cause
     } finally {
       setUploading(false)
     }
   }
 
-  const error = createMemo(() => {
-    const failed = failure()
-    return failed
-      ? errorMessage(failed.cause, changeFailure(failed.change))
-      : null
-  })
-
-  function mediaMenu(kind: MediaKind) {
-    return (
-      <MediaDropdownContent
-        anchor={kind === "avatar" ? avatarAnchor.anchor : bannerAnchor.anchor}
-        kind={kind}
-        onUpload={() => openFilePicker(kind)}
-        onRemove={() =>
-          void change({ kind: "remove", mode: kind }).catch(() => {})
-        }
-      />
-    )
-  }
-
   const inputs = () => (
     <>
-      {fileInputs()}
+      {fileInput()}
       <ImageCropDialog
         file={cropFile()}
         mode={cropMode()}
-        open={cropFile() !== null}
         applying={uploading()}
-        onOpenChange={(open: boolean) => {
-          if (!open) setCropFile(null)
-        }}
-        onApply={async (result: { blob: Blob }) => {
+        onCancel={() => setCropFile(null)}
+        onApply={async (blob) => {
           // Rejects on failure, so the crop dialog stays open with the error.
-          await change({ kind: "upload", mode: cropMode(), blob: result.blob })
+          await change(cropMode(), blob)
           setCropFile(null)
         }}
       />
@@ -223,12 +116,10 @@ export function useProfileMedia(input: ProfileMediaInput) {
   )
 
   return {
-    avatarAnchor,
-    bannerAnchor,
     inputs,
     error,
     hasBanner: () => !!userImageSrc(banner()),
-    mediaMenu,
+    remove: (mode: MediaKind) => void change(mode).catch(() => {}),
     openFilePicker,
     profileBanner: banner,
     profileImage: image,

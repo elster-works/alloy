@@ -53,12 +53,6 @@ export function UploadedClipCard(props: {
 }) {
   const card = createMemo(() => toClipCardData(props.row))
   const source = () => librarySourceForPrivacy(props.row.privacy)
-  const thumbnail = () =>
-    props.transfer?.thumbUrl ??
-    props.transfer?.thumbFallbackUrl ??
-    card().thumbnail
-  const thumbnailBlurHash = () =>
-    props.transfer?.thumbBlurHash ?? card().thumbnailBlurHash
   const gameId = () => card().gameRef?.slug ?? null
   const renderGameLink = useClipCardGameLink(gameId)
   const gameUrl = () => {
@@ -72,18 +66,10 @@ export function UploadedClipCard(props: {
       <LibrarySourceTag source={current} />
     )
   })
-  const thumbnailSrcSet = () => {
-    const current = thumbnail()
-    if (current === props.transfer?.thumbUrl) {
-      return props.transfer?.thumbSrcSet ?? undefined
-    }
-    return current === card().thumbnail ? card().thumbnailSrcSet : undefined
-  }
   return (
     <ClipCard
       title={card().title}
       titleContent={<LibraryCardTitle title={card().title} />}
-      author=""
       game={card().game}
       gameIcon={card().gameRef?.iconUrl ?? card().gameRef?.logoUrl ?? null}
       gameHref={gameUrl()}
@@ -91,9 +77,15 @@ export function UploadedClipCard(props: {
       views={card().views}
       viewCount={card().viewCount}
       duration={clipCardDuration(props.row)}
-      thumbnail={thumbnail()}
-      thumbnailSrcSet={thumbnailSrcSet()}
-      thumbnailBlurHash={thumbnailBlurHash()}
+      thumbnail={props.transfer?.thumbUrl ?? card().thumbnail}
+      thumbnailSrcSet={
+        props.transfer?.thumbUrl
+          ? (props.transfer.thumbSrcSet ?? undefined)
+          : card().thumbnailSrcSet
+      }
+      thumbnailBlurHash={
+        props.transfer?.thumbBlurHash ?? card().thumbnailBlurHash
+      }
       fallbackSeed={card().fallbackSeed}
       streamUrl={card().streamUrl}
       thumbnailLabel={t("Edit {title}", { title: card().title })}

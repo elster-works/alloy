@@ -5,6 +5,7 @@ import {
   Errored,
   lazy,
   Loading,
+  onSettled,
   Show,
   type Accessor,
 } from "solid-js"
@@ -13,10 +14,12 @@ import { HomeHeader } from "@/components/layout/home-header"
 import { HomeSidebar } from "@/components/layout/home-sidebar"
 import { MobileBottomNav } from "@/components/layout/mobile-bottom-nav"
 import { loadLibraryEditorPage } from "@/components/routes/library/load-library-editor-page"
-import { AppSearchProvider } from "@/components/search/app-search"
+import { appSearch } from "@/components/search/app-search"
 import { UploadFlow } from "@/components/upload/upload-flow"
-import { useWebUploadActionContext } from "@/components/upload/upload-flow-context"
-import { UploadFlowProvider } from "@/components/upload/upload-flow-controls"
+import {
+  useWebUploadActionContext,
+  UploadFlowProvider,
+} from "@/components/upload/upload-flow-controls"
 import { getClip } from "@/lib/clip-queries"
 import { animateWithMotionTokens } from "@/ui/lib/motion"
 
@@ -27,17 +30,10 @@ import { animateWithMotionTokens } from "@/ui/lib/motion"
  * themselves load on first open.
  */
 
-/**
- * Context providers around the `(app)` layout: `AppSearchProvider`
- * (components/search/app-search) and `UploadFlowProvider`
- * (components/upload/upload-flow-controls).
- */
 export function AppProviders(props: { children: JSX.Element }) {
-  return (
-    <AppSearchProvider>
-      <UploadFlowProvider>{props.children}</UploadFlowProvider>
-    </AppSearchProvider>
-  )
+  // Don't carry the header or library query across sign-outs.
+  onSettled(() => appSearch.reset)
+  return <UploadFlowProvider>{props.children}</UploadFlowProvider>
 }
 
 /**

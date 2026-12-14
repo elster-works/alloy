@@ -10,12 +10,12 @@ Core packages:
 - `internal/httpx` — route table, error model, JSON, validation, middleware,
   rate limits and client IP resolution.
 - `internal/db` — Postgres pool, migrations, and transaction and error helpers.
-- `internal/auth` — session store and cookies, request authentication, and the
-  passkey, recovery, OAuth and first-run setup flows.
+- `internal/auth` — tokens, sessions, cookies and request authentication.
 - `internal/env` — deploy-time environment, parsed once at startup; also fills
   unset variables from `.env` outside production.
+- `internal/jsonx` — JSON string encoding shared by HTTP responses and logs.
 - `internal/logx` — slog handler, human-readable or one JSON object per line.
-- `internal/work` — wakeable serial worker shared by background subsystems.
+- `internal/work` — serial workers and batched session and challenge expiry.
 - `internal/testutil` — per-test Postgres databases and HTTP fixtures.
 - `internal/spectest` — compares registered routes and recorded responses with
   `api/openapi.yaml`.
@@ -25,8 +25,8 @@ Domain packages:
 - `internal/accounts` — the signed-in user's own resources: avatar and banner,
   themes, storage usage, archive, bulk clip deletion and account deletion.
 - `internal/blurhash` — encodes and validates BlurHash placeholders.
-- `internal/clips` — clip read model: the Clip JSON, visibility rules, listing
-  building blocks and the upload-queue event hub.
+- `internal/clips` — clip reads, listings, shared metadata and mutation
+  rules, media requests, and the upload queue's event hub.
 - `internal/clipops` — changes to existing clips: updates, trims, re-encodes,
   deletion, views, re-announcements and queue dismissal.
 - `internal/clipops/clipopstest` — stand-ins for clipops collaborators in tests.
@@ -34,9 +34,10 @@ Domain packages:
   `ALLOY_*` default, then the value saved in Postgres.
 - `internal/cursor` — opaque list cursor codec.
 - `internal/games` — game catalogue resolved from SteamGridDB or authored by
-  admins, with artwork and name lookup.
+  admins, including artwork storage and name lookup.
 - `internal/identity` — accounts, usernames, sign-in methods and their rules,
   account state, passkeys, recovery keys, linked OIDC accounts and setup.
+- `internal/imageupload` — spools, validates and re-encodes profile images and game artwork.
 - `internal/media` — ffmpeg and ffprobe wrapper: probing, renditions, cuts,
   posters, thumbnails, BlurHashes, capability probes and remote image fetches.
 - `internal/mediaqueue` — clip media queue worker and the claim, heartbeat,
@@ -47,12 +48,12 @@ Domain packages:
   claim validation and the guarded avatar fetch.
 - `internal/profiles` — public profiles, listings, user search, blocks and the
   discovery reads that span clips, games and users.
+- `internal/remoteimage` — bounded downloads for game artwork and OIDC avatars.
 - `internal/storage` — filesystem object store under three roots, with a
   durable deletion ledger and quotas.
 - `internal/uploads` — clip upload lifecycle: tickets, resumable parts,
   finalize, expiry worker and the in-request media edits.
-- `internal/users` — public account shapes other domains embed, profile
-  assets, saved themes and account deletion.
+- `internal/users` — public user details embedded in other domains' responses.
 - `internal/web` — serves everything outside `/api`: the built web app's
   assets, static files and the app shell.
 - `internal/web/linkpreview` — Open Graph, Twitter and oEmbed-discovery tags
@@ -67,10 +68,6 @@ HTTP handler packages (`internal/api/*`):
 - `internal/api/adminapi` — admin games and runtime config, the transcoding
   capability probe, the game classifier's status, and public instance
   metadata.
-- `internal/api/adminapi/admingames` — stores admin-uploaded game artwork:
-  validates, re-encodes, writes it and points the game row at it.
-- `internal/api/adminapi/instance` — queries behind the public instance
-  operations.
 - `internal/api/adminusersapi` — user administration: accounts with storage
   use, role, status and quota changes, deletion, invites and recovery links.
 - `internal/api/authapi` — the sign-in surface: sessions, passkey and OIDC
@@ -84,6 +81,7 @@ HTTP handler packages (`internal/api/*`):
   storage, self-disable and reactivation, deletion and profile assets.
 - `internal/api/mediaapi` — the `media` tag: clip bytes, user and game image
   assets and the oEmbed document.
+- `internal/api/passkeys` — registration shared by sign-in and account security.
 - `internal/api/securityapi` — the signed-in user's sessions, passkeys,
   recovery key and linked OIDC accounts.
 - `internal/api/uploadsapi` — the clip upload lifecycle: create, parts,
@@ -103,16 +101,16 @@ Benchmark harness:
   runs; see `bench/README.md`.
 
 Domain packages form a DAG and never import `internal/api/...` or
-`internal/server`. Handlers live in `internal/api/<x>api`; each exposes
-`New(Deps) *API` and `(*API).Register(*httpx.Router)`, and `internal/server`
-wires them.
+`internal/server`. For each handler package in `internal/api/<x>api`,
+`internal/server` fills in the `API` struct and calls `Register` on it.
 
 ## Conventions
 
-**Routes.** Register every operation with its spec `operationId`:
+Register each route with its OpenAPI `operationId`.
 
 ```go
-r.Handle("getGame", "GET", "/games/{slug}", a.getGame, httpx.Use(a.sessions.BrowseGate(a.config.RequireAuthToBrowse)))
+public := httpx.Use(a.Sessions.BrowseGate(a.Config.RequireAuthToBrowse))
+r.Handle("getGame", "GET", "/games/{slug}", a.getGame, public)
 ```
 
 A test compares the registered operations with `api/openapi.yaml`, so the
@@ -130,11 +128,11 @@ spec exactly. Timestamps are `httpx.Time`. Lists are `httpx.NewPage` or
 `httpx.NewItems`; a nil slice must still encode as `[]`. PATCH bodies use
 `httpx.Optional[T]` to tell an absent field from `null`.
 
-**SQL.** Hand-written, next to the code that runs it, through pgx
-(`pool.Query`, `pgx.CollectRows`). No ORM and no query builder. Take a
-`db.Querier` when a function must work inside or outside a transaction; use
-`db.Tx` for transactions. Every session is UTC. Table `user` needs quoting.
-Multi-row reads are one query, not a loop.
+**SQL.** Write SQL directly with pgx, without an ORM or query builder. Keep
+queries next to the code that runs them. Read multiple rows in one query with
+`db.Collect` or `db.ForEach`. Use `db.Tx` for transactions and accept
+`db.Querier` to work inside or outside one. Sessions use UTC. Quote the
+`user` table name.
 
 **Concurrency.** One process owns request handling and the media queue, so
 in-process locks and rate limiters are correct. Pass `context.Context` from
@@ -183,7 +181,7 @@ needs cgo, so pass `CGO_ENABLED=1`; the dev shell sets `CGO_ENABLED=0` for
 normal builds. Tests that need a database call `testutil.DB(t)`, which clones
 a migrated template database per test and drops it afterwards; without a
 database URL the test is skipped. Handler tests build a router with only their
-own package's routes and drive it over HTTP with `testutil.Serve`.
+own package's routes and drive it over HTTP with `testutil.ServeSite`.
 
 ## Migrations
 

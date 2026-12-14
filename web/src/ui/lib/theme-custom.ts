@@ -1,6 +1,8 @@
 import type {
   SaveMyThemeRequest as UserThemeInput,
   UserTheme,
+  UserThemeColors,
+  UserThemeVariant,
 } from "@/api/schema.gen"
 import { t } from "@/i18n"
 import {
@@ -15,6 +17,7 @@ import {
   USER_THEME_VARIANT_ID_RE,
   type ContractJsonValue,
 } from "@/lib/contracts"
+import { fieldValues } from "@/lib/field-values"
 import { createLocalStorageDriver } from "@/ui/lib/local-storage"
 import {
   canonicalThemeColors,
@@ -23,10 +26,7 @@ import {
   opaqueThemeColor,
   THEME_APPEARANCES,
   THEME_COLOR_ROLES,
-  themeColorsFrom,
   type ThemeAppearance,
-  type ThemeColorOverrides,
-  type ThemeColorRole,
   type ThemeColors,
 } from "@/ui/lib/theme-colors"
 import type { ThemeFamily, ThemeVariant } from "@/ui/lib/theme-presets"
@@ -43,12 +43,8 @@ export const CUSTOM_THEMES_STORAGE_KEY = "alloy.themes"
 const THEME_FILE_VERSION = 2
 const THEME_SOURCE_MAX_BYTES = 256 * 1024
 
-export interface CustomThemeVariant {
-  /** Unique within its theme; the theme choice stores `<theme id>:<id>`. */
-  id: string
-  /** Null names it by its appearance, such as "Dark" or "Dark 2". */
-  name: string | null
-  appearance: ThemeAppearance
+/** Variant ids are local to each theme. A null name uses the appearance. */
+export type CustomThemeVariant = Omit<UserThemeVariant, "colors"> & {
   colors: ThemeColors
 }
 
@@ -64,23 +60,10 @@ export interface CustomTheme extends ThemeDraft {
   guided: boolean
 }
 
-export interface ThemeSource {
+interface ThemeSource {
   text: string
-  /** File name, used when the theme doesn't carry its own. */
+  /** File name for errors, or null for pasted JSON. */
   name: string | null
-}
-
-/** The exported file: versioned so the format can grow. */
-interface ThemeFile {
-  version: typeof THEME_FILE_VERSION
-  name: string
-  variants: ThemeFileVariant[]
-}
-
-interface ThemeFileVariant {
-  name?: string
-  appearance: ThemeAppearance
-  colors: ThemeColors
 }
 
 interface ThemeImport {
@@ -88,24 +71,9 @@ interface ThemeImport {
   errors: string[]
 }
 
-const customThemeStorage = createLocalStorageDriver(
-  CUSTOM_THEMES_STORAGE_KEY,
-  normalizeCustomThemes,
-)
-
-export function readCustomThemes(): readonly CustomTheme[] {
-  return customThemeStorage.read()
-}
-
-export function refreshCustomThemes(): readonly CustomTheme[] {
-  return customThemeStorage.refresh()
-}
-
-export function writeCustomThemes(
-  themes: readonly CustomTheme[],
-): readonly CustomTheme[] {
-  return customThemeStorage.write([...themes])
-}
+export const customThemeStorage = createLocalStorageDriver<
+  readonly CustomTheme[]
+>(CUSTOM_THEMES_STORAGE_KEY, normalizeCustomThemes)
 
 /** The account's copy of a theme, with any roles it predates derived. */
 export function customThemeFromAccount(theme: UserTheme): CustomTheme {
@@ -183,25 +151,22 @@ export function customThemeFamily(theme: CustomTheme): ThemeFamily {
       appearance: variant.appearance,
       colors: variant.colors,
     })),
-    custom: true,
+    custom: theme,
   }
 }
 
+/** Variant IDs stay local. Omit blank names so the editor can label them by appearance. */
 export function serializeThemeFile(theme: ThemeDraft): string {
-  const file: ThemeFile = {
+  const file = {
     version: THEME_FILE_VERSION,
     name: theme.name,
-    variants: theme.variants.map(themeFileVariant),
+    variants: theme.variants.map(({ name, appearance, colors }) => ({
+      name: name || undefined,
+      appearance,
+      colors,
+    })),
   }
   return `${JSON.stringify(file, null, 2)}\n`
-}
-
-/** Unnamed variants leave the name out, so it reads first when present. */
-function themeFileVariant(variant: CustomThemeVariant): ThemeFileVariant {
-  const { appearance, colors } = variant
-  return variant.name
-    ? { name: variant.name, appearance, colors }
-    : { appearance, colors }
 }
 
 /** Reads Alloy theme files, as `serializeThemeFile` writes them. */
@@ -211,7 +176,7 @@ export function importThemeSources(
   const themes: ThemeDraft[] = []
   const errors: string[] = []
   for (const source of sources) {
-    const result = parseThemeSource(source)
+    const result = parseThemeSource(source.text)
     if (isStringValue(result)) {
       errors.push(
         source.name
@@ -239,25 +204,19 @@ export function uniqueThemeName(
   }
 }
 
-function parseThemeSource(source: ThemeSource): ThemeDraft | string {
-  if (new Blob([source.text]).size > THEME_SOURCE_MAX_BYTES) {
+function parseThemeSource(text: string): ThemeDraft | string {
+  if (new Blob([text]).size > THEME_SOURCE_MAX_BYTES) {
     return t("Theme files can be at most 256 KB.")
   }
 
   let json: unknown
   try {
-    json = JSON.parse(source.text)
+    json = JSON.parse(text)
   } catch {
     return t("This isn't valid JSON.")
   }
   if (!isObjectRecord(json)) return t("Expected a theme object.")
   if (json.version === undefined) return t("Expected an Alloy theme.")
-  return parseAlloyThemeFile(json)
-}
-
-function parseAlloyThemeFile(
-  json: Record<string, ContractJsonValue>,
-): ThemeDraft | string {
   if (json.version !== THEME_FILE_VERSION) {
     return t("Unsupported theme file version.")
   }
@@ -295,7 +254,7 @@ function parseThemeVariants(
     if (isStringValue(colors)) return colors
     variants.push({
       id: newThemeVariantId(variants),
-      name: variantName(entry.name),
+      name: normalizeVariantName(entry.name),
       appearance,
       colors,
     })
@@ -304,7 +263,7 @@ function parseThemeVariants(
 }
 
 /** A trimmed name that fits, or null for one that's missing or blank. */
-function variantName(value: ContractJsonValue | undefined): string | null {
+export function normalizeVariantName(value: ContractJsonValue): string | null {
   if (!isStringValue(value)) return null
   return value.trim().slice(0, THEME_VARIANT_NAME_MAX_LENGTH).trim() || null
 }
@@ -325,7 +284,7 @@ function parseThemeColors(
     return t('"{value}" isn\'t a color.', { value: String(background) })
   }
 
-  const overrides: ThemeColorOverrides = {}
+  const overrides: UserThemeColors = {}
   for (const [key, color] of Object.entries(value)) {
     const role = THEME_COLOR_ROLES.find((candidate) => candidate === key)
     if (!role) return t('Unknown theme color "{key}".', { key })
@@ -355,9 +314,7 @@ function normalizeCustomThemes(value: unknown): CustomTheme[] {
 function normalizeCustomTheme(value: unknown): CustomTheme | null {
   if (!isObjectRecord(value)) return null
   const { id, name } = value
-  if (!isStringValue(id) || !USER_THEME_ID_RE.test(id)) {
-    return null
-  }
+  if (!isStringValue(id) || !USER_THEME_ID_RE.test(id)) return null
   if (!isStringValue(name) || !name.trim()) return null
 
   if (!Array.isArray(value.variants)) return null
@@ -391,19 +348,23 @@ function normalizeStoredVariants(
     ) {
       continue
     }
-    variants.push({ id, name: variantName(entry.name), appearance, colors })
+    variants.push({
+      id,
+      name: normalizeVariantName(entry.name),
+      appearance,
+      colors,
+    })
   }
   return variants
 }
 
 function normalizeStoredColors(value: ContractJsonValue): ThemeColors | null {
   if (!isObjectRecord(value)) return null
-  const stored = (role: ThemeColorRole) => {
+  const colors = fieldValues(THEME_COLOR_ROLES, (role) => {
     const color = value[role]
-    return isStringValue(color) && HEX_COLOR_RE.test(color) ? color : null
-  }
-  if (!THEME_COLOR_ROLES.every(stored)) return null
-  return themeColorsFrom((role) => stored(role) ?? "")
+    return isStringValue(color) && HEX_COLOR_RE.test(color) ? color : ""
+  })
+  return THEME_COLOR_ROLES.every((role) => colors[role]) ? colors : null
 }
 
 function randomHex(bytes: number): string {

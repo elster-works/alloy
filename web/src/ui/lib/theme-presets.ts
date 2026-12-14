@@ -1,5 +1,6 @@
 import type { ThemeAppearance, ThemeColors } from "@/ui/lib/theme-colors"
 
+import type { CustomTheme } from "./theme-custom"
 import { DARK_THEME_VARIANTS } from "./theme-presets-dark"
 import { LIGHT_THEME_VARIANTS } from "./theme-presets-light"
 
@@ -22,8 +23,8 @@ export interface ThemeFamily {
   label: string
   /** The first variant of each appearance is the one a whole-theme pick uses. */
   variants: readonly ThemeVariant[]
-  /** Made or imported by the user rather than bundled. */
-  custom: boolean
+  /** The saved theme behind this family, or null for a bundled one. */
+  custom: CustomTheme | null
 }
 
 const ALLOY_THEME_ID = "alloy"
@@ -84,7 +85,7 @@ function builtinTheme(
     id,
     label,
     variants: variantIds.map(presetVariant),
-    custom: false,
+    custom: null,
   }
 }
 

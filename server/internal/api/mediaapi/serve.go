@@ -1,9 +1,9 @@
 package mediaapi
 
 import (
+	"cmp"
 	"errors"
 	"io"
-	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -77,11 +77,6 @@ func serveRanged(w http.ResponseWriter, r *http.Request, f rangedFile) error {
 	lastModified := httpDate(obj.ModTime)
 	header := w.Header()
 	setMediaHeaders(header, f, lastModified)
-	contentType := f.contentType
-	if contentType == "" {
-		contentType = obj.ContentType
-	}
-
 	size := obj.Size
 	rangeHeader := r.Header.Get("Range")
 	if rangeHeader != "" && rangeHonoured(r.Header.Get("If-Range"), f.etag, lastModified) {
@@ -92,7 +87,7 @@ func serveRanged(w http.ResponseWriter, r *http.Request, f rangedFile) error {
 			return httpx.NewError(http.StatusRequestedRangeNotSatisfiable, "range_not_satisfiable", "Range not satisfiable")
 		case rangeSatisfiable:
 			length := end - start + 1
-			header["Content-Type"] = headerValue(contentType)
+			header["Content-Type"] = headerValue(cmp.Or(f.contentType, obj.ContentType))
 			header["Content-Range"] = headerValue("bytes " + strconv.FormatInt(start, 10) + "-" +
 				strconv.FormatInt(end, 10) + "/" + strconv.FormatInt(size, 10))
 			header["Content-Length"] = headerValue(strconv.FormatInt(length, 10))
@@ -105,17 +100,12 @@ func serveRanged(w http.ResponseWriter, r *http.Request, f rangedFile) error {
 					return nil // headers are out; nothing useful to send
 				}
 			}
-			httpx.Copy(w, r, obj.File, length) //nolint:errcheck // see sendBody
+			httpx.Copy(w, r, obj.File, length) //nolint:errcheck // see sendWhole
 			return nil
 		}
 	}
 
-	header["Content-Type"] = headerValue(contentType)
-	header["Content-Length"] = headerValue(strconv.FormatInt(size, 10))
-	w.WriteHeader(http.StatusOK)
-	if r.Method != http.MethodHead {
-		sendBody(w, r, obj)
-	}
+	sendWhole(w, r, obj, f.contentType)
 	return nil
 }
 
@@ -126,21 +116,27 @@ func setMediaHeaders(header http.Header, f rangedFile, lastModified string) {
 	header["Last-Modified"] = headerValue(lastModified)
 }
 
-// sendBody copies the whole file to the response. httpx.Copy moves the
-// write deadline every piece, so a client that stops reading is cut off,
-// and still sends each piece with sendfile. A copy error means the client
-// went away or stalled (or the file shrank underneath us); the headers are
-// out, so there is nothing to report and nothing worth logging. The
-// caller's deferred Close releases the descriptor either way.
-func sendBody(w http.ResponseWriter, r *http.Request, obj *storage.Object) {
-	httpx.Copy(w, r, obj.File, obj.Size) //nolint:errcheck
+// Copy reaches sendfile with rolling write deadlines. By the time a client
+// stalls or disconnects the headers are out, so only the deferred close remains.
+func sendWhole(w http.ResponseWriter, r *http.Request, obj *storage.Object, contentType string) {
+	h := w.Header()
+	h["Content-Type"] = headerValue(cmp.Or(contentType, obj.ContentType))
+	h["Content-Length"] = headerValue(strconv.FormatInt(obj.Size, 10))
+	w.WriteHeader(http.StatusOK)
+	if r.Method != http.MethodHead {
+		httpx.Copy(w, r, obj.File, obj.Size) //nolint:errcheck
+	}
+}
+
+func missingObject(err error) bool {
+	return errors.Is(err, storage.ErrNotFound) || errors.Is(err, storage.ErrKeyEscapesRoot)
 }
 
 // missing turns a failed Stat/Open into the response. Bytes that the row
 // promises but storage lacks are a 404 logged as an error; any other
 // failure is a 500.
 func missing(r *http.Request, key, message string, err error) error {
-	if errors.Is(err, storage.ErrNotFound) || errors.Is(err, storage.ErrKeyEscapesRoot) {
+	if missingObject(err) {
 		httpx.Logger(r.Context()).Error("bytes missing under "+key, "scope", "media")
 		return httpx.NotFound(message)
 	}
@@ -211,33 +207,18 @@ func parseRange(header string, size int64) (start, end int64, kind rangeKind) {
 	if !ok {
 		return 0, 0, rangeNone
 	}
-	dash := strings.IndexByte(spec, '-')
-	if dash < 0 {
+	startText, endText, ok := strings.Cut(spec, "-")
+	if !ok || (startText == "" && endText == "") || !allDigits(startText) || !allDigits(endText) {
 		return 0, 0, rangeNone
 	}
-	startText, endText := spec[:dash], spec[dash+1:]
-	if !allDigits(startText) || !allDigits(endText) {
-		return 0, 0, rangeNone
-	}
-	if startText == "" {
-		if endText == "" {
-			return 0, 0, rangeNone
-		}
-		suffix := saturatingParse(endText)
-		if suffix <= 0 {
-			return 0, 0, rangeUnsatisfiable
-		}
-		start = max(0, size-suffix)
-		end = size - 1
-		if start > end {
-			return 0, 0, rangeUnsatisfiable
-		}
-		return start, end, rangeSatisfiable
-	}
-	start = saturatingParse(startText)
 	end = size - 1
-	if endText != "" {
-		end = min(saturatingParse(endText), size-1)
+	if startText == "" {
+		start = max(0, size-saturatingParse(endText))
+	} else {
+		start = saturatingParse(startText)
+		if endText != "" {
+			end = min(end, saturatingParse(endText))
+		}
 	}
 	if start >= size || start > end {
 		return 0, 0, rangeUnsatisfiable
@@ -254,10 +235,8 @@ func allDigits(s string) bool {
 	return true
 }
 
+// The input contains only digits. On overflow ParseInt returns MaxInt64.
 func saturatingParse(digits string) int64 {
-	n, err := strconv.ParseInt(digits, 10, 64)
-	if err != nil {
-		return math.MaxInt64
-	}
+	n, _ := strconv.ParseInt(digits, 10, 64)
 	return n
 }

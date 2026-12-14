@@ -29,10 +29,6 @@ func quotaCheck(quotaBytes *int64, usedBytes, incomingBytes, reservedBytes int64
 	return nil
 }
 
-func clipStateConflict(status string) *httpx.Error {
-	return httpx.Conflict("Clip is already " + status).WithCode("clip_state_conflict")
-}
-
 func clipBusy(message string) *httpx.Error {
 	return httpx.Conflict(message).WithCode("clip_busy")
 }

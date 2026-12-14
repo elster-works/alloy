@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +19,8 @@ import (
 
 	"github.com/zekurio/alloy/server/internal/auth"
 	"github.com/zekurio/alloy/server/internal/httpx"
+	"github.com/zekurio/alloy/server/internal/identity"
+	"github.com/zekurio/alloy/server/internal/testutil"
 	"github.com/zekurio/alloy/server/internal/web/linkpreview"
 )
 
@@ -39,56 +42,50 @@ const testIndex = `<!doctype html>
 
 const secret = "TOP SECRET OUTSIDE DIST"
 
+// An empty type marks a file that cannot be fetched directly.
+var distFiles = map[string]struct{ body, contentType string }{
+	"/index.html":              {testIndex, ""},
+	"/logo.png":                {"PNG-LOGO", "image/png"},
+	"/logo.svg":                {"<svg>logo</svg>", "image/svg+xml"},
+	"/logo.svg.br":             {"BR-SVG", ""},
+	"/robots.txt":              {"User-agent: *", "text/plain; charset=utf-8"},
+	"/alloy-wordmark.svg":      {"<svg>wordmark</svg>", ""},
+	"/assets/app-abc123.js":    {strings.Repeat("console.log(1);", 100), "text/javascript; charset=utf-8"},
+	"/assets/app-abc123.js.br": {"BR-JS", ""},
+	"/assets/app-abc123.js.gz": {"GZ-JS!", ""},
+	"/assets/style-1.css":      {"body{}", "text/css; charset=utf-8"},
+	"/assets/style-1.css.gz":   {"GZ-CSS", ""},
+	"/assets/data.json":        {`{"a":1}`, "application/json; charset=utf-8"},
+	"/assets/page.html":        {"<p>x</p>", "text/html; charset=utf-8"},
+	"/assets/mod.mjs":          {"export{}", "text/javascript; charset=utf-8"},
+	"/assets/img.png":          {"PNG", "image/png"},
+	"/assets/img.jpg":          {"JPG", "image/jpeg"},
+	"/assets/img.jpeg":         {"JPEG", "image/jpeg"},
+	"/assets/icon.svg":         {"<svg/>", "image/svg+xml"},
+	"/assets/img.webp":         {"WEBP", "image/webp"},
+	"/assets/fav.ico":          {"ICO", "image/x-icon"},
+	"/assets/notes.txt":        {"notes", "text/plain; charset=utf-8"},
+	"/assets/font.woff2":       {"WOFF2", "font/woff2"},
+	"/assets/font.woff":        {"WOFF", "font/woff"},
+	"/assets/site.webmanifest": {"{}", "application/octet-stream"},
+	"/assets/blob.bin":         {"BIN", "application/octet-stream"},
+	"/assets/archive.tar.gz":   {"TARGZ", "application/octet-stream"},
+	"/assets/nested/deep-1.js": {"deep", "text/javascript; charset=utf-8"},
+}
+
 // writeDist builds a web build in a temporary directory, with a file beside
 // it that traversal attempts aim for.
 func writeDist(t testing.TB) string {
 	t.Helper()
 	root := t.TempDir()
 	dist := filepath.Join(root, "dist")
-	files := map[string]string{
-		"index.html":              testIndex,
-		"logo.png":                "PNG-LOGO",
-		"logo.svg":                "<svg>logo</svg>",
-		"logo.svg.br":             "BR-SVG",
-		"robots.txt":              "User-agent: *",
-		"alloy-wordmark.svg":      "<svg>wordmark</svg>",
-		"assets/app-abc123.js":    strings.Repeat("console.log(1);", 100),
-		"assets/app-abc123.js.br": "BR-JS",
-		"assets/app-abc123.js.gz": "GZ-JS!",
-		"assets/style-1.css":      "body{}",
-		"assets/style-1.css.gz":   "GZ-CSS",
-		"assets/data.json":        `{"a":1}`,
-		"assets/page.html":        "<p>x</p>",
-		"assets/mod.mjs":          "export{}",
-		"assets/img.png":          "PNG",
-		"assets/img.jpg":          "JPG",
-		"assets/img.jpeg":         "JPEG",
-		"assets/icon.svg":         "<svg/>",
-		"assets/img.webp":         "WEBP",
-		"assets/fav.ico":          "ICO",
-		"assets/notes.txt":        "notes",
-		"assets/font.woff2":       "WOFF2",
-		"assets/font.woff":        "WOFF",
-		"assets/site.webmanifest": "{}",
-		"assets/blob.bin":         "BIN",
-		"assets/archive.tar.gz":   "TARGZ",
-		"assets/nested/deep-1.js": "deep",
+	for route, file := range distFiles {
+		path := filepath.Join(dist, filepath.FromSlash(strings.TrimPrefix(route, "/")))
+		testutil.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		testutil.NoError(t, os.WriteFile(path, []byte(file.body), 0o644))
 	}
-	for name, content := range files {
-		path := filepath.Join(dist, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := os.WriteFile(filepath.Join(root, "secret.txt"), []byte(secret), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(filepath.Join(dist, "assets", "dir.js"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, os.WriteFile(filepath.Join(root, "secret.txt"), []byte(secret), 0o644))
+	testutil.NoError(t, os.Mkdir(filepath.Join(dist, "assets", "dir.js"), 0o755))
 	return dist
 }
 
@@ -101,16 +98,6 @@ func (f fakeClips) PreviewClip(_ context.Context, id string) (*linkpreview.Clip,
 	return f[id], nil
 }
 
-type fakeInstance struct {
-	gate   bool
-	config string
-}
-
-func (f *fakeInstance) RequireAuthToBrowse() bool { return f.gate }
-func (f *fakeInstance) PublicAuthConfig(context.Context) ([]byte, error) {
-	return []byte(f.config), nil
-}
-
 type fakeSessions struct{ data *auth.SessionData }
 
 func (f *fakeSessions) Get(*http.Request) (*auth.SessionData, error) { return f.data, nil }
@@ -120,35 +107,34 @@ const visibleID = "11111111-1111-1111-1111-111111111111"
 var visibleClip = &linkpreview.Clip{
 	ID: visibleID, Title: `</title><script>alert("x")</script> $& $1`, AuthorUsername: "zek",
 	Game:      &linkpreview.Game{Slug: "cs2", Name: "Counter-Strike 2"},
-	MediaKind: "video", Width: 1920, Height: 1080, ThumbKey: "thumb",
-	SourceKey: "src", SourceContentType: "video/mp4", SourceCodecs: "avc1.64002a",
+	MediaKind: "video", Width: 1920, Height: 1080, ThumbVersion: "thumb",
+	PlaybackVersion: "src", PlaybackContentType: "video/mp4", PlaybackCodecs: "avc1.64002a",
 }
 
 type fixture struct {
 	dist     string
 	web      *Web
-	instance *fakeInstance
+	config   identity.PublicAuthConfig
 	sessions *fakeSessions
 	server   *httptest.Server
 	client   *http.Client
 }
 
-const testConfig = `{"setupRequired":false,"name":"</script><script>x()</script>","sep":"a` + " " + `b` + " " + `c","dollar":"$&"}`
+const providerName = "</script><script>x()</script> a\u2028b\u2029c $&"
 
 func newFixture(t testing.TB) *fixture {
 	t.Helper()
 	f := &fixture{
 		dist:     writeDist(t),
-		instance: &fakeInstance{config: testConfig},
+		config:   identity.PublicAuthConfig{OIDC: &identity.PublicOIDCConfig{DisplayName: providerName}},
 		sessions: &fakeSessions{},
 	}
 	w, err := New(Options{
 		Dir: f.dist, Production: true, PublicServerURL: "https://alloy.example/ignored/path",
-		Clips: fakeClips{visibleID: visibleClip}, Instance: f.instance, Sessions: f.sessions,
+		Clips: fakeClips{visibleID: visibleClip}, Sessions: f.sessions,
+		PublicAuthConfig: func() identity.PublicAuthConfig { return f.config },
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	f.web = w
 
 	router := httpx.NewRouter("/api/v1")
@@ -189,21 +175,15 @@ type response struct {
 func (f *fixture) do(t testing.TB, method, path string, header ...string) response {
 	t.Helper()
 	req, err := http.NewRequest(method, f.server.URL+path, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	for i := 0; i+1 < len(header); i += 2 {
 		req.Header.Set(header[i], header[i+1])
 	}
 	res, err := f.client.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	defer res.Body.Close()
 	body, err := io.ReadAll(res.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	return response{res.StatusCode, res.Header, string(body)}
 }
 
@@ -211,15 +191,11 @@ func (f *fixture) do(t testing.TB, method, path string, header ...string) respon
 func (f *fixture) raw(t *testing.T, target string) response {
 	t.Helper()
 	conn, err := net.Dial("tcp", f.server.Listener.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	defer conn.Close()
 	fmt.Fprintf(conn, "GET %s HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n", target)
 	res, err := http.ReadResponse(bufio.NewReader(conn), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	defer res.Body.Close()
 	body, _ := io.ReadAll(res.Body)
 	return response{res.StatusCode, res.Header, string(body)}
@@ -232,71 +208,34 @@ func assertNotFound(t *testing.T, label string, r response) {
 	}
 }
 
-func TestContentTypes(t *testing.T) {
-	f := newFixture(t)
-	for path, want := range map[string]string{
-		"/assets/page.html":        "text/html; charset=utf-8",
-		"/assets/style-1.css":      "text/css; charset=utf-8",
-		"/assets/app-abc123.js":    "text/javascript; charset=utf-8",
-		"/assets/mod.mjs":          "text/javascript; charset=utf-8",
-		"/assets/data.json":        "application/json; charset=utf-8",
-		"/assets/img.png":          "image/png",
-		"/assets/img.jpg":          "image/jpeg",
-		"/assets/img.jpeg":         "image/jpeg",
-		"/assets/icon.svg":         "image/svg+xml",
-		"/assets/img.webp":         "image/webp",
-		"/assets/fav.ico":          "image/x-icon",
-		"/assets/notes.txt":        "text/plain; charset=utf-8",
-		"/assets/font.woff2":       "font/woff2",
-		"/assets/font.woff":        "font/woff",
-		"/assets/site.webmanifest": "application/octet-stream",
-		"/assets/blob.bin":         "application/octet-stream",
-		"/assets/archive.tar.gz":   "application/octet-stream",
-		"/assets/nested/deep-1.js": "text/javascript; charset=utf-8",
-	} {
-		r := f.do(t, "GET", path)
-		content, _ := os.ReadFile(filepath.Join(f.dist, filepath.FromSlash(path)))
-		if r.status != 200 || r.header.Get("Content-Type") != want || r.body != string(content) {
-			t.Errorf("%s: got %d %q %q, want 200 %q", path, r.status, r.header.Get("Content-Type"), r.body, want)
-		}
-		if got := r.header.Get("Cache-Control"); got != "public, max-age=31536000, immutable" {
-			t.Errorf("%s: Cache-Control %q", path, got)
-		}
-		if got := r.header.Get("Content-Length"); got != fmt.Sprint(len(content)) {
-			t.Errorf("%s: Content-Length %q, want %d", path, got, len(content))
-		}
-		for _, absent := range []string{"ETag", "Last-Modified", "Accept-Ranges", "Content-Encoding"} {
-			if v := r.header.Get(absent); v != "" {
-				t.Errorf("%s: unexpected %s: %q", path, absent, v)
-			}
-		}
-	}
-
-	// Range and conditional headers are ignored.
-	r := f.do(t, "GET", "/assets/img.png", "Range", "bytes=0-1", "If-Modified-Since", "Mon, 01 Jan 2124 00:00:00 GMT", "If-None-Match", "*")
-	if r.status != 200 || r.body != "PNG" {
-		t.Errorf("conditional/range: got %d %q", r.status, r.body)
-	}
-}
-
 func TestEncodingNegotiation(t *testing.T) {
 	f := newFixture(t)
+	const script = "/assets/app-abc123.js"
+	identity := distFiles[script].body
 	cases := []struct {
 		path, accept, encoding, body string
 	}{
-		{"/assets/app-abc123.js", "", "", strings.Repeat("console.log(1);", 100)},
-		{"/assets/app-abc123.js", "gzip, deflate, br", "br", "BR-JS"},
-		{"/assets/app-abc123.js", "gzip", "gzip", "GZ-JS!"},
-		{"/assets/app-abc123.js", "BR", "br", "BR-JS"},
-		{"/assets/app-abc123.js", "br;q=0, gzip", "gzip", "GZ-JS!"},
-		{"/assets/app-abc123.js", "br;q=0.0, gzip;q=0", "", strings.Repeat("console.log(1);", 100)},
-		{"/assets/app-abc123.js", "br;q=0.001", "br", "BR-JS"},
-		{"/assets/app-abc123.js", "gzip;q=1, br;q=0.1", "br", "BR-JS"}, // q-values do not rank
-		{"/assets/app-abc123.js", "br; Q=0, gzip", "gzip", "GZ-JS!"},
-		{"/assets/app-abc123.js", "br;q=", "", strings.Repeat("console.log(1);", 100)},
-		{"/assets/app-abc123.js", "*", "", strings.Repeat("console.log(1);", 100)},
-		{"/assets/app-abc123.js", "identity", "", strings.Repeat("console.log(1);", 100)},
-		{"/assets/app-abc123.js", "br ;q=1", "", strings.Repeat("console.log(1);", 100)},
+		{script, "", "", identity},
+		{script, "gzip, deflate, br", "br", "BR-JS"},
+		{script, "gzip", "gzip", "GZ-JS!"},
+		{script, "BR", "br", "BR-JS"},
+		{script, "br;q=0, gzip", "gzip", "GZ-JS!"},
+		{script, "br;q=0.0, gzip;q=0", "", identity},
+		{script, "br;q=0.001", "br", "BR-JS"},
+		{script, "gzip;q=1, br;q=0.1", "br", "BR-JS"}, // q-values do not rank
+		{script, "br; Q=0, gzip", "gzip", "GZ-JS!"},
+		{script, "br;q=", "", identity},
+		{script, "*", "", identity},
+		{script, "identity", "", identity},
+		{script, "br ;q=1", "", identity},
+		{script, "br;level=1;q=0", "", identity},
+		{script, "br;q=0;q=1", "", identity},
+		{script, "br;q=1;q=0", "br", "BR-JS"},
+		{script, "br;q=abc", "br", "BR-JS"},
+		{script, "x-gzip", "", identity},
+		{script, "gzip;q=0, gzip", "gzip", "GZ-JS!"},
+		{script, "gzip ;q=1", "", identity},
+		{"/assets/style-1.css", " Gzip;q=0.5 ,BR;q=1", "gzip", "GZ-CSS"},
 		{"/assets/style-1.css", "br, gzip", "gzip", "GZ-CSS"},
 		{"/assets/style-1.css", "br", "", "body{}"},
 		{"/logo.svg", "br", "br", "BR-SVG"},
@@ -314,7 +253,7 @@ func TestEncodingNegotiation(t *testing.T) {
 			t.Errorf("%s: Vary %q", label, got)
 		}
 		// The content type is the requested file's, not the variant's.
-		if ct := r.header.Get("Content-Type"); ct != contentType(tc.path) {
+		if ct := r.header.Get("Content-Type"); ct != distFiles[tc.path].contentType {
 			t.Errorf("%s: Content-Type %q", label, ct)
 		}
 	}
@@ -327,10 +266,6 @@ func TestEncodingNegotiation(t *testing.T) {
 		t.Errorf("img.png Vary %q", got)
 	}
 
-	// A variant is not served on its own, but a .gz without a
-	// precompressible base is an ordinary file.
-	assertNotFound(t, "direct .br", f.do(t, "GET", "/assets/app-abc123.js.br"))
-	assertNotFound(t, "direct .gz", f.do(t, "GET", "/assets/style-1.css.gz"))
 	// In the build root only the fixed files are served; anything else is
 	// a page path.
 	if r := f.do(t, "GET", "/logo.svg.br"); r.status != 200 || !strings.Contains(r.body, "theme()") {
@@ -342,6 +277,8 @@ func TestAssetMisses(t *testing.T) {
 	f := newFixture(t)
 	for _, path := range []string{
 		"/assets/missing-1.js",
+		"/assets/app-abc123.js.br",
+		"/assets/style-1.css.gz",
 		"/assets/",
 		"/assets",
 		"/assets/dir.js",
@@ -395,9 +332,7 @@ func TestTraversal(t *testing.T) {
 		req := httptest.NewRequest("GET", "/", nil)
 		req.URL.Path = path
 		rec := httptest.NewRecorder()
-		if err := f.web.Serve(rec, req); err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, f.web.Serve(rec, req))
 		if rec.Code != 404 || rec.Body.String() != "404 Not Found" {
 			t.Errorf("Serve(%s) = %d %q", path, rec.Code, rec.Body.String())
 		}
@@ -406,17 +341,42 @@ func TestTraversal(t *testing.T) {
 
 func TestStaticFiles(t *testing.T) {
 	f := newFixture(t)
-	for path, want := range map[string]struct{ ct, body string }{
-		"/logo.png":    {"image/png", "PNG-LOGO"},
-		"/favicon.ico": {"image/png", "PNG-LOGO"},
-		"/logo.svg":    {"image/svg+xml", "<svg>logo</svg>"},
-		"/robots.txt":  {"text/plain; charset=utf-8", "User-agent: *"},
-	} {
+	check := func(path, source string) {
+		t.Helper()
 		r := f.do(t, "GET", path)
-		if r.status != 200 || r.header.Get("Content-Type") != want.ct || r.body != want.body || r.header.Get("Cache-Control") != "public, max-age=86400" {
-			t.Errorf("%s: got %d %q %q %q", path, r.status, r.header.Get("Content-Type"), r.header.Get("Cache-Control"), r.body)
+		want := distFiles[source]
+		if r.status != 200 || r.header.Get("Content-Type") != want.contentType || r.body != want.body {
+			t.Errorf("%s: got %d %q %q, want 200 %q %q", path, r.status, r.header.Get("Content-Type"), r.body, want.contentType, want.body)
+		}
+		cache := "public, max-age=86400"
+		if strings.HasPrefix(path, "/assets/") {
+			cache = "public, max-age=31536000, immutable"
+		}
+		if got := r.header.Get("Cache-Control"); got != cache {
+			t.Errorf("%s: Cache-Control %q, want %q", path, got, cache)
+		}
+		if got := r.header.Get("Content-Length"); got != fmt.Sprint(len(want.body)) {
+			t.Errorf("%s: Content-Length %q, want %d", path, got, len(want.body))
+		}
+		for _, absent := range []string{"ETag", "Last-Modified", "Accept-Ranges", "Content-Encoding"} {
+			if v := r.header.Get(absent); v != "" {
+				t.Errorf("%s: unexpected %s: %q", path, absent, v)
+			}
 		}
 	}
+	for path, file := range distFiles {
+		if file.contentType != "" {
+			check(path, path)
+		}
+	}
+	check("/favicon.ico", "/logo.png")
+
+	// Range and conditional headers are ignored.
+	r := f.do(t, "GET", "/assets/img.png", "Range", "bytes=0-1", "If-Modified-Since", "Mon, 01 Jan 2124 00:00:00 GMT", "If-None-Match", "*")
+	if r.status != 200 || r.body != "PNG" {
+		t.Errorf("conditional/range: got %d %q", r.status, r.body)
+	}
+
 	if got := f.do(t, "GET", "/robots.txt").header.Values("Vary"); strings.Join(got, ",") != "Origin,Accept-Encoding" {
 		t.Errorf("robots.txt Vary %q", got)
 	}
@@ -481,11 +441,14 @@ func TestShell(t *testing.T) {
 		if !strings.Contains(r.body, "<!-- alloy:head -->\n    <title>alloy</title>") {
 			t.Error("default head missing")
 		}
-		wantScript := `<script nonce="` + nonce + `">globalThis.__ALLOY_PUBLIC_CONFIG__=` +
-			`{"setupRequired":false,"name":"</script><script>x()</script>","sep":"a b c","dollar":"$&"}` +
-			`</script>` + "\n    " + `<script type="module"`
-		if !strings.Contains(r.body, wantScript) {
-			t.Errorf("bootstrap script missing:\n%s", r.body)
+		_, boot, ok := strings.Cut(r.body, `<script nonce="`+nonce+`">globalThis.__ALLOY_PUBLIC_CONFIG__=`)
+		raw, _, closed := strings.Cut(boot, "</script>\n    <script type=\"module\"")
+		if !ok || !closed || strings.ContainsAny(raw, "<\u2028\u2029") || !strings.Contains(raw, `> a\u2028b\u2029c $&`) {
+			t.Fatalf("missing or improperly escaped public config: %q", raw)
+		}
+		var cfg identity.PublicAuthConfig
+		if err := json.Unmarshal([]byte(raw), &cfg); err != nil || cfg.OIDC == nil || cfg.OIDC.DisplayName != providerName {
+			t.Errorf("public config did not round-trip: %s (%v)", raw, err)
 		}
 	}
 
@@ -566,7 +529,7 @@ func TestClipHead(t *testing.T) {
 
 func TestSignInGate(t *testing.T) {
 	f := newFixture(t)
-	f.instance.gate = true
+	f.config.RequireAuthToBrowse = true
 	cases := []struct {
 		path   string
 		status int
@@ -622,9 +585,7 @@ func TestHead(t *testing.T) {
 
 	// HEAD does not open the file: it still answers after the file is gone,
 	// while GET finds it missing.
-	if err := os.Remove(filepath.Join(f.dist, "assets", "img.png")); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, os.Remove(filepath.Join(f.dist, "assets", "img.png")))
 	if r := f.do(t, "HEAD", "/assets/img.png"); r.status != 200 || r.header.Get("Content-Length") != "3" {
 		t.Errorf("HEAD removed file: %d %q", r.status, r.header.Get("Content-Length"))
 	}
@@ -648,9 +609,7 @@ func TestMethods(t *testing.T) {
 		for _, path := range []string{"/", "/assets/app-abc123.js", "/logo.png", "/games/cs2/clips/" + visibleID, "/health"} {
 			req := httptest.NewRequest(method, path, nil)
 			rec := httptest.NewRecorder()
-			if err := f.web.Serve(rec, req); err != nil {
-				t.Fatal(err)
-			}
+			testutil.NoError(t, f.web.Serve(rec, req))
 			if rec.Code != 404 || rec.Body.String() != "404 Not Found" || rec.Header().Get("Content-Type") != "text/plain; charset=UTF-8" {
 				t.Errorf("%s %s: %d %q", method, path, rec.Code, rec.Body.String())
 			}
@@ -659,7 +618,10 @@ func TestMethods(t *testing.T) {
 }
 
 func TestNew(t *testing.T) {
-	deps := Options{Clips: fakeClips{}, Instance: &fakeInstance{}, Sessions: &fakeSessions{}}
+	deps := Options{
+		Clips: fakeClips{}, Sessions: &fakeSessions{},
+		PublicAuthConfig: func() identity.PublicAuthConfig { return identity.PublicAuthConfig{} },
+	}
 
 	w, err := New(deps)
 	if w != nil || err != nil {
@@ -678,9 +640,7 @@ func TestNew(t *testing.T) {
 
 	// A build without an assets directory still serves the shell.
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("<html></html>"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, os.WriteFile(filepath.Join(dir, "index.html"), []byte("<html></html>"), 0o644))
 	deps.Dir = dir
 	if w, err := New(deps); w == nil || err != nil {
 		t.Errorf("minimal build: %v %v", w, err)
@@ -688,10 +648,14 @@ func TestNew(t *testing.T) {
 }
 
 func TestCompileShell(t *testing.T) {
+	cfg := identity.PublicAuthConfig{OIDC: &identity.PublicOIDCConfig{DisplayName: "<"}}
+	data, err := json.Marshal(cfg)
+	testutil.NoError(t, err)
+	bootstrap := `<script nonce="N">globalThis.__ALLOY_PUBLIC_CONFIG__=` + string(data) + `</script>`
 	render := func(html, head string) string {
 		tpl := compileShell(html)
 		var buf bytes.Buffer
-		tpl.render(&buf, "N", []byte(head), []byte(`{"a":"<"}`))
+		testutil.NoError(t, tpl.render(&buf, "N", []byte(head), cfg))
 		return buf.String()
 	}
 	cases := []struct{ name, html, head, want string }{
@@ -701,52 +665,16 @@ func TestCompileShell(t *testing.T) {
 			"aHb<!-- alloy:head -->2<!-- /alloy:head -->"},
 		{"empty head keeps region", "<!-- alloy:head -->1<!-- /alloy:head -->", "", "<!-- alloy:head -->1<!-- /alloy:head -->"},
 		{"first bootstrap only", "<!-- alloy:bootstrap --><!-- alloy:bootstrap -->", "",
-			`<script nonce="N">globalThis.__ALLOY_PUBLIC_CONFIG__={"a":"<"}</script><!-- alloy:bootstrap -->`},
+			bootstrap + "<!-- alloy:bootstrap -->"},
 		{"bootstrap inside replaced head moves to the next one",
 			"<!-- alloy:head --><!-- alloy:bootstrap --><!-- /alloy:head -->|<!-- alloy:bootstrap -->", "H",
-			`H|<script nonce="N">globalThis.__ALLOY_PUBLIC_CONFIG__={"a":"<"}</script>`},
+			"H|" + bootstrap},
 		{"nonce everywhere, not in head", "__ALLOY_CSP_NONCE__<!-- alloy:head -->__ALLOY_CSP_NONCE__<!-- /alloy:head -->__ALLOY_CSP_NONCE____ALLOY_CSP_NONCE__", "__ALLOY_CSP_NONCE__",
 			"N__ALLOY_CSP_NONCE__NN"},
 	}
 	for _, tc := range cases {
 		if got := render(tc.html, tc.head); got != tc.want {
 			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
-		}
-	}
-}
-
-func TestAppendScriptJSON(t *testing.T) {
-	in := `{"a":"</script>","b":"` + "x y z" + `","c":"é>& "}`
-	want := `{"a":"</script>","b":"x y z","c":"é>& "}`
-	if got := string(AppendScriptJSON(nil, []byte(in))); got != want {
-		t.Errorf("got %q, want %q", got, want)
-	}
-	// Truncated sequences at the end are copied as is.
-	if got := string(AppendScriptJSON(nil, []byte{'a', 0xE2, 0x80})); got != "a\xE2\x80" {
-		t.Errorf("truncated: %q", got)
-	}
-}
-
-func TestAcceptedEncodings(t *testing.T) {
-	for header, want := range map[string][2]bool{
-		"":                    {false, false},
-		"br":                  {true, false},
-		"gzip, br":            {true, true},
-		" Gzip;q=0.5 ,BR;q=1": {true, true},
-		// The coding is not trimmed before ';'.
-		"gzip ;q=1, br":  {true, false},
-		"br;q=0":         {false, false},
-		"br;q=0.000":     {false, false},
-		"br;level=1;q=0": {false, false},
-		"br;q=0;q=1":     {false, false},
-		"br;q=1;q=0":     {true, false},
-		"br;q=abc":       {true, false},
-		"x-gzip":         {false, false},
-		"gzip;q=0, gzip": {false, true},
-	} {
-		br, gzip := acceptedEncodings(header)
-		if [2]bool{br, gzip} != want {
-			t.Errorf("acceptedEncodings(%q) = %v %v, want %v", header, br, gzip, want)
 		}
 	}
 }

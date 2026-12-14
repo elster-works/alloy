@@ -2,7 +2,6 @@ import { useNavigate } from "@solidjs/router"
 import type { JSX } from "@solidjs/web"
 import { createEffect, createSignal, onSettled, Show } from "solid-js"
 
-import { DeleteClipDialog } from "@/components/routes/library/library-delete-dialog"
 import { t } from "@/i18n"
 import { gameHref } from "@/lib/app-paths"
 import {
@@ -11,74 +10,48 @@ import {
 } from "@/lib/browser-storage"
 import { clipGameLabel } from "@/lib/clip-format"
 import { reannounceClip, type ClipRow } from "@/lib/clip-queries"
-import { clipThumbnailUrl } from "@/lib/clip-urls"
-import { recordClipViewBestEffort } from "@/lib/clip-view-tracking"
+import { clipThumbnail } from "@/lib/clip-urls"
 import { exitFullscreenBestEffort } from "@/lib/fullscreen"
-import { userAvatar } from "@/lib/user-display"
 import { DialogClose, DialogViewportContent } from "@/ui/components/dialog"
 import { GameIcon } from "@/ui/components/game-icon"
 import { useMediaQuery } from "@/ui/hooks/use-media-query"
 import { XIcon } from "@/ui/icons"
 import { cn } from "@/ui/lib/utils"
 
+import { DeleteClipDialog, useClipDelete } from "./clip-delete"
 import {
   clipBrowserDownloadActionSupported,
   startClipDownload,
 } from "./clip-download-button"
 import { ClipMentionsRow } from "./clip-mentions-row"
 import { ClipTitleWithVisibility, ClipVisibilityBadge } from "./clip-meta"
-import { ClipPlayer } from "./clip-player"
+import { ClipPlayer, clipPageAspectRatio } from "./clip-player"
 import { ClipTagsRow } from "./clip-tags-row"
+import type { ClipViewerBodyProps } from "./clip-viewer-dialog"
 import { ClipAuthorLink, MobileActionsRail } from "./clip-viewer-mobile-actions"
 import { renderHashtagTokens } from "./description-tokens"
 import { useClipAccess } from "./use-clip-access"
 import { useClipRetry } from "./use-clip-retry"
 import { useClipShare } from "./use-clip-share"
-import { useClipViewerDelete } from "./use-clip-viewer-delete"
 import { useVerticalPaging } from "./use-vertical-paging"
 
 const MOBILE_SWIPE_HINT_SEEN_KEY = "alloy.mobileClipSwipeHintSeen"
-/** Videos keep the 16:9 frame the desktop viewer uses. */
-const VIDEO_ASPECT_RATIO = 16 / 9
 /** Hides landscape overlays while the player hides its own controls. */
 const FADE_WITH_PLAYER_CHROME = cn(
   "transition-opacity duration-300",
   "group-has-[[data-chrome=hidden]]/viewer:pointer-events-none group-has-[[data-chrome=hidden]]/viewer:opacity-0",
 )
 
-interface MobileClipViewerBodyProps {
-  row: ClipRow
-  onDeleted?: () => void
-  prev?: ClipRow | null
-  next?: ClipRow | null
-  onNavigate: (entry: ClipRow) => void
-}
-
-function MobileClipViewerBody(props: MobileClipViewerBodyProps) {
+function MobileClipViewerBody(props: ClipViewerBodyProps & { row: ClipRow }) {
   const access = useClipAccess(() => props.row.authorId)
 
-  /* ---- derived ---- */
-  const handle = () => props.row.authorUsername
-  const avatar = () =>
-    userAvatar({
-      id: props.row.authorId,
-      username: props.row.authorUsername,
-      image: props.row.authorImage,
-    })
-  const avatarStyle = () => ({ background: avatar().bg, color: avatar().fg })
-
-  const share = useClipShare(() => ({
-    clipId: props.row.id,
-    gameSlug: props.row.gameRef?.slug ?? null,
-    title: props.row.title,
-    privacy: props.row.privacy,
-  }))
+  const share = useClipShare(() => props.row)
 
   /* ---- edit / delete ---- */
   const navigate = useNavigate()
-  const deleteFlow = useClipViewerDelete({
+  const deleteFlow = useClipDelete({
     row: () => props.row,
-    onDeleted: () => props.onDeleted?.(),
+    onDeleted: () => props.onDeleted(),
   })
   const retry = useClipRetry(() => props.row)
 
@@ -166,33 +139,11 @@ function MobileClipViewerBody(props: MobileClipViewerBodyProps) {
                   class="w-full outline-none"
                 >
                   <ClipPlayer
-                    clipId={props.row.id}
+                    row={props.row}
                     aspectRatio={clipPageAspectRatio(props.row)}
-                    playbackContentType={props.row.playbackContentType}
-                    sourceCodecs={props.row.sourceCodecs}
-                    sourceVersion={props.row.sourceVersion}
-                    renditions={props.row.renditions}
-                    durationMs={props.row.durationMs}
-                    thumbnail={clipThumbnail(props.row)}
-                    thumbnailBlurHash={props.row.thumbBlurHash}
-                    fallbackSeed={props.row.gameId ?? props.row.id}
-                    status={props.row.status}
-                    encodeProgress={props.row.encodeProgress}
-                    encodeStage={props.row.encodeStage}
-                    encodeTier={props.row.encodeTier}
-                    encodeTierIndex={props.row.encodeTierIndex}
-                    encodeTierCount={props.row.encodeTierCount}
-                    failureReason={props.row.failureReason}
-                    canRetry={retry.canRetry()}
-                    onRetry={retry.onRetry}
-                    retryPending={retry.retryPending()}
+                    retry={retry}
                     maxDisplayHeight="100cqh"
                     chromeSize="compact"
-                    onPlayThreshold={() =>
-                      recordClipViewBestEffort(props.row.id)
-                    }
-                    autoPlay
-                    enableHorizontalSeekShortcuts={false}
                     class={cn(
                       // Letterboxing inside the frame is black, as on desktop.
                       "bg-black data-[fullscreen=true]:rounded-none",
@@ -227,11 +178,7 @@ function MobileClipViewerBody(props: MobileClipViewerBodyProps) {
               )}
             >
               <ClipAuthorLink
-                handle={handle()}
-                avatar={avatar()}
-                avatarStyle={avatarStyle()}
-                author={handle()}
-                size="md"
+                row={props.row}
                 class="pointer-events-auto inline-flex shrink-0 items-center gap-2"
                 textClassName="text-base font-semibold text-white"
               />
@@ -277,10 +224,7 @@ function MobileClipViewerBody(props: MobileClipViewerBodyProps) {
                   : null
               }
               shareState={share.feedback().state}
-              shareError={(() => {
-                const feedback = share.feedback()
-                return feedback.state === "error" ? feedback.message : null
-              })()}
+              shareError={share.feedback().message ?? null}
               shareDisabled={props.row.privacy === "private"}
               iconSizeClassName={isLandscape() ? "size-6" : "size-7"}
               onShare={() => void share.share()}
@@ -324,26 +268,9 @@ function MobileClipViewerBody(props: MobileClipViewerBodyProps) {
         </div>
       </DialogViewportContent>
 
-      <DeleteClipDialog
-        open={deleteFlow.open()}
-        onOpenChange={deleteFlow.setOpen}
-        pending={deleteFlow.pending()}
-        error={deleteFlow.error()}
-        title={props.row.title}
-        onConfirm={deleteFlow.confirm}
-      />
+      <DeleteClipDialog flow={deleteFlow} />
     </>
   )
-}
-
-function clipThumbnail(row: ClipRow): string | null {
-  return row.thumbKey ? clipThumbnailUrl(row.id, row.thumbVersion) : null
-}
-
-function clipPageAspectRatio(row: ClipRow): number {
-  return row.mediaKind === "image" && row.width && row.height
-    ? row.width / row.height
-    : VIDEO_ASPECT_RATIO
 }
 
 /**
@@ -423,14 +350,6 @@ function ClipPageDetails(props: { row: ClipRow }) {
   const gameLabel = () => clipGameLabel(props.row)
   const gameIcon = () =>
     props.row.gameRef?.iconUrl ?? props.row.gameRef?.logoUrl ?? null
-  const avatar = () =>
-    userAvatar({
-      id: props.row.authorId,
-      username: props.row.authorUsername,
-      image: props.row.authorImage,
-    })
-  const avatarStyle = () => ({ background: avatar().bg, color: avatar().fg })
-
   return (
     <div
       class={cn(
@@ -465,11 +384,7 @@ function ClipPageDetails(props: { row: ClipRow }) {
       </Show>
 
       <ClipAuthorLink
-        handle={props.row.authorUsername}
-        avatar={avatar()}
-        avatarStyle={avatarStyle()}
-        author={props.row.authorUsername}
-        size="md"
+        row={props.row}
         class="inline-flex w-fit items-center gap-2"
         textClassName="text-foreground text-lg font-bold"
       />

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/zekurio/alloy/server/internal/testutil"
 )
 
 // startFlow builds the authorization URL and returns the callback the
@@ -54,6 +56,7 @@ func TestExchangeHappyPath(t *testing.T) {
 				"redirect_uri":          testRedirect,
 				"scope":                 "openid profile",
 				"state":                 cb.State,
+				"nonce":                 cb.Nonce,
 				"code_challenge":        CodeChallenge(cb.CodeVerifier),
 				"code_challenge_method": "S256",
 			}
@@ -61,9 +64,6 @@ func TestExchangeHappyPath(t *testing.T) {
 				if got := q.Get(k); got != v {
 					t.Errorf("auth param %s = %q, want %q", k, got, v)
 				}
-			}
-			if q.Get("nonce") != "nonce-1" {
-				t.Error("missing nonce")
 			}
 			if authURL.Path != "/authorize" {
 				t.Errorf("auth path %q", authURL.Path)
@@ -117,22 +117,6 @@ func TestExchangeSignatureAlgorithms(t *testing.T) {
 				t.Fatalf("Exchange: %v", err)
 			}
 		})
-	}
-}
-
-func TestExchangeWithNonce(t *testing.T) {
-	idp := newIdP(t)
-	c := New(idp.settings(), nil)
-	cb, authURL := startFlow(t, c, "nonce-1")
-	if authURL.Query().Get("nonce") != "nonce-1" {
-		t.Fatalf("nonce param missing")
-	}
-	idp.configure(func(cfg *idpConfig) {
-		cfg.verifier = cb.CodeVerifier
-		cfg.idClaims = map[string]any{"nonce": "nonce-1"}
-	})
-	if _, err := c.Exchange(context.Background(), cb); err != nil {
-		t.Fatalf("Exchange: %v", err)
 	}
 }
 
@@ -641,17 +625,12 @@ func TestConcurrentDiscoveryIsShared(t *testing.T) {
 	idp := newIdP(t)
 	idp.configure(func(cfg *idpConfig) { cfg.discoveryDelay = 100 * time.Millisecond })
 	c := New(idp.settings(), nil)
-	errs := make(chan error, 8)
-	for range 8 {
-		go func() {
-			_, err := c.AuthorizationURL(context.Background(), AuthRequest{State: "s"})
-			errs <- err
-		}()
-	}
-	for range 8 {
-		if err := <-errs; err != nil {
-			t.Fatal(err)
-		}
+	errs := testutil.Concurrent(8, func(int) error {
+		_, err := c.AuthorizationURL(t.Context(), AuthRequest{State: "s"})
+		return err
+	})
+	for _, err := range errs {
+		testutil.NoError(t, err)
 	}
 	if hits := idp.discoveryHits.Load(); hits != 1 {
 		t.Fatalf("discovery hits = %d, want 1", hits)

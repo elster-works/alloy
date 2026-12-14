@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/zekurio/alloy/server/internal/db"
 	"github.com/zekurio/alloy/server/internal/media"
 	"github.com/zekurio/alloy/server/internal/storage"
 )
@@ -23,7 +24,7 @@ type StorageUsage struct {
 // StorageUsage reads the bytes counted against the user's quota. quota is
 // the quota on the session's user row.
 func (s *Service) StorageUsage(ctx context.Context, userID string, quota *int64) (StorageUsage, error) {
-	used, err := storage.SourceStorageUsedBytes(ctx, s.pool, userID)
+	used, err := storage.SourceStorageUsedBytes(ctx, s.deps.Pool, userID)
 	if err != nil {
 		return StorageUsage{}, err
 	}
@@ -37,22 +38,18 @@ type DeletedClips struct {
 }
 
 // DeleteClips deletes up to limit of the user's clips, oldest first, one
-// after another through ClipDeleter. A clip deleted concurrently by someone
+// after another through the upload service. A clip deleted concurrently by someone
 // else still counts. HasMore says whether more clips existed beyond the
 // batch when it started.
 func (s *Service) DeleteClips(ctx context.Context, userID string, limit int) (DeletedClips, error) {
-	rows, err := s.pool.Query(ctx,
+	ids, err := db.Collect(ctx, s.deps.Pool, pgx.RowTo[string],
 		`select id from clip where author_id = $1 order by created_at, id limit $2`, userID, limit+1)
-	if err != nil {
-		return DeletedClips{}, fmt.Errorf("select clips: %w", err)
-	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
 		return DeletedClips{}, fmt.Errorf("select clips: %w", err)
 	}
 	batch := ids[:min(limit, len(ids))]
 	for _, id := range batch {
-		if _, err := s.clips.DeleteClipRowAndAssets(ctx, id); err != nil {
+		if _, err := s.deps.Uploads.DeleteClipRowAndAssets(ctx, id); err != nil {
 			return DeletedClips{}, fmt.Errorf("delete clip %s: %w", id, err)
 		}
 	}
@@ -77,17 +74,11 @@ type archiveEntry struct {
 // ends; the archive is then truncated, and the error is returned for the
 // log.
 func (s *Service) WriteClipsArchive(ctx context.Context, userID string, w io.Writer) error {
-	rows, err := s.pool.Query(ctx,
+	entries, err := db.Collect(ctx, s.deps.Pool, db.Scan(func(e *archiveEntry) []any {
+		return []any{&e.id, &e.title, &e.sourceKey, &e.sourceContentType}
+	}),
 		`select id, title, source_key, source_content_type from clip
 		 where author_id = $1 order by created_at, id`, userID)
-	if err != nil {
-		return fmt.Errorf("select clips: %w", err)
-	}
-	entries, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (archiveEntry, error) {
-		var e archiveEntry
-		err := row.Scan(&e.id, &e.title, &e.sourceKey, &e.sourceContentType)
-		return e, err
-	})
 	if err != nil {
 		return fmt.Errorf("select clips: %w", err)
 	}
@@ -100,7 +91,7 @@ func (s *Service) WriteClipsArchive(ctx context.Context, userID string, w io.Wri
 		if entry.sourceKey == nil || *entry.sourceKey == "" {
 			continue
 		}
-		object, err := s.storage.ForClipKey(*entry.sourceKey).Open(*entry.sourceKey)
+		object, err := s.deps.Storage.ForClipKey(*entry.sourceKey).Open(*entry.sourceKey)
 		if errors.Is(err, storage.ErrNotFound) {
 			continue
 		}

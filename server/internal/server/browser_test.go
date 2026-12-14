@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"github.com/zekurio/alloy/server/internal/testutil"
 )
 
 // TestBrowser runs the production web build against the same isolated
@@ -22,9 +24,7 @@ func TestBrowser(t *testing.T) {
 		}
 	}
 	web, err := filepath.Abs("../../../web")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	x := newE2E(t, map[string]string{"WEB_DIST_DIR": filepath.Join(web, "dist")})
 	owner := x.setupAdmin(t, "alice")
 	seedLibrary(t, x, owner)
@@ -37,9 +37,7 @@ func TestBrowser(t *testing.T) {
 		"ALLOY_E2E_SESSION="+sessionCookieOf(t, owner.c).Value,
 		"ALLOY_E2E_INPUTS="+inputs(t),
 	)
-	if err := cmd.Run(); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, cmd.Run())
 }
 
 // The matching screenshots straddle an entire page of private uploads.
@@ -72,7 +70,5 @@ func seedLibrary(t *testing.T, x *e2e, owner *account) {
 		select author_id, 'Practice ' || n, game_id, 'private', 'ready', media_kind,
 			now() - n * interval '1 minute', source_key, source_content_type, thumb_key, width, height
 		from first cross join generate_series(1, 100) n`, first)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 }

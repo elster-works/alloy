@@ -1,4 +1,3 @@
-import { useNavigate } from "@solidjs/router"
 import {
   createDeferred,
   createMemo,
@@ -6,7 +5,6 @@ import {
   Errored,
   Loading,
   Show,
-  type Accessor,
 } from "solid-js"
 
 import {
@@ -16,20 +14,22 @@ import {
   type TrimRange,
   useTrimPlayback,
 } from "@/components/clip-editor/use-trim-playback"
-import { ClipPlayer } from "@/components/clip/clip-player"
+import { DeleteClipDialog, useClipDelete } from "@/components/clip/clip-delete"
+import {
+  ClipPlayback,
+  clipPageAspectRatio,
+} from "@/components/clip/clip-player"
 import { useClipAccess } from "@/components/clip/use-clip-access"
 import { EmptyState } from "@/components/feedback/empty-state"
 import { t } from "@/i18n"
 import {
   type ClipRow,
-  deleteClip,
   getClip,
-  seedClipDetailInCache,
   trimClip,
   useClipEncodePolling,
 } from "@/lib/clip-queries"
+import { clipThumbnailUrl } from "@/lib/clip-urls"
 import { errorMessage } from "@/lib/error-message"
-import { librarySearchHref } from "@/lib/library-search"
 import { AppMain } from "@/ui/components/app-shell"
 import { Card } from "@/ui/components/card"
 import { LoadingState } from "@/ui/components/loading-state"
@@ -38,27 +38,22 @@ import { VideoOffIcon } from "@/ui/icons"
 
 import {
   ClipEditorDetails,
+  type ClipDetailsProps,
   useClipRowMetadataDraft,
 } from "./library-clip-editor-details"
 import {
   ClipEditorStage,
   useClipEditorMedia,
 } from "./library-clip-editor-media"
-import {
-  MobileClipEditor,
-  type MobileClipEditorDetails,
-} from "./library-clip-editor-mobile"
-import { DeleteClipDialog } from "./library-delete-dialog"
+import { MobileClipEditor } from "./library-clip-editor-mobile"
 import {
   BackToLibraryButton,
   LibraryEditorLeaveGuard,
 } from "./library-editor-shared"
 import {
-  leaveEditorWithoutPrompt,
   useLibraryEditorShortcuts,
   useLibraryEntryNavigation,
-  useLibrarySearch,
-  useNavigateToLibraryEntry,
+  type LibraryNavigation,
 } from "./library-entry-navigation"
 import {
   LibraryScreenshotEditor,
@@ -128,8 +123,7 @@ function LibraryClipEditorContent(props: { clipId: string }) {
             row={clip()}
             processing={processing()}
             mediaPending={mediaPending()}
-            prevEntry={navigation.prevEntry()}
-            nextEntry={navigation.nextEntry()}
+            navigation={navigation}
           />
         )}
       </Show>
@@ -141,18 +135,13 @@ function ClipEditorBody(props: {
   row: ClipRow
   processing: boolean
   mediaPending: boolean
-  prevEntry: ClipRow | null
-  nextEntry: ClipRow | null
+  navigation: LibraryNavigation
 }) {
   const row = () => props.row
   const isImage = () => props.row.mediaKind === "image"
   // Matches the app shell's mobile breakpoint (the bottom nav takes over
   // below md), so the touch editor and the mobile chrome appear together.
   const desktopLayout = useMediaQuery("(min-width: 768px)")
-  const navigation = {
-    prevEntry: () => props.prevEntry,
-    nextEntry: () => props.nextEntry,
-  }
   const access = useClipAccess(() => props.row.authorId)
   const canTrim = () => access.isOwner() && !props.processing && !isImage()
   const screenshot = useLibraryScreenshotEdit({
@@ -197,8 +186,8 @@ function ClipEditorBody(props: {
   const media = useClipEditorMedia(row, () => props.mediaPending)
   const deleteFlow = useClipDelete({
     row,
-    prevEntry: navigation.prevEntry,
-    nextEntry: navigation.nextEntry,
+    neighbor: () => props.navigation.next() ?? props.navigation.prev(),
+    onDeleted: (neighbor) => props.navigation.afterDelete(neighbor),
   })
 
   const metadata = useClipRowMetadataDraft(row)
@@ -207,13 +196,12 @@ function ClipEditorBody(props: {
   const hasUnsavedEdits = () => metadata.dirty() || mediaDirty()
 
   useLibraryEditorShortcuts({
-    prevEntry: navigation.prevEntry,
-    nextEntry: navigation.nextEntry,
+    navigation: props.navigation,
     hasUnsavedEdits,
     onDelete: () => {
       if (access.canManage()) deleteFlow.openDialog()
     },
-    togglePlayback: () => playback.togglePlayback(),
+    togglePlayback: playback.togglePlayback,
   })
 
   // Resolves true only when the trim was persisted, so callers that leave a
@@ -240,11 +228,15 @@ function ClipEditorBody(props: {
     }
   }
 
-  const details: MobileClipEditorDetails = {
+  const details: ClipDetailsProps = {
+    navigation: props.navigation,
+    get row() {
+      return props.row
+    },
     get canManage() {
       return access.canManage()
     },
-    onRequestDelete: () => deleteFlow.openDialog(),
+    onRequestDelete: deleteFlow.openDialog,
     get deleting() {
       return deleteFlow.pending()
     },
@@ -269,15 +261,11 @@ function ClipEditorBody(props: {
         when={desktopLayout() || isImage()}
         fallback={
           <MobileClipEditor
-            row={props.row}
             media={media}
             playback={playback}
             processing={props.processing}
-            canManage={access.canManage()}
             canTrim={canTrim()}
             initialTrim={initialTrim()}
-            prevEntry={navigation.prevEntry()}
-            nextEntry={navigation.nextEntry()}
             details={details}
           />
         }
@@ -292,33 +280,30 @@ function ClipEditorBody(props: {
                 playback={playback}
                 processing={props.processing}
                 canManage={access.canManage()}
-                prevEntry={navigation.prevEntry()}
-                nextEntry={navigation.nextEntry()}
+                navigation={props.navigation}
               />
             }
           >
             <Show
               when={props.row.status === "ready"}
               fallback={
-                <ClipPlayer
-                  clipId={props.row.id}
-                  aspectRatio={
-                    props.row.width && props.row.height
-                      ? props.row.width / props.row.height
-                      : undefined
-                  }
-                  playbackContentType={props.row.sourceContentType}
-                  sourceVersion={props.row.sourceVersion}
-                  status={props.row.status}
-                  failureReason={props.row.failureReason}
+                <ClipPlayback
+                  row={{
+                    id: props.row.id,
+                    playbackContentType: props.row.sourceContentType,
+                    sourceVersion: props.row.sourceVersion,
+                    status: props.row.status,
+                    failureReason: props.row.failureReason,
+                  }}
+                  poster={clipThumbnailUrl(props.row.id)}
+                  aspectRatio={clipPageAspectRatio(props.row)}
                 />
               }
             >
               <Show when={`${props.row.id}:${props.row.sourceVersion}`} keyed>
                 {(_source) => (
                   <LibraryScreenshotEditor
-                    prevEntry={navigation.prevEntry()}
-                    nextEntry={navigation.nextEntry()}
+                    navigation={props.navigation}
                     state={screenshot}
                     disabled={!access.isOwner() || props.processing}
                   />
@@ -328,84 +313,16 @@ function ClipEditorBody(props: {
           </Show>
 
           <Card role="complementary" class="min-w-0 self-stretch lg:min-h-0">
-            <ClipEditorDetails
-              row={props.row}
-              canManage={details.canManage}
-              onRequestDelete={details.onRequestDelete}
-              deleting={details.deleting}
-              canSaveMedia={details.canSaveMedia}
-              mediaPending={details.mediaPending}
-              mediaError={details.mediaError}
-              onSaveMedia={() => void details.onSaveMedia()}
-              metadata={metadata}
-            />
+            <ClipEditorDetails {...details} />
           </Card>
         </div>
       </Show>
 
-      <DeleteClipDialog
-        open={deleteFlow.open()}
-        onOpenChange={deleteFlow.setOpen}
-        pending={deleteFlow.pending()}
-        error={deleteFlow.error()}
-        title={props.row.title}
-        onConfirm={deleteFlow.confirm}
+      <DeleteClipDialog flow={deleteFlow} />
+      <LibraryEditorLeaveGuard
+        navigation={props.navigation}
+        hasUnsavedEdits={hasUnsavedEdits()}
       />
-      <LibraryEditorLeaveGuard hasUnsavedEdits={hasUnsavedEdits()} />
     </section>
   )
-}
-
-function useClipDelete(options: {
-  row: Accessor<ClipRow>
-  prevEntry: Accessor<ClipRow | null>
-  nextEntry: Accessor<ClipRow | null>
-}) {
-  const navigate = useNavigate()
-  const navigateToEntry = useNavigateToLibraryEntry()
-  const librarySearch = useLibrarySearch()
-  const [open, setOpen] = createSignal(false)
-  const [pending, setPending] = createSignal(false)
-  const [failure, setFailure] = createSignal<unknown>(null)
-
-  const confirm = async () => {
-    if (pending()) return
-    const clipId = options.row().id
-    // The neighbours as the grid had them: the delete drops this clip from
-    // the list, after which it has none.
-    const fallback = options.nextEntry() ?? options.prevEntry()
-    setPending(true)
-    setFailure(null)
-    try {
-      await deleteClip(clipId)
-    } catch (cause) {
-      setFailure(() => cause)
-      return
-    } finally {
-      setPending(false)
-    }
-    setOpen(false)
-    if (fallback) {
-      seedClipDetailInCache(fallback)
-      navigateToEntry(fallback, { ignoreBlocker: true })
-    } else {
-      leaveEditorWithoutPrompt(() =>
-        navigate(librarySearchHref("/library", librarySearch()), {
-          replace: true,
-        }),
-      )
-    }
-  }
-
-  return {
-    open,
-    setOpen,
-    openDialog: () => setOpen(true),
-    pending,
-    error: () => {
-      const cause = failure()
-      return cause ? errorMessage(cause, t("Couldn't delete clip")) : null
-    },
-    confirm: () => void confirm(),
-  }
 }

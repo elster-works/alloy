@@ -8,40 +8,17 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/zekurio/alloy/server/internal/media"
+	"github.com/zekurio/alloy/server/internal/testutil"
 )
 
 // The background repair of existing ready clips must leave current media
 // alone: a server started on a database an earlier release wrote must not
 // re-encode or delete what that release considered done. Each case takes a
 // clip the pipeline made ready, rewrites its row into a shape old or seeded
-// data can have, starts a fresh queue on it and checks which work ran.
-
-// repairExpect is what the restarted queue must do with the clip.
-type repairExpect int
-
-const (
-	// expectNone: the reconciliation claim does not pick the clip up.
-	expectNone repairExpect = iota
-	// expectSkip: claimed, settled without running anything.
-	expectSkip
-	// expectQuarantine: claimed, settled without running anything because
-	// the same encode already failed in this retry generation.
-	expectQuarantine
-	// expectThumbnail: claimed, a new poster and nothing else.
-	expectThumbnail
-	// expectFull: claimed, the whole pipeline runs and the ladder is
-	// replaced.
-	expectFull
-)
-
-func (e repairExpect) String() string {
-	return [...]string{"none", "skip", "quarantine", "thumbnail", "full"}[e]
-}
+// data can have, runs one repair at a time and checks for unexpected follow-up work.
 
 // toolLog wraps ffmpeg and ffprobe in scripts that record every invocation.
 type toolLog struct {
@@ -55,9 +32,7 @@ func newToolLog(t *testing.T, real *media.Tools) (*toolLog, *media.Tools) {
 		path := filepath.Join(dir, name)
 		script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> " + shellQuote(filepath.Join(dir, name+".log")) +
 			"\nexec " + shellQuote(target) + " \"$@\"\n"
-		if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, os.WriteFile(path, []byte(script), 0o755))
 		return path
 	}
 	tools := &media.Tools{
@@ -77,9 +52,7 @@ func (l *toolLog) runs(t *testing.T, name string) []string {
 	if os.IsNotExist(err) {
 		return nil
 	}
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	return strings.Split(strings.TrimRight(string(data), "\n"), "\n")
 }
 
@@ -103,9 +76,7 @@ func ffmpegKinds(runs []string) (encodes, waveforms, other int) {
 func fileHash(t *testing.T, path string) string {
 	t.Helper()
 	f, err := os.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	defer f.Close()
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
@@ -204,52 +175,52 @@ func TestRepairMatchesLegacyPolicy(t *testing.T) {
 		sql         string
 		args        func(f *fixture) []any
 		removeThumb bool
-		want        repairExpect
+		want        action
 		// probes is whether the thumbnail run must probe the media
 		// (duration columns null).
 		probes bool
 	}{
-		{name: "thumbnail key null", want: expectThumbnail, removeThumb: true,
+		{name: "thumbnail key null", want: actionThumbnail, removeThumb: true,
 			sql: `update clip set thumb_key = null, thumb_blur_hash = null where id = $1`},
-		{name: "thumbnail key null, blurhash kept", want: expectThumbnail, removeThumb: true,
+		{name: "thumbnail key null, blurhash kept", want: actionThumbnail, removeThumb: true,
 			sql: `update clip set thumb_key = null where id = $1`},
-		{name: "thumbnail file missing, key set", want: expectNone, removeThumb: true,
+		{name: "thumbnail file missing, key set", want: noClaim, removeThumb: true,
 			sql: `select $1::uuid`},
-		{name: "thumbnail null, codec columns null", want: expectThumbnail, removeThumb: true,
+		{name: "thumbnail null, codec columns null", want: actionThumbnail, removeThumb: true,
 			sql: `update clip set thumb_key = null, thumb_blur_hash = null, source_video_codec = null,
 				source_audio_codec = null, source_codecs = null, cut_codecs = null where id = $1`},
-		{name: "thumbnail null, waveform null", want: expectThumbnail, removeThumb: true,
+		{name: "thumbnail null, waveform null", want: actionThumbnail, removeThumb: true,
 			sql: `update clip set thumb_key = null, thumb_blur_hash = null, waveform_key = null where id = $1`},
-		{name: "thumbnail null, durations null", want: expectThumbnail, removeThumb: true, probes: true,
+		{name: "thumbnail null, durations null", want: actionThumbnail, removeThumb: true, probes: true,
 			sql: `update clip set thumb_key = null, thumb_blur_hash = null, duration_ms = null,
 				source_duration_ms = null where id = $1`},
-		{name: "thumbnail null, older generation", want: expectThumbnail, removeThumb: true,
+		{name: "thumbnail null, older generation", want: actionThumbnail, removeThumb: true,
 			sql: `update clip set thumb_key = null, thumb_blur_hash = null, encode_generation = 0 where id = $1`},
-		{name: "thumbnail null, extraction failed before", want: expectNone, removeThumb: true,
+		{name: "thumbnail null, extraction failed before", want: noClaim, removeThumb: true,
 			sql: `update clip set thumb_key = null, thumb_blur_hash = null, thumb_failed_at = now() where id = $1`},
 		// The claim leaves this clip alone instead of settling it as
 		// quarantined on every pass.
-		{name: "thumbnail null, same encode quarantined", want: expectNone, removeThumb: true,
+		{name: "thumbnail null, same encode quarantined", want: noClaim, removeThumb: true,
 			sql: `update clip set thumb_key = null, thumb_blur_hash = null,
 				encode_failed_fingerprint = encode_fingerprint, encode_failed_generation = 1 where id = $1`},
-		{name: "older generation, media current", want: expectSkip,
+		{name: "older generation, media current", want: actionSkip,
 			sql: `update clip set encode_generation = 0 where id = $1`},
 		// A run a killed process left behind, out of attempts: recovery
 		// requeues it at once, and the policy settles it as current media
 		// before the attempt cap is looked at.
-		{name: "orphaned lease, media current", want: expectSkip,
+		{name: "orphaned lease, media current", want: actionSkip,
 			sql: `update clip set encode_run_id = gen_random_uuid(), encode_locked_at = now() - interval '1 hour',
 				encode_claimed_request_id = gen_random_uuid(), encode_attempt = 3 where id = $1`},
 		// The benchmark seed inserts ready clips with no fingerprint. The
 		// policy compares the stored fingerprint with the expected one
 		// before it looks at the thumbnail, so a null fingerprint is a full
 		// run.
-		{name: "thumbnail null, fingerprint null (seed rows)", want: expectFull, removeThumb: true,
+		{name: "thumbnail null, fingerprint null (seed rows)", want: actionFull, removeThumb: true,
 			sql: `update clip set thumb_key = null, thumb_blur_hash = null, encode_fingerprint = null where id = $1`},
-		{name: "thumbnail null, older ladder", want: expectFull, removeThumb: true,
+		{name: "thumbnail null, older ladder", want: actionFull, removeThumb: true,
 			sql:  `update clip set thumb_key = null, thumb_blur_hash = null, encode_fingerprint = $2 where id = $1`,
 			args: func(f *fixture) []any { return []any{staleSettings(f)} }},
-		{name: "thumbnail null, frame rate unknown", want: expectFull, removeThumb: true,
+		{name: "thumbnail null, frame rate unknown", want: actionFull, removeThumb: true,
 			sql: `update clip set thumb_key = null, thumb_blur_hash = null, source_fps = null where id = $1`},
 	}
 	for _, tc := range cases {
@@ -259,60 +230,27 @@ func TestRepairMatchesLegacyPolicy(t *testing.T) {
 			id, base := f.readyClipForRepair()
 
 			if tc.removeThumb {
-				if err := f.storage.Thumbnails.Delete(*base.ThumbKey); err != nil {
-					t.Fatal(err)
-				}
+				testutil.NoError(t, f.storage.Thumbnails.Delete(*base.ThumbKey))
 			}
 			args := []any{id}
 			if tc.args != nil {
 				args = append(args, tc.args(f)...)
 			}
-			if _, err := f.pool.Exec(f.ctx, tc.sql, args...); err != nil {
-				t.Fatal(err)
-			}
+			testutil.Exec(t, f.pool, tc.sql, args...)
 			before := f.repairSnapshot(id)
 			mutated := f.state(id)
 
 			log, tools := newToolLog(t, f.tools)
-			q := New(Deps{Pool: f.pool, Storage: f.storage, Tools: tools, Config: f.config, Hub: f.hub, Concurrency: 1, Log: quietLog()})
-			var started, ended atomic.Int32
-			var lastAction atomic.Value
-			q.onRunStart = func(c *Claim) {
-				started.Add(1)
-				q.mu.Lock()
-				snap := q.snap
-				q.mu.Unlock()
-				lastAction.Store(actionFor(c, snap).String())
+			q := f.newQueue(1)
+			q.tools = tools
+			testutil.NoError(t, q.prepare(f.ctx))
+			f.runNext(q, tc.want)
+			if tc.want != noClaim {
+				f.runNext(q, noClaim)
 			}
-			q.onRunEnd = func(*Claim) { ended.Add(1) }
-			f.start(q)
-
-			var after clipState
-			if tc.want == expectNone {
-				// The first pump runs on start; give it ample time.
-				time.Sleep(1500 * time.Millisecond)
-				after = f.state(id)
-			} else {
-				f.waitFor("a repair run", 60*time.Second, func() bool { return ended.Load() >= 1 })
-				after = f.waitIdle(id)
-				// A repaired clip is not claimed again.
-				time.Sleep(time.Second)
-			}
-			q.Stop()
-
-			want := int32(1)
-			if tc.want == expectNone {
-				want = 0
-			}
-			got := started.Load()
-			switch {
-			case got != want:
-				t.Fatalf("runs started = %d, want %d (%s)", got, want, tc.want)
-			}
-			if tc.want != expectNone {
-				if got := lastAction.Load(); got != tc.want.String() {
-					t.Fatalf("action = %v, want %s", got, tc.want)
-				}
+			after := f.state(id)
+			if after.EncodeRequestID != nil || after.EncodeRunID != nil {
+				t.Fatalf("unsettled clip: %+v", after)
 			}
 			if after.Status != "ready" || after.FailureReason != nil {
 				t.Fatalf("status = %s, reason = %v", after.Status, deref(after.FailureReason))
@@ -341,15 +279,11 @@ func TestRepairMatchesLegacyPolicy(t *testing.T) {
 				}
 				// Whatever the ledger holds, the deletion worker must keep
 				// every file the row still references.
-				if _, err := f.pool.Exec(f.ctx, `update storage_deletion set next_attempt_at = now()`); err != nil {
-					t.Fatal(err)
-				}
+				testutil.Exec(t, f.pool, `update storage_deletion set next_attempt_at = now()`)
 				f.drainDeletions()
 				for key, hash := range before.files {
 					path, err := f.storage.Clips.LocalPath(key)
-					if err != nil {
-						t.Fatal(err)
-					}
+					testutil.NoError(t, err)
 					if _, err := os.Stat(path); err != nil {
 						t.Errorf("%s deleted: %v", key, err)
 					} else if fileHash(t, path) != hash {
@@ -359,15 +293,7 @@ func TestRepairMatchesLegacyPolicy(t *testing.T) {
 			}
 
 			switch tc.want {
-			case expectNone:
-				untouched()
-				if encodes+waveforms+other+probes != 0 {
-					t.Errorf("tools ran without a claim")
-				}
-				if deref(after.ThumbKey) != deref(mutated.ThumbKey) {
-					t.Errorf("thumbnail changed")
-				}
-			case expectSkip, expectQuarantine:
+			case noClaim, actionSkip, actionQuarantine:
 				untouched()
 				if encodes+waveforms+other+probes != 0 {
 					t.Errorf("skip ran tools")
@@ -375,7 +301,7 @@ func TestRepairMatchesLegacyPolicy(t *testing.T) {
 				if deref(after.ThumbKey) != deref(mutated.ThumbKey) {
 					t.Errorf("thumbnail changed")
 				}
-			case expectThumbnail:
+			case actionThumbnail:
 				untouched()
 				if encodes != 0 || waveforms != 0 || other == 0 {
 					t.Errorf("thumbnail run: encodes=%d waveforms=%d other=%d", encodes, waveforms, other)
@@ -389,7 +315,7 @@ func TestRepairMatchesLegacyPolicy(t *testing.T) {
 				if after.EncodeGeneration != 1 {
 					t.Errorf("generation = %d", after.EncodeGeneration)
 				}
-			case expectFull:
+			case actionFull:
 				if encodes != 2 {
 					t.Errorf("full run encoded %d renditions, want 2", encodes)
 				}

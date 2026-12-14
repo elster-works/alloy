@@ -1,5 +1,5 @@
 import { revalidate } from "@solidjs/router"
-import { createMemo, For, Show } from "solid-js"
+import { For, Show } from "solid-js"
 
 import { api } from "@/api/client"
 import type { AdminConfig, LimitsConfig, UploadLimits } from "@/api/schema.gen"
@@ -10,157 +10,108 @@ import {
   UPLOAD_TTL_MAX_SEC,
   UPLOAD_TTL_MIN_SEC,
 } from "@/lib/contracts"
+import { fieldValues } from "@/lib/field-values"
 import { getInstanceInfo } from "@/lib/instance-queries"
 import { Callout } from "@/ui/components/callout"
 import { Input } from "@/ui/components/input"
 import { SettingRow, SettingRows } from "@/ui/components/setting-row"
 
-import { createSavedForm, useAdminConfigMutation } from "./admin-config-context"
+import { createAdminForm } from "./admin-config-context"
 import { SettingsSections, SettingsSubsection } from "./settings-panel"
-import { useSettingsSaveBar } from "./settings-save-context"
 
 const MIB = 1024 * 1024
 const GIB = 1024 * MIB
-const FIELDS: readonly {
-  key: keyof UploadLimits
-  label: string
-  hint?: string
-  scale: number
-  max: number
-}[] = [
-  {
-    key: "screenshotMaxBytes",
-    label: message("Screenshot size (MiB)"),
-    scale: MIB,
-    max: UPLOAD_MAX_BYTES,
-  },
-  {
-    key: "screenshotMaxPixels",
+
+const SCREENSHOTS = ["screenshotMaxBytes", "screenshotMaxPixels"] as const
+const ARTWORK = [
+  "avatarMaxBytes",
+  "bannerMaxBytes",
+  "gameAssetMaxBytes",
+] as const
+const FIELDS = [...SCREENSHOTS, ...ARTWORK]
+
+type UploadField = keyof UploadLimits
+
+function sizeField(label: string, hint?: string) {
+  return { label, hint, scale: MIB, max: UPLOAD_MAX_BYTES }
+}
+
+const FIELD_INFO = {
+  screenshotMaxBytes: sizeField(message("Screenshot size (MiB)")),
+  screenshotMaxPixels: {
     label: message("Screenshot resolution (megapixels)"),
     hint: message("Maximum width × height, including rotated edits."),
     scale: 1_000_000,
     max: UPLOAD_MAX_PIXELS,
   },
-  {
-    key: "avatarMaxBytes",
-    label: message("Avatar size (MiB)"),
-    hint: message("Includes avatars synced from sign-in providers."),
-    scale: MIB,
-    max: UPLOAD_MAX_BYTES,
-  },
-  {
-    key: "bannerMaxBytes",
-    label: message("Profile banner size (MiB)"),
-    scale: MIB,
-    max: UPLOAD_MAX_BYTES,
-  },
-  {
-    key: "gameAssetMaxBytes",
-    label: message("Game artwork size (MiB)"),
-    scale: MIB,
-    max: UPLOAD_MAX_BYTES,
-  },
-]
-
-type UploadLimitsDraft = { [Key in keyof UploadLimits]: string }
-
-function draftFromLimits(limits: UploadLimits): UploadLimitsDraft {
-  return {
-    screenshotMaxBytes: String(limits.screenshotMaxBytes / MIB),
-    screenshotMaxPixels: String(limits.screenshotMaxPixels / 1_000_000),
-    avatarMaxBytes: String(limits.avatarMaxBytes / MIB),
-    bannerMaxBytes: String(limits.bannerMaxBytes / MIB),
-    gameAssetMaxBytes: String(limits.gameAssetMaxBytes / MIB),
-  }
+  avatarMaxBytes: sizeField(
+    message("Avatar size (MiB)"),
+    message("Includes avatars synced from sign-in providers."),
+  ),
+  bannerMaxBytes: sizeField(message("Profile banner size (MiB)")),
+  gameAssetMaxBytes: sizeField(message("Game artwork size (MiB)")),
 }
 
 function fieldValue(
-  draft: UploadLimitsDraft,
-  field: (typeof FIELDS)[number],
+  draft: Record<UploadField, string>,
+  key: UploadField,
 ): number {
-  return Math.round(Number(draft[field.key]) * field.scale)
-}
-
-function limitsFromDraft(draft: UploadLimitsDraft): UploadLimits {
-  return {
-    screenshotMaxBytes: fieldValue(draft, FIELDS[0]),
-    screenshotMaxPixels: fieldValue(draft, FIELDS[1]),
-    avatarMaxBytes: fieldValue(draft, FIELDS[2]),
-    bannerMaxBytes: fieldValue(draft, FIELDS[3]),
-    gameAssetMaxBytes: fieldValue(draft, FIELDS[4]),
-  }
+  return Math.round(Number(draft[key]) * FIELD_INFO[key].scale)
 }
 
 function validField(value: number, max: number): boolean {
   return Number.isSafeInteger(value) && value > 0 && value <= max
 }
 
-function validUploadLimits(limits: UploadLimits): boolean {
-  return FIELDS.every(({ key, max }) => validField(limits[key], max))
-}
-
 export function UploadLimitsSettingsContent(props: { config: AdminConfig }) {
   const saved = () => props.config.uploadLimits
-  const saveLimits = useAdminConfigMutation((body: UploadLimits) =>
-    api.replaceAdminUploadLimits({ body }),
-  )
-  const saving = saveLimits.isPending
-  const { form, saveForm } = createSavedForm<UploadLimitsDraft>(
-    () => draftFromLimits(saved()),
-    {
-      onSubmit: async (value, current) => {
-        const limits = limitsFromDraft(value)
-        if (!validUploadLimits(limits))
-          throw new Error(t("Fix the invalid settings before saving."))
-        const updated = await saveLimits.mutateAsync(limits)
-        // Upload screens read the effective limits from the instance info.
-        revalidate(getInstanceInfo.key)
-        current.reset(draftFromLimits(updated.uploadLimits))
-      },
-    },
-  )
-
-  const valid = createMemo(() =>
-    validUploadLimits(limitsFromDraft(form().values)),
-  )
-  const dirty = () =>
-    FIELDS.some(
-      (field) => fieldValue(form().values, field) !== saved()[field.key],
-    )
-
-  useSettingsSaveBar(saveForm, {
-    dirty,
-    saving,
-    valid,
+  const { values, setValue, saving, valid } = createAdminForm({
+    draft: (config) =>
+      fieldValues(FIELDS, (key) =>
+        String(config.uploadLimits[key] / FIELD_INFO[key].scale),
+      ),
+    dirty: (value) =>
+      FIELDS.some((key) => fieldValue(value, key) !== saved()[key]),
+    validate: (value) =>
+      FIELDS.every((key) =>
+        validField(fieldValue(value, key), FIELD_INFO[key].max),
+      )
+        ? null
+        : t("Fix the invalid settings before saving."),
+    save: (value) =>
+      api.replaceAdminUploadLimits({
+        body: fieldValues(FIELDS, (key) => fieldValue(value, key)),
+      }),
+    // Upload screens read the effective limits from the instance info.
+    afterSave: () => revalidate(getInstanceInfo.key),
   })
 
-  function renderFields(fields: readonly (typeof FIELDS)[number][]) {
+  function renderFields(fields: readonly UploadField[]) {
     return (
       <SettingRows>
         <For each={fields}>
-          {(field) => {
+          {(key) => {
+            const field = FIELD_INFO[key]
             const invalid = () =>
-              !validField(fieldValue(form().values, field), field.max)
+              !validField(fieldValue(values(), key), field.max)
             return (
               <SettingRow
                 title={t(field.label)}
                 hint={field.hint ? t(field.hint) : undefined}
-                htmlFor={field.key}
+                htmlFor={key}
               >
                 <Input
-                  id={field.key}
+                  id={key}
                   type="number"
                   inputmode="decimal"
                   min={1 / field.scale}
                   max={field.max / field.scale}
                   step="any"
-                  value={form().values[field.key]}
+                  value={values()[key]}
                   disabled={saving()}
                   aria-invalid={invalid() ? "true" : undefined}
                   class="w-32"
-                  onInput={(event) =>
-                    form().setValue(field.key, event.currentTarget.value)
-                  }
+                  onInput={(event) => setValue(key, event.currentTarget.value)}
                 />
               </SettingRow>
             )
@@ -177,14 +128,14 @@ export function UploadLimitsSettingsContent(props: { config: AdminConfig }) {
         title={t("Screenshots")}
         hint={t("Applies to new uploads, edits, and queued screenshots.")}
       >
-        {renderFields(FIELDS.slice(0, 2))}
+        {renderFields(SCREENSHOTS)}
       </SettingsSubsection>
       <SettingsSubsection
         id="other-images"
         title={t("Profile images & artwork")}
         hint={t("Limits apply before resizing (24 MP decode cap).")}
       >
-        {renderFields(FIELDS.slice(2))}
+        {renderFields(ARTWORK)}
       </SettingsSubsection>
       <Show when={!valid()}>
         <Callout tone="destructive">
@@ -232,32 +183,21 @@ function validStorageLimits(limits: LimitsConfig): boolean {
 
 function StorageLimitsSettings(props: { config: AdminConfig }) {
   const saved = () => props.config.limits
-  const saveLimits = useAdminConfigMutation((body: LimitsConfig) =>
-    api.replaceAdminLimits({ body }),
-  )
-  const saving = saveLimits.isPending
-  const { form, saveForm } = createSavedForm<StorageLimitsDraft>(
-    () => storageDraft(saved()),
-    {
-      onSubmit: async (value, current) => {
-        const limits = limitsFromStorageDraft(value)
-        if (!validStorageLimits(limits))
-          throw new Error(t("Fix the invalid settings before saving."))
-        const updated = await saveLimits.mutateAsync(limits)
-        current.reset(storageDraft(updated.limits))
-      },
+  const { values, setValue, saving, valid } = createAdminForm({
+    draft: (config) => storageDraft(config.limits),
+    dirty: (value) => {
+      const next = limitsFromStorageDraft(value)
+      return (
+        next.defaultStorageQuotaBytes !== saved().defaultStorageQuotaBytes ||
+        next.uploadTtlSec !== saved().uploadTtlSec
+      )
     },
-  )
-  const next = createMemo(() => limitsFromStorageDraft(form().values))
-  const valid = createMemo(() => validStorageLimits(next()))
-  const dirty = () =>
-    next().defaultStorageQuotaBytes !== saved().defaultStorageQuotaBytes ||
-    next().uploadTtlSec !== saved().uploadTtlSec
-
-  useSettingsSaveBar(saveForm, {
-    dirty,
-    saving,
-    valid,
+    validate: (value) =>
+      validStorageLimits(limitsFromStorageDraft(value))
+        ? null
+        : t("Fix the invalid settings before saving."),
+    save: (value) =>
+      api.replaceAdminLimits({ body: limitsFromStorageDraft(value) }),
   })
 
   return (
@@ -280,13 +220,11 @@ function StorageLimitsSettings(props: { config: AdminConfig }) {
             inputmode="decimal"
             min={0}
             step="any"
-            value={form().values.quotaGib}
+            value={values().quotaGib}
             placeholder={t("Unlimited")}
             disabled={saving()}
             class="w-32"
-            onInput={(event) =>
-              form().setValue("quotaGib", event.currentTarget.value)
-            }
+            onInput={(event) => setValue("quotaGib", event.currentTarget.value)}
           />
         </SettingRow>
         <SettingRow
@@ -301,12 +239,12 @@ function StorageLimitsSettings(props: { config: AdminConfig }) {
             min={UPLOAD_TTL_MIN_SEC / 60}
             max={UPLOAD_TTL_MAX_SEC / 60}
             step="any"
-            value={form().values.uploadTtlMinutes}
+            value={values().uploadTtlMinutes}
             disabled={saving()}
             aria-invalid={valid() ? undefined : "true"}
             class="w-32"
             onInput={(event) =>
-              form().setValue("uploadTtlMinutes", event.currentTarget.value)
+              setValue("uploadTtlMinutes", event.currentTarget.value)
             }
           />
         </SettingRow>

@@ -20,8 +20,8 @@ import (
 // heartbeat, and how often a stream re-checks its session.
 const HeartbeatInterval = 25 * time.Second
 
-// Deps is what the handlers need.
-type Deps struct {
+// API holds the handlers.
+type API struct {
 	Pool     *pgxpool.Pool
 	Sessions *auth.Sessions
 	Clips    *clips.Store
@@ -39,170 +39,90 @@ type Deps struct {
 	// Tests set it.
 	MaxStreams int
 	Log        *slog.Logger
-}
 
-// API holds the handlers.
-type API struct {
-	pool      *pgxpool.Pool
-	sessions  *auth.Sessions
-	clips     *clips.Store
-	hub       *clips.Hub
-	ops       *clipops.Service
-	shutdown  <-chan struct{}
-	heartbeat time.Duration
-	log       *slog.Logger
-
-	viewLimit       *httpx.RateLimiter
-	reEncodeLimit   *httpx.RateLimiter
-	reannounceLimit *httpx.RateLimiter
-	streams         *httpx.ConcurrencyLimiter
-}
-
-// New builds the handlers.
-func New(d Deps) *API {
-	heartbeat := d.Heartbeat
-	if heartbeat <= 0 {
-		heartbeat = HeartbeatInterval
-	}
-	maxStreams := d.MaxStreams
-	if maxStreams <= 0 {
-		maxStreams = MaxEventStreamsPerUser
-	}
-	return &API{
-		pool:      d.Pool,
-		sessions:  d.Sessions,
-		clips:     d.Clips,
-		hub:       d.Hub,
-		ops:       d.Ops,
-		shutdown:  d.Shutdown,
-		heartbeat: heartbeat,
-		log:       d.Log.With("scope", "clips"),
-		viewLimit: httpx.NewRateLimiter(clipops.AnonymousViewWindow, clipops.AnonymousViewMax),
-		// Re-encode is non-destructive but enqueues real transcode work.
-		reEncodeLimit:   httpx.NewRateLimiter(time.Minute, 10),
-		reannounceLimit: httpx.NewRateLimiter(time.Minute, 3),
-		streams:         httpx.NewConcurrencyLimiter(maxStreams, eventStreamRetryAfterSec),
-	}
+	viewLimit *httpx.RateLimiter
 }
 
 // Register adds the operations to r.
-func (a *API) Register(r *httpx.Router) {
-	require := httpx.Use(a.sessions.Require())
-	r.Handle("getClip", http.MethodGet, "/clips/{clipId}", a.getClip)
-	r.Handle("updateClip", http.MethodPatch, "/clips/{clipId}", a.updateClip, require)
-	r.Handle("deleteClip", http.MethodDelete, "/clips/{clipId}", a.deleteClip, require)
-	r.Handle("trimClip", http.MethodPost, "/clips/{clipId}/trim", a.trimClip, require)
-	r.Handle("reEncodeClip", http.MethodPost, "/clips/{clipId}/re-encode", a.reEncodeClip,
-		require, httpx.Use(a.reEncodeLimit.Limit(a.clientIP)))
-	r.Handle("reannounceClip", http.MethodPost, "/clips/{clipId}/reannounce", a.reannounceClip,
-		httpx.Use(a.sessions.RequireAdmin(), a.reannounceLimit.Limit(a.clientIP)))
-	r.Handle("recordClipView", http.MethodPost, "/clips/{clipId}/views", a.recordClipView)
-	r.Handle("dismissClipFromQueue", http.MethodPost, "/clips/{clipId}/queue-dismissal", a.dismissClipFromQueue, require)
+func (a API) Register(r *httpx.Router) {
+	if a.Heartbeat <= 0 {
+		a.Heartbeat = HeartbeatInterval
+	}
+	if a.MaxStreams <= 0 {
+		a.MaxStreams = MaxEventStreamsPerUser
+	}
+	a.Log = a.Log.With("scope", "clips")
+	a.viewLimit = httpx.NewRateLimiter(clipops.AnonymousViewWindow, clipops.AnonymousViewMax)
+	// Re-encoding queues real transcode work.
+	reEncode := httpx.NewRateLimiter(time.Minute, 10).Limit(a.clientIP)
+	reannounce := httpx.NewRateLimiter(time.Minute, 3).Limit(a.clientIP)
+	streams := httpx.NewConcurrencyLimiter(a.MaxStreams, eventStreamRetryAfterSec).Limit(auth.ViewerID)
+	require := httpx.Use(a.Sessions.Require())
+	r.Handle("getClip", http.MethodGet, "/clips/{clipId}", httpx.WithUUID("clipId", a.getClip))
+	r.Handle("updateClip", http.MethodPatch, "/clips/{clipId}", httpx.WithUUID("clipId", a.updateClip), require)
+	r.Handle("deleteClip", http.MethodDelete, "/clips/{clipId}", httpx.WithUUID("clipId", a.deleteClip), require)
+	r.Handle("trimClip", http.MethodPost, "/clips/{clipId}/trim", httpx.WithUUID("clipId", a.trimClip), require)
+	r.Handle("reEncodeClip", http.MethodPost, "/clips/{clipId}/re-encode", httpx.WithUUID("clipId", a.reEncodeClip),
+		require, httpx.Use(reEncode))
+	r.Handle("reannounceClip", http.MethodPost, "/clips/{clipId}/reannounce", httpx.WithUUID("clipId", a.reannounceClip),
+		httpx.Use(a.Sessions.RequireAdmin(), reannounce))
+	r.Handle("recordClipView", http.MethodPost, "/clips/{clipId}/views", httpx.WithUUID("clipId", a.recordClipView))
+	r.Handle("dismissClipFromQueue", http.MethodPost, "/clips/{clipId}/queue-dismissal", httpx.WithUUID("clipId", a.dismissClipFromQueue), require)
 	r.Handle("streamClipQueueEvents", http.MethodGet, "/me/clip-queue/events", a.streamClipQueueEvents,
-		require, httpx.Use(a.streams.Limit(viewerID)))
+		require, httpx.Use(streams))
 }
 
 // clientIP keys the per-IP limiters. Peers without a usable address share
 // one bucket rather than going unlimited.
 func (a *API) clientIP(r *http.Request) string {
-	if ip := a.sessions.ClientIP(r); ip != "" {
+	if ip := a.Sessions.ClientIP(r); ip != "" {
 		return ip
 	}
 	return "unknown"
 }
 
-func (a *API) getClip(w http.ResponseWriter, r *http.Request) error {
-	id, err := httpx.PathUUID(r, "clipId")
+func (a *API) getClip(w http.ResponseWriter, r *http.Request, id string) error {
+	viewer, err := a.Sessions.User(r)
 	if err != nil {
 		return err
 	}
-	session, err := a.sessions.Get(r)
-	if err != nil {
-		return err
-	}
-	var viewer *auth.User
-	if session != nil {
-		viewer = &session.User
-	}
-	c, _, err := a.clips.Get(r.Context(), id, viewer, clips.PolicyMetadata)
-	if err != nil {
-		return err
-	}
-	return httpx.OK(w, c)
+	c, _, err := a.Clips.Get(r.Context(), id, viewer, clips.PolicyMetadata)
+	return httpx.OKResult(w, c, err)
 }
 
-func (a *API) updateClip(w http.ResponseWriter, r *http.Request) error {
-	id, err := httpx.PathUUID(r, "clipId")
-	if err != nil {
-		return err
-	}
-	var body clipops.UpdateRequest
+func (a *API) updateClip(w http.ResponseWriter, r *http.Request, id string) error {
+	var body clips.MetadataInput
 	if err := httpx.DecodeJSON(r, &body); err != nil {
 		return err
 	}
-	c, err := a.ops.Update(r.Context(), &auth.Viewer(r.Context()).User, id, body)
-	if err != nil {
-		return err
-	}
-	return httpx.OK(w, c)
+	c, err := a.Ops.Update(r.Context(), &auth.Viewer(r).User, id, body)
+	return httpx.OKResult(w, c, err)
 }
 
-func (a *API) deleteClip(w http.ResponseWriter, r *http.Request) error {
-	id, err := httpx.PathUUID(r, "clipId")
-	if err != nil {
-		return err
-	}
-	if err := a.ops.Delete(r.Context(), &auth.Viewer(r.Context()).User, id); err != nil {
-		return err
-	}
-	return httpx.NoContent(w)
+func (a *API) deleteClip(w http.ResponseWriter, r *http.Request, id string) error {
+	return httpx.NoContentResult(w, a.Ops.Delete(r.Context(), &auth.Viewer(r).User, id))
 }
 
-func (a *API) trimClip(w http.ResponseWriter, r *http.Request) error {
-	id, err := httpx.PathUUID(r, "clipId")
-	if err != nil {
-		return err
-	}
+func (a *API) trimClip(w http.ResponseWriter, r *http.Request, id string) error {
 	var body clipops.TrimRequest
 	if err := httpx.DecodeJSON(r, &body); err != nil {
 		return err
 	}
-	c, err := a.ops.Trim(r.Context(), &auth.Viewer(r.Context()).User, id, body)
-	if err != nil {
-		return err
-	}
-	return httpx.OK(w, c)
+	c, err := a.Ops.Trim(r.Context(), &auth.Viewer(r).User, id, body)
+	return httpx.OKResult(w, c, err)
 }
 
-func (a *API) reEncodeClip(w http.ResponseWriter, r *http.Request) error {
-	id, err := httpx.PathUUID(r, "clipId")
-	if err != nil {
-		return err
-	}
-	c, err := a.ops.ReEncode(r.Context(), &auth.Viewer(r.Context()).User, id)
-	if err != nil {
-		return err
-	}
-	return httpx.OK(w, c)
+func (a *API) reEncodeClip(w http.ResponseWriter, r *http.Request, id string) error {
+	c, err := a.Ops.ReEncode(r.Context(), &auth.Viewer(r).User, id)
+	return httpx.OKResult(w, c, err)
 }
 
-func (a *API) reannounceClip(w http.ResponseWriter, r *http.Request) error {
-	id, err := httpx.PathUUID(r, "clipId")
-	if err != nil {
-		return err
-	}
-	if err := a.ops.Reannounce(r.Context(), id); err != nil {
-		return err
-	}
-	return httpx.NoContent(w)
+func (a *API) reannounceClip(w http.ResponseWriter, r *http.Request, id string) error {
+	return httpx.NoContentResult(w, a.Ops.Reannounce(r.Context(), id))
 }
 
-func (a *API) recordClipView(w http.ResponseWriter, r *http.Request) error {
-	id, err := httpx.PathUUID(r, "clipId")
-	if err != nil {
-		return err
-	}
-	session, err := a.sessions.Get(r)
+func (a *API) recordClipView(w http.ResponseWriter, r *http.Request, id string) error {
+	user, err := a.Sessions.User(r)
 	if err != nil {
 		return err
 	}
@@ -210,18 +130,14 @@ func (a *API) recordClipView(w http.ResponseWriter, r *http.Request) error {
 	if c, err := r.Cookie(clipops.ViewerCookie); err == nil {
 		cookie = c.Value
 	}
-	viewer := clipops.ResolveViewer(session, cookie)
+	viewer := clipops.ResolveViewer(user, cookie)
 	// Counted before the access check, so a 404 still uses up the budget.
-	if viewer.UserID == nil {
+	if user == nil {
 		if ok, retryAfter := a.viewLimit.Allow(a.clientIP(r)); !ok {
 			return httpx.TooManyRequests(retryAfter)
 		}
 	}
-	var active *auth.User
-	if session != nil {
-		active = &session.User
-	}
-	if err := a.ops.RecordView(r.Context(), id, viewer, active); err != nil {
+	if err := a.Ops.RecordView(r.Context(), id, viewer); err != nil {
 		return err
 	}
 	if viewer.CookieToSet != "" {
@@ -231,20 +147,13 @@ func (a *API) recordClipView(w http.ResponseWriter, r *http.Request) error {
 			Path:     "/",
 			MaxAge:   int(clipops.ViewerCookieMaxAge / time.Second),
 			HttpOnly: true,
-			Secure:   a.sessions.Cookies().Secure,
+			Secure:   a.Sessions.Cookies().Secure,
 			SameSite: http.SameSiteLaxMode,
 		})
 	}
 	return httpx.NoContent(w)
 }
 
-func (a *API) dismissClipFromQueue(w http.ResponseWriter, r *http.Request) error {
-	id, err := httpx.PathUUID(r, "clipId")
-	if err != nil {
-		return err
-	}
-	if err := a.ops.DismissFromQueue(r.Context(), auth.ViewerID(r.Context()), id); err != nil {
-		return err
-	}
-	return httpx.NoContent(w)
+func (a *API) dismissClipFromQueue(w http.ResponseWriter, r *http.Request, id string) error {
+	return httpx.NoContentResult(w, a.Ops.DismissFromQueue(r.Context(), auth.ViewerID(r), id))
 }

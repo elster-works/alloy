@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/zekurio/alloy/server/internal/identity/identitytest"
 	"github.com/zekurio/alloy/server/internal/testutil"
 )
 
@@ -17,14 +18,10 @@ func TestWireShapes(t *testing.T) {
 		t.Fatalf("sign in: %+v, %v", signIn, err)
 	}
 	session, err := f.svc.Session(f.ctx, signIn.Session)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	encoded, _ := json.Marshal(session)
 	var decoded map[string]map[string]any
-	if err := json.Unmarshal(encoded, &decoded); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, json.Unmarshal(encoded, &decoded))
 	wantUser := []string{"id", "username", "displayName", "image", "banner", "role", "status", "disabledAt",
 		"storageQuotaBytes", "clipAnnouncementsEnabled", "themePreferences", "oidcManaged", "createdAt", "updatedAt"}
 	for _, key := range wantUser {
@@ -45,9 +42,7 @@ func TestWireShapes(t *testing.T) {
 	}
 
 	list, err := f.svc.sessions.ListForUser(f.ctx, user.ID, signIn.Session.Session.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	summaries := SessionSummaries(list, signIn.Session.Session.ID)
 	if len(summaries) != 2 || !summaries[0].Current || summaries[1].Current ||
 		*summaries[0].Browser != "Firefox" || *summaries[0].OS != "Linux" || summaries[1].Browser != nil {
@@ -60,7 +55,7 @@ func TestWireShapes(t *testing.T) {
 	if string(config) != want {
 		t.Errorf("public config\n got %s\nwant %s", config, want)
 	}
-	f.settings.set(func(s *fakeSettings) { s.oidcUsable = true })
+	f.settings.Update(func(s *identitytest.Values) { s.OIDC.Enabled = true })
 	config, _ = json.Marshal(f.svc.PublicAuthConfig())
 	if !strings.Contains(string(config), `"oidc":{"displayName":"SSO","allowSignUp":true}`) {
 		t.Errorf("public config with OIDC: %s", config)

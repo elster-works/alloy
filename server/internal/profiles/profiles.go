@@ -14,9 +14,6 @@ import (
 	"fmt"
 	"log/slog"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/zekurio/alloy/server/internal/auth"
 	"github.com/zekurio/alloy/server/internal/clips"
 	"github.com/zekurio/alloy/server/internal/cursor"
@@ -26,34 +23,21 @@ import (
 	"github.com/zekurio/alloy/server/internal/users"
 )
 
-// Options are the dependencies of a Service.
-type Options struct {
-	Pool   *pgxpool.Pool
-	Clips  *clips.Store
-	Games  *games.Service
-	Logger *slog.Logger
-}
-
 // Service answers the profile and discovery reads. It is safe for
 // concurrent use and holds no background work.
 type Service struct {
-	pool  *pgxpool.Pool
+	pool  db.Querier
 	clips *clips.Store
 	games *games.Service
 	log   *slog.Logger
 }
 
-// New builds the service.
-func New(opts Options) *Service {
-	if opts.Logger == nil {
-		opts.Logger = slog.Default()
+// New uses the same database for profile queries and their clip listings.
+func New(pool db.Querier, catalog *games.Service, log *slog.Logger) *Service {
+	if log == nil {
+		log = slog.Default()
 	}
-	return &Service{
-		pool:  opts.Pool,
-		clips: opts.Clips,
-		games: opts.Games,
-		log:   opts.Logger.With("scope", "profiles"),
-	}
+	return &Service{pool: pool, clips: clips.NewStore(pool), games: catalog, log: log.With("scope", "profiles")}
 }
 
 // Counts is the ProfileCounts schema: ready clips split by kind, and the
@@ -212,20 +196,9 @@ func (s *Service) ListUsers(ctx context.Context, q string, limit int, viewerID s
 		args = append(args, viewerID)
 	}
 	query += ` order by u.username limit $2`
-	rows, err := s.pool.Query(ctx, query, args...)
+	out, err := db.Collect(ctx, s.pool, db.Scan((*users.Summary).ScanTargets), query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("search users: %w", err)
-	}
-	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (users.Summary, error) {
-		var u users.Summary
-		err := row.Scan(u.ScanTargets()...)
-		return u, err
-	})
-	if err != nil {
-		return nil, fmt.Errorf("search users: %w", err)
-	}
-	if out == nil {
-		out = []users.Summary{}
 	}
 	return out, nil
 }

@@ -6,14 +6,14 @@ import { t, tp } from "@/i18n"
 import { PRIVACY_BY_VALUE } from "@/lib/clip-fields"
 import { type ClipRow, deleteClip, updateClip } from "@/lib/clip-queries"
 import { Button } from "@/ui/components/button"
-import { ConfirmDeleteDialog } from "@/ui/components/confirm-delete-dialog"
+import { ConfirmActionDialog } from "@/ui/components/confirm-action-dialog"
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/ui/components/dropdown-menu"
-import { useWindowEvent } from "@/ui/hooks/use-window-event"
+import { useEventListener } from "@/ui/hooks/use-event-listener"
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -55,31 +55,28 @@ export function useLibrarySelection(
   const toggle = (id: string) => {
     setPicked((previous) => {
       const next = new Set(previous)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
+      if (!next.delete(id)) next.add(id)
       return next
     })
   }
-  const selectAll = () => {
-    setPicked(new Set(rows().map((row) => row.id)))
-  }
+  const selecting = () => picking() || ids().size > 0
   const clear = () => {
     setPicked(new Set<string>())
     setPicking(false)
   }
 
-  useWindowEvent("keydown", (event) => {
+  useEventListener(window, "keydown", (event) => {
     // An open menu or dialog handles its own Escape (and prevents default).
     if (event.defaultPrevented) return
-    if (event.key === "Escape" && (picking() || ids().size > 0)) clear()
+    if (event.key === "Escape" && selecting()) clear()
   })
 
   return {
     ids,
-    selecting: () => picking() || ids().size > 0,
+    selecting,
     setPicking,
     toggle,
-    selectAll,
+    selectAll: () => setPicked(new Set(rows().map((row) => row.id))),
     clear,
   }
 }
@@ -143,11 +140,7 @@ export function SelectableClip(props: {
   )
 }
 
-const PRIVACY_CHOICES = [
-  PRIVACY_BY_VALUE.public,
-  PRIVACY_BY_VALUE.unlisted,
-  PRIVACY_BY_VALUE.private,
-]
+const PRIVACY_CHOICES = Object.values(PRIVACY_BY_VALUE)
 
 /** Bulk actions for the picked clips, floating over the bottom of the grid. */
 export function LibrarySelectionBar(props: {
@@ -158,62 +151,47 @@ export function LibrarySelectionBar(props: {
   const [busy, setBusy] = createSignal(false)
   const count = () => props.selection.ids().size
 
-  // The API has no bulk update or delete by id, so each clip is its own
-  // request.
-  const setPrivacy = async (privacy: ClipPrivacy) => {
+  // The API takes one clip at a time. Keep the selection on partial failure
+  // so the remaining visible clips can be retried.
+  const apply = async (action: ClipPrivacy | "delete") => {
     setBusy(true)
-    const ids = [...props.selection.ids()]
-    const selected = ids.length
-    const results = await Promise.allSettled(
-      ids.map((clipId) => updateClip(clipId, { privacy })),
+    const requests = Array.from(props.selection.ids(), (id) =>
+      action === "delete"
+        ? deleteClip(id)
+        : updateClip(id, { privacy: action }),
     )
+    const results = await Promise.allSettled(requests)
     setBusy(false)
+    if (action === "delete") setConfirmOpen(false)
     const failed = results.filter((r) => r.status === "rejected").length
-    const label = PRIVACY_BY_VALUE[privacy].label
-    if (failed > 0) {
+    if (failed) {
       toast.error(
-        tp(
-          failed,
-          "Couldn't update {count} clip",
-          "Couldn't update {count} clips",
-        ),
+        action === "delete"
+          ? tp(
+              failed,
+              "Couldn't delete {count} clip",
+              "Couldn't delete {count} clips",
+            )
+          : tp(
+              failed,
+              "Couldn't update {count} clip",
+              "Couldn't update {count} clips",
+            ),
       )
       return
     }
     toast.success(
-      tp(
-        selected,
-        "{count} clip set to {visibility}",
-        "{count} clips set to {visibility}",
-        {
-          visibility: label,
-        },
-      ),
+      action === "delete"
+        ? tp(results.length, "{count} clip deleted", "{count} clips deleted")
+        : tp(
+            results.length,
+            "{count} clip set to {visibility}",
+            "{count} clips set to {visibility}",
+            {
+              visibility: PRIVACY_BY_VALUE[action].label,
+            },
+          ),
     )
-    props.selection.clear()
-  }
-
-  const deleteSelected = async () => {
-    setBusy(true)
-    const ids = [...props.selection.ids()]
-    const selected = ids.length
-    const results = await Promise.allSettled(
-      ids.map((clipId) => deleteClip(clipId)),
-    )
-    setBusy(false)
-    setConfirmOpen(false)
-    const failed = results.filter((r) => r.status === "rejected").length
-    if (failed > 0) {
-      toast.error(
-        tp(
-          failed,
-          "Couldn't delete {count} clip",
-          "Couldn't delete {count} clips",
-        ),
-      )
-      return
-    }
-    toast.success(tp(selected, "{count} clip deleted", "{count} clips deleted"))
     props.selection.clear()
   }
 
@@ -256,9 +234,7 @@ export function LibrarySelectionBar(props: {
           <DropdownMenuContent side="top" align="center" sideOffset={8}>
             <For each={PRIVACY_CHOICES}>
               {(option) => (
-                <DropdownMenuItem
-                  onSelect={() => void setPrivacy(option.value)}
-                >
+                <DropdownMenuItem onSelect={() => void apply(option.value)}>
                   <Dynamic component={option.icon} />
                   {option.label}
                 </DropdownMenuItem>
@@ -286,7 +262,8 @@ export function LibrarySelectionBar(props: {
           <XIcon class="size-4" />
         </Button>
       </div>
-      <ConfirmDeleteDialog
+      <ConfirmActionDialog
+        confirmVariant="destructive"
         open={confirmOpen()}
         onOpenChange={setConfirmOpen}
         title={tp(count(), "Delete {count} clip?", "Delete {count} clips?")}
@@ -296,7 +273,7 @@ export function LibrarySelectionBar(props: {
         confirmLabel={t("Delete clips")}
         pendingLabel={t("Deleting...")}
         pending={busy()}
-        onConfirm={() => void deleteSelected()}
+        onConfirm={() => void apply("delete")}
       />
     </Show>
   )

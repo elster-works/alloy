@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/zekurio/alloy/server/internal/httpx"
+	"github.com/zekurio/alloy/server/internal/testutil"
 	"github.com/zekurio/alloy/server/internal/users"
 )
 
@@ -177,18 +178,14 @@ func reflectJSON(t *testing.T, v any) []byte {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
-	if err := enc.Encode(v); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, enc.Encode(v))
 	return buf.Bytes()
 }
 
 func checkClip(t *testing.T, c *Clip) {
 	t.Helper()
 	got, err := c.AppendJSON(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	if want := reflectJSON(t, c); !bytes.Equal(append(got, '\n'), want) {
 		t.Fatalf("clip encoding differs from encoding/json\n got: %s\nwant: %s", got, want)
 	}
@@ -229,9 +226,7 @@ func TestEncodeRandomClips(t *testing.T) {
 			}
 			p := httpx.NewPage(page, next)
 			rec := httptest.NewRecorder()
-			if err := httpx.OK(rec, p); err != nil {
-				t.Fatal(err)
-			}
+			testutil.NoError(t, httpx.OK(rec, p))
 			if want := reflectJSON(t, p); !bytes.Equal(rec.Body.Bytes(), want) {
 				t.Fatalf("page differs\n got: %s\nwant: %s", rec.Body.Bytes(), want)
 			}

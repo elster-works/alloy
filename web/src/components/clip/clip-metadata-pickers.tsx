@@ -1,28 +1,34 @@
-import type { ComponentProps, JSX } from "@solidjs/web"
+import { Dynamic, type JSX } from "@solidjs/web"
 import {
   createMemo,
   createSignal,
   createUniqueId,
   For,
-  omit,
   Show,
   type Accessor,
+  type Component,
 } from "solid-js"
 
 import type { UserSummary } from "@/api/schema.gen"
-import { useSearchResults } from "@/components/game/game-combobox"
 import { useActiveOption } from "@/hooks/use-active-option"
 import { t } from "@/i18n"
 import { sanitizeTag } from "@/lib/contracts"
 import { currentUser } from "@/lib/session"
 import { searchTags } from "@/lib/tag-queries"
 import { useDebouncedValue } from "@/lib/use-debounced-value"
-import { userChipData } from "@/lib/user-display"
+import { useSearchResults } from "@/lib/use-search-results"
+import { userAvatar } from "@/lib/user-display"
 import { searchUsers } from "@/lib/user-queries"
-import { Avatar, AvatarFallback, AvatarImage } from "@/ui/components/avatar"
+import { TintedAvatar } from "@/ui/components/avatar"
 import { Chip } from "@/ui/components/chip"
-import { useDocumentEvent } from "@/ui/hooks/use-document-event"
-import { AtSignIcon, ChevronRightIcon, HashIcon, XIcon } from "@/ui/icons"
+import { useEventListener } from "@/ui/hooks/use-event-listener"
+import {
+  AtSignIcon,
+  ChevronRightIcon,
+  HashIcon,
+  type IconProps,
+  XIcon,
+} from "@/ui/icons"
 import { cn } from "@/ui/lib/utils"
 
 /**
@@ -35,7 +41,8 @@ export function useOutsideDismiss(
   onDismiss: () => void,
   ignoreTarget?: (target: Element) => boolean,
 ) {
-  useDocumentEvent(
+  useEventListener(
+    document,
     "pointerdown",
     (event) => {
       const target = event.target
@@ -138,141 +145,197 @@ function PickerListbox<Option>(props: {
   )
 }
 
-function PickerChipTrigger(props: {
-  icon: JSX.Element
-  label: string
-  disabled: boolean
-  onClick: () => void
-}) {
-  return (
-    <Chip
-      disabled={props.disabled}
-      onClick={() => props.onClick()}
-      class="flex w-full justify-start"
-    >
-      {props.icon}
-      <span class="min-w-0 flex-1 truncate text-left">{props.label}</span>
-      <ChevronRightIcon class="text-foreground-faint" />
-    </Chip>
-  )
-}
-
-type PickerInputShellProps = {
-  icon: JSX.Element
-  value: string
-  onChange: (value: string) => void
-  /**
-   * Rewrites typed text before `onChange` sees it; the input shows the
-   * result even when it equals the current value (a rejected character).
-   */
-  normalize?: (value: string) => string
-  onKeyDown?: (event: KeyboardEvent) => void
-  inputRef: (element: HTMLInputElement) => void
-  placeholder: string
-  disabled: boolean
-  label: string
-  completion?: string | null
-  /** Combobox wiring: associated listbox id, its open state, active option id. */
-  listboxId?: string
-  listExpanded?: boolean
-  activeOptionId?: string
-} & Omit<ComponentProps<"span">, "onChange" | "onKeyDown">
-
-function PickerInputShell(props: PickerInputShellProps) {
-  const rest = omit(
-    props,
-    "icon",
-    "value",
-    "onChange",
-    "normalize",
-    "onKeyDown",
-    "inputRef",
-    "placeholder",
-    "disabled",
-    "label",
-    "completion",
-    "listboxId",
-    "listExpanded",
-    "activeOptionId",
-    "class",
-  )
-  return (
-    <span
-      class={cn(
-        "flex h-8 w-full items-center gap-2 rounded-full border border-border bg-surface px-3 text-sm leading-4 font-medium text-foreground",
-        "focus-within:border-accent-border focus-within:ring-2 focus-within:ring-accent-border/20",
-        "[&_svg:not([class*='size-'])]:size-4",
-        props.disabled && "opacity-60",
-        props.class,
-      )}
-      {...rest}
-    >
-      {props.icon}
-      <span class="relative min-w-0 flex-1">
-        <Show when={props.completion}>
-          {(completion) => (
-            <span
-              aria-hidden="true"
-              class="pointer-events-none absolute inset-0 flex items-center overflow-hidden font-medium whitespace-pre"
-            >
-              <span class="invisible">{props.value}</span>
-              <span class="text-foreground-faint">
-                {completionTail(props.value, completion())}
-              </span>
-            </span>
-          )}
-        </Show>
-        <input
-          ref={props.inputRef}
-          value={props.value}
-          onInput={(event) => {
-            const typed = event.currentTarget.value
-            const next = props.normalize ? props.normalize(typed) : typed
-            if (next !== typed) event.currentTarget.value = next
-            props.onChange(next)
-          }}
-          onKeyDown={(event) => props.onKeyDown?.(event)}
-          disabled={props.disabled}
-          placeholder={props.placeholder}
-          aria-label={props.label}
-          role={props.listboxId ? "combobox" : undefined}
-          aria-autocomplete={props.listboxId ? "list" : undefined}
-          aria-expanded={
-            props.listboxId
-              ? props.listExpanded
-                ? "true"
-                : "false"
-              : undefined
-          }
-          aria-controls={props.listExpanded ? props.listboxId : undefined}
-          aria-activedescendant={props.activeOptionId}
-          class="placeholder:text-foreground-muted relative z-10 w-full bg-transparent text-sm leading-4 font-medium outline-none"
-        />
-      </span>
-    </span>
-  )
-}
-
 function completionTail(value: string, completion: string): string {
   if (!value) return completion
   if (!completion.toLowerCase().startsWith(value.toLowerCase())) return ""
   return completion.slice(value.length)
 }
 
-function UserAvatar(props: { user: UserSummary; class?: string }) {
-  const chip = () => userChipData(props.user)
+/** People require a match. Hashtags can also commit arbitrary typed text. */
+function InlinePicker<Option>(props: {
+  icon: Component<IconProps>
+  label: string
+  triggerLabel?: string
+  placeholder: string
+  disabled: boolean
+  search: (text: string) => Promise<readonly Option[]>
+  include: (option: Option) => boolean
+  name: (option: Option) => string
+  renderIcon: (option: Option) => JSX.Element
+  title: (completion: string | null, query: string) => string | undefined
+  onPick: (option: Option) => void
+  freeText?: {
+    normalize: (value: string) => string
+    commit: (value: string) => void
+    removeLast: () => void
+  }
+}) {
+  const picker = useInlinePicker()
+  const search = useSearchResults(
+    picker.debouncedDraft,
+    (q) => props.search(q),
+    {
+      get keepPrevious() {
+        return !!props.freeText
+      },
+    },
+  )
+  const options = createMemo(() => search.items().filter(props.include))
+  const active = useActiveOption(options)
+  const listboxId = createUniqueId()
+  const query = () => picker.debouncedDraft().trim()
+  const listOpen = () =>
+    picker.open() &&
+    picker.debouncedDraft() === picker.draft() &&
+    query().length > 0 &&
+    options().length > 0
+  const suggestion = () =>
+    listOpen() ? options()[active.activeIndex()] : undefined
+  const completion = () => {
+    const current = suggestion()
+    return current === undefined ? null : props.name(current)
+  }
+
+  function clearDraft() {
+    picker.setDraft("")
+    picker.focusInput()
+  }
+  function pick(option: Option) {
+    props.onPick(option)
+    clearDraft()
+  }
+
+  function onKeyDown(event: KeyboardEvent) {
+    const { key } = event
+    const text = props.freeText
+    const current = suggestion()
+    // Enter accepts a suggested tag only after deliberate navigation.
+    // Otherwise a near-match would silently replace the user's own tag.
+    const accept =
+      key === "Tab" ||
+      key === "ArrowRight" ||
+      (key === "Enter" && (!text || active.navigated()))
+    if (accept && current !== undefined) {
+      event.preventDefault()
+      pick(current)
+    } else if (text && (key === "Enter" || key === " " || key === ",")) {
+      event.preventDefault()
+      text.commit(picker.draft())
+      clearDraft()
+    } else if (text && key === "Backspace" && !picker.draft()) {
+      text.removeLast()
+    } else if (listOpen() && (key === "ArrowDown" || key === "ArrowUp")) {
+      event.preventDefault()
+      active.move(key === "ArrowDown" ? 1 : -1)
+    } else if (key === "Escape") {
+      event.preventDefault()
+      picker.closeToChip()
+    }
+  }
+
+  const renderInput = () => (
+    <span
+      class={cn(
+        "flex h-8 w-full items-center gap-2 rounded-full border border-border bg-surface px-3 text-sm leading-4 font-medium text-foreground",
+        "focus-within:border-accent-border focus-within:ring-2 focus-within:ring-accent-border/20",
+        "[&_svg:not([class*='size-'])]:size-4",
+        props.disabled && "opacity-60",
+      )}
+      title={props.title(completion(), query())}
+    >
+      <Dynamic component={props.icon} class="text-foreground-muted size-4" />
+      <span class="relative min-w-0 flex-1">
+        <Show when={completion()}>
+          {(label) => (
+            <span
+              aria-hidden="true"
+              class="pointer-events-none absolute inset-0 flex items-center overflow-hidden font-medium whitespace-pre"
+            >
+              <span class="invisible">{picker.draft()}</span>
+              <span class="text-foreground-faint">
+                {completionTail(picker.draft(), label())}
+              </span>
+            </span>
+          )}
+        </Show>
+        <input
+          ref={picker.attachInput}
+          value={picker.draft()}
+          onInput={(event) => {
+            const typed = event.currentTarget.value
+            // Even a rejected character must disappear when the draft stays the same.
+            const next = props.freeText?.normalize(typed) ?? typed
+            if (next !== typed) event.currentTarget.value = next
+            picker.setDraft(next)
+          }}
+          onKeyDown={onKeyDown}
+          disabled={props.disabled}
+          placeholder={props.placeholder}
+          aria-label={props.label}
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={listOpen() ? "true" : "false"}
+          aria-controls={listOpen() ? listboxId : undefined}
+          aria-activedescendant={
+            listOpen()
+              ? pickerOptionId(listboxId, active.activeIndex())
+              : undefined
+          }
+          class="placeholder:text-foreground-muted relative z-10 w-full bg-transparent text-sm leading-4 font-medium outline-none"
+        />
+      </span>
+    </span>
+  )
+
   return (
-    <Avatar size="sm" class={props.class}>
-      <Show when={chip().avatar.src}>
-        {(src) => <AvatarImage src={src()} alt={props.user.username} />}
+    <div ref={picker.attachRoot} class="relative w-56 max-w-full">
+      <Show
+        when={picker.open()}
+        fallback={
+          <Chip
+            disabled={props.disabled}
+            onClick={() => picker.setOpen(true)}
+            class="flex w-full justify-start"
+          >
+            <Dynamic component={props.icon} />
+            <span class="min-w-0 flex-1 truncate text-left">
+              {props.triggerLabel ?? props.label}
+            </span>
+            <ChevronRightIcon class="text-foreground-faint" />
+          </Chip>
+        }
+      >
+        {renderInput()}
+        <Show when={listOpen()}>
+          <PickerListbox
+            id={listboxId}
+            options={options()}
+            activeIndex={active.activeIndex()}
+            onPick={pick}
+            renderOption={(option) => (
+              <>
+                {props.renderIcon(option)}
+                <span class="min-w-0 flex-1 truncate">
+                  {props.name(option)}
+                </span>
+              </>
+            )}
+          />
+        </Show>
       </Show>
-      <AvatarFallback
-        style={{
-          "background-color": chip().avatar.bg,
-          color: chip().avatar.fg,
-        }}
-      />
-    </Avatar>
+    </div>
+  )
+}
+
+function UserAvatar(props: { user: UserSummary; class?: string }) {
+  return (
+    <TintedAvatar
+      size="sm"
+      class={props.class}
+      avatar={userAvatar(props.user)}
+      alt={props.user.username}
+      fallbackOnly
+    />
   )
 }
 
@@ -296,9 +359,25 @@ export function PeoplePicker(props: {
           />
         )}
       </For>
-      <PeopleSearchPopover
-        selectedIds={selectedIds()}
+      <InlinePicker
+        icon={AtSignIcon}
+        triggerLabel={t("Tag people")}
+        label={t("Search people")}
+        placeholder={t("Search people...")}
         disabled={props.disabled}
+        search={searchUsers}
+        include={(user) =>
+          !selectedIds().has(user.id) && user.id !== currentUser()?.id
+        }
+        name={(user) => user.username}
+        renderIcon={(user) => <UserAvatar user={user} class="shrink-0" />}
+        title={(name, query) =>
+          name
+            ? t("Press Enter to add {name}", { name })
+            : query
+              ? t("No inline match")
+              : undefined
+        }
         onPick={(user) => props.onChange([...props.value, user])}
       />
     </>
@@ -334,132 +413,17 @@ function PersonChip(props: {
   )
 }
 
-function PeopleSearchPopover(props: {
-  selectedIds: Set<string>
-  onPick: (user: UserSummary) => void
-  disabled: boolean
-}) {
-  const viewerId = () => currentUser()?.id ?? null
-  const picker = useInlinePicker()
-  const search = useSearchResults(picker.debouncedDraft, searchUsers)
-  const listboxId = createUniqueId()
-
-  const candidates = createMemo(() =>
-    search
-      .items()
-      .filter((row) => !props.selectedIds.has(row.id) && row.id !== viewerId()),
-  )
-  const active = useActiveOption(candidates)
-
-  const trimmed = () => picker.debouncedDraft().trim()
-  const listOpen = () =>
-    picker.open() &&
-    picker.debouncedDraft() === picker.draft() &&
-    trimmed().length > 0 &&
-    candidates().length > 0
-  const suggestion = () =>
-    listOpen() ? (candidates()[active.activeIndex()] ?? null) : null
-  const suggestionLabel = () => suggestion()?.username ?? null
-
-  const pick = (user: UserSummary) => {
-    props.onPick(user)
-    picker.setDraft("")
-    picker.focusInput()
-  }
-
-  const onKeyDown = (event: KeyboardEvent) => {
-    if (listOpen() && event.key === "ArrowDown") {
-      event.preventDefault()
-      active.move(1)
-      return
-    }
-    if (listOpen() && event.key === "ArrowUp") {
-      event.preventDefault()
-      active.move(-1)
-      return
-    }
-    if (
-      event.key === "Enter" ||
-      event.key === "Tab" ||
-      event.key === "ArrowRight"
-    ) {
-      const current = suggestion()
-      if (current) {
-        event.preventDefault()
-        pick(current)
-      }
-      return
-    }
-    if (event.key === "Escape") {
-      event.preventDefault()
-      picker.closeToChip()
-    }
-  }
-
-  return (
-    <div ref={picker.attachRoot} class="relative w-56 max-w-full">
-      <Show
-        when={picker.open()}
-        fallback={
-          <PickerChipTrigger
-            icon={<AtSignIcon />}
-            label={t("Tag people")}
-            disabled={props.disabled}
-            onClick={() => picker.setOpen(true)}
-          />
-        }
-      >
-        <PickerInputShell
-          icon={<AtSignIcon class="text-foreground-muted size-4" />}
-          value={picker.draft()}
-          onChange={picker.setDraft}
-          onKeyDown={onKeyDown}
-          inputRef={picker.attachInput}
-          placeholder={t("Search people...")}
-          disabled={props.disabled}
-          label={t("Search people")}
-          completion={suggestionLabel()}
-          listboxId={listboxId}
-          listExpanded={listOpen()}
-          activeOptionId={
-            listOpen()
-              ? pickerOptionId(listboxId, active.activeIndex())
-              : undefined
-          }
-          title={
-            suggestionLabel()
-              ? t("Press Enter to add {name}", {
-                  name: suggestionLabel() ?? "",
-                })
-              : trimmed().length > 0
-                ? t("No inline match")
-                : undefined
-          }
-        />
-        <Show when={listOpen()}>
-          <PickerListbox
-            id={listboxId}
-            options={candidates()}
-            activeIndex={active.activeIndex()}
-            onPick={pick}
-            renderOption={(user) => (
-              <>
-                <UserAvatar user={user} class="shrink-0" />
-                <span class="min-w-0 flex-1 truncate">{user.username}</span>
-              </>
-            )}
-          />
-        </Show>
-      </Show>
-    </div>
-  )
-}
-
 export function HashtagPicker(props: {
   value: string[]
   onChange: (tags: string[]) => void
   disabled: boolean
 }) {
+  const selected = createMemo(() => new Set(props.value))
+  const add = (raw: string) => {
+    const tag = sanitizeTag(raw)
+    if (tag && !selected().has(tag)) props.onChange([...props.value, tag])
+  }
+
   return (
     <>
       <For each={props.value}>
@@ -486,149 +450,31 @@ export function HashtagPicker(props: {
           </span>
         )}
       </For>
-      <HashtagInputPopover
-        value={props.value}
-        onChange={props.onChange}
+      <InlinePicker
+        icon={HashIcon}
+        label={t("Add hashtag")}
+        placeholder={t("Add hashtag...")}
         disabled={props.disabled}
+        search={searchTags}
+        include={(tag) => !selected().has(tag)}
+        name={(tag) => tag}
+        renderIcon={() => (
+          <HashIcon class="text-foreground-faint size-3.5 shrink-0" />
+        )}
+        title={(tag) =>
+          tag
+            ? t("Press Tab to add #{tag}", { tag })
+            : t("Type a tag and press Enter")
+        }
+        onPick={add}
+        freeText={{
+          normalize: sanitizeTag,
+          commit: add,
+          removeLast: () => {
+            if (props.value.length) props.onChange(props.value.slice(0, -1))
+          },
+        }}
       />
     </>
-  )
-}
-
-function HashtagInputPopover(props: {
-  value: string[]
-  onChange: (tags: string[]) => void
-  disabled: boolean
-}) {
-  const picker = useInlinePicker()
-  const search = useSearchResults(picker.debouncedDraft, searchTags, {
-    keepPrevious: true,
-  })
-  const listboxId = createUniqueId()
-
-  const commit = (raw: string) => {
-    const tag = sanitizeTag(raw)
-    picker.setDraft("")
-    picker.focusInput()
-    if (!tag) return
-    if (props.value.includes(tag)) return
-    props.onChange([...props.value, tag])
-  }
-
-  const suggestions = createMemo(() => {
-    const selected = new Set(props.value)
-    return search.items().filter((tag) => !selected.has(tag))
-  })
-
-  const active = useActiveOption(suggestions)
-
-  const listOpen = () =>
-    picker.open() &&
-    picker.debouncedDraft() === picker.draft() &&
-    picker.draft().trim().length > 0 &&
-    suggestions().length > 0
-  const suggestion = () =>
-    listOpen() ? (suggestions()[active.activeIndex()] ?? null) : null
-
-  const onKeyDown = (e: KeyboardEvent) => {
-    if (listOpen() && e.key === "ArrowDown") {
-      e.preventDefault()
-      active.move(1)
-      return
-    }
-    if (listOpen() && e.key === "ArrowUp") {
-      e.preventDefault()
-      active.move(-1)
-      return
-    }
-    if (e.key === "Tab" || e.key === "ArrowRight") {
-      const current = suggestion()
-      if (current) {
-        e.preventDefault()
-        commit(current)
-      }
-      return
-    }
-    // Enter commits the highlighted suggestion only once the user has
-    // explicitly navigated the list; otherwise it adds the tag exactly as
-    // typed, so a near-match suggestion never silently overrides it.
-    if (e.key === "Enter") {
-      e.preventDefault()
-      const current = suggestion()
-      commit(active.navigated() && current ? current : picker.draft())
-      return
-    }
-    if (e.key === " " || e.key === ",") {
-      e.preventDefault()
-      commit(picker.draft())
-      return
-    }
-    if (
-      e.key === "Backspace" &&
-      picker.draft() === "" &&
-      props.value.length > 0
-    ) {
-      props.onChange(props.value.slice(0, -1))
-      return
-    }
-    if (e.key === "Escape") {
-      e.preventDefault()
-      picker.closeToChip()
-    }
-  }
-
-  return (
-    <div ref={picker.attachRoot} class="relative w-56 max-w-full">
-      <Show
-        when={picker.open()}
-        fallback={
-          <PickerChipTrigger
-            icon={<HashIcon />}
-            label={t("Add hashtag")}
-            disabled={props.disabled}
-            onClick={() => picker.setOpen(true)}
-          />
-        }
-      >
-        <PickerInputShell
-          icon={<HashIcon class="text-foreground-muted size-4" />}
-          value={picker.draft()}
-          normalize={sanitizeTag}
-          onChange={picker.setDraft}
-          onKeyDown={onKeyDown}
-          inputRef={picker.attachInput}
-          placeholder={t("Add hashtag...")}
-          disabled={props.disabled}
-          label={t("Add hashtag")}
-          completion={suggestion()}
-          listboxId={listboxId}
-          listExpanded={listOpen()}
-          activeOptionId={
-            listOpen()
-              ? pickerOptionId(listboxId, active.activeIndex())
-              : undefined
-          }
-          title={
-            suggestion()
-              ? t("Press Tab to add #{tag}", { tag: suggestion() ?? "" })
-              : t("Type a tag and press Enter")
-          }
-        />
-        <Show when={listOpen()}>
-          <PickerListbox
-            id={listboxId}
-            options={suggestions()}
-            activeIndex={active.activeIndex()}
-            onPick={commit}
-            renderOption={(tag) => (
-              <>
-                <HashIcon class="text-foreground-faint size-3.5 shrink-0" />
-                <span class="min-w-0 flex-1 truncate">{tag}</span>
-              </>
-            )}
-          />
-        </Show>
-      </Show>
-    </div>
   )
 }

@@ -5,7 +5,7 @@ import { FeedbackButton } from "@/ui/components/feedback-button"
 import { PlusIcon, UploadIcon } from "@/ui/icons"
 
 import { ACCEPT_LIST } from "./new-clip-helpers"
-import { useWebUploadActionContext } from "./upload-flow-context"
+import { useWebUploadActionContext } from "./upload-flow-controls"
 
 type GlobalUploadControlVariant = "center" | "header" | "mobile"
 

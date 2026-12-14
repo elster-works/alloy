@@ -1,4 +1,5 @@
 import { apiUrl } from "@/api/client"
+import type { Clip } from "@/api/schema.gen"
 
 const THUMBNAIL_WIDTHS = [320, 640, 1280] as const
 
@@ -16,6 +17,15 @@ export function clipRenditionFileUrl(
     path: { clipId, name },
     query: { v: version },
   })
+}
+
+export function clipThumbnail(
+  row: Pick<Clip, "id" | "thumbKey" | "thumbVersion">,
+  width?: (typeof THUMBNAIL_WIDTHS)[number],
+) {
+  return row.thumbKey
+    ? clipThumbnailUrl(row.id, row.thumbVersion, width)
+    : undefined
 }
 
 export function clipThumbnailUrl(

@@ -1,4 +1,5 @@
 import { getRuntimeLocale, localeToLanguageTag } from "@/i18n"
+
 type DateInput = string | Date
 
 function validDate(value: DateInput): Date | null {
@@ -10,34 +11,28 @@ export function dateTime(value: DateInput): number | null {
   return validDate(value)?.getTime() ?? null
 }
 
-function formatShortDate(value: DateInput): string {
+function formatDate(
+  value: DateInput,
+  options: Intl.DateTimeFormatOptions,
+): string {
   const date = validDate(value)
   if (!date) return ""
-  return date.toLocaleDateString(localeToLanguageTag(getRuntimeLocale()), {
-    month: "short",
-    day: "numeric",
-  })
+  const locale = localeToLanguageTag(getRuntimeLocale())
+  return date.toLocaleDateString(locale, { month: "short", ...options })
 }
 
 export function formatCalendarDate(value: DateInput): string {
-  const date = validDate(value)
-  if (!date) return ""
-  return date.toLocaleDateString(localeToLanguageTag(getRuntimeLocale()), {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  })
+  return formatDate(value, { year: "numeric", day: "numeric" })
 }
 
-/** Month and year, such as "Mar 2024", for coarse dates like a join date. */
 export function formatMonthYear(value: DateInput): string {
-  const date = validDate(value)
-  if (!date) return ""
-  return date.toLocaleDateString(localeToLanguageTag(getRuntimeLocale()), {
-    year: "numeric",
-    month: "short",
-  })
+  return formatDate(value, { year: "numeric" })
 }
+
+const relativeFormats = new Map<string, Intl.RelativeTimeFormat>()
+const MINUTE = 60_000
+const HOUR = 60 * MINUTE
+const DAY = 24 * HOUR
 
 export function formatRelativeTime(
   value: DateInput,
@@ -46,27 +41,22 @@ export function formatRelativeTime(
   const date = validDate(value)
   if (!date) return ""
   const delta = date.getTime() - now
-  const absoluteDelta = Math.abs(delta)
-  const minute = 60_000
-  const hour = 60 * minute
-  const day = 24 * hour
-  const formatter = new Intl.RelativeTimeFormat(
-    localeToLanguageTag(getRuntimeLocale()),
-    {
+  const distance = Math.abs(delta)
+  if (!Number.isFinite(distance) || distance >= 7 * DAY)
+    return formatDate(date, { day: "numeric" })
+
+  const locale = localeToLanguageTag(getRuntimeLocale())
+  let formatter = relativeFormats.get(locale)
+  if (!formatter) {
+    formatter = new Intl.RelativeTimeFormat(locale, {
       numeric: "auto",
       style: "short",
-    },
-  )
-  if (absoluteDelta < minute) return formatter.format(0, "second")
-  if (absoluteDelta < hour)
-    return formatter.format(relativeUnit(delta, minute), "minute")
-  if (absoluteDelta < day)
-    return formatter.format(relativeUnit(delta, hour), "hour")
-  if (absoluteDelta < 7 * day)
-    return formatter.format(relativeUnit(delta, day), "day")
-  return formatShortDate(date)
-}
-
-function relativeUnit(delta: number, unit: number): number {
-  return delta < 0 ? Math.ceil(delta / unit) : Math.floor(delta / unit)
+    })
+    relativeFormats.set(locale, formatter)
+  }
+  if (distance < MINUTE) return formatter.format(0, "second")
+  if (distance < HOUR)
+    return formatter.format(Math.trunc(delta / MINUTE), "minute")
+  if (distance < DAY) return formatter.format(Math.trunc(delta / HOUR), "hour")
+  return formatter.format(Math.trunc(delta / DAY), "day")
 }

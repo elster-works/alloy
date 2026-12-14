@@ -1,18 +1,16 @@
-import type { JSX } from "@solidjs/web"
-import { Dynamic } from "@solidjs/web"
+import { useNavigate } from "@solidjs/router"
+import { Dynamic, type JSX } from "@solidjs/web"
 import { createSignal, Match, Show, Switch } from "solid-js"
 
-import type {
-  ClipPrivacy,
-  ClipStatus,
-  GameRef,
-  UserSummary,
-} from "@/api/schema.gen"
+import type { ClipPrivacy } from "@/api/schema.gen"
 import { t, tp } from "@/i18n"
 import { gameHref, userProfileHref } from "@/lib/app-paths"
 import { PRIVACY_BY_VALUE } from "@/lib/clip-fields"
-import { reEncodeClip } from "@/lib/clip-queries"
-import { Avatar, AvatarFallback, AvatarImage } from "@/ui/components/avatar"
+import { clipAuthor, clipGameLabel } from "@/lib/clip-format"
+import { reEncodeClip, type ClipRow } from "@/lib/clip-queries"
+import { formatRelativeTime } from "@/lib/date-format"
+import { formatCount } from "@/lib/number-format"
+import { TintedAvatar } from "@/ui/components/avatar"
 import { Button } from "@/ui/components/button"
 import { DropdownMenuItem } from "@/ui/components/dropdown-menu"
 import { GameIcon } from "@/ui/components/game-icon"
@@ -26,6 +24,10 @@ import {
 import { cn } from "@/ui/lib/utils"
 
 import { ClipActionsMenu } from "./clip-actions-menu"
+import {
+  clipBrowserDownloadActionSupported,
+  ClipBrowserDownloadMenuItem,
+} from "./clip-download-button"
 import { ClipMentionsRow } from "./clip-mentions-row"
 import { ClipReannounceMenuItem } from "./clip-reannounce-menu-item"
 import { ClipTagsRow } from "./clip-tags-row"
@@ -34,53 +36,16 @@ import { useClipAccess } from "./use-clip-access"
 import { useClipShare } from "./use-clip-share"
 
 interface ClipMetaProps {
-  /** Clip id — powers each field's PATCH and the delete action. */
-  clipId: string
-  /** Publication status and background encode state gate media actions. */
-  status: ClipStatus
-  encodeActive: boolean
-  authorId: string
-  title: string
-  game: string
-  gameRef: GameRef | null
-  description: string | null
-  /** Real privacy value. Pill + popover menu are owner-gated inside. */
-  privacy: ClipPrivacy
-  views: string
-  viewCount: number
-  postedAt: string
-  uploader: {
-    /** Username handle — drives `/u/:handle` profile links. */
-    handle: string
-    name: string
-    avatar: {
-      /** Uploader's real avatar URL — falls through to the tinted placeholder. */
-      src?: string
-      bg?: string
-      fg?: string
-    }
-  }
-  mentions: UserSummary[]
-  /** Structured hashtags, rendered as a chip row below the description. */
-  tags: string[]
+  row: ClipRow
   onRequestDelete: () => void
   deletePending: boolean
-  onEdit: () => void
-  /** Whether `downloadAction` renders an item. */
-  canDownload?: boolean
-  /** Download action for any viewer who can access the clip. */
-  downloadAction?: JSX.Element
-  /** Viewer dialog close button, level with the title in the panel's corner. */
+  /** Viewer dialog close button, level with the title. */
   closeAction?: JSX.Element
 }
 
 function ClipMeta(props: ClipMetaProps) {
-  const hasDescription = () =>
-    Boolean(props.description && props.description.trim().length > 0)
-  const avatarStyle = () => ({
-    background: props.uploader.avatar.bg ?? "var(--neutral-200)",
-    color: props.uploader.avatar.fg ?? "var(--foreground)",
-  })
+  const author = () => props.row.authorUsername
+  const views = () => props.row.viewCount
 
   return (
     <section class="flex flex-col gap-3">
@@ -89,107 +54,72 @@ function ClipMeta(props: ClipMetaProps) {
           the author's words. */}
       <div class="flex min-w-0 items-center gap-3">
         <a
-          href={userProfileHref(props.uploader.handle)}
-          aria-label={t("Open {name}'s profile", { name: props.uploader.name })}
+          href={userProfileHref(author())}
+          aria-label={t("Open {name}'s profile", { name: author() })}
           class="focus-visible:ring-ring flex shrink-0 rounded-full focus-visible:ring-2 focus-visible:outline-none"
         >
-          <Avatar size="lg" style={avatarStyle()}>
-            <Show when={props.uploader.avatar.src}>
-              {(src) => <AvatarImage src={src()} alt="" />}
-            </Show>
-            <AvatarFallback style={avatarStyle()} />
-          </Avatar>
+          <TintedAvatar size="lg" avatar={clipAuthor(props.row).avatar} />
         </a>
         <div class="flex min-w-0 flex-1 flex-col">
           {/* Two 18px lines, so the pair is exactly the avatar's height. */}
           <a
-            href={userProfileHref(props.uploader.handle)}
+            href={userProfileHref(author())}
             tabindex={-1}
             class="text-foreground hover:text-accent min-w-0 truncate text-[14px] leading-[18px] font-semibold"
           >
-            {props.uploader.name}
+            {author()}
           </a>
-          <ClipGameLink game={props.game} gameRef={props.gameRef} compact />
+          <ClipGameLink row={props.row} />
         </div>
         <div class="flex shrink-0 items-center gap-0.5">
-          <ClipMetaActions
-            clipId={props.clipId}
-            status={props.status}
-            encodeActive={props.encodeActive}
-            authorId={props.authorId}
-            title={props.title}
-            gameRef={props.gameRef}
-            privacy={props.privacy}
-            onRequestDelete={props.onRequestDelete}
-            deletePending={props.deletePending}
-            onEdit={props.onEdit}
-            canDownload={props.canDownload ?? false}
-            downloadAction={props.downloadAction}
-          />
+          <ClipMetaActions {...props} />
           {props.closeAction}
         </div>
       </div>
       <div class="flex min-w-0 flex-col gap-1 pt-1">
         <ClipTitleWithVisibility
-          title={props.title}
-          privacy={props.privacy}
+          title={props.row.title}
+          privacy={props.row.privacy}
           heading="h1"
           class="min-w-0"
           titleClassName="text-foreground min-w-0 text-lg leading-6 font-semibold tracking-[-0.01em] wrap-break-word"
         />
         <div class="text-foreground-dim flex items-center gap-x-1.5 text-xs leading-5">
-          <ClipStats
-            views={props.views}
-            viewCount={props.viewCount}
-            postedAt={props.postedAt}
-          />
+          <span class="tabular-nums">
+            {formatCount(views())} {tp(views(), "view", "views")}
+          </span>
+          <span aria-hidden="true" class="text-foreground-faint shrink-0">
+            ·
+          </span>
+          <span>
+            {formatRelativeTime(props.row.publishedAt ?? props.row.createdAt)}
+          </span>
         </div>
       </div>
 
-      <Show when={props.mentions.length > 0}>
-        <ClipMentionsRow mentions={props.mentions} />
-      </Show>
+      <ClipMentionsRow mentions={props.row.mentions ?? []} />
 
-      <Show when={hasDescription()}>
+      <Show when={props.row.description?.trim()}>
         <p class="text-foreground-muted text-sm leading-relaxed wrap-break-word whitespace-pre-wrap">
-          {renderHashtagTokens(props.description ?? "")}
+          {renderHashtagTokens(props.row.description ?? "")}
         </p>
       </Show>
 
-      <ClipTagsRow tags={props.tags} class="pt-0.5" />
+      <ClipTagsRow tags={props.row.tags} class="pt-0.5" />
     </section>
   )
 }
 
-interface ClipMetaActionsProps {
-  clipId: string
-  status: ClipStatus
-  encodeActive: boolean
-  authorId: string
-  title: string
-  gameRef: GameRef | null
-  privacy: ClipPrivacy
-  onRequestDelete: () => void
-  deletePending: boolean
-  onEdit: () => void
-  canDownload: boolean
-  downloadAction?: JSX.Element
-}
-
-/** Share and the ⋮ menu, beside the title or in the viewer's header. */
-function ClipMetaActions(props: ClipMetaActionsProps) {
-  const access = useClipAccess(() => props.authorId)
+/** Share and the ⋮ menu next to the title. */
+function ClipMetaActions(props: ClipMetaProps) {
+  const navigate = useNavigate()
+  const access = useClipAccess(() => props.row.authorId)
   const [reEncodePending, setReEncodePending] = createSignal(false)
-  const share = useClipShare(() => ({
-    clipId: props.clipId,
-    gameSlug: props.gameRef?.slug ?? null,
-    title: props.title,
-    privacy: props.privacy,
-  }))
+  const share = useClipShare(() => props.row)
   // Icon-only, so the glyph carries the outcome and the label names it.
   const shareState = () => share.feedback().state
   const shareLabel = () =>
-    props.privacy === "private"
+    props.row.privacy === "private"
       ? t("Clip link is disabled")
       : shareState() === "success"
         ? t("Link copied")
@@ -198,7 +128,7 @@ function ClipMetaActions(props: ClipMetaActionsProps) {
   const reEncode = () => {
     setReEncodePending(true)
     // `reEncodeClip` toasts its own failure and never rejects.
-    void reEncodeClip(props.clipId).finally(() => setReEncodePending(false))
+    void reEncodeClip(props.row.id).finally(() => setReEncodePending(false))
   }
 
   return (
@@ -207,7 +137,7 @@ function ClipMetaActions(props: ClipMetaActionsProps) {
         variant="ghost"
         size="icon"
         onClick={() => void share.share()}
-        disabled={props.privacy === "private" || shareState() === "pending"}
+        disabled={props.row.privacy === "private" || shareState() === "pending"}
         aria-label={shareLabel()}
         title={shareLabel()}
       >
@@ -240,96 +170,69 @@ function ClipMetaActions(props: ClipMetaActionsProps) {
         )}
         canManage={access.canManage()}
         deleting={props.deletePending}
-        canDownload={props.canDownload}
-        downloadAction={props.downloadAction}
+        canDownload={clipBrowserDownloadActionSupported(props.row)}
+        downloadAction={<ClipBrowserDownloadMenuItem row={props.row} />}
         adminActions={
           <Show when={access.isAdmin()}>
-            <Show when={props.status === "failed" || props.status === "ready"}>
+            <Show
+              when={
+                props.row.status === "failed" || props.row.status === "ready"
+              }
+            >
               <DropdownMenuItem
                 onSelect={reEncode}
-                disabled={props.encodeActive || reEncodePending()}
+                disabled={props.row.encodeActive || reEncodePending()}
               >
                 <RefreshCwIcon
-                  class={cn(props.encodeActive && "animate-spin")}
+                  class={cn(props.row.encodeActive && "animate-spin")}
                 />
-                {props.encodeActive ? t("Re-encoding") : t("Re-encode")}
+                {props.row.encodeActive ? t("Re-encoding") : t("Re-encode")}
               </DropdownMenuItem>
             </Show>
-            <Show when={props.status === "ready" && props.privacy === "public"}>
+            <Show
+              when={
+                props.row.status === "ready" && props.row.privacy === "public"
+              }
+            >
               <ClipReannounceMenuItem
-                clipId={props.clipId}
-                disabled={props.encodeActive}
+                clipId={props.row.id}
+                disabled={props.row.encodeActive}
               />
             </Show>
           </Show>
         }
-        onEdit={props.onEdit}
+        onEdit={() => navigate(`/library/clips/${props.row.id}`)}
         onDelete={props.onRequestDelete}
       />
     </>
   )
 }
 
-function ClipStats(props: {
-  views: string
-  viewCount: number
-  postedAt: string
-}) {
-  return (
-    <>
-      <span class="tabular-nums">
-        {props.views} {tp(props.viewCount, "view", "views")}
-      </span>
-      <MetaDot />
-      <span>{props.postedAt}</span>
-    </>
-  )
-}
-
-function MetaDot() {
-  return (
-    <span aria-hidden="true" class="text-foreground-faint shrink-0">
-      ·
-    </span>
-  )
-}
-
-function ClipGameLink(props: {
-  game: string
-  gameRef: GameRef | null
-  /** A smaller icon and type, for a secondary line. */
-  compact?: boolean
-}) {
+function ClipGameLink(props: { row: ClipRow }) {
+  const game = () => clipGameLabel(props.row)
+  const gameRef = () => props.row.gameRef
   const body = () => (
     <>
       <GameIcon
-        src={props.gameRef?.iconUrl ?? props.gameRef?.logoUrl ?? null}
-        name={props.game}
-        size={props.compact ? "md" : "sm"}
+        src={gameRef()?.iconUrl ?? gameRef()?.logoUrl ?? null}
+        name={game()}
+        size="md"
       />
-      <span class="truncate">{props.game}</span>
+      <span class="truncate">{game()}</span>
     </>
   )
-  const className = () =>
-    cn(
-      "inline-flex min-w-0 items-center gap-1.5 font-medium text-foreground",
-      props.compact
-        ? "text-foreground-dim self-start text-[13px] leading-[18px] font-normal"
-        : "max-w-[50%] text-sm leading-4",
-    )
+  const className =
+    "text-foreground-dim inline-flex min-w-0 self-start items-center gap-1.5 text-[13px] leading-[18px] font-normal"
   return (
-    <Show
-      when={props.gameRef}
-      fallback={<span class={className()}>{body()}</span>}
-    >
-      {(gameRef) => (
+    <Show when={gameRef()} fallback={<span class={className}>{body()}</span>}>
+      {(ref) => (
         <a
-          href={gameHref(gameRef().slug)}
+          href={gameHref(ref().slug)}
           class={cn(
-            className(),
+            className,
             "rounded-sm hover:text-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
           )}
-          title={props.game}
+          title={game()}
         >
           {body()}
         </a>

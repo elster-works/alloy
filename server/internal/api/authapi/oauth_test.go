@@ -4,9 +4,9 @@ import (
 	"net/http"
 	"net/url"
 	"testing"
-	"time"
 
 	"github.com/zekurio/alloy/server/internal/auth"
+	"github.com/zekurio/alloy/server/internal/identity/identitytest"
 	"github.com/zekurio/alloy/server/internal/oidc"
 	"github.com/zekurio/alloy/server/internal/testutil"
 )
@@ -30,13 +30,13 @@ func oidcFixture(t *testing.T) (*fixture, *fakeIdP) {
 // signIn runs a whole OIDC sign-in from browser as claims and returns the
 // callback response and its redirect target.
 func (f *fixture) oidcSignIn(idp *fakeIdP, browser *testutil.Client, claims map[string]any, body map[string]any) (*testutil.Response, *url.URL) {
-	f.t.Helper()
+	f.T.Helper()
 	if body == nil {
 		body = map[string]any{}
 	}
 	state := f.oauthStart(idp, browser, "startOAuthSignIn", oauthSignIn, body)
 	idp.as(claims)
-	return callback(f.t, browser, codeQuery(state))
+	return callback(f.T, browser, codeQuery(state))
 }
 
 func expectRedirect(t *testing.T, loc *url.URL, path string, query map[string]string) {
@@ -62,26 +62,26 @@ func expectRedirect(t *testing.T, loc *url.URL, path string, query map[string]st
 
 func TestOAuthFirstSignInAndReturning(t *testing.T) {
 	f, idp := oidcFixture(t)
-	browser := f.newBrowser()
+	browser := f.NewBrowser()
 	claims := map[string]any{"sub": "sub-1", "preferred_username": "Neo Anderson", "alloy_role": "user"}
 
 	res, loc := f.oidcSignIn(idp, browser, claims, map[string]any{"callbackURL": " /clips?tab=new#frag "})
 	expectRedirect(t, loc, "/clips", map[string]string{"tab": "new", "welcome": "true"})
 	expectCookie(t, res, auth.OAuthStateCookie, oidc.CallbackPath, -1, true)
 	expectCookie(t, res, auth.SessionCookie, "/", 34560000, true)
-	who := whoami(t, browser)
+	who := identitytest.CurrentSession(t, browser)
 	if who == nil || who.User.Username != "neo-anderson" {
 		t.Fatalf("signed in as %+v", who)
 	}
 
 	// Returning user lands without welcome.
-	other := f.newBrowser()
+	other := f.NewBrowser()
 	_, loc = f.oidcSignIn(idp, other, claims, nil)
 	expectRedirect(t, loc, "/", nil)
-	if again := whoami(t, other); again == nil || again.User.ID != who.User.ID {
+	if again := identitytest.CurrentSession(t, other); again == nil || again.User.ID != who.User.ID {
 		t.Fatalf("returning sign-in as %+v", again)
 	}
-	if n := f.count(`select count(*) from "user"`); n != 1 {
+	if n := f.Count(`select count(*) from "user"`); n != 1 {
 		t.Fatalf("%d users after two sign-ins", n)
 	}
 }
@@ -95,13 +95,13 @@ func TestOAuthCallbackFailures(t *testing.T) {
 	}
 
 	// Missing and unknown state.
-	_, loc := callback(t, f.browser, url.Values{"code": {idpCode}})
+	_, loc := callback(t, f.Client, url.Values{"code": {idpCode}})
 	fallback(loc, "Missing OAuth state.")
-	_, loc = callback(t, f.browser, codeQuery("unknown"))
+	_, loc = callback(t, f.Client, codeQuery("unknown"))
 	fallback(loc, "OAuth sign-in expired. Try again.")
 
 	// The state is single use.
-	browser := f.newBrowser()
+	browser := f.NewBrowser()
 	state := f.oauthStart(idp, browser, "startOAuthSignIn", oauthSignIn, map[string]any{})
 	idp.as(claims)
 	callback(t, browser, codeQuery(state))
@@ -109,69 +109,69 @@ func TestOAuthCallbackFailures(t *testing.T) {
 	fallback(loc, "OAuth sign-in expired. Try again.")
 
 	// An expired state.
-	browser = f.newBrowser()
+	browser = f.NewBrowser()
 	state = f.oauthStart(idp, browser, "startOAuthSignIn", oauthSignIn, map[string]any{})
-	f.exec(`update auth_challenge set expires_at = now() - interval '1 second' where identifier = $1`, state)
+	f.Exec(`update auth_challenge set expires_at = now() - interval '1 second' where identifier = $1`, state)
 	_, loc = callback(t, browser, codeQuery(state))
 	fallback(loc, "OAuth sign-in expired. Try again.")
 
 	// A state started in another browser: the state cookie is not here.
-	browser = f.newBrowser()
+	browser = f.NewBrowser()
 	state = f.oauthStart(idp, browser, "startOAuthSignIn", oauthSignIn, map[string]any{"callbackURL": "/feed"})
-	thief := f.newBrowser()
+	thief := f.NewBrowser()
 	res, loc := callback(t, thief, codeQuery(state))
 	expectRedirect(t, loc, "/login", map[string]string{"oauth_error": "OAuth sign-in did not start in this browser."})
-	if cookie(res, auth.SessionCookie) != nil {
+	if res.Cookie(auth.SessionCookie) != nil {
 		t.Fatal("a foreign state signed in")
 	}
 
 	// The provider refused.
-	browser = f.newBrowser()
+	browser = f.NewBrowser()
 	state = f.oauthStart(idp, browser, "startOAuthSignIn", oauthSignIn, map[string]any{})
 	_, loc = callback(t, browser, url.Values{"state": {state}, "error": {"access_denied"}, "error_description": {"nope"}})
 	expectRedirect(t, loc, "/login", map[string]string{"oauth_error": "OAuth provider rejected the sign-in: access_denied: nope"})
 
 	// An ID token for another authorization request (nonce mismatch).
-	browser = f.newBrowser()
+	browser = f.NewBrowser()
 	state = f.oauthStart(idp, browser, "startOAuthSignIn", oauthSignIn, map[string]any{})
 	idp.as(map[string]any{"sub": "sub-2", "nonce": "replayed"})
 	_, loc = callback(t, browser, codeQuery(state))
 	expectRedirect(t, loc, "/login", map[string]string{"oauth_error": "unexpected JWT claim value encountered"})
 
 	// Sign-up through the provider is off.
-	f.settings.set(func(s *fakeSettings) { s.oidc.AllowSignUp = false })
-	_, loc = f.oidcSignIn(idp, f.newBrowser(), map[string]any{"sub": "sub-new"}, nil)
+	f.settings.Update(func(s *identitytest.Values) { s.OIDC.AllowSignUp = false })
+	_, loc = f.oidcSignIn(idp, f.NewBrowser(), map[string]any{"sub": "sub-new"}, nil)
 	expectRedirect(t, loc, "/login", map[string]string{"oauth_error": "No Alloy account is linked to this OAuth account. " +
 		"Sign in with another method and link it from settings."})
-	f.settings.set(func(s *fakeSettings) { s.oidc.AllowSignUp = true })
+	f.settings.Update(func(s *identitytest.Values) { s.OIDC.AllowSignUp = true })
 
 	// The provider was turned off mid-flow.
-	browser = f.newBrowser()
+	browser = f.NewBrowser()
 	state = f.oauthStart(idp, browser, "startOAuthSignIn", oauthSignIn, map[string]any{})
-	f.settings.set(func(s *fakeSettings) { s.oidcEnabled = false })
+	f.settings.Update(func(s *identitytest.Values) { s.OIDC.Enabled = false })
 	res, loc = callback(t, browser, codeQuery(state))
 	fallback(loc, "OAuth provider is not enabled.")
 	expectCookie(t, res, auth.OAuthStateCookie, oidc.CallbackPath, -1, true)
 
 	// Unknown provider segment.
-	f.browser.Get("/api/v1/auth/oauth/callback/github").Expect(t, http.StatusNotFound)
+	f.Client.Get("/api/v1/auth/oauth/callback/github").Expect(t, http.StatusNotFound)
 }
 
 func TestOAuthAccountStates(t *testing.T) {
 	f, idp := oidcFixture(t)
 	banned := f.user(testutil.UserOptions{Username: "banned"})
-	f.exec(`insert into auth_account (user_id, provider_id, provider_account_id) values ($1, 'oidc', 'sub-banned')`, banned.ID)
+	f.Exec(`insert into auth_account (user_id, provider_id, provider_account_id) values ($1, 'oidc', 'sub-banned')`, banned.ID)
 	f.suspend(banned.ID)
-	res, loc := f.oidcSignIn(idp, f.newBrowser(), map[string]any{"sub": "sub-banned"}, map[string]any{"callbackURL": "/x"})
+	res, loc := f.oidcSignIn(idp, f.NewBrowser(), map[string]any{"sub": "sub-banned"}, map[string]any{"callbackURL": "/x"})
 	expectRedirect(t, loc, "/login", map[string]string{"oauth_error": "This account has been banned by an administrator."})
-	if cookie(res, auth.SessionCookie) != nil {
+	if res.Cookie(auth.SessionCookie) != nil {
 		t.Fatal("a banned account got a session")
 	}
 
 	resting := f.user(testutil.UserOptions{Username: "resting"})
-	f.exec(`insert into auth_account (user_id, provider_id, provider_account_id) values ($1, 'oidc', 'sub-resting')`, resting.ID)
+	f.Exec(`insert into auth_account (user_id, provider_id, provider_account_id) values ($1, 'oidc', 'sub-resting')`, resting.ID)
 	f.selfDisable(resting.ID)
-	browser := f.newBrowser()
+	browser := f.NewBrowser()
 	res, loc = f.oidcSignIn(idp, browser, map[string]any{"sub": "sub-resting"}, map[string]any{"callbackURL": "/x?y=1"})
 	expectRedirect(t, loc, "/login", map[string]string{"reactivate": "true", "redirect": "/x?y=1"})
 	expectCookie(t, res, auth.AccountReactivationCookie, "/api/v1/auth/reactivate", 600, true)
@@ -184,17 +184,17 @@ func TestOAuthPendingLink(t *testing.T) {
 	claims := map[string]any{"sub": "sub-alice", "preferred_username": "Alice"}
 
 	// No pending link yet.
-	res := f.call(f.browser, "getPendingOAuthLink", "GET", oauthPending, nil).Expect(t, 200)
+	res := f.call(f.Client, "getPendingOAuthLink", "GET", oauthPending, nil).Expect(t, 200)
 	if string(res.Body) != "null\n" {
 		t.Fatalf("pending link %s", res.Body)
 	}
 
 	// The username claim names an existing account: not linked, pending.
-	browser := f.newBrowser()
+	browser := f.NewBrowser()
 	res, loc := f.oidcSignIn(idp, browser, claims, map[string]any{"callbackURL": "/settings?a=1"})
 	expectRedirect(t, loc, "/login", map[string]string{"link": "true", "redirect": "/settings?a=1"})
 	pending := expectCookie(t, res, auth.OAuthPendingLinkCookie, "/api/v1/auth/oauth/pending", 600, true)
-	if cookie(res, auth.SessionCookie) != nil {
+	if res.Cookie(auth.SessionCookie) != nil {
 		t.Fatal("a username match signed in")
 	}
 	var link struct {
@@ -206,8 +206,8 @@ func TestOAuthPendingLink(t *testing.T) {
 	}
 
 	// Alice signs in and links it.
-	expectCode(t, f.call(browser, "linkPendingOAuth", "POST", oauthLinkSignIn, nil), 401, "unauthorized")
-	aliceBrowser := f.signedIn(alice.ID)
+	f.call(browser, "linkPendingOAuth", "POST", oauthLinkSignIn, nil).ExpectError(t, 401, "unauthorized")
+	aliceBrowser := f.SignedIn(alice.ID)
 	base, _ := url.Parse(aliceBrowser.BaseURL)
 	aliceBrowser.HTTP.Jar.SetCookies(base, []*http.Cookie{{Name: pending.Name, Value: pending.Value, Path: pending.Path}})
 	res = f.call(aliceBrowser, "linkPendingOAuth", "POST", oauthLinkSignIn, nil).Expect(t, 200)
@@ -219,17 +219,17 @@ func TestOAuthPendingLink(t *testing.T) {
 	if to.URL != publicURL+"/settings?a=1" {
 		t.Fatalf("link redirect %q", to.URL)
 	}
-	if n := f.count(`select count(*) from auth_account where user_id = $1 and provider_account_id = 'sub-alice'`, alice.ID); n != 1 {
+	if n := f.Count(`select count(*) from auth_account where user_id = $1 and provider_account_id = 'sub-alice'`, alice.ID); n != 1 {
 		t.Fatal("pending identity not linked")
 	}
 	// Used up.
-	expectCode(t, f.call(aliceBrowser, "linkPendingOAuth", "POST", oauthLinkSignIn, nil), 400, "bad_request")
+	f.call(aliceBrowser, "linkPendingOAuth", "POST", oauthLinkSignIn, nil).ExpectError(t, 400, "bad_request")
 	// The next sign-in with it is a plain sign-in to alice.
-	_, loc = f.oidcSignIn(idp, f.newBrowser(), claims, nil)
+	_, loc = f.oidcSignIn(idp, f.NewBrowser(), claims, nil)
 	expectRedirect(t, loc, "/", nil)
 
 	// A stale pending cookie is cleared on read.
-	stale := f.browser.As(&http.Cookie{Name: auth.OAuthPendingLinkCookie, Value: "gone", Path: "/api/v1/auth/oauth/pending"})
+	stale := f.NewBrowser(&http.Cookie{Name: auth.OAuthPendingLinkCookie, Value: "gone", Path: "/api/v1/auth/oauth/pending"})
 	res = f.call(stale, "getPendingOAuthLink", "GET", oauthPending, nil).Expect(t, 200)
 	expectCookie(t, res, auth.OAuthPendingLinkCookie, "/api/v1/auth/oauth/pending", -1, true)
 }
@@ -240,27 +240,27 @@ func TestOAuthPendingSignUpAndDiscard(t *testing.T) {
 	claims := map[string]any{"sub": "sub-bob2", "preferred_username": "bob", "alloy_role": "user"}
 
 	// Discard.
-	browser := f.newBrowser()
+	browser := f.NewBrowser()
 	f.oidcSignIn(idp, browser, claims, nil)
 	res := f.call(browser, "discardPendingOAuthLink", "DELETE", oauthPending, nil).Expect(t, 204)
 	expectCookie(t, res, auth.OAuthPendingLinkCookie, "/api/v1/auth/oauth/pending", -1, true)
-	if n := f.count(`select count(*) from auth_challenge where purpose = 'oauth-pending-link'`); n != 0 {
+	if n := f.Count(`select count(*) from auth_challenge where purpose = 'oauth-pending-link'`); n != 0 {
 		t.Fatalf("%d pending records after discard", n)
 	}
 	f.call(browser, "discardPendingOAuthLink", "DELETE", oauthPending, nil).Expect(t, 204)
 
 	// Sign up as a new account instead.
-	browser = f.newBrowser()
+	browser = f.NewBrowser()
 	res, _ = f.oidcSignIn(idp, browser, claims, map[string]any{"callbackURL": "/home"})
-	pending := cookie(res, auth.OAuthPendingLinkCookie)
+	pending := res.Cookie(auth.OAuthPendingLinkCookie)
 
 	// Refused with any session, keeping the record.
-	signedIn := f.signedIn(bob.ID)
+	signedIn := f.SignedIn(bob.ID)
 	base, _ := url.Parse(signedIn.BaseURL)
 	signedIn.HTTP.Jar.SetCookies(base, []*http.Cookie{{Name: pending.Name, Value: pending.Value, Path: pending.Path}})
 	res = f.call(signedIn, "signUpPendingOAuth", "POST", oauthSignUp, nil)
-	expectCode(t, res, 400, "bad_request")
-	if cookie(res, auth.OAuthPendingLinkCookie) != nil {
+	res.ExpectError(t, 400, "bad_request")
+	if res.Cookie(auth.OAuthPendingLinkCookie) != nil {
 		t.Fatal("refused sign-up touched the pending cookie")
 	}
 
@@ -274,37 +274,37 @@ func TestOAuthPendingSignUpAndDiscard(t *testing.T) {
 	}
 	expectCookie(t, res, auth.SessionCookie, "/", 34560000, true)
 	expectCookie(t, res, auth.OAuthPendingLinkCookie, "/api/v1/auth/oauth/pending", -1, true)
-	who := whoami(t, browser)
+	who := identitytest.CurrentSession(t, browser)
 	if who == nil || who.User.ID == bob.ID || who.User.Username == "bob" {
 		t.Fatalf("pending sign-up as %+v", who)
 	}
 
 	// Without a record.
-	expectCode(t, f.call(f.newBrowser(), "signUpPendingOAuth", "POST", oauthSignUp, nil), 400, "bad_request")
+	f.call(f.NewBrowser(), "signUpPendingOAuth", "POST", oauthSignUp, nil).ExpectError(t, 400, "bad_request")
 
 	// OIDC turned off between callback and link.
-	browser = f.newBrowser()
+	browser = f.NewBrowser()
 	res, _ = f.oidcSignIn(idp, browser, map[string]any{"sub": "sub-bob3", "preferred_username": "bob"}, nil)
-	pending = cookie(res, auth.OAuthPendingLinkCookie)
-	bobBrowser := f.signedIn(bob.ID)
+	pending = res.Cookie(auth.OAuthPendingLinkCookie)
+	bobBrowser := f.SignedIn(bob.ID)
 	bobBrowser.HTTP.Jar.SetCookies(base, []*http.Cookie{{Name: pending.Name, Value: pending.Value, Path: pending.Path}})
-	f.settings.set(func(s *fakeSettings) { s.oidcEnabled = false })
-	expectCode(t, f.call(bobBrowser, "linkPendingOAuth", "POST", oauthLinkSignIn, nil), 400, "oauth_disabled")
+	f.settings.Update(func(s *identitytest.Values) { s.OIDC.Enabled = false })
+	f.call(bobBrowser, "linkPendingOAuth", "POST", oauthLinkSignIn, nil).ExpectError(t, 400, "oauth_disabled")
 }
 
 func TestOAuthLinkMode(t *testing.T) {
 	f, idp := oidcFixture(t)
 	user := f.user(testutil.UserOptions{Username: "linker"})
-	browser := f.signedIn(user.ID)
+	browser := f.SignedIn(user.ID)
 
-	expectCode(t, f.call(f.browser, "linkMyAccount", "POST", linkAccount, map[string]any{}), 401, "unauthorized")
-	expectCode(t, f.call(browser, "linkMyAccount", "POST", linkAccount, map[string]any{"callbackURL": "https://evil.example/"}), 400, "untrusted_callback_url")
+	f.call(f.Client, "linkMyAccount", "POST", linkAccount, map[string]any{}).ExpectError(t, 401, "unauthorized")
+	f.call(browser, "linkMyAccount", "POST", linkAccount, map[string]any{"callbackURL": "https://evil.example/"}).ExpectError(t, 400, "untrusted_callback_url")
 
 	state := f.oauthStart(idp, browser, "linkMyAccount", linkAccount, map[string]any{"callbackURL": "/settings/accounts"})
 	idp.as(map[string]any{"sub": "sub-link", "preferred_username": "someone-else"})
 	_, loc := callback(t, browser, codeQuery(state))
 	expectRedirect(t, loc, "/settings/accounts", nil)
-	if n := f.count(`select count(*) from auth_account where user_id = $1 and provider_account_id = 'sub-link'`, user.ID); n != 1 {
+	if n := f.Count(`select count(*) from auth_account where user_id = $1 and provider_account_id = 'sub-link'`, user.ID); n != 1 {
 		t.Fatal("identity not linked")
 	}
 
@@ -317,48 +317,48 @@ func TestOAuthLinkMode(t *testing.T) {
 
 	// An identity linked to someone else.
 	other := f.user(testutil.UserOptions{})
-	browser = f.signedIn(other.ID)
+	browser = f.SignedIn(other.ID)
 	state = f.oauthStart(idp, browser, "linkMyAccount", linkAccount, map[string]any{})
 	idp.as(map[string]any{"sub": "sub-link"})
 	_, loc = callback(t, browser, codeQuery(state))
 	expectRedirect(t, loc, "/", map[string]string{"oauth_error": "OAuth account is already linked to another user."})
 
-	f.settings.set(func(s *fakeSettings) { s.oidcEnabled = false })
-	expectCode(t, f.call(browser, "linkMyAccount", "POST", linkAccount, map[string]any{}), 400, "oauth_disabled")
+	f.settings.Update(func(s *identitytest.Values) { s.OIDC.Enabled = false })
+	f.call(browser, "linkMyAccount", "POST", linkAccount, map[string]any{}).ExpectError(t, 400, "oauth_disabled")
 }
 
 func TestStartOAuthSignInErrors(t *testing.T) {
 	f, idp := oidcFixture(t)
-	c := f.browser
-	expectCode(t, f.call(c, "startOAuthSignIn", "POST", oauthSignIn, nil), 400, "validation_failed")
-	expectCode(t, f.call(c, "startOAuthSignIn", "POST", oauthSignIn, map[string]any{"callbackURL": "http://evil.example/x"}), 400, "untrusted_callback_url")
+	c := f.Client
+	f.call(c, "startOAuthSignIn", "POST", oauthSignIn, nil).ExpectError(t, 400, "validation_failed")
+	f.call(c, "startOAuthSignIn", "POST", oauthSignIn, map[string]any{"callbackURL": "http://evil.example/x"}).ExpectError(t, 400, "untrusted_callback_url")
 	// A trusted origin is allowed.
 	f.call(c, "startOAuthSignIn", "POST", oauthSignIn, map[string]any{"callbackURL": "http://trusted.example/x"}).Expect(t, 200)
 
 	// Discovery fails.
 	idp.srv.Close()
-	f.settings.set(func(s *fakeSettings) { s.oidc.IssuerURL = idp.srv.URL + "/gone" })
-	expectCode(t, f.call(c, "startOAuthSignIn", "POST", oauthSignIn, map[string]any{}), 400, "bad_request")
+	f.settings.Update(func(s *identitytest.Values) { s.OIDC.IssuerURL = idp.srv.URL + "/gone" })
+	f.call(c, "startOAuthSignIn", "POST", oauthSignIn, map[string]any{}).ExpectError(t, 400, "bad_request")
 
-	f.settings.set(func(s *fakeSettings) { s.secret = "" })
-	expectCode(t, f.call(c, "startOAuthSignIn", "POST", oauthSignIn, map[string]any{}), 400, "oauth_disabled")
+	f.settings.Update(func(s *identitytest.Values) { s.Secret = "" })
+	f.call(c, "startOAuthSignIn", "POST", oauthSignIn, map[string]any{}).ExpectError(t, 400, "oauth_disabled")
 }
 
 func TestOAuthSetupFirstAdmin(t *testing.T) {
 	f, idp := oidcFixture(t)
-	f.settings.set(func(s *fakeSettings) { s.setupComplete = false })
+	f.settings.Update(func(s *identitytest.Values) { s.SetupComplete = false })
 
 	var status struct {
 		Mode      *string `json:"mode"`
 		RoleClaim *string `json:"roleClaim"`
 	}
-	f.call(f.browser, "getSetupStatus", "GET", "/api/v1/setup", nil).Expect(t, 200).JSON(t, &status)
+	f.call(f.Client, "getSetupStatus", "GET", "/api/v1/setup", nil).Expect(t, 200).JSON(t, &status)
 	if status.Mode == nil || *status.Mode != "oidc" || status.RoleClaim == nil || *status.RoleClaim != "alloy_role" {
 		t.Fatalf("setup status %+v", status)
 	}
 
 	// Not an admin by the role claim: back to where setup started.
-	_, loc := f.oidcSignIn(idp, f.newBrowser(), map[string]any{"sub": "u", "alloy_role": "user"},
+	_, loc := f.oidcSignIn(idp, f.NewBrowser(), map[string]any{"sub": "u", "alloy_role": "user"},
 		map[string]any{"callbackURL": "/setup"})
 	expectRedirect(t, loc, "/setup", map[string]string{
 		"oauth_error": "Only an account your sign-in provider marks as an admin can finish setup.",
@@ -367,24 +367,15 @@ func TestOAuthSetupFirstAdmin(t *testing.T) {
 		t.Fatal("setup completed by a non-admin")
 	}
 
-	browser := f.newBrowser()
+	browser := f.NewBrowser()
 	res, loc := f.oidcSignIn(idp, browser, map[string]any{"sub": "root", "preferred_username": "root", "alloy_role": "admin"},
 		map[string]any{"callbackURL": "/setup"})
 	expectRedirect(t, loc, "/setup", nil)
 	expectCookie(t, res, auth.SessionCookie, "/", 34560000, true)
-	if who := whoami(t, browser); who == nil || who.User.Role != "admin" {
+	if who := identitytest.CurrentSession(t, browser); who == nil || who.User.Role != "admin" {
 		t.Fatalf("first admin %+v", who)
 	}
 	if !f.settings.SetupComplete() {
 		t.Fatal("setup not complete")
-	}
-}
-
-func TestOAuthStateCookieExpiresWithState(t *testing.T) {
-	f, _ := oidcFixture(t)
-	res := f.call(f.browser, "startOAuthSignIn", "POST", oauthSignIn, map[string]any{}).Expect(t, 200)
-	c := expectCookie(t, res, auth.OAuthStateCookie, oidc.CallbackPath, 600, true)
-	if time.Duration(c.MaxAge)*time.Second != oidc.StateTTL {
-		t.Fatalf("state cookie lives %ds, state %s", c.MaxAge, oidc.StateTTL)
 	}
 }

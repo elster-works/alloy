@@ -40,16 +40,8 @@ type Settings interface {
 
 var _ Settings = (*config.Store)(nil)
 
-// AccountDeletionState coordinates short account mutations with account
-// deletion. WithInactive runs operation unless the account is being deleted,
-// in which case it returns false without running it; a deletion that starts
-// meanwhile waits for operation. The account-deletion service implements it.
-type AccountDeletionState interface {
-	WithInactive(userID string, operation func() error) (bool, error)
-}
-
-// Deps lists what the handlers need.
-type Deps struct {
+// API is the handler set.
+type API struct {
 	Pool       *pgxpool.Pool
 	Sessions   *auth.Sessions
 	RateLimits auth.RateLimits
@@ -58,9 +50,6 @@ type Deps struct {
 	// Challenges is the auth_challenge store whose inserts wake the expiry
 	// worker.
 	Challenges *webauthn.Challenges
-	// AccountDeletion guards reactivateAccount; nil means no deletion can
-	// be running.
-	AccountDeletion AccountDeletionState
 
 	// OIDCCache keeps provider discovery across requests; nil makes one.
 	OIDCCache *oidc.Cache
@@ -73,73 +62,36 @@ type Deps struct {
 	TrustedOrigins  []string
 
 	Log *slog.Logger
-}
 
-// API is the handler set.
-type API struct {
-	pool       *pgxpool.Pool
-	sessions   *auth.Sessions
-	cookies    auth.Cookies
-	limits     auth.RateLimits
-	identity   *identity.Service
-	settings   Settings
-	challenges *webauthn.Challenges
-	deletion   AccountDeletionState
-	oidcCache  *oidc.Cache
-	httpClient *http.Client
-
-	publicServerURL string
-	trustedOrigins  []string
-	log             *slog.Logger
-
-	// Limits of their own, not the shared auth buckets: guessing a recovery
-	// key or the setup token is the only way into those accounts.
-	recoveryPerIP   *httpx.RateLimiter
+	cookies         auth.Cookies
 	recoveryPerName *httpx.RateLimiter
-	setupVerify     *httpx.RateLimiter
 }
 
-// New builds the handlers and subscribes to OIDC config changes.
-func New(d Deps) *API {
-	log := d.Log
-	if log == nil {
-		log = slog.New(slog.DiscardHandler)
+// Register adds the routes and subscribes to OIDC config changes.
+func (a API) Register(r *httpx.Router) {
+	if a.Log == nil {
+		a.Log = slog.New(slog.DiscardHandler)
 	}
-	cache := d.OIDCCache
-	if cache == nil {
-		cache = &oidc.Cache{}
+	a.Log = a.Log.With("scope", "auth")
+	a.cookies = a.Sessions.Cookies()
+	a.PublicServerURL = strings.TrimRight(a.PublicServerURL, "/")
+	if a.OIDCCache == nil {
+		a.OIDCCache = &oidc.Cache{}
 	}
-	a := &API{
-		pool:            d.Pool,
-		sessions:        d.Sessions,
-		cookies:         d.Sessions.Cookies(),
-		limits:          d.RateLimits,
-		identity:        d.Identity,
-		settings:        d.Settings,
-		challenges:      d.Challenges,
-		deletion:        d.AccountDeletion,
-		oidcCache:       cache,
-		httpClient:      d.OIDCHTTPClient,
-		publicServerURL: strings.TrimRight(d.PublicServerURL, "/"),
-		trustedOrigins:  d.TrustedOrigins,
-		log:             log.With("scope", "auth"),
-		recoveryPerIP:   httpx.NewRateLimiter(30*time.Minute, 10),
-		recoveryPerName: httpx.NewRateLimiter(30*time.Minute, 5),
-		setupVerify:     httpx.NewRateLimiter(15*time.Minute, 10),
-	}
-	d.Settings.Subscribe(func(section config.Section) {
+	cache := a.OIDCCache
+	a.Settings.Subscribe(func(section config.Section) {
 		if section == config.SectionOIDC {
 			cache.Reset()
 		}
 	})
-	return a
-}
 
-// Register adds the operations to r.
-func (a *API) Register(r *httpx.Router) {
-	standard := a.limits.Standard
-	strict := a.limits.Strict
-	byIP := func(r *http.Request) string { return a.sessions.ClientIP(r) }
+	// Keep recovery key and setup token guesses separate from the shared auth buckets.
+	recoveryPerIP := httpx.NewRateLimiter(30*time.Minute, 10)
+	a.recoveryPerName = httpx.NewRateLimiter(30*time.Minute, 5)
+	setupVerify := httpx.NewRateLimiter(15*time.Minute, 10)
+	standard := a.RateLimits.Standard
+	strict := a.RateLimits.Strict
+	byIP := a.Sessions.ClientIP
 
 	r.Handle("getSession", "GET", "/auth/session", a.getSession)
 	r.Handle("signOut", "DELETE", "/auth/session", a.signOut, httpx.Use(standard))
@@ -160,7 +112,7 @@ func (a *API) Register(r *httpx.Router) {
 	r.Handle("finishPasskeyEnroll", "POST", "/auth/passkey/enroll/verify", a.finishPasskeyEnroll, httpx.Use(standard))
 	// The per-username limit needs the body, so the handler applies it.
 	r.Handle("startAccountRecovery", "POST", "/auth/recovery/options", a.startAccountRecovery,
-		httpx.Use(standard, a.recoveryPerIP.Limit(byIP)))
+		httpx.Use(standard, recoveryPerIP.Limit(byIP)))
 	r.Handle("finishAccountRecovery", "POST", "/auth/recovery/verify", a.finishAccountRecovery, httpx.Use(standard))
 
 	r.Handle("startOAuthSignIn", "POST", "/auth/oauth/sign-in", a.startOAuthSignIn, httpx.Use(strict))
@@ -168,12 +120,12 @@ func (a *API) Register(r *httpx.Router) {
 	r.Handle("getPendingOAuthLink", "GET", "/auth/oauth/pending", a.getPendingOAuthLink)
 	r.Handle("discardPendingOAuthLink", "DELETE", "/auth/oauth/pending", a.discardPendingOAuthLink, httpx.Use(standard))
 	r.Handle("linkPendingOAuth", "POST", "/auth/oauth/pending/link", a.linkPendingOAuth,
-		httpx.Use(standard, a.sessions.Require()))
+		httpx.Use(standard, a.Sessions.Require()))
 	r.Handle("signUpPendingOAuth", "POST", "/auth/oauth/pending/sign-up", a.signUpPendingOAuth, httpx.Use(strict))
-	r.Handle("linkMyAccount", "POST", "/me/accounts/link", a.linkMyAccount, httpx.Use(strict, a.sessions.Require()))
+	r.Handle("linkMyAccount", "POST", "/me/accounts/link", a.linkMyAccount, httpx.Use(strict, a.Sessions.Require()))
 
 	r.Handle("getSetupStatus", "GET", "/setup", a.getSetupStatus)
-	r.Handle("verifySetupToken", "POST", "/setup/verify", a.verifySetupToken, httpx.Use(a.setupVerify.Limit(byIP)))
+	r.Handle("verifySetupToken", "POST", "/setup/verify", a.verifySetupToken, httpx.Use(setupVerify.Limit(byIP)))
 }
 
 // respondSignIn applies a sign-in result's cookies and answers with the
@@ -182,11 +134,8 @@ func (a *API) respondSignIn(w http.ResponseWriter, r *http.Request, si *identity
 	if err := si.Apply(w, a.cookies); err != nil {
 		return err
 	}
-	session, err := a.identity.Session(r.Context(), si.Session)
-	if err != nil {
-		return err
-	}
-	return httpx.OK(w, session)
+	session, err := a.Identity.Session(r.Context(), si.Session)
+	return httpx.OKResult(w, session, err)
 }
 
 // redirectURL is the RedirectUrl schema.

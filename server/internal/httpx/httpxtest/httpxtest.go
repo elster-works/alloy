@@ -6,18 +6,40 @@ package httpxtest
 
 import (
 	"bufio"
+	"bytes"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/zekurio/alloy/server/internal/httpx"
+	"github.com/zekurio/alloy/server/internal/testutil"
 )
+
+// SyncBuffer collects log output from concurrent handlers.
+type SyncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *SyncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *SyncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
 
 // smallBuffer is the socket buffer size asked for; the kernel doubles it
 // and enforces a floor, which still leaves tens of KiB in flight at most.
@@ -67,9 +89,8 @@ func Dial(t testing.TB, addr string) net.Conn {
 }
 
 // Request writes a GET for path with the given extra header lines
-// ("Name: value") and reads the response head, then stops reading. It
-// returns the status line.
-func Request(t testing.TB, conn net.Conn, path string, headers ...string) string {
+// ("Name: value"), checks the response head, then stops reading.
+func Request(t testing.TB, conn net.Conn, path string, want int, headers ...string) {
 	t.Helper()
 	req := "GET " + path + " HTTP/1.1\r\nHost: test\r\n"
 	for _, h := range headers {
@@ -92,9 +113,33 @@ func Request(t testing.TB, conn net.Conn, path string, headers ...string) string
 			t.Fatalf("read headers: %v", err)
 		}
 		if line == "\r\n" {
-			return strings.TrimSpace(status)
+			break
 		}
 	}
+	if expected := fmt.Sprintf("HTTP/1.1 %d %s", want, http.StatusText(want)); strings.TrimSpace(status) != expected {
+		t.Fatalf("%s status %q, want %q", path, status, expected)
+	}
+}
+
+// CheckWriteStall leaves the client socket open after the response head.
+// The handler should exit at the write deadline and release its descriptors.
+func CheckWriteStall(t testing.TB, addr, frame string, timeout time.Duration, send func(net.Conn)) {
+	t.Helper()
+	handlers, files := Goroutines(frame), OpenFiles(t)
+	conn := Dial(t, addr)
+	start := time.Now()
+	send(conn)
+	testutil.Eventually(t, timeout+5*time.Second, frame+" to return", func() (bool, string) {
+		n := Goroutines(frame)
+		return n <= handlers, fmt.Sprintf("%d handlers running, %d before", n, handlers)
+	})
+	if elapsed := time.Since(start); elapsed < timeout {
+		t.Errorf("cut off after %s, before the %s deadline", elapsed, timeout)
+	}
+	testutil.Eventually(t, 5*time.Second, "the files and server socket to close", func() (bool, string) {
+		n := OpenFiles(t)
+		return n <= files+1, fmt.Sprintf("%d open, %d before", n, files)
+	})
 }
 
 type oneByteReader struct{ c net.Conn }
@@ -111,9 +156,8 @@ func OpenFiles(t testing.TB) int {
 	return len(entries)
 }
 
-// Goroutines counts the goroutines whose stack mentions substr, a function
-// name such as "mediaapi.serveRanged" or "net/http.(*conn).serve".
-func Goroutines(substr string) int {
+// Goroutines counts stacks containing all the given frame names.
+func Goroutines(frames ...string) int {
 	buf := make([]byte, 1<<20)
 	for {
 		n := runtime.Stack(buf, true)
@@ -124,28 +168,16 @@ func Goroutines(substr string) int {
 		buf = make([]byte, 2*len(buf))
 	}
 	count := 0
-	for _, g := range strings.Split(string(buf), "\n\n") {
-		if strings.Contains(g, substr) {
-			count++
+stacks:
+	for stack := range bytes.SplitSeq(buf, []byte("\n\n")) {
+		for _, frame := range frames {
+			if !bytes.Contains(stack, []byte(frame)) {
+				continue stacks
+			}
 		}
+		count++
 	}
 	return count
-}
-
-// Eventually polls cond until it holds or timeout passes.
-func Eventually(t testing.TB, timeout time.Duration, what string, cond func() (bool, string)) {
-	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for {
-		ok, detail := cond()
-		if ok {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out after %s waiting for %s: %s", timeout, what, detail)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
 }
 
 // Fast are deadlines short enough for tests to see them fire.

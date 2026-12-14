@@ -1,11 +1,9 @@
 package games
 
 import (
+	"cmp"
 	"context"
 	"fmt"
-	"regexp"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -13,110 +11,24 @@ import (
 
 	"github.com/zekurio/alloy/server/internal/db"
 	"github.com/zekurio/alloy/server/internal/httpx"
+	"github.com/zekurio/alloy/server/internal/storage"
 )
 
-// AssetPathPrefix is the public path of uploaded game artwork; the stored
-// URL is this prefix, the storage key and a version query.
-const AssetPathPrefix = "/api/v1/assets/games/"
-
-// AssetKeyPattern matches the storage key of an uploaded game asset:
-// aa/bb/<game uuid>/<role>-<32 hex>.webp, sharded by the id's first bytes.
-var AssetKeyPattern = regexp.MustCompile(
-	`(?i)^[0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/(?:hero|grid|logo|icon)-[0-9a-f]{32}\.webp$`)
-
-var assetVersionPattern = regexp.MustCompile(`^[0-9a-f]{32}\.webp$`)
-
-// AssetImagePath is the stored URL of an uploaded asset: the key plus a
-// version (updatedAt in base-36 milliseconds) so clients refetch after a
-// change.
-func AssetImagePath(key string, updatedAt time.Time) string {
-	return AssetPathPrefix + key + "?v=" + strconv.FormatInt(updatedAt.UnixMilli(), 36)
+// Only queue objects owned by this game and role, excluding any retained
+// by the new upload. External artwork URLs are left alone.
+func assetDeletions(gameID, role string, previousURL *string, retainedKey, reason string) []storage.DeletionInput {
+	return storage.ManagedAssetDeletionIntents(storage.GameAssetPathPrefix, gameID, storage.ManagedAssetDeletion{
+		Role:        storage.AssetRole(role),
+		PreviousURL: deref(previousURL),
+		RetainedKey: retainedKey,
+		Reason:      reason,
+		Source:      storage.DeletionSource{Type: "game-asset", ID: gameID},
+	})
 }
 
-// assetRoleKeyBase is the key prefix every version of one role of a game
-// shares: aa/bb/<id>/<role>.
-func assetRoleKeyBase(gameID, role string) string {
-	hex := strings.ReplaceAll(gameID, "-", "")
-	if len(hex) < 4 {
-		return gameID + "/" + role
-	}
-	return hex[:2] + "/" + hex[2:4] + "/" + gameID + "/" + role
-}
-
-// StorageDeletion is a storage object to delete once the transaction that
-// stops referencing it commits (the storage package's deletion ledger).
-type StorageDeletion struct {
-	Namespace  string // always "assets" for game artwork
-	Key        string
-	Reason     string
-	SourceType string // "game-asset"
-	SourceID   string // the game id
-}
-
-// DeletionQueue is what this package needs from the storage package's
-// deletion ledger.
-type DeletionQueue interface {
-	// Enqueue records deletions in tx, so they commit or roll back with the
-	// row change that orphaned the objects.
-	Enqueue(ctx context.Context, tx pgx.Tx, deletions []StorageDeletion) error
-	// Wake asks the deletion worker to look now. Called after commit.
-	Wake()
-}
-
-// DeletionQueueFuncs adapts two functions to a DeletionQueue.
-type DeletionQueueFuncs struct {
-	EnqueueFunc func(ctx context.Context, tx pgx.Tx, deletions []StorageDeletion) error
-	WakeFunc    func()
-}
-
-func (f DeletionQueueFuncs) Enqueue(ctx context.Context, tx pgx.Tx, deletions []StorageDeletion) error {
-	return f.EnqueueFunc(ctx, tx, deletions)
-}
-
-func (f DeletionQueueFuncs) Wake() {
-	if f.WakeFunc != nil {
-		f.WakeFunc()
-	}
-}
-
-// AssetDeletions returns the deletion of the uploaded object previousURL
-// names, unless it is retainedKey. URLs that are not this game's uploaded
-// artwork for role (SteamGridDB URLs, another game's or role's key, a key
-// that is not <role>-<32 hex>.webp) yield none: only objects this server
-// wrote for this slot are ever deleted.
-func AssetDeletions(gameID, role string, previousURL *string, retainedKey, reason string) []StorageDeletion {
-	key, ok := managedAssetKey(previousURL, gameID, role)
-	if !ok || (retainedKey != "" && strings.EqualFold(key, retainedKey)) {
-		return nil
-	}
-	return []StorageDeletion{{
-		Namespace:  "assets",
-		Key:        key,
-		Reason:     reason,
-		SourceType: "game-asset",
-		SourceID:   gameID,
-	}}
-}
-
-func managedAssetKey(publicURL *string, gameID, role string) (string, bool) {
-	if publicURL == nil || *publicURL == "" {
-		return "", false
-	}
-	base, _, _ := strings.Cut(*publicURL, "?")
-	key, ok := strings.CutPrefix(base, AssetPathPrefix)
-	if !ok {
-		return "", false
-	}
-	roleBase := strings.ToLower(assetRoleKeyBase(gameID, role)) + "-"
-	normalized := strings.ToLower(key)
-	version, ok := strings.CutPrefix(normalized, roleBase)
-	if !ok || !assetVersionPattern.MatchString(version) {
-		return "", false
-	}
-	return key, true
-}
-
-// keyedMutex serialises work per key without a global lock on the path.
+// keyedMutex serialises artwork changes per game. An upload, URL edit or
+// removal holds the lock from before its first write through commit so
+// concurrent changes cannot orphan an object.
 type keyedMutex struct {
 	mu    sync.Mutex
 	locks map[string]*keyedLock
@@ -160,17 +72,9 @@ func (k *keyedMutex) lock(ctx context.Context, key string) (func(), error) {
 	}
 }
 
-// LockAsset serialises artwork changes of one game (uploads, URL swaps,
-// removal, deletion) in this process, so two changes cannot both read the
-// same previous object and one of them leak or double-delete it. Call the
-// returned function to unlock.
-func (s *Service) LockAsset(ctx context.Context, gameID string) (unlock func(), err error) {
-	return s.assetLocks.lock(ctx, gameID)
-}
-
-// LockRef locks the game row for update in tx and returns it, or nil. The
+// lockRef locks the game row for update in tx and returns it, or nil. The
 // row lock also blocks the foreign-key check of a clip being attached.
-func LockRef(ctx context.Context, tx pgx.Tx, gameID string) (*Ref, error) {
+func lockRef(ctx context.Context, tx pgx.Tx, gameID string) (*RefRow, error) {
 	if !httpx.IsUUID(gameID) {
 		return nil, nil
 	}
@@ -183,11 +87,11 @@ func LockRef(ctx context.Context, tx pgx.Tx, gameID string) (*Ref, error) {
 	if err != nil {
 		return nil, fmt.Errorf("lock game: %w", err)
 	}
-	return row.Ref(), nil
+	return &row, nil
 }
 
-// AssetURL returns the stored URL of one artwork role.
-func (r *Ref) AssetURL(role string) *string {
+// assetURL returns the stored URL of one artwork role.
+func (r *Artwork) assetURL(role string) *string {
 	switch role {
 	case RoleHero:
 		return r.HeroURL
@@ -201,23 +105,50 @@ func (r *Ref) AssetURL(role string) *string {
 	return nil
 }
 
-// assetColumn names the URL column of a role and its BlurHash column, if
-// the role has one (only hero and grid get placeholders).
-func assetColumn(role string) (urlColumn, blurColumn string) {
+func (a *Artwork) setAsset(role string, url, hash *string) {
 	switch role {
 	case RoleHero:
-		return "hero_url", "hero_blur_hash"
+		a.HeroURL, a.HeroBlurHash = url, hash
 	case RoleGrid:
-		return "grid_url", "grid_blur_hash"
+		a.GridURL, a.GridBlurHash = url, hash
 	case RoleLogo:
-		return "logo_url", ""
+		a.LogoURL = url
 	case RoleIcon:
-		return "icon_url", ""
+		a.IconURL = url
+	default:
+		panic("games: unknown asset role " + role)
 	}
-	panic("games: unknown asset role " + role)
 }
 
-func errUnknownGame() error { return httpx.NotFound("Unknown game") }
+// saveCustom writes the locked row. Untouched fields keep their raw database
+// values, including placeholders that Ref would normalize for display.
+func (r *RefRow) saveCustom(ctx context.Context, tx pgx.Tx, now time.Time) error {
+	_, err := tx.Exec(ctx, `update game set source = 'custom', name = $2, slug = $3, release_date = $4,
+		hero_url = $5, hero_blur_hash = $6, grid_url = $7, grid_blur_hash = $8,
+		logo_url = $9, icon_url = $10, updated_at = $11 where id = $1`,
+		r.ID, r.Name, r.Slug, r.ReleaseDate, r.HeroURL, r.HeroBlurHash,
+		r.GridURL, r.GridBlurHash, r.LogoURL, r.IconURL, now)
+	return err
+}
+
+// mutateGame locks the row through the entire change and only wakes the
+// deletion worker once any queued artwork deletions have committed.
+func (s *Service) mutateGame(ctx context.Context, gameID string, change func(pgx.Tx, *RefRow) (int, error)) error {
+	queued, err := db.TxValue(ctx, s.pool, func(tx pgx.Tx) (int, error) {
+		locked, err := lockRef(ctx, tx, gameID)
+		if err != nil {
+			return 0, err
+		}
+		if locked == nil {
+			return 0, httpx.NotFound("Unknown game")
+		}
+		return change(tx, locked)
+	})
+	if err == nil && queued > 0 {
+		s.wakeDeletions()
+	}
+	return err
+}
 
 // UpdateInput is an admin edit of a game. Absent fields are untouched; a
 // null asset URL or release date clears it.
@@ -225,23 +156,13 @@ type UpdateInput struct {
 	Name        *string
 	Slug        *string
 	ReleaseDate httpx.Optional[time.Time]
-	HeroURL     httpx.Optional[string]
-	GridURL     httpx.Optional[string]
-	LogoURL     httpx.Optional[string]
-	IconURL     httpx.Optional[string]
+	Assets      []ArtworkURL
 }
 
-func (in *UpdateInput) assetURL(role string) httpx.Optional[string] {
-	switch role {
-	case RoleHero:
-		return in.HeroURL
-	case RoleGrid:
-		return in.GridURL
-	case RoleLogo:
-		return in.LogoURL
-	default:
-		return in.IconURL
-	}
+// ArtworkURL changes one role. A nil URL clears it.
+type ArtworkURL struct {
+	Role string
+	URL  *string
 }
 
 // Update applies an admin edit and returns the game as the admin list shows
@@ -252,74 +173,47 @@ func (in *UpdateInput) assetURL(role string) httpx.Optional[string] {
 // none. An uploaded object a URL replaces is queued for deletion. An unknown
 // game is a 404 *httpx.Error.
 func (s *Service) Update(ctx context.Context, gameID string, in UpdateInput) (*ListItem, error) {
-	set := []string{"updated_at = $2", "source = 'custom'"}
-	args := []any{gameID, s.now()}
-	add := func(column string, value any) {
-		args = append(args, value)
-		set = append(set, column+" = $"+strconv.Itoa(len(args)))
-	}
-
-	hasAssetUpdate := false
-	for _, role := range AssetRoles {
-		value := in.assetURL(role)
-		if !value.Set {
-			continue
+	now := s.now()
+	hashes := make(map[string]*string)
+	for _, asset := range in.Assets {
+		if asset.Role == RoleHero || asset.Role == RoleGrid {
+			hashes[asset.Role] = s.urlBlurHash(ctx, asset.URL)
 		}
-		hasAssetUpdate = true
-		urlColumn, blurColumn := assetColumn(role)
-		add(urlColumn, value.Ptr())
-		if blurColumn != "" {
-			add(blurColumn, s.urlBlurHash(ctx, value.Ptr()))
-		}
-	}
-	if in.Name != nil {
-		add("name", *in.Name)
 	}
 	if in.Slug != nil {
 		slug, err := AvailableSlug(ctx, s.pool, *in.Slug, SlugExclude{GameID: gameID})
 		if err != nil {
 			return nil, err
 		}
-		add("slug", slug)
+		in.Slug = &slug
 	}
-	if in.ReleaseDate.Set {
-		add("release_date", in.ReleaseDate.Ptr())
-	}
-
-	if hasAssetUpdate {
-		unlock, err := s.LockAsset(ctx, gameID)
+	if len(in.Assets) > 0 {
+		unlock, err := s.assetLocks.lock(ctx, gameID)
 		if err != nil {
 			return nil, err
 		}
 		defer unlock()
 	}
 
-	queued := 0
-	err := db.Tx(ctx, s.pool, func(tx pgx.Tx) error {
-		locked, err := LockRef(ctx, tx, gameID)
-		if err != nil {
-			return err
+	err := s.mutateGame(ctx, gameID, func(tx pgx.Tx, locked *RefRow) (int, error) {
+		locked.Name = cmp.Or(in.Name, locked.Name)
+		locked.Slug = cmp.Or(in.Slug, locked.Slug)
+		if in.ReleaseDate.Set {
+			locked.ReleaseDate = in.ReleaseDate.Ptr()
 		}
-		if locked == nil {
-			return errUnknownGame()
+		var deletions []storage.DeletionInput
+		for _, asset := range in.Assets {
+			role := asset.Role
+			deletions = append(deletions, assetDeletions(gameID, role, locked.assetURL(role), "", role+" URL replaced")...)
+			locked.setAsset(role, asset.URL, hashes[role])
 		}
-		var deletions []StorageDeletion
-		for _, role := range AssetRoles {
-			if in.assetURL(role).Set {
-				deletions = append(deletions, AssetDeletions(gameID, role, locked.AssetURL(role), "", role+" URL replaced")...)
-			}
+		if err := locked.saveCustom(ctx, tx, now); err != nil {
+			return 0, fmt.Errorf("update game: %w", err)
 		}
-		if _, err := tx.Exec(ctx, `update game set `+strings.Join(set, ", ")+` where id = $1`, args...); err != nil {
-			return fmt.Errorf("update game: %w", err)
-		}
-		queued = len(deletions)
-		return s.enqueueDeletions(ctx, tx, deletions)
+		return len(deletions), s.enqueueDeletions(ctx, tx, deletions)
 	})
 	if err != nil {
 		return nil, err
-	}
-	if queued > 0 {
-		s.deletions.Wake()
 	}
 	return s.adminGameAfterWrite(ctx, gameID)
 }
@@ -329,177 +223,67 @@ func (s *Service) Update(ctx context.Context, gameID string, in UpdateInput) (*L
 // otherwise. The check and the delete share one transaction with the row
 // locked, which also blocks clips from being attached meanwhile.
 func (s *Service) Delete(ctx context.Context, gameID string) error {
-	unlock, err := s.LockAsset(ctx, gameID)
+	unlock, err := s.assetLocks.lock(ctx, gameID)
 	if err != nil {
 		return err
 	}
 	defer unlock()
 
-	queued := 0
-	err = db.Tx(ctx, s.pool, func(tx pgx.Tx) error {
-		locked, err := LockRef(ctx, tx, gameID)
-		if err != nil {
-			return err
-		}
-		if locked == nil {
-			return errUnknownGame()
-		}
+	return s.mutateGame(ctx, gameID, func(tx pgx.Tx, locked *RefRow) (int, error) {
 		var used bool
 		if err := tx.QueryRow(ctx, `select exists (select 1 from clip where game_id = $1)`, gameID).Scan(&used); err != nil {
-			return fmt.Errorf("check game clips: %w", err)
+			return 0, fmt.Errorf("check game clips: %w", err)
 		}
 		if used {
-			return httpx.Conflict("Only games without clips can be deleted.").WithCode("game_has_clips")
+			return 0, httpx.Conflict("Only games without clips can be deleted.").WithCode("game_has_clips")
 		}
-		var deletions []StorageDeletion
+		var deletions []storage.DeletionInput
 		for _, role := range AssetRoles {
-			deletions = append(deletions, AssetDeletions(gameID, role, locked.AssetURL(role), "", "game deleted")...)
+			deletions = append(deletions, assetDeletions(gameID, role, locked.assetURL(role), "", "game deleted")...)
 		}
 		if err := s.enqueueDeletions(ctx, tx, deletions); err != nil {
-			return err
+			return 0, err
 		}
 		if _, err := tx.Exec(ctx, `delete from game where id = $1`, gameID); err != nil {
-			return fmt.Errorf("delete game: %w", err)
+			return 0, fmt.Errorf("delete game: %w", err)
 		}
-		queued = len(deletions)
-		return nil
+		return len(deletions), nil
 	})
-	if err != nil {
-		return err
-	}
-	if queued > 0 {
-		s.deletions.Wake()
-	}
-	return nil
 }
 
 // RemoveAsset clears one artwork role (moving the game to source custom)
 // and queues the uploaded object it pointed at for deletion.
-func (s *Service) RemoveAsset(ctx context.Context, gameID, role string) (*ListItem, error) {
-	unlock, err := s.LockAsset(ctx, gameID)
+func (s *Service) RemoveAsset(ctx context.Context, gameID, role string) error {
+	unlock, err := s.assetLocks.lock(ctx, gameID)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer unlock()
-
-	urlColumn, blurColumn := assetColumn(role)
-	set := urlColumn + " = null"
-	if blurColumn != "" {
-		set += ", " + blurColumn + " = null"
-	}
-	queued := 0
-	err = db.Tx(ctx, s.pool, func(tx pgx.Tx) error {
-		locked, err := LockRef(ctx, tx, gameID)
-		if err != nil {
-			return err
+	return s.mutateGame(ctx, gameID, func(tx pgx.Tx, locked *RefRow) (int, error) {
+		deletions := assetDeletions(gameID, role, locked.assetURL(role), "", role+" removed")
+		locked.setAsset(role, nil, nil)
+		if err := locked.saveCustom(ctx, tx, s.now()); err != nil {
+			return 0, fmt.Errorf("clear game asset: %w", err)
 		}
-		if locked == nil {
-			return errUnknownGame()
-		}
-		deletions := AssetDeletions(gameID, role, locked.AssetURL(role), "", role+" removed")
-		if _, err := tx.Exec(ctx,
-			`update game set `+set+`, updated_at = $2, source = 'custom' where id = $1`, gameID, s.now()); err != nil {
-			return fmt.Errorf("clear game asset: %w", err)
-		}
-		queued = len(deletions)
-		return s.enqueueDeletions(ctx, tx, deletions)
+		return len(deletions), s.enqueueDeletions(ctx, tx, deletions)
 	})
-	if err != nil {
-		return nil, err
-	}
-	if queued > 0 {
-		s.deletions.Wake()
-	}
-	return s.adminGameAfterWrite(ctx, gameID)
 }
 
-// UploadedAsset is artwork already written to storage under Key.
-type UploadedAsset struct {
-	Role     string
-	Key      string
-	BlurHash *string // hero and grid only
-}
-
-// SetUploadedAsset points one role at a freshly stored object inside tx:
-// it locks the row, swaps the URL (versioned by updatedAt), moves the game
-// to source custom and queues the object it replaces for deletion. found is
-// false when the game no longer exists; the caller then disposes of its
-// upload. queued tells the caller to wake the deletion worker after commit
-// (and after its storage write fence is gone). Hold LockAsset around the
-// whole upload.
-func (s *Service) SetUploadedAsset(ctx context.Context, tx pgx.Tx, gameID string, asset UploadedAsset, updatedAt time.Time) (found bool, queued int, err error) {
-	locked, err := LockRef(ctx, tx, gameID)
-	if err != nil || locked == nil {
-		return false, 0, err
-	}
-	urlColumn, blurColumn := assetColumn(asset.Role)
-	set := urlColumn + " = $3"
-	args := []any{gameID, updatedAt, AssetImagePath(asset.Key, updatedAt)}
-	if blurColumn != "" {
-		set += ", " + blurColumn + " = $4"
-		args = append(args, asset.BlurHash)
-	}
-	if _, err := tx.Exec(ctx,
-		`update game set `+set+`, updated_at = $2, source = 'custom' where id = $1`, args...); err != nil {
-		return false, 0, fmt.Errorf("set game asset: %w", err)
-	}
-	deletions := AssetDeletions(gameID, asset.Role, locked.AssetURL(asset.Role), asset.Key, asset.Role+" replaced")
-	if err := s.enqueueDeletions(ctx, tx, deletions); err != nil {
-		return false, 0, err
-	}
-	return true, len(deletions), nil
-}
-
-// CustomGame is an admin-created game with its already stored artwork.
-type CustomGame struct {
-	ID          string
-	Name        string
-	Slug        string // from AvailableSlug
-	ReleaseDate *time.Time
-	Assets      []UploadedAsset
-	UpdatedAt   time.Time
-}
-
-// InsertCustom inserts an admin-created game (source custom, no SteamGridDB
-// id) inside tx, with its artwork URLs versioned by UpdatedAt.
-func InsertCustom(ctx context.Context, tx pgx.Tx, game CustomGame) error {
-	columns := []string{"id", "source", "name", "slug", "release_date", "updated_at"}
-	args := []any{game.ID, SourceCustom, game.Name, game.Slug, game.ReleaseDate, game.UpdatedAt}
-	for _, asset := range game.Assets {
-		urlColumn, blurColumn := assetColumn(asset.Role)
-		columns = append(columns, urlColumn)
-		args = append(args, AssetImagePath(asset.Key, game.UpdatedAt))
-		if blurColumn != "" {
-			columns = append(columns, blurColumn)
-			args = append(args, asset.BlurHash)
-		}
-	}
-	placeholders := make([]string, len(args))
-	for i := range args {
-		placeholders[i] = "$" + strconv.Itoa(i+1)
-	}
-	_, err := tx.Exec(ctx, `insert into game (`+strings.Join(columns, ", ")+`) values (`+strings.Join(placeholders, ", ")+`)`, args...)
-	if err != nil {
-		return fmt.Errorf("insert custom game: %w", err)
-	}
-	return nil
-}
-
-func (s *Service) enqueueDeletions(ctx context.Context, tx pgx.Tx, deletions []StorageDeletion) error {
+func (s *Service) enqueueDeletions(ctx context.Context, tx pgx.Tx, deletions []storage.DeletionInput) error {
 	if len(deletions) == 0 {
 		return nil
 	}
-	if s.deletions == nil {
+	if s.wakeDeletions == nil {
 		return fmt.Errorf("games: no deletion queue configured")
 	}
-	if err := s.deletions.Enqueue(ctx, tx, deletions); err != nil {
+	if err := storage.EnqueueDeletions(ctx, tx, deletions); err != nil {
 		return fmt.Errorf("enqueue game asset deletions: %w", err)
 	}
 	return nil
 }
 
 func (s *Service) adminGameAfterWrite(ctx context.Context, gameID string) (*ListItem, error) {
-	item, err := s.AdminGame(ctx, s.pool, gameID)
+	item, err := s.AdminGame(ctx, gameID)
 	if err != nil {
 		return nil, err
 	}

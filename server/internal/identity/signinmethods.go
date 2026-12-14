@@ -36,7 +36,7 @@ func hasAdminSignInMethod(ctx context.Context, q db.Querier, methods config.Sign
 		       or ($3 and exists (select 1 from auth_account a
 		                          where a.user_id = u.id and a.provider_id = $4)))
 		 )`,
-		nullableID(excludeUserID), methods.PasskeyEnabled, methods.OIDCUsable, oidcProviderID,
+		db.NullIfEmpty(excludeUserID), methods.PasskeyEnabled, methods.OIDCUsable, oidcProviderID,
 	).Scan(&ok)
 	return ok, err
 }
@@ -63,20 +63,16 @@ func (s *Service) assertCanRemoveAdmin(ctx context.Context, tx pgx.Tx, targetUse
 	return nil
 }
 
-// LockoutCheck is the config.LockoutCheck the admin config handler passes to
-// config.Store.UpdateAuth and ReplaceOIDC, inside WithAdminAccess: it
-// refuses a sign-in state in which no active admin could sign in.
-func (s *Service) LockoutCheck() config.LockoutCheck {
-	return func(ctx context.Context, next config.SignInMethods) error {
-		ok, err := hasAdminSignInMethod(ctx, s.pool, next, "")
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return config.AdminSignInMethodRequired()
-		}
-		return nil
+// LockoutCheck refuses a configuration that leaves no active admin able to sign in.
+func (s *Service) LockoutCheck(ctx context.Context, next config.SignInMethods) error {
+	ok, err := hasAdminSignInMethod(ctx, s.pool, next, "")
+	if err != nil {
+		return err
 	}
+	if !ok {
+		return config.AdminSignInMethodRequired()
+	}
+	return nil
 }
 
 // CheckSignInConfig is the startup safety check: once setup is complete,
@@ -90,7 +86,7 @@ func (s *Service) CheckSignInConfig(ctx context.Context) error {
 	if !methods.PasskeyEnabled && !methods.OIDCUsable {
 		return config.SignInMethodRequired()
 	}
-	return s.LockoutCheck()(ctx, methods)
+	return s.LockoutCheck(ctx, methods)
 }
 
 // userHasOtherSignInMethod reports whether the user keeps a usable sign-in
@@ -109,8 +105,8 @@ func (s *Service) userHasOtherSignInMethod(ctx context.Context, q db.Querier, us
 		     or ($4 and exists (select 1 from auth_account
 		                         where user_id = $1 and provider_id = $6
 		                           and provider_account_id is distinct from $5))`,
-		userID, methods.PasskeyEnabled, nullableID(excludePasskeyID),
-		methods.OIDCUsable, nullableID(excludeAccountID), oidcProviderID,
+		userID, methods.PasskeyEnabled, db.NullIfEmpty(excludePasskeyID),
+		methods.OIDCUsable, db.NullIfEmpty(excludeAccountID), oidcProviderID,
 	).Scan(&ok)
 	return ok, err
 }

@@ -16,21 +16,10 @@ export function createLocalStorageDriver<Value>(
 ): LocalStorageDriver<Value> {
   let sessionValue: Value | null = null
 
-  function storage(): Storage | null {
-    try {
-      return window.localStorage
-    } catch {
-      return null
-    }
-  }
-
   function read(): Value {
     if (sessionValue !== null) return sessionValue
-    const currentStorage = storage()
-    if (!currentStorage) return normalize(null)
-
     try {
-      const stored = currentStorage.getItem(key)
+      const stored = window.localStorage.getItem(key)
       return normalize(stored === null ? null : JSON.parse(stored))
     } catch {
       return normalize(null)
@@ -44,14 +33,8 @@ export function createLocalStorageDriver<Value>(
 
   function write(value: Value): Value {
     const normalized = normalize(value)
-    const currentStorage = storage()
-    if (!currentStorage) {
-      sessionValue = normalized
-      return normalized
-    }
-
     try {
-      currentStorage.setItem(key, JSON.stringify(normalized))
+      window.localStorage.setItem(key, JSON.stringify(normalized))
       sessionValue = null
     } catch {
       sessionValue = normalized

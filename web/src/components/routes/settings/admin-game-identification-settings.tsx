@@ -1,6 +1,6 @@
 import { revalidate } from "@solidjs/router"
 import type { JSX } from "@solidjs/web"
-import { createMemo, createSignal, onSettled, Show } from "solid-js"
+import { createMemo, Show } from "solid-js"
 
 import { api } from "@/api/client"
 import type {
@@ -9,25 +9,21 @@ import type {
   GameIdentificationStatus,
   UpdateAdminGameIdentificationConfigRequest,
 } from "@/api/schema.gen"
-import {
-  createSavedForm,
-  useAdminConfigMutation,
-} from "@/components/routes/settings/admin-config-context"
-import { ToggleRow } from "@/components/routes/settings/admin-oidc-fields"
+import { createAdminForm } from "@/components/routes/settings/admin-config-context"
 import {
   SettingsSections,
-  SettingsServiceStatus,
   SettingsSubsection,
+  ToggleRow,
 } from "@/components/routes/settings/settings-panel"
-import { useSettingsSaveBar } from "@/components/routes/settings/settings-save-context"
+import {
+  type ServiceBadge,
+  SettingsServiceStatus,
+  useServiceStatus,
+} from "@/components/routes/settings/settings-service-status"
 import { t, tp } from "@/i18n"
 import { formatCalendarDate } from "@/lib/date-format"
 import { errorMessage } from "@/lib/error-message"
 import { getInstanceInfo } from "@/lib/instance-queries"
-import {
-  useActionFeedback,
-  type ActionFeedback,
-} from "@/lib/use-action-feedback"
 import { usePolling } from "@/lib/use-polling"
 import { Callout } from "@/ui/components/callout"
 import { Input } from "@/ui/components/input"
@@ -137,45 +133,16 @@ function patchFromDraft(
  * save, and every few seconds while it downloads.
  */
 function useClassifierStatus() {
-  const [status, setStatus] = createSignal<GameIdentificationStatus | null>(
-    null,
-  )
-  const [error, setError] = createSignal<unknown>(null)
-  const [checking, setChecking] = createSignal(false)
-  let active = true
-  let latest = 0
-
-  async function check(): Promise<void> {
-    const request = ++latest
-    setChecking(true)
-    try {
-      const next = await api.getAdminGameIdentificationStatus()
-      if (!active || request !== latest) return
-      setStatus(next)
-      setError(null)
-    } catch (cause) {
-      if (active && request === latest) setError(() => cause)
-    } finally {
-      if (active && request === latest) setChecking(false)
-    }
-  }
-
-  onSettled(() => {
-    void check()
-    return () => {
-      active = false
-    }
-  })
-
+  const service = useServiceStatus(() => api.getAdminGameIdentificationStatus())
   usePolling(
-    () => status()?.state === "downloading" && error() === null,
+    () => service.status()?.state === "downloading" && service.error() === null,
     DOWNLOAD_POLL_MS,
     () => {
-      if (!checking()) void check()
+      if (!service.checking()) void service.check()
     },
   )
 
-  return { status, error, checking, check }
+  return service
 }
 
 export function GameIdentificationSettingsContent(props: {
@@ -184,30 +151,24 @@ export function GameIdentificationSettingsContent(props: {
   const saved = () => props.config.gameIdentification
   const defaults = () => props.config.defaults.gameIdentification
   const classifier = useClassifierStatus()
-  const checkFeedback = useActionFeedback()
-  const saveConfig = useAdminConfigMutation(
-    (body: UpdateAdminGameIdentificationConfigRequest) =>
-      api.updateAdminGameIdentificationConfig({ body }),
-  )
-  const saving = saveConfig.isPending
-
-  const { form, saveForm } = createSavedForm<GameIdentificationDraft>(
-    () => draftFromConfig(saved()),
-    {
-      onSubmit: async (value, current) => {
-        const invalid = urlError(value.url) ?? modelError(value.model)
-        if (invalid) throw new Error(invalid)
-        const updated = await saveConfig.mutateAsync(
-          patchFromDraft(value, saved()),
-        )
-        // The upload editor reads from the instance info whether to ask.
-        revalidate(getInstanceInfo.key)
-        current.reset(draftFromConfig(updated.gameIdentification))
-        void classifier.check()
-      },
+  const {
+    values: draft,
+    setValue,
+    saving,
+  } = createAdminForm({
+    draft: (config) => draftFromConfig(config.gameIdentification),
+    dirty: (value) => Object.keys(patchFromDraft(value, saved())).length > 0,
+    validate: (value) => urlError(value.url) ?? modelError(value.model),
+    save: (value) =>
+      api.updateAdminGameIdentificationConfig({
+        body: patchFromDraft(value, saved()),
+      }),
+    afterSave: () => {
+      // The upload editor reads from the instance info whether to ask.
+      revalidate(getInstanceInfo.key)
+      void classifier.check()
     },
-  )
-  const draft = () => form().values
+  })
 
   const urlMessage = createMemo(() => urlError(draft().url))
   const modelMessage = createMemo(() => modelError(draft().model))
@@ -217,26 +178,10 @@ export function GameIdentificationSettingsContent(props: {
   const showDefaultModel = createMemo(
     () => draft().model.trim() !== defaults().model,
   )
-  const dirty = createMemo(() => {
-    const patch = patchFromDraft(draft(), saved())
-    return (
-      patch.enabled !== undefined ||
-      patch.url !== undefined ||
-      patch.model !== undefined
-    )
-  })
-
-  useSettingsSaveBar(saveForm, {
-    dirty,
-    saving,
-    valid: () => urlMessage() === null && modelMessage() === null,
-  })
-
-  const recheck = () =>
-    void checkFeedback.run(async () => {
-      await classifier.check()
-      if (classifier.error()) throw classifier.error()
-    }, t("Couldn't check the classifier"))
+  async function recheck() {
+    await classifier.check()
+    if (classifier.error()) throw classifier.error()
+  }
 
   return (
     <Section>
@@ -249,11 +194,14 @@ export function GameIdentificationSettingsContent(props: {
               "Sends clip frames to alloy-ml to suggest the game on upload.",
             )}
             action={
-              <ClassifierStatusHeader
-                status={classifier.status()}
+              <SettingsServiceStatus
+                badge={classifierBadge(classifier.status())}
                 error={classifier.error()}
-                feedback={checkFeedback.feedback()}
-                onRecheck={recheck}
+                refreshLabel={t("Check again")}
+                refreshPendingLabel={t("Checking...")}
+                refreshSuccessLabel={t("Checked")}
+                failureLabel={t("Couldn't check the classifier")}
+                onRefresh={recheck}
               />
             }
           >
@@ -261,9 +209,7 @@ export function GameIdentificationSettingsContent(props: {
               <ToggleRow
                 title={t("Enabled")}
                 checked={draft().enabled}
-                onCheckedChange={(enabled) =>
-                  form().setValue("enabled", enabled)
-                }
+                onCheckedChange={(enabled) => setValue("enabled", enabled)}
               />
               <FieldRow
                 id="game-identification-url"
@@ -281,7 +227,7 @@ export function GameIdentificationSettingsContent(props: {
                   disabled={saving()}
                   aria-invalid={urlMessage() ? "true" : undefined}
                   onInput={(event) =>
-                    form().setValue("url", event.currentTarget.value)
+                    setValue("url", event.currentTarget.value)
                   }
                 />
               </FieldRow>
@@ -306,7 +252,7 @@ export function GameIdentificationSettingsContent(props: {
                     aria-invalid={modelMessage() ? "true" : undefined}
                     class="px-3"
                     onInput={(event) =>
-                      form().setValue("model", event.currentTarget.value)
+                      setValue("model", event.currentTarget.value)
                     }
                   />
                   <Show when={showDefaultModel() || modelLink()}>
@@ -324,7 +270,7 @@ export function GameIdentificationSettingsContent(props: {
                                 })}
                                 class="text-foreground-dim hover:text-foreground"
                                 onClick={() =>
-                                  form().setValue("model", defaults().model)
+                                  setValue("model", defaults().model)
                                 }
                               >
                                 <RotateCcwIcon class="size-3.5" />
@@ -404,91 +350,48 @@ function FieldRow(props: {
   )
 }
 
-function ClassifierStatusHeader(props: {
-  status: GameIdentificationStatus | null
-  error: unknown
-  feedback: ActionFeedback
-  onRecheck: () => void
-}) {
-  const badge = createMemo<{
-    label: JSX.Element
-    variant: "default" | "accent" | "danger"
-    tooltip?: string
-  }>(() => {
-    if (props.error !== null) {
+function classifierBadge(
+  status: GameIdentificationStatus | null,
+): ServiceBadge | null {
+  if (!status) return null
+  switch (status.state) {
+    case "ready":
       return {
-        label: t("Unavailable"),
-        variant: "danger",
-        tooltip: errorMessage(props.error, t("Couldn't check the classifier")),
+        label: status.serviceVersion
+          ? t("alloy-ml {version}", { version: status.serviceVersion })
+          : t("Ready"),
+        variant: "accent",
+        tooltip: readyDetail(status),
       }
-    }
-    const status = props.status
-    if (!status) {
+    case "downloading":
       return {
         label: (
           <>
             <Spinner class="size-3" />
-            {t("Checking...")}
+            {t("Downloading")}
           </>
         ),
-        variant: "default",
+        variant: "accent",
+        tooltip: t("Downloading {model}…", { model: status.model }),
       }
-    }
-    switch (status.state) {
-      case "ready":
-        return {
-          label: status.serviceVersion
-            ? t("alloy-ml {version}", { version: status.serviceVersion })
-            : t("Ready"),
-          variant: "accent",
-          tooltip: readyDetail(status),
-        }
-      case "downloading":
-        return {
-          label: (
-            <>
-              <Spinner class="size-3" />
-              {t("Downloading")}
-            </>
-          ),
-          variant: "accent",
-          tooltip: t("Downloading {model}…", { model: status.model }),
-        }
-      case "failed":
-        return {
-          label: t("Failed"),
-          variant: "danger",
-          tooltip:
-            status.message ??
-            t("Couldn't load {model}", { model: status.model }),
-        }
-      case "unreachable":
-        return {
-          label: t("Unreachable"),
-          variant: "danger",
-          tooltip: status.message ?? t("Couldn't reach the classifier"),
-        }
-      case "unconfigured":
-        return { label: t("Not set"), variant: "default" }
-      case "disabled":
-        return { label: t("Disabled"), variant: "default" }
-    }
-  })
-
-  return (
-    <SettingsServiceStatus
-      badge={badge().label}
-      badgeVariant={badge().variant}
-      badgeTooltip={badge().tooltip}
-      refreshLabel={t("Check again")}
-      refreshState={props.feedback.state}
-      refreshPendingLabel={t("Checking...")}
-      refreshSuccessLabel={t("Checked")}
-      refreshErrorLabel={checkErrorLabel(props.feedback)}
-      refreshDisabled={props.status === null && props.error === null}
-      onRefresh={props.onRecheck}
-    />
-  )
+    case "failed":
+      return {
+        label: t("Failed"),
+        variant: "danger",
+        tooltip:
+          status.message ?? t("Couldn't load {model}", { model: status.model }),
+      }
+    case "unreachable":
+      return {
+        label: t("Unreachable"),
+        variant: "danger",
+        tooltip: status.message ?? t("Couldn't reach the classifier"),
+      }
+    case "unconfigured":
+      return { label: t("Not set"), variant: "default" }
+    case "disabled":
+      return { label: t("Disabled"), variant: "default" }
+  }
 }
 
 function ClassifierStatusAlert(props: {
@@ -517,20 +420,19 @@ function ClassifierStatusAlert(props: {
                 </span>
               </Callout>
             </Show>
-            <Show when={status().state === "failed"}>
+            <Show
+              when={
+                status().state === "failed" || status().state === "unreachable"
+              }
+            >
               <Callout tone="destructive" class="text-xs">
                 <CircleAlertIcon />
                 <StatusText
-                  title={t("Couldn't load {model}", { model: status().model })}
-                  message={status().message}
-                />
-              </Callout>
-            </Show>
-            <Show when={status().state === "unreachable"}>
-              <Callout tone="destructive" class="text-xs">
-                <CircleAlertIcon />
-                <StatusText
-                  title={t("Couldn't reach the classifier")}
+                  title={
+                    status().state === "failed"
+                      ? t("Couldn't load {model}", { model: status().model })
+                      : t("Couldn't reach the classifier")
+                  }
                   message={status().message}
                 />
               </Callout>
@@ -540,10 +442,6 @@ function ClassifierStatusAlert(props: {
       </Show>
     </>
   )
-}
-
-function checkErrorLabel(feedback: ActionFeedback): string {
-  return feedback.state === "error" ? feedback.message : t("Try again")
 }
 
 function readyDetail(status: GameIdentificationStatus): string {

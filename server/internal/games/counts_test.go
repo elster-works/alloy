@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/zekurio/alloy/server/internal/testutil"
 )
 
 // legacyListGames is the games directory query before the counts stopped
@@ -37,16 +39,13 @@ func TestCountsMatchLegacy(t *testing.T) {
 
 	var users []string
 	for i := range 12 {
-		var id string
 		var disabled *time.Time
 		if i%4 == 0 {
 			now := time.Now()
 			disabled = &now
 		}
-		if err := env.pool.QueryRow(ctx, `insert into "user" (username, disabled_at) values ($1, $2) returning id`,
-			fmt.Sprintf("u%d", i), disabled).Scan(&id); err != nil {
-			t.Fatal(err)
-		}
+		id := testutil.Value[string](t, env.pool, `insert into "user" (username, disabled_at) values ($1, $2) returning id`,
+			fmt.Sprintf("u%d", i), disabled)
 		users = append(users, id)
 	}
 	var gameIDs []string
@@ -75,19 +74,17 @@ func TestCountsMatchLegacy(t *testing.T) {
 	}
 
 	for _, media := range []string{MediaAll, MediaVideo, MediaImage} {
+		listed := `c.status = 'ready' and c.privacy = 'public' and u.disabled_at is null`
+		if media != MediaAll {
+			listed += ` and c.media_kind = '` + media + `'`
+		}
 		for _, page := range [][2]int{{0, 3}, {2, 4}, {0, 100}} {
 			got, _, err := env.svc.ListGames(ctx, media, page[0], page[1])
-			if err != nil {
-				t.Fatal(err)
-			}
-			legacy, err := env.pool.Query(ctx, fmt.Sprintf(legacyListGames, listedClipConditions(media)), page[0], page[1]+1)
-			if err != nil {
-				t.Fatal(err)
-			}
-			want, err := collectListItems(legacy, true)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testutil.NoError(t, err)
+			legacy, err := env.pool.Query(ctx, fmt.Sprintf(legacyListGames, listed), page[0], page[1]+1)
+			testutil.NoError(t, err)
+			want, err := pgx.CollectRows(legacy, ScanListItem)
+			testutil.NoError(t, err)
 			want = want[:min(len(want), page[1])]
 			if !reflect.DeepEqual(got, want) {
 				t.Errorf("ListGames(%s, %v) = %+v, want %+v", media, page, got, want)
@@ -96,19 +93,15 @@ func TestCountsMatchLegacy(t *testing.T) {
 
 		for _, slug := range append(slugs, UncategorisedSlug) {
 			item, err := env.svc.GameDetail(ctx, slug, media)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testutil.NoError(t, err)
 			cond := "c.game_id = (select id from game where slug = $1)"
 			args := []any{slug}
 			if slug == UncategorisedSlug {
 				cond, args = "c.game_id is null", nil
 			}
 			var want int
-			if err := env.pool.QueryRow(ctx, `select count(*)::int from clip c join "user" u on u.id = c.author_id
-				where `+cond+` and `+listedClipConditions(media), args...).Scan(&want); err != nil {
-				t.Fatal(err)
-			}
+			testutil.NoError(t, env.pool.QueryRow(ctx, `select count(*)::int from clip c join "user" u on u.id = c.author_id
+				where `+cond+` and `+listed, args...).Scan(&want))
 			if item == nil || item.ClipCount != want {
 				t.Errorf("GameDetail(%s, %s) = %+v, want count %d", slug, media, item, want)
 			}

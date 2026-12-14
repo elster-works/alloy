@@ -1,5 +1,13 @@
-import type { UserThemeAppearance as ThemeAppearance } from "@/api/schema.gen"
-import type { ThemeColorRole } from "@/lib/contracts"
+import type {
+  UserThemeAppearance as ThemeAppearance,
+  UserThemeColors,
+} from "@/api/schema.gen"
+import {
+  THEME_COLOR_GROUPS,
+  THEME_COLOR_ROLES,
+  type ThemeColorRole,
+} from "@/lib/contracts"
+import { fieldValues } from "@/lib/field-values"
 import { formatCssColor, parseCssColor, type Rgba } from "@/ui/lib/color"
 import {
   BLACK,
@@ -15,48 +23,11 @@ import {
   WHITE,
 } from "@/ui/lib/theme-color-math"
 
-/**
- * The editable color roles of a theme, and how they become Alloy's CSS
- * tokens. Roles name what a color does rather than which `--neutral-*` step
- * carries it, so theme files stay readable; everything not listed here (the
- * translucent accent fills, status tints, unused ramp steps) is derived.
- */
-
-// The appearances and the role list are part of the theme contract the server
-// validates.
 export { THEME_APPEARANCES, THEME_COLOR_ROLES } from "@/lib/contracts"
 export type { ThemeAppearance, ThemeColorRole }
 
-/** A complete palette: one CSS color per role. */
-export interface ThemeColors {
-  readonly background: string
-  readonly surface: string
-  readonly surfaceRaised: string
-  readonly surfaceSunken: string
-  readonly input: string
-  readonly border: string
-  readonly borderStrong: string
-  readonly borderEmphasis: string
-  readonly text: string
-  readonly textMuted: string
-  readonly textDim: string
-  readonly textFaint: string
-  readonly accent: string
-  readonly accentForeground: string
-  readonly accentHover: string
-  readonly accentActive: string
-  readonly accentDim: string
-  readonly success: string
-  readonly warning: string
-  readonly danger: string
-  readonly info: string
-  readonly live: string
-}
-
-/** The roles a theme file sets; the rest are derived. */
-export type ThemeColorOverrides = {
-  -readonly [Role in ThemeColorRole]?: string
-}
+/** Files can omit colors. The editor and CSS always use a complete palette. */
+export type ThemeColors = Readonly<Required<UserThemeColors>>
 
 /**
  * CSS custom properties each role sets. The theme inspector probes the same
@@ -93,46 +64,25 @@ export const THEME_COLOR_VARIABLES = {
   live: ["--live", "--live-soft"],
 } as const satisfies Record<ThemeColorRole, readonly string[]>
 
-type RampRole =
-  | "surface"
-  | "surfaceRaised"
-  | "input"
-  | "border"
-  | "borderStrong"
-  | "borderEmphasis"
-  | "textDim"
-  | "textMuted"
-  | "textFaint"
-
 /**
  * Where each derived step sits between background (0) and text (1), measured
  * off Alloy's own dark and light ramps. Which table applies depends on how
  * the background reads, so a dark "light" theme still gets dark spacing.
  */
 const RAMP_POSITIONS = {
-  dark: {
-    surface: 0.046,
-    surfaceRaised: 0.092,
-    input: 0.144,
-    border: 0.184,
-    borderStrong: 0.264,
-    borderEmphasis: 0.391,
-    textFaint: 0.598,
-    textDim: 0.655,
-    textMuted: 0.782,
-  },
-  light: {
-    surface: 0.019,
-    surfaceRaised: 0.038,
-    input: 0.063,
-    border: 0.114,
-    borderStrong: 0.19,
-    borderEmphasis: 0.367,
-    textFaint: 0.62,
-    textDim: 0.62,
-    textMuted: 0.747,
-  },
-} satisfies Record<ThemeAppearance, Record<RampRole, number>>
+  surface: { dark: 0.046, light: 0.019 },
+  surfaceRaised: { dark: 0.092, light: 0.038 },
+  input: { dark: 0.144, light: 0.063 },
+  border: { dark: 0.184, light: 0.114 },
+  borderStrong: { dark: 0.264, light: 0.19 },
+  borderEmphasis: { dark: 0.391, light: 0.367 },
+  textDim: { dark: 0.655, light: 0.62 },
+  textMuted: { dark: 0.782, light: 0.747 },
+  textFaint: { dark: 0.598, light: 0.62 },
+}
+
+const STATUS_ROLES = THEME_COLOR_GROUPS.status
+type StatusRole = (typeof STATUS_ROLES)[number]
 
 /** Alloy's own anchors, used for whatever a theme leaves out. */
 const DEFAULT_ANCHORS = {
@@ -159,15 +109,6 @@ const DEFAULT_ANCHORS = {
   Record<"background" | "accent" | StatusRole, string>
 >
 
-type StatusRole = "success" | "warning" | "danger" | "info" | "live"
-const STATUS_ROLES = [
-  "success",
-  "warning",
-  "danger",
-  "info",
-  "live",
-] as const satisfies readonly StatusRole[]
-
 /**
  * Opacity of the translucent accent tokens by how the background reads. Keep
  * these in sync with globals.css.
@@ -191,39 +132,10 @@ export function normalizeThemeColor(value: string): string | null {
   return color ? colorHex(color) : null
 }
 
-/** Builds a palette by reading each role in turn. */
-export function themeColorsFrom(
-  read: (role: ThemeColorRole) => string,
-): ThemeColors {
-  return {
-    background: read("background"),
-    surface: read("surface"),
-    surfaceRaised: read("surfaceRaised"),
-    surfaceSunken: read("surfaceSunken"),
-    input: read("input"),
-    border: read("border"),
-    borderStrong: read("borderStrong"),
-    borderEmphasis: read("borderEmphasis"),
-    text: read("text"),
-    textMuted: read("textMuted"),
-    textDim: read("textDim"),
-    textFaint: read("textFaint"),
-    accent: read("accent"),
-    accentForeground: read("accentForeground"),
-    accentHover: read("accentHover"),
-    accentActive: read("accentActive"),
-    accentDim: read("accentDim"),
-    success: read("success"),
-    warning: read("warning"),
-    danger: read("danger"),
-    info: read("info"),
-    live: read("live"),
-  }
-}
-
 /** Every role as `#rrggbb`, the form custom themes are stored in. */
 export function canonicalThemeColors(colors: ThemeColors): ThemeColors {
-  return themeColorsFrom(
+  return fieldValues(
+    THEME_COLOR_ROLES,
     (role) => normalizeThemeColor(colors[role]) ?? colors[role],
   )
 }
@@ -250,7 +162,7 @@ export function opaqueThemeColor(
  */
 export function completeThemeColors(
   appearance: ThemeAppearance,
-  overrides: ThemeColorOverrides,
+  overrides: UserThemeColors,
 ): ThemeColors {
   const anchors = DEFAULT_ANCHORS[appearance]
   const background = colorOr(
@@ -261,9 +173,9 @@ export function completeThemeColors(
   const text = overrides.text
     ? colorOr(overrides.text, colorHex(defaultText(background)))
     : defaultText(background)
-  const ramp = (role: RampRole) =>
+  const ramp = (role: keyof typeof RAMP_POSITIONS) =>
     overrides[role] ??
-    colorHex(mixColor(background, text, RAMP_POSITIONS[tone][role]))
+    colorHex(mixColor(background, text, RAMP_POSITIONS[role][tone]))
   const derivedRamp = {
     surface: ramp("surface"),
     surfaceRaised: ramp("surfaceRaised"),
@@ -274,7 +186,7 @@ export function completeThemeColors(
     textDim: ramp("textDim"),
     textMuted: ramp("textMuted"),
     textFaint: ramp("textFaint"),
-  } satisfies Record<RampRole, string>
+  }
 
   const accentValue = overrides.accent ?? anchors.accent
   const accentFamily = deriveAccentFamily(
@@ -300,11 +212,7 @@ export function completeThemeColors(
     accentHover: overrides.accentHover ?? accentFamily.accentHover,
     accentActive: overrides.accentActive ?? accentFamily.accentActive,
     accentDim: overrides.accentDim ?? accentFamily.accentDim,
-    success: status("success"),
-    warning: status("warning"),
-    danger: status("danger"),
-    info: status("info"),
-    live: status("live"),
+    ...fieldValues(STATUS_ROLES, status),
   }
 }
 
@@ -416,10 +324,11 @@ function defaultText(background: Rgba): Rgba {
 }
 
 function fitAccent(seed: string, background: Rgba): Rgba {
+  const tone = toneOf(background)
   return ensureTintedContrast(
-    colorOr(seed, defaultThemeAccent(toneOf(background))),
+    colorOr(seed, defaultThemeAccent(tone)),
     background,
-    ACCENT_ALPHAS[toneOf(background)].soft,
+    ACCENT_ALPHAS[tone].soft,
     4.5,
   )
 }
@@ -433,22 +342,18 @@ function deriveAccentFamily(
 > {
   const dark = isDarkColor(background)
   const foreground = readableForeground(accent)
+  const shade = (lighter: boolean) =>
+    colorHex(
+      ensureContrast(
+        mixColor(accent, lighter ? WHITE : BLACK, lighter ? 0.12 : 0.14),
+        foreground,
+        4.5,
+      ),
+    )
   return {
     accentForeground: colorHex(foreground),
-    accentHover: colorHex(
-      ensureContrast(
-        mixColor(accent, dark ? WHITE : BLACK, dark ? 0.12 : 0.14),
-        foreground,
-        4.5,
-      ),
-    ),
-    accentActive: colorHex(
-      ensureContrast(
-        mixColor(accent, dark ? BLACK : WHITE, dark ? 0.14 : 0.12),
-        foreground,
-        4.5,
-      ),
-    ),
+    accentHover: shade(dark),
+    accentActive: shade(!dark),
     accentDim: colorHex(mixColor(accent, background, 0.58)),
   }
 }

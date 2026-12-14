@@ -1,19 +1,18 @@
 import type { ComponentProps } from "@solidjs/web"
-import { omit } from "solid-js"
 
 import { fieldControlClassName } from "@/ui/lib/field-control"
-import { cn } from "@/ui/lib/utils"
+import { styledProps } from "@/ui/lib/styled"
 
 /**
  * A plain `<input>` with native behaviour: `value` / `onInput` for
  * controlled use, `defaultValue` (or `value` once) for uncontrolled.
  */
 function InputRoot(props: ComponentProps<"input">) {
-  const rest = omit(props, "class")
   return (
     <input
       data-slot="input"
-      class={cn(
+      {...styledProps(
+        props,
         fieldControlClassName,
         "flex h-9 w-full min-w-0 items-center gap-2 px-3 text-base sm:h-8 sm:text-sm",
         "appearance-none [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none",
@@ -29,9 +28,7 @@ function InputRoot(props: ComponentProps<"input">) {
         "[&:-webkit-autofill:hover]:[box-shadow:0_0_0_1000px_var(--surface-raised)_inset]",
         "[&:-webkit-autofill:focus]:[box-shadow:0_0_0_1000px_var(--surface-raised)_inset]",
         "[&:-webkit-autofill:focus]:[-webkit-text-fill-color:var(--foreground)]",
-        props.class,
       )}
-      {...rest}
     />
   )
 }

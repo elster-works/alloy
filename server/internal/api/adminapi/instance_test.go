@@ -6,12 +6,13 @@ import (
 
 	"github.com/zekurio/alloy/server/internal/config"
 	"github.com/zekurio/alloy/server/internal/spectest"
+	"github.com/zekurio/alloy/server/internal/testutil"
 )
 
 func TestWellKnownDiscovery(t *testing.T) {
 	f := newFixture(t)
 
-	res := f.anon.Get("/.well-known/alloy").Expect(t, http.StatusOK)
+	res := f.Client.Get("/.well-known/alloy").Expect(t, http.StatusOK)
 	if got := res.Header.Get("Cache-Control"); got != "no-store" {
 		t.Errorf("Cache-Control %q", got)
 	}
@@ -42,7 +43,7 @@ func TestWellKnownDiscovery(t *testing.T) {
 func TestGetInstance(t *testing.T) {
 	f := newFixture(t)
 
-	res := spectest.Check(t, f.anon.Get("/api/v1/instance").Expect(t, http.StatusOK), "getInstance")
+	res := spectest.Check(t, f.Client.Get("/api/v1/instance").Expect(t, http.StatusOK), "getInstance")
 	if got := res.Header.Get("Cache-Control"); got != "private, no-store" {
 		t.Errorf("Cache-Control %q", got)
 	}
@@ -55,7 +56,7 @@ func TestGetInstance(t *testing.T) {
 		GameIdentificationEnabled *bool               `json:"gameIdentificationEnabled"`
 	}
 	res.JSON(t, &body)
-	if body.Version != testVersion || body.UploadLimits != f.config.UploadLimits() {
+	if body.Version != testVersion || body.UploadLimits != f.deps.Config.UploadLimits() {
 		t.Errorf("body %+v", body)
 	}
 	if body.GameIdentificationEnabled == nil || *body.GameIdentificationEnabled {
@@ -66,7 +67,7 @@ func TestGetInstance(t *testing.T) {
 	f.admin.Do(http.MethodPut, "/api/v1/admin/config/upload-limits",
 		spectest.Request(t, "replaceAdminUploadLimits", map[string]any{"avatarMaxBytes": 12345})).
 		Expect(t, http.StatusOK)
-	f.anon.Get("/api/v1/instance").Expect(t, http.StatusOK).JSON(t, &body)
+	f.Client.Get("/api/v1/instance").Expect(t, http.StatusOK).JSON(t, &body)
 	if body.UploadLimits.AvatarMaxBytes != 12345 {
 		t.Errorf("avatarMaxBytes %d after save", body.UploadLimits.AvatarMaxBytes)
 	}
@@ -81,7 +82,7 @@ func TestGetInstanceFollowsGameIdentification(t *testing.T) {
 		var body struct {
 			GameIdentificationEnabled bool `json:"gameIdentificationEnabled"`
 		}
-		spectest.Check(t, f.anon.Get("/api/v1/instance").Expect(t, http.StatusOK), "getInstance").JSON(t, &body)
+		spectest.Check(t, f.Client.Get("/api/v1/instance").Expect(t, http.StatusOK), "getInstance").JSON(t, &body)
 		return body.GameIdentificationEnabled
 	}
 	steps := []struct {
@@ -108,7 +109,7 @@ func TestGetInstanceFollowsGameIdentification(t *testing.T) {
 
 func TestGetPublicAuthConfig(t *testing.T) {
 	f := newFixture(t)
-	res := spectest.Check(t, f.anon.Get("/api/v1/instance/auth").Expect(t, http.StatusOK), "getPublicAuthConfig")
+	res := spectest.Check(t, f.Client.Get("/api/v1/instance/auth").Expect(t, http.StatusOK), "getPublicAuthConfig")
 	var body struct {
 		PasskeyEnabled bool `json:"passkeyEnabled"`
 	}
@@ -126,33 +127,22 @@ func TestListLoginBackdrops(t *testing.T) {
 	f.insertClip(author, nil, "ready", "private", &thumb)
 	f.insertClip(author, nil, "processing", "public", &thumb)
 	f.insertClip(author, nil, "ready", "public", nil)
-	var disabled string
-	f.scalar(&disabled, `insert into "user" (username, status, disabled_at) values ('gone', 'disabled', now()) returning id::text`)
+	disabled := testutil.Value[string](t, f.Pool, `insert into "user" (username, status, disabled_at) values ('gone', 'disabled', now()) returning id::text`)
 	f.insertClip(disabled, nil, "ready", "public", &thumb)
 
-	type list struct {
-		Items []struct {
-			ID           string `json:"id"`
-			ThumbVersion string `json:"thumbVersion"`
-		} `json:"items"`
-	}
-
 	// The backdrop is off by default: no clips.
-	res := spectest.Check(t, f.anon.Get("/api/v1/instance/login-backdrops").Expect(t, http.StatusOK), "listLoginBackdrops")
+	res := spectest.Check(t, f.Client.Get("/api/v1/instance/login-backdrops").Expect(t, http.StatusOK), "listLoginBackdrops")
 	if got := res.Header.Get("Cache-Control"); got != "no-store" {
 		t.Errorf("Cache-Control %q", got)
 	}
-	var body list
-	res.JSON(t, &body)
-	if len(body.Items) != 0 {
+	if len(testutil.ItemIDs(t, res)) != 0 {
 		t.Fatalf("items while disabled: %s", res.Body)
 	}
 
 	f.admin.Do(http.MethodPatch, "/api/v1/admin/config/appearance",
 		map[string]any{"loginSplash": map[string]any{"enabled": true}}).Expect(t, http.StatusOK)
-	res = spectest.Check(t, f.anon.Get("/api/v1/instance/login-backdrops").Expect(t, http.StatusOK), "listLoginBackdrops")
-	res.JSON(t, &body)
-	if len(body.Items) != 1 || body.Items[0].ID != shown {
+	res = spectest.Check(t, f.Client.Get("/api/v1/instance/login-backdrops").Expect(t, http.StatusOK), "listLoginBackdrops")
+	if ids := testutil.ItemIDs(t, res); len(ids) != 1 || ids[0] != shown {
 		t.Fatalf("items %s, want only %s", res.Body, shown)
 	}
 }

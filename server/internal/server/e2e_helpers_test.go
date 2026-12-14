@@ -1,20 +1,13 @@
 package server_test
 
 import (
-	"bufio"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/hmac"
-	"crypto/rand"
 	"crypto/sha256"
-	"encoding/base64"
-	"encoding/binary"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"io"
-	"io/fs"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -46,12 +39,10 @@ const (
 
 // e2e is one running app and the handle the tests drive it through.
 type e2e struct {
-	t      *testing.T
 	app    *server.App
 	base   *testutil.Client
 	nextIP atomic.Int32
-
-	closeOnce sync.Once
+	close  func() // can also run before cleanup
 }
 
 // newE2E builds and starts the whole app. Requests come from 127.0.0.1,
@@ -64,17 +55,21 @@ func newE2E(t *testing.T, overrides map[string]string) *e2e {
 
 func startE2E(t *testing.T, databaseURL string, overrides map[string]string) *e2e {
 	t.Helper()
-	requireFFmpeg(t)
-	vars := map[string]string{
-		"WEB_DIST_DIR":                 webDist(t),
-		"ALLOY_REQUIRE_AUTH_TO_BROWSE": "false",
-		"ALLOY_SETUP_TOKEN":            e2eSetupToken,
-		"ALLOY_TRANSCODE_TIERS":        e2eTiers,
-		"ALLOY_TRUSTED_PROXIES":        "127.0.0.1,::1",
-		"PUBLIC_SERVER_URL":            e2ePublicURL,
-	}
-	for k, v := range overrides {
-		vars[k] = v
+	testutil.FFmpegTools(t)
+	return startTestApp(t, databaseURL, map[string]string{
+		"WEB_DIST_DIR":          webDist(t),
+		"ALLOY_SETUP_TOKEN":     e2eSetupToken,
+		"ALLOY_TRANSCODE_TIERS": e2eTiers,
+		"ALLOY_TRUSTED_PROXIES": "127.0.0.1,::1",
+		"PUBLIC_SERVER_URL":     e2ePublicURL,
+	}, overrides)
+}
+
+func startTestApp(t *testing.T, databaseURL string, overrides ...map[string]string) *e2e {
+	t.Helper()
+	vars := map[string]string{"ALLOY_REQUIRE_AUTH_TO_BROWSE": "false"}
+	for _, layer := range overrides {
+		maps.Copy(vars, layer)
 	}
 	e := testutil.Env(t, databaseURL, vars)
 	t.Cleanup(server.SetSteamGridDBBaseURL(fakeSteamGridDB(t)))
@@ -82,7 +77,7 @@ func startE2E(t *testing.T, databaseURL string, overrides map[string]string) *e2
 	if err != nil {
 		t.Fatalf("build app: %v", err)
 	}
-	x := &e2e{t: t, app: app}
+	x := &e2e{app: app, close: sync.OnceFunc(app.Close)}
 	t.Cleanup(x.close)
 	if err := app.Start(context.Background()); err != nil {
 		t.Fatalf("start app: %v", err)
@@ -91,13 +86,10 @@ func startE2E(t *testing.T, databaseURL string, overrides map[string]string) *e2
 	return x
 }
 
-// close shuts the app down once; the test may do it before its cleanup.
-func (x *e2e) close() { x.closeOnce.Do(x.app.Close) }
-
 // browser is a fresh anonymous browser with its own cookie jar and client
 // address.
 func (x *e2e) browser() *testutil.Client {
-	c := x.base.As(&http.Cookie{Name: "e2e_unused", Value: "x", Path: "/"})
+	c := x.base.NewBrowser()
 	n := x.nextIP.Add(1)
 	c.Header.Set("X-Forwarded-For", fmt.Sprintf("10.9.%d.%d", n/250, n%250+1))
 	return c
@@ -117,15 +109,9 @@ const webShell = `<!doctype html>
 func webDist(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dir, "assets"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte(webShell), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "assets", "app.js"), []byte("console.log(1)"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, os.MkdirAll(filepath.Join(dir, "assets"), 0o755))
+	testutil.NoError(t, os.WriteFile(filepath.Join(dir, "index.html"), []byte(webShell), 0o644))
+	testutil.NoError(t, os.WriteFile(filepath.Join(dir, "assets", "app.js"), []byte("console.log(1)"), 0o644))
 	return dir
 }
 
@@ -141,15 +127,6 @@ func fakeSteamGridDB(t *testing.T) string {
 	return srv.URL
 }
 
-func requireFFmpeg(t *testing.T) {
-	t.Helper()
-	for _, bin := range []string{"ffmpeg", "ffprobe"} {
-		if _, err := exec.LookPath(bin); err != nil {
-			t.Skipf("%s is not on PATH; run the end-to-end tests inside `nix develop`", bin)
-		}
-	}
-}
-
 // Media inputs, generated once per test binary.
 
 var (
@@ -162,7 +139,7 @@ var (
 // H.264 + AAC) and shot.png (96x64).
 func inputs(t *testing.T) string {
 	t.Helper()
-	requireFFmpeg(t)
+	testutil.FFmpegTools(t)
 	inputsOnce.Do(func() {
 		inputsDir, inputsErr = os.MkdirTemp("", "alloy-e2e-inputs-")
 		if inputsErr != nil {
@@ -195,9 +172,7 @@ func inputs(t *testing.T) string {
 func readInput(t *testing.T, name string) []byte {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join(inputs(t), name))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	return data
 }
 
@@ -209,205 +184,16 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// eventually polls check until it reports done or the deadline passes.
-// check returns a description of the state it saw, for the failure message.
-func eventually(t *testing.T, timeout time.Duration, what string, check func() (bool, string)) {
-	t.Helper()
-	deadline := time.Now().Add(timeout)
-	delay := 20 * time.Millisecond
-	var last string
-	for {
-		done, state := check()
-		if done {
-			return
-		}
-		last = state
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out after %s waiting for %s; last state: %s", timeout, what, last)
-		}
-		time.Sleep(delay)
-		if delay < 250*time.Millisecond {
-			delay *= 2
-		}
-	}
-}
-
-// Software authenticator: ES256, attestation "none", user presence and
-// verification, backup eligible and backed up.
-
-type authenticator struct {
-	key     *ecdsa.PrivateKey
-	credID  []byte
-	counter uint32
-}
-
-func newAuthenticator(t *testing.T) *authenticator {
-	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	id := make([]byte, 16)
-	rand.Read(id) //nolint:errcheck
-	return &authenticator{key: key, credID: id}
-}
-
-func b64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
-
-func (a *authenticator) id() string { return b64(a.credID) }
-
-type cborMap []any
-
-func cbor(v any) []byte {
-	head := func(major byte, n uint64) []byte {
-		m := major << 5
-		switch {
-		case n < 24:
-			return []byte{m | byte(n)}
-		case n <= 0xff:
-			return []byte{m | 24, byte(n)}
-		case n <= 0xffff:
-			return binary.BigEndian.AppendUint16([]byte{m | 25}, uint16(n))
-		}
-		return binary.BigEndian.AppendUint32([]byte{m | 26}, uint32(n))
-	}
-	switch x := v.(type) {
-	case int:
-		if x < 0 {
-			return head(1, uint64(-x-1))
-		}
-		return head(0, uint64(x))
-	case []byte:
-		return append(head(2, uint64(len(x))), x...)
-	case string:
-		return append(head(3, uint64(len(x))), x...)
-	case cborMap:
-		out := head(5, uint64(len(x)/2))
-		for _, item := range x {
-			out = append(out, cbor(item)...)
-		}
-		return out
-	}
-	panic("cbor: unsupported type")
-}
-
-func (a *authenticator) coseKey() []byte {
-	pub := a.key.PublicKey
-	return cbor(cborMap{1, 2, 3, -7, -1, 1, -2, pub.X.FillBytes(make([]byte, 32)), -3, pub.Y.FillBytes(make([]byte, 32))})
-}
-
-func (a *authenticator) authData(rpID string, attested bool) []byte {
-	hash := sha256.Sum256([]byte(rpID))
-	flags := byte(0x01 | 0x04 | 0x08 | 0x10) // UP, UV, BE, BS
-	if attested {
-		flags |= 0x40
-	}
-	out := append(append([]byte{}, hash[:]...), flags)
-	out = binary.BigEndian.AppendUint32(out, a.counter)
-	if attested {
-		out = append(out, make([]byte, 16)...)
-		out = binary.BigEndian.AppendUint16(out, uint16(len(a.credID)))
-		out = append(out, a.credID...)
-		out = append(out, a.coseKey()...)
-	}
-	return out
-}
-
-func clientData(typ, challenge string) []byte {
-	raw, _ := json.Marshal(map[string]any{"type": typ, "challenge": challenge, "origin": e2ePublicURL, "crossOrigin": false})
-	return raw
-}
-
-// ceremony is a started registration or authentication.
-type ceremony struct {
-	ChallengeID string `json:"challengeId"`
-	Options     struct {
-		Challenge string `json:"challenge"`
-		RPID      string `json:"rpId"`
-		RP        struct {
-			ID string `json:"id"`
-		} `json:"rp"`
-	} `json:"options"`
-}
-
-func ceremonyOf(t *testing.T, res *testutil.Response) ceremony {
-	t.Helper()
-	var c ceremony
-	res.JSON(t, &c)
-	if c.ChallengeID == "" || c.Options.Challenge == "" {
-		t.Fatalf("no ceremony in %s", res.Body)
-	}
-	return c
-}
-
-// register answers registration options.
-func (a *authenticator) register(c ceremony) map[string]any {
-	attObj := cbor(cborMap{"fmt", "none", "attStmt", cborMap{}, "authData", a.authData(c.Options.RP.ID, true)})
-	return map[string]any{
-		"challengeId": c.ChallengeID,
-		"response": map[string]any{
-			"id": a.id(), "rawId": a.id(), "type": "public-key", "clientExtensionResults": map[string]any{},
-			"response": map[string]any{
-				"clientDataJSON":    b64(clientData("webauthn.create", c.Options.Challenge)),
-				"attestationObject": b64(attObj),
-				"transports":        []string{"internal", "hybrid"},
-			},
-		},
-	}
-}
-
-// assert answers authentication options, moving the signature counter on.
-func (a *authenticator) assert(t *testing.T, c ceremony) map[string]any {
-	t.Helper()
-	a.counter++
-	authData := a.authData(c.Options.RPID, false)
-	clientJSON := clientData("webauthn.get", c.Options.Challenge)
-	clientHash := sha256.Sum256(clientJSON)
-	digest := sha256.Sum256(append(append([]byte{}, authData...), clientHash[:]...))
-	sig, err := ecdsa.SignASN1(rand.Reader, a.key, digest[:])
-	if err != nil {
-		t.Fatal(err)
-	}
-	return map[string]any{
-		"challengeId": c.ChallengeID,
-		"response": map[string]any{
-			"id": a.id(), "rawId": a.id(), "type": "public-key", "clientExtensionResults": map[string]any{},
-			"response": map[string]any{
-				"clientDataJSON":    b64(clientJSON),
-				"authenticatorData": b64(authData),
-				"signature":         b64(sig),
-				"userHandle":        b64([]byte("user")),
-			},
-		},
-	}
-}
-
 // Wire shapes the tests read. Only the fields they look at.
-
-type sessionBody struct {
-	Session struct {
-		ID     string `json:"id"`
-		UserID string `json:"userId"`
-	} `json:"session"`
-	User struct {
-		ID       string `json:"id"`
-		Username string `json:"username"`
-		Role     string `json:"role"`
-		Status   string `json:"status"`
-	} `json:"user"`
-}
 
 type rendition struct {
 	Name    string `json:"name"`
-	Height  int    `json:"height"`
 	Fps     int    `json:"fps"`
 	Version string `json:"version"`
 }
 
 type clipBody struct {
 	ID                  string      `json:"id"`
-	AuthorID            string      `json:"authorId"`
-	Title               string      `json:"title"`
 	MediaKind           string      `json:"mediaKind"`
 	Status              string      `json:"status"`
 	Privacy             string      `json:"privacy"`
@@ -449,214 +235,33 @@ func (c clipBody) rendition(name string) (rendition, bool) {
 	return rendition{}, false
 }
 
-type pageBody struct {
-	Items      []json.RawMessage `json:"items"`
-	NextCursor *string           `json:"nextCursor"`
-}
-
-// ids returns the "id" of every item.
-func (p pageBody) ids(t *testing.T) []string {
-	t.Helper()
-	var out []string
-	for _, raw := range p.Items {
-		var item struct {
-			ID string `json:"id"`
-		}
-		if err := json.Unmarshal(raw, &item); err != nil {
-			t.Fatalf("decode page item: %v", err)
-		}
-		out = append(out, item.ID)
-	}
-	return out
-}
-
-func contains(list []string, s string) bool {
-	for _, item := range list {
-		if item == s {
-			return true
-		}
-	}
-	return false
-}
-
 // listIDs GETs a list operation and returns the item ids.
 func listIDs(t *testing.T, c *testutil.Client, path, operationID string) []string {
 	t.Helper()
 	res := spectest.Check(t, c.Get(path).Expect(t, 200), operationID)
-	var page pageBody
-	res.JSON(t, &page)
-	return page.ids(t)
+	return testutil.ItemIDs(t, res)
 }
 
-func cookieOf(res *testutil.Response, name string) *http.Cookie {
-	var found *http.Cookie
-	for _, c := range res.Cookies() {
-		if c.Name == name {
-			found = c
-		}
-	}
-	return found
-}
-
-func expectCode(t *testing.T, res *testutil.Response, status int, code string) *testutil.Response {
-	t.Helper()
-	res.Expect(t, status)
-	if got := res.ErrorCode(); got != code {
-		t.Fatalf("%s %s: error code %q, want %q (%s)", res.Request.Method, res.Request.URL.Path, got, code, res.Body)
-	}
-	return res
-}
-
-// clipFiles lists the stored files of a clip in every storage namespace.
-func (x *e2e) clipFiles(clipID string) []string {
-	var out []string
+func (x *e2e) clipFiles(t *testing.T, clipID string) []string {
 	st := x.app.Env.Storage
-	for _, root := range []string{st.ClipsPath, st.ThumbnailsPath} {
-		filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error { //nolint:errcheck
-			if err == nil && !d.IsDir() && strings.Contains(path, clipID) {
+	return storedFiles(t, clipID, st.ClipsPath, st.ThumbnailsPath)
+}
+
+func (x *e2e) userFiles(t *testing.T, userID string) []string {
+	return storedFiles(t, userID, x.app.Env.Storage.AssetsPath)
+}
+
+func storedFiles(t *testing.T, id string, roots ...string) []string {
+	t.Helper()
+	var out []string
+	for _, root := range roots {
+		for _, path := range testutil.FilesUnder(t, root, "") {
+			if strings.Contains(path, id) {
 				out = append(out, strings.TrimPrefix(path, root))
 			}
-			return nil
-		})
+		}
 	}
 	return out
-}
-
-// userFiles lists the stored assets (avatar, banner) of a user.
-func (x *e2e) userFiles(userID string) []string {
-	var out []string
-	root := x.app.Env.Storage.AssetsPath
-	filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error { //nolint:errcheck
-		if err == nil && !d.IsDir() && strings.Contains(path, userID) {
-			out = append(out, strings.TrimPrefix(path, root))
-		}
-		return nil
-	})
-	return out
-}
-
-// Server-sent events.
-
-type sseEvent struct {
-	Name string
-	Data string
-}
-
-type sseStream struct {
-	Header http.Header
-	events chan sseEvent
-	cancel context.CancelFunc
-	done   chan struct{}
-	// seen keeps every event read so far, for failure messages.
-	mu   sync.Mutex
-	seen []sseEvent
-}
-
-// openStream opens an event stream as browser c and reads it in the
-// background until the test ends or the server closes it.
-func openStream(t *testing.T, c *testutil.Client, path string) *sseStream {
-	t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+path, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, values := range c.Header {
-		req.Header[name] = values
-	}
-	req.Header.Set("Accept", "text/event-stream")
-	res, err := c.HTTP.Do(req)
-	if err != nil {
-		cancel()
-		t.Fatalf("open %s: %v", path, err)
-	}
-	if res.StatusCode != 200 {
-		body, _ := io.ReadAll(res.Body)
-		res.Body.Close()
-		cancel()
-		t.Fatalf("open %s: status %d: %s", path, res.StatusCode, body)
-	}
-	s := &sseStream{Header: res.Header, events: make(chan sseEvent, 1024), cancel: cancel, done: make(chan struct{})}
-	go func() {
-		defer close(s.done)
-		defer close(s.events)
-		defer res.Body.Close()
-		scanner := bufio.NewScanner(res.Body)
-		scanner.Buffer(make([]byte, 64<<10), 4<<20)
-		var ev sseEvent
-		for scanner.Scan() {
-			line := scanner.Text()
-			switch {
-			case line == "":
-				if ev.Name != "" || ev.Data != "" {
-					s.mu.Lock()
-					s.seen = append(s.seen, ev)
-					s.mu.Unlock()
-					s.events <- ev
-				}
-				ev = sseEvent{}
-			case strings.HasPrefix(line, "event:"):
-				ev.Name = strings.TrimSpace(strings.TrimPrefix(line, "event:"))
-			case strings.HasPrefix(line, "data:"):
-				ev.Data += strings.TrimPrefix(strings.TrimPrefix(line, "data:"), " ")
-			}
-		}
-	}()
-	t.Cleanup(s.close)
-	return s
-}
-
-func (s *sseStream) close() {
-	s.cancel()
-	<-s.done
-}
-
-// next returns the next event, or fails the test after timeout.
-func (s *sseStream) next(t *testing.T, timeout time.Duration) (sseEvent, bool) {
-	t.Helper()
-	select {
-	case ev, ok := <-s.events:
-		return ev, ok
-	case <-time.After(timeout):
-		t.Fatalf("no event within %s; events so far: %s", timeout, s.history())
-		return sseEvent{}, false
-	}
-}
-
-// waitFor reads events until match accepts one, and returns the events read
-// up to and including it.
-func (s *sseStream) waitFor(t *testing.T, timeout time.Duration, what string, match func(sseEvent) bool) []sseEvent {
-	t.Helper()
-	deadline := time.After(timeout)
-	var read []sseEvent
-	for {
-		select {
-		case ev, ok := <-s.events:
-			if !ok {
-				t.Fatalf("stream closed while waiting for %s; events: %s", what, s.history())
-			}
-			read = append(read, ev)
-			if match(ev) {
-				return read
-			}
-		case <-deadline:
-			t.Fatalf("timed out after %s waiting for %s; events: %s", timeout, what, s.history())
-		}
-	}
-}
-
-func (s *sseStream) history() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var b strings.Builder
-	for _, ev := range s.seen {
-		data := ev.Data
-		if len(data) > 160 {
-			data = data[:160] + "…"
-		}
-		fmt.Fprintf(&b, "\n  %s: %s", ev.Name, data)
-	}
-	return b.String()
 }
 
 // Webhook receiver.

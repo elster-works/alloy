@@ -11,6 +11,7 @@ import {
 
 import { loadAccountThemes } from "./account-themes"
 import { clientLogger } from "./client-log"
+import { THEME_MODES } from "./contracts"
 import { currentUser, setCurrentUser, recheckSession } from "./session"
 
 /** Coalesces bursts, such as clicking through themes, into one save. */
@@ -21,7 +22,6 @@ const SAVE_DELAY_MS = 800
  */
 const REVALIDATE_INTERVAL_MS = 30_000
 
-const THEME_MODES = new Set(["system", "light", "dark"])
 // `ThemeVariantId` in api/openapi.yaml.
 const THEME_VARIANT_ID = /^[a-z0-9][a-z0-9:-]{0,79}$/
 
@@ -31,46 +31,10 @@ const THEME_VARIANT_ID = /^[a-z0-9][a-z0-9:-]{0,79}$/
  */
 function isSyncable(value: ThemePreferences): boolean {
   return (
-    THEME_MODES.has(value.mode) &&
+    THEME_MODES.includes(value.mode) &&
     THEME_VARIANT_ID.test(value.light) &&
     THEME_VARIANT_ID.test(value.dark)
   )
-}
-
-let saveTimer: number | undefined
-let saving: Promise<void> | null = null
-let queued: ThemePreferences | null = null
-
-function scheduleSave(synced: ThemePreferences) {
-  queued = synced
-  window.clearTimeout(saveTimer)
-  saveTimer = window.setTimeout(() => {
-    saveTimer = undefined
-    void flushSave()
-  }, SAVE_DELAY_MS)
-}
-
-/** Saves the latest queued theme, one request at a time. */
-async function flushSave(): Promise<void> {
-  if (saving) await saving
-  const next = queued
-  queued = null
-  if (!next || !isSyncable(next)) return
-  const request = api
-    .updateMyThemePreferences({ body: next })
-    .then((user) => setCurrentUser(user))
-    .catch((cause: unknown) =>
-      clientLogger.warn("[theme] Couldn't save theme.", cause),
-    )
-    .finally(() => {
-      if (saving === request) saving = null
-    })
-  saving = request
-  await request
-}
-
-function saveOutstanding(): boolean {
-  return saveTimer !== undefined || saving !== null || queued !== null
 }
 
 /**
@@ -87,11 +51,53 @@ export function ThemeAccountSync() {
     equals: (a, b) => JSON.stringify(a) === JSON.stringify(b),
   })
 
+  let saveTimer: number | undefined
+  let saving: Promise<void> | null = null
+  let queued: ThemePreferences | null = null
+
+  function scheduleSave(synced: ThemePreferences) {
+    queued = synced
+    window.clearTimeout(saveTimer)
+    saveTimer = window.setTimeout(() => {
+      saveTimer = undefined
+      void flushSave()
+    }, SAVE_DELAY_MS)
+  }
+
+  /** Saves the latest queued theme, one request at a time. */
+  async function flushSave(): Promise<void> {
+    if (saving) await saving
+    const next = queued
+    queued = null
+    if (!next || !isSyncable(next)) return
+    const request = api
+      .updateMyThemePreferences({ body: next })
+      .then((user) => setCurrentUser(user))
+      .catch((cause: unknown) =>
+        clientLogger.warn("[theme] Couldn't save theme.", cause),
+      )
+      .finally(() => {
+        if (saving === request) saving = null
+      })
+    saving = request
+    await request
+  }
+
   createEffect(userId, (id) => {
     if (!id) return
     void loadAccountThemes()
     const unsubscribe = subscribeThemeEdits(scheduleSave)
+    let lastRead = Date.now()
+    const revalidate = () => {
+      if (document.visibilityState !== "visible") return
+      if (Date.now() - lastRead < REVALIDATE_INTERVAL_MS) return
+      lastRead = Date.now()
+      recheckSession()
+      void loadAccountThemes()
+    }
+    document.addEventListener("visibilitychange", revalidate)
     return () => {
+      document.removeEventListener("visibilitychange", revalidate)
       unsubscribe()
       window.clearTimeout(saveTimer)
       saveTimer = undefined
@@ -105,7 +111,7 @@ export function ThemeAccountSync() {
     ([id, preferences]) => {
       // An edit still on its way would be undone by the older saved copy; the
       // save's response brings the session up to date afterwards.
-      if (!id || saveOutstanding()) return
+      if (!id || saveTimer !== undefined || saving || queued) return
       if (preferences) {
         applySyncedThemePreferences(preferences)
         return
@@ -115,20 +121,6 @@ export function ThemeAccountSync() {
       if (local.sync) scheduleSave(syncedThemePreferences(local))
     },
   )
-
-  createEffect(userId, (id) => {
-    if (!id) return
-    let lastRead = Date.now()
-    const revalidate = () => {
-      if (document.visibilityState !== "visible") return
-      if (Date.now() - lastRead < REVALIDATE_INTERVAL_MS) return
-      lastRead = Date.now()
-      recheckSession()
-      void loadAccountThemes()
-    }
-    document.addEventListener("visibilitychange", revalidate)
-    return () => document.removeEventListener("visibilitychange", revalidate)
-  })
 
   return null
 }

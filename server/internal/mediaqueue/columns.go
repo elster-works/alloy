@@ -1,14 +1,19 @@
 package mediaqueue
 
 import (
+	"context"
 	"fmt"
 	"strings"
+
+	"github.com/zekurio/alloy/server/internal/db"
 )
 
-// ClearedStageSQL clears a clip's encode stage labels. It is an assignment
-// list for an `update clip set` statement, for callers outside the queue
-// that reset a clip's encode state.
-const ClearedStageSQL = `encode_stage = null, encode_tier = null, encode_tier_index = null, encode_tier_count = null`
+// A failed attempt and a run interrupted by a crash wait the same time.
+const retryDelaySQL = `encode_attempt * interval '30 seconds'`
+
+// releasedLeaseSQL returns the clip to the queue without changing its request.
+const releasedLeaseSQL = `encode_stage = null, encode_tier = null, encode_tier_index = null, encode_tier_count = null,
+	encode_run_id = null, encode_locked_at = null, updated_at = now()`
 
 // publishedAtSQL is the write-once publish stamp: only public rows get one,
 // and the first transition to ready and public wins, so a privacy round
@@ -55,8 +60,16 @@ func (u *update) raw(assignments string) {
 	u.assigns = append(u.assigns, assignments)
 }
 
-// ownedByRun renders the statement guarded by the run's lease.
-func (u *update) ownedByRun(clipID, runID string) string {
-	return "update clip set " + strings.Join(u.assigns, ", ") +
-		" where id = " + u.arg(clipID) + " and encode_run_id = " + u.arg(runID) + " returning id"
+func (u *update) owner(c *Claim) string {
+	return "id = " + u.arg(c.ID) + " and encode_run_id = " + u.arg(c.RunID)
+}
+
+// execOwned applies the update only while this run still owns the clip.
+func (u *update) execOwned(ctx context.Context, q db.Querier, c *Claim, what string) (bool, error) {
+	sql := "update clip set " + strings.Join(u.assigns, ", ") + " where " + u.owner(c)
+	tag, err := q.Exec(ctx, sql, u.args...)
+	if err != nil {
+		return false, fmt.Errorf("%s: %w", what, err)
+	}
+	return tag.RowsAffected() > 0, nil
 }

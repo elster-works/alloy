@@ -1,9 +1,11 @@
 package media
 
 import (
-	"reflect"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/zekurio/alloy/server/internal/testutil"
 )
 
 func settingsWith(codec Codec, accel Acceleration) Settings {
@@ -42,6 +44,9 @@ func TestEncoderVideoArgsMatchLegacy(t *testing.T) {
 			t.Errorf("%s/%s: %v", tc.codec, tc.accel, err)
 			continue
 		}
+		if name := EncoderName(tc.codec, tc.accel); len(got) < 2 || got[1] != name {
+			t.Errorf("reported encoder %q disagrees with arguments %v", name, got)
+		}
 		if strings.Join(got, " ") != tc.want {
 			t.Errorf("%s/%s/%d:\n got %s\nwant %s", tc.codec, tc.accel, tc.maxrate, strings.Join(got, " "), tc.want)
 		}
@@ -65,33 +70,12 @@ func TestEncoderVideoArgsMatchLegacy(t *testing.T) {
 	}
 }
 
-func TestEncoderNames(t *testing.T) {
-	if EncoderName(CodecAV1, AccelVideoToolbox) != "av1_videotoolbox" {
-		t.Error("missing combination name")
-	}
-	if EncoderName(CodecHEVC, AccelNone) != "libx265" {
-		t.Error("software hevc name")
-	}
-	vaapi := settingsWith(CodecH264, AccelVAAPI)
-	if got := encoderGlobalArgs(vaapi); !reflect.DeepEqual(got, []string{"-vaapi_device", DefaultVAAPIDevice}) {
-		t.Errorf("vaapi global args %v", got)
-	}
-	if got := videoFilterChain(vaapi, []string{"scale=-2:720"}); got != "scale=-2:720,format=nv12,hwupload" {
-		t.Errorf("vaapi chain %q", got)
-	}
-	if encoderGlobalArgs(DefaultSettings()) != nil || videoFilterChain(DefaultSettings(), []string{"a", "b"}) != "a,b" {
-		t.Error("software must add nothing")
-	}
-}
-
 func TestRenditionArgs(t *testing.T) {
 	s := DefaultSettings()
 	fps := 60.0
 	step := EffectiveLadder(s, 1080, &fps)[1] // 720p60
 	got, err := renditionArgs(s, 4, "/src/in.mp4", step, &Trim{StartMs: 1500, EndMs: 4250})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	want := "-ss 1.5 -f mov -format_whitelist mov -protocol_whitelist file -enable_drefs 0 -i file:/src/in.mp4 -t 2.75 -map 0:v:0 -map 0:a:0? " +
 		"-c:v libx264 -preset veryfast -crf 22 -pix_fmt yuv420p -sc_threshold 0 -maxrate 5000k -bufsize 7500k " +
 		"-vf scale=-2:720:flags=lanczos -g 120 -keyint_min 120 -force_key_frames expr:gte(t,n_forced*2) " +
@@ -103,7 +87,8 @@ func TestRenditionArgs(t *testing.T) {
 	vaapi := settingsWith(CodecHEVC, AccelVAAPI)
 	thirty := 120.0
 	step = EffectiveLadder(vaapi, 480, &thirty)[0] // 480p capped at 30
-	got, _ = renditionArgs(vaapi, 4, "in", step, nil)
+	got, err = renditionArgs(vaapi, 4, "in", step, nil)
+	testutil.NoError(t, err)
 	want = "-vaapi_device /dev/dri/renderD128 -f mov -format_whitelist mov -protocol_whitelist file -enable_drefs 0 -i file:in -map 0:v:0 -map 0:a:0? " +
 		"-c:v hevc_vaapi -rc_mode VBR -tag:v hvc1 -b:v 2500k -maxrate 2500k -bufsize 3750k " +
 		"-vf scale=-2:480:flags=lanczos,fps=30,format=nv12,hwupload -g 60 -keyint_min 60 -force_key_frames expr:gte(t,n_forced*2) " +
@@ -171,7 +156,7 @@ func TestEffectiveLadder(t *testing.T) {
 	}
 	for _, tc := range cases {
 		got := summarize(EffectiveLadder(tc.s, tc.height, tc.fps))
-		if !reflect.DeepEqual(got, tc.want) {
+		if !slices.Equal(got, tc.want) {
 			t.Errorf("%s:\n got %+v\nwant %+v", tc.name, got, tc.want)
 		}
 	}
@@ -244,9 +229,7 @@ func TestProbeParsingAndCodecStrings(t *testing.T) {
 		t.Fatal("parse failed")
 	}
 	probe, err := mediaProbeFrom(out)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	if probe.DurationMs != 12346 || probe.Width != 1920 || probe.VideoCodecString != "avc1.64002A" {
 		t.Errorf("probe %+v", probe)
 	}

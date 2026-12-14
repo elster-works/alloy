@@ -17,7 +17,7 @@ interface SaveBanner {
   saveState: "idle" | "pending" | "success" | "error"
 }
 
-function useSaveBarState(compact: () => boolean) {
+function useSaveBarState(compact: boolean) {
   const save = useSettingsSave()
   const visible = () => save.dirty() || save.feedback().state !== "idle"
 
@@ -39,12 +39,12 @@ function useSaveBarState(compact: () => boolean) {
     return {
       message:
         feedback.state === "error"
-          ? compact()
+          ? compact
             ? t("Couldn't save")
             : t("Couldn't save changes")
           : feedback.state === "success"
             ? t("Changes saved.")
-            : compact()
+            : compact
               ? t("Unsaved changes")
               : t("You have unsaved changes."),
       saveState: save.saving() ? "pending" : feedback.state,
@@ -59,63 +59,87 @@ function useSaveBarState(compact: () => boolean) {
     },
   )
 
-  // The failure's own message, unless it is only the generic fallback the
-  // banner already says. Held like the banner, so it doesn't empty while
-  // the strip closes.
   const detail = createMemo(() => {
-    const feedback = save.feedback()
-    return feedback.state === "error" &&
-      feedback.message !== t("Couldn't save changes")
-      ? feedback.message
-      : null
+    const message = save.feedback().message
+    return message === t("Couldn't save changes") ? null : (message ?? null)
   })
+  const barClass = () =>
+    cn(
+      "shrink-0 transition-[background-color,border-color,color] duration-[var(--duration-base)] ease-[var(--ease-out)] motion-reduce:transition-none",
+      flashing() ? "border-danger bg-danger text-white" : "border-border",
+      compact && !flashing() && "bg-background",
+    )
+
+  // Remount the action row on each blocked close to replay the shake.
+  const actions = () => (
+    <For each={[save.attention()]}>
+      {() => (
+        <div
+          class={cn(
+            "flex min-w-0 items-center gap-3",
+            !compact && "min-h-14 px-10 py-3",
+            flashing() && "animate-attention-shake",
+          )}
+        >
+          <p
+            role="status"
+            class={cn(
+              "min-w-0 flex-1 text-sm font-medium",
+              compact ? "line-clamp-2 leading-snug" : "truncate leading-5",
+              !flashing() && "text-foreground",
+            )}
+          >
+            {banner().message}
+          </p>
+          <Button
+            type="button"
+            variant="ghost"
+            size={compact ? "sm" : undefined}
+            disabled={save.saving()}
+            class={cn(flashing() && "text-white hover:text-white")}
+            onClick={save.discardAll}
+          >
+            {t("Cancel")}
+          </Button>
+          <FeedbackButton
+            type="button"
+            variant="primary"
+            size={compact ? "sm" : undefined}
+            state={banner().saveState}
+            pendingLabel={t("Saving…")}
+            successLabel={t("Saved")}
+            errorLabel={compact ? t("Save") : t("Try again")}
+            disabled={
+              save.saving() || !save.valid() || banner().saveState === "success"
+            }
+            onClick={() => void save.saveAll()}
+          >
+            <SaveIcon />
+            {compact ? t("Save") : t("Save changes")}
+          </FeedbackButton>
+        </div>
+      )}
+    </For>
+  )
+
+  return { save, visible, barClass, actions, detail }
+}
+
+// On phones the title and banner share a grid cell so the panel below
+// stays put. A longer failure message slides open in a separate row.
+export function SettingsSaveHeader(props: {
+  titleClassName: string
+  children: JSX.Element
+}) {
+  const { visible, barClass, actions, detail } = useSaveBarState(true)
+  // Hold the message while the failure strip slides closed.
   const heldDetail = createMemo<string | null>(
     (held) => detail() ?? held ?? null,
   )
 
-  return { save, visible, flashing, banner, detail, heldDetail }
-}
-
-/** Re-creates its children whenever `key` changes, replaying CSS animations. */
-function Keyed(props: { key: number; children: () => JSX.Element }) {
-  return <For each={[props.key]}>{() => props.children()}</For>
-}
-
-/**
- * A settings section's title bar, which turns into the Cancel/Save banner
- * while any registered form has unsaved edits. Title and banner share one
- * grid cell and crossfade, so the panel below never moves. When a close or
- * tab switch gets blocked, the bar flashes and shakes.
- *
- * The banner only ever holds a short status. A failed save's own message can
- * be any length, so it opens in a strip under the header instead of being
- * cut off beside the buttons.
- */
-export function SettingsSaveHeader(props: {
-  class?: string
-  /** Layout of the title row passed as `children`. */
-  titleClassName?: string
-  bannerClassName?: string
-  /** Phone layout: shorter copy, so it fits beside Cancel and Save. */
-  compact?: boolean
-  children?: JSX.Element
-}) {
-  const compact = () => props.compact ?? false
-  const { save, visible, flashing, banner, detail, heldDetail } =
-    useSaveBarState(compact)
-
   return (
     <>
-      <header
-        class={cn(
-          "grid shrink-0 items-center border-b",
-          "transition-[background-color,border-color,color] duration-[var(--duration-base)] ease-[var(--ease-out)] motion-reduce:transition-none",
-          flashing()
-            ? "border-danger bg-danger text-white"
-            : "border-border bg-background",
-          props.class,
-        )}
-      >
+      <header class={cn(barClass(), "grid h-13 items-center border-b px-1")}>
         <div
           inert={visible()}
           class={cn(
@@ -130,61 +154,11 @@ export function SettingsSaveHeader(props: {
           inert={!visible()}
           class={cn(
             LAYER_CLASS_NAME,
-            props.bannerClassName,
+            "px-3",
             !visible() && "invisible opacity-0",
           )}
         >
-          {/* Keyed by attempt so repeated blocked closes replay the shake. */}
-          <Keyed key={save.attention()}>
-            {() => (
-              <div
-                class={cn(
-                  "flex min-w-0 items-center gap-3",
-                  flashing() && "animate-attention-shake",
-                )}
-              >
-                <p
-                  role="status"
-                  class={cn(
-                    "line-clamp-2 min-w-0 flex-1 text-sm leading-snug font-medium",
-                    !flashing() && "text-foreground",
-                  )}
-                >
-                  {banner().message}
-                </p>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  disabled={save.saving()}
-                  class={cn(flashing() && "text-white hover:text-white")}
-                  onClick={() => save.discardAll()}
-                >
-                  {t("Cancel")}
-                </Button>
-                <FeedbackButton
-                  type="button"
-                  variant="primary"
-                  size="sm"
-                  state={banner().saveState}
-                  pendingLabel={t("Saving…")}
-                  successLabel={t("Saved")}
-                  // The error icon already says it failed; a wide "Try again"
-                  // would leave a phone's status no room.
-                  errorLabel={compact() ? t("Save") : t("Try again")}
-                  disabled={
-                    save.saving() ||
-                    !save.valid() ||
-                    banner().saveState === "success"
-                  }
-                  onClick={() => void save.saveAll()}
-                >
-                  <SaveIcon />
-                  {t("Save")}
-                </FeedbackButton>
-              </div>
-            )}
-          </Keyed>
+          {actions()}
         </div>
       </header>
       {/* Opens by easing its row from 0fr to 1fr, so it slides down rather
@@ -199,10 +173,7 @@ export function SettingsSaveHeader(props: {
         <div class="min-h-0 overflow-hidden">
           <p
             role="alert"
-            class={cn(
-              "border-destructive/30 bg-danger-soft text-destructive border-b py-2.5 text-sm leading-snug",
-              compact() ? "px-4" : "px-10",
-            )}
+            class="border-destructive/30 bg-danger-soft text-destructive border-b px-4 py-2.5 text-sm leading-snug"
           >
             {heldDetail()}
           </p>
@@ -212,81 +183,20 @@ export function SettingsSaveHeader(props: {
   )
 }
 
-/**
- * The wide layout's save footer. It rises under a section once one of its
- * forms has edits, offering Cancel and Save, and flashes when a close gets
- * blocked.
- */
-export function SettingsSaveFooter(props: { class?: string }) {
-  const { save, visible, flashing, banner, detail, heldDetail } =
-    useSaveBarState(() => false)
-
-  // Nothing pending, nothing to show: the footer only appears with edits.
+export function SettingsSaveFooter() {
+  const { save, visible, barClass, actions, detail } = useSaveBarState(false)
   return (
-    <Show when={save.formCount() > 0 && visible()}>
-      <footer
-        class={cn(
-          "shrink-0 border-t",
-          "transition-[background-color,border-color,color] duration-[var(--duration-base)] ease-[var(--ease-out)] motion-reduce:transition-none",
-          flashing() ? "border-danger bg-danger text-white" : "border-border",
-          props.class,
-        )}
-      >
-        <Show when={detail() !== null || heldDetail() !== null}>
+    <Show when={save.hasForms() && visible()}>
+      <footer class={cn(barClass(), "border-t")}>
+        <Show when={detail()}>
           <p
             role="alert"
-            hidden={detail() === null}
             class="border-destructive/30 bg-danger-soft text-destructive border-b px-10 py-2.5 text-sm leading-snug"
           >
-            {heldDetail()}
+            {detail()}
           </p>
         </Show>
-        <Keyed key={save.attention()}>
-          {() => (
-            <div
-              class={cn(
-                "flex min-h-14 min-w-0 items-center gap-3 px-10 py-3",
-                flashing() && "animate-attention-shake",
-              )}
-            >
-              <p
-                role="status"
-                class={cn(
-                  "min-w-0 flex-1 truncate text-sm leading-5 font-medium",
-                  !flashing() && "text-foreground",
-                )}
-              >
-                {banner().message}
-              </p>
-              <Button
-                type="button"
-                variant="ghost"
-                disabled={save.saving()}
-                class={cn(flashing() && "text-white hover:text-white")}
-                onClick={() => save.discardAll()}
-              >
-                {t("Cancel")}
-              </Button>
-              <FeedbackButton
-                type="button"
-                variant="primary"
-                state={banner().saveState}
-                pendingLabel={t("Saving…")}
-                successLabel={t("Saved")}
-                errorLabel={t("Try again")}
-                disabled={
-                  save.saving() ||
-                  !save.valid() ||
-                  banner().saveState === "success"
-                }
-                onClick={() => void save.saveAll()}
-              >
-                <SaveIcon />
-                {t("Save changes")}
-              </FeedbackButton>
-            </div>
-          )}
-        </Keyed>
+        {actions()}
       </footer>
     </Show>
   )

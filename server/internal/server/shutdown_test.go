@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/zekurio/alloy/server/internal/spectest"
+	"github.com/zekurio/alloy/server/internal/testutil"
 )
 
 var (
@@ -46,9 +47,7 @@ func longVideo(t *testing.T) []byte {
 		t.Fatalf("generate long input: %v", longErr)
 	}
 	data, err := os.ReadFile(longPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	return data
 }
 
@@ -124,11 +123,11 @@ func TestCloseWithWorkInFlight(t *testing.T) {
 		t.Fatalf("child processes before the test: %v", kids)
 	}
 	admin := x.setupAdmin(t, "root")
-	events := openStream(t, admin.c, "/api/v1/me/clip-queue/events")
+	events := admin.c.OpenStream(t, "/api/v1/me/clip-queue/events")
 
 	// A transcode in flight.
 	transcoding := uploadClip(t, admin.c, long, "video/mp4", map[string]any{"title": "long"})
-	eventually(t, transcodeTimeout, "ffmpeg to run", func() (bool, string) {
+	testutil.Eventually(t, transcodeTimeout, "ffmpeg to run", func() (bool, string) {
 		kids := childProcesses(t)
 		for _, k := range kids {
 			if strings.Contains(k, "ffmpeg") {
@@ -172,8 +171,8 @@ func TestCloseWithWorkInFlight(t *testing.T) {
 	if _, err := pw.Write(bytes.Repeat([]byte{0x42}, 256<<10)); err != nil {
 		t.Fatalf("start streaming the part: %v", err)
 	}
-	eventually(t, 10*time.Second, "the part to reach storage", func() (bool, string) {
-		files := x.clipFiles(created.ClipID)
+	testutil.Eventually(t, 10*time.Second, "the part to reach storage", func() (bool, string) {
+		files := x.clipFiles(t, created.ClipID)
 		return len(files) > 0, fmt.Sprint(files)
 	})
 
@@ -200,12 +199,7 @@ func TestCloseWithWorkInFlight(t *testing.T) {
 		t.Errorf("child processes after Close: %v", kids)
 	}
 
-	// The event stream ends with shutdown.
-	select {
-	case <-events.done:
-	case <-time.After(10 * time.Second):
-		t.Errorf("the event stream outlived shutdown")
-	}
+	events.ExpectEnd(t, 10*time.Second)
 
 	// The upload handler finishes once its client gives up.
 	pw.CloseWithError(io.ErrUnexpectedEOF)
@@ -216,7 +210,7 @@ func TestCloseWithWorkInFlight(t *testing.T) {
 		t.Errorf("the part upload never finished")
 	}
 
-	eventually(t, 10*time.Second, "app goroutines to exit", func() (bool, string) {
+	testutil.Eventually(t, 10*time.Second, "app goroutines to exit", func() (bool, string) {
 		leaked := appGoroutines()
 		return len(leaked) == 0, fmt.Sprintf("%d goroutines:\n%s", len(leaked), strings.Join(leaked, "\n\n"))
 	})
@@ -241,20 +235,20 @@ func TestDeleteDuringTranscode(t *testing.T) {
 
 	clip := uploadClip(t, admin.c, long, "video/mp4", map[string]any{"title": "long"})
 	// Ready (source and poster committed) while the renditions still encode.
-	eventually(t, transcodeTimeout, "the clip to be ready with renditions encoding", func() (bool, string) {
+	testutil.Eventually(t, transcodeTimeout, "the clip to be ready with renditions encoding", func() (bool, string) {
 		clip = getClip(t, admin.c, clip.ID)
 		if clip.Status == "ready" && !clip.EncodeActive {
 			t.Fatalf("the encode finished before the test could catch it in flight; make the input longer")
 		}
 		return clip.Status == "ready" && clip.EncodeActive, clip.state()
 	})
-	expectCode(t, spectest.Check(t, admin.c.Do("POST", "/api/v1/clips/"+clip.ID+"/trim",
-		map[string]any{"startMs": 1000, "endMs": 5000}), "trimClip"), 409, "clip_busy")
-	expectCode(t, spectest.Check(t, admin.c.Do("POST", "/api/v1/clips/"+clip.ID+"/re-encode", nil), "reEncodeClip"), 409, "clip_busy")
+	spectest.Check(t, admin.c.Do("POST", "/api/v1/clips/"+clip.ID+"/trim",
+		map[string]any{"startMs": 1000, "endMs": 5000}), "trimClip").ExpectError(t, 409, "clip_busy")
+	spectest.Check(t, admin.c.Do("POST", "/api/v1/clips/"+clip.ID+"/re-encode", nil), "reEncodeClip").ExpectError(t, 409, "clip_busy")
 	// Playback works while the ladder encodes.
 	fetch(t, x.browser(), "/api/v1/clips/"+clip.ID+"/media/source", "getClipSource", 206, "Range", "bytes=0-1023")
 
-	eventually(t, 30*time.Second, "an ffmpeg child", func() (bool, string) {
+	testutil.Eventually(t, 30*time.Second, "an ffmpeg child", func() (bool, string) {
 		kids := childProcesses(t)
 		return len(kids) > 0, fmt.Sprint(kids)
 	})
@@ -263,8 +257,8 @@ func TestDeleteDuringTranscode(t *testing.T) {
 		t.Errorf("ffmpeg still running after the delete answered: %v", kids)
 	}
 	spectest.Check(t, admin.c.Get("/api/v1/clips/"+clip.ID).Expect(t, 404), "getClip")
-	eventually(t, 30*time.Second, "the clip's files to be deleted", func() (bool, string) {
-		files := x.clipFiles(clip.ID)
+	testutil.Eventually(t, 30*time.Second, "the clip's files to be deleted", func() (bool, string) {
+		files := x.clipFiles(t, clip.ID)
 		return len(files) == 0, fmt.Sprint(files)
 	})
 	if n := x.count(t, `select count(*) from clip_rendition where clip_id = $1`, clip.ID); n != 0 {
@@ -272,7 +266,7 @@ func TestDeleteDuringTranscode(t *testing.T) {
 	}
 	// Nothing the stopped run did lands afterwards.
 	x.close()
-	if files := x.clipFiles(clip.ID); len(files) != 0 {
+	if files := x.clipFiles(t, clip.ID); len(files) != 0 {
 		t.Errorf("files reappeared after the delete: %v", files)
 	}
 }

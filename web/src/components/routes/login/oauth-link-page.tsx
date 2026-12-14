@@ -1,13 +1,12 @@
 import { useLocation, useNavigate } from "@solidjs/router"
 import { createSignal, Show } from "solid-js"
 
-import { api, isApiError } from "@/api/client"
+import { api } from "@/api/client"
 import type { PublicAuthConfig, PublicOidcConfig } from "@/api/schema.gen"
 import { SignInReactivationPrompt } from "@/components/auth/reactivate-account-prompt"
 import { message, t } from "@/i18n"
-import { toastAuthAttemptFailure } from "@/lib/auth-flow"
+import { useAuthAttempt } from "@/lib/auth-hooks"
 import { clientLogger } from "@/lib/client-log"
-import { AUTH_ERROR_CODES } from "@/lib/contracts"
 import { passkeysSupported } from "@/lib/passkey-support"
 import { currentUser, loadSession } from "@/lib/session"
 import { Button } from "@/ui/components/button"
@@ -73,36 +72,26 @@ function OAuthLinkSignIn(props: Omit<OAuthLinkPageProps, "redirectTo">) {
   // the confirm step by itself.
   const returnTo = () => location.pathname + location.search
   const [reactivationRequired, setReactivationRequired] = createSignal(false)
-  // Stays true once the server is creating the account and redirecting.
-  const [pending, setPending] = createSignal(false)
+  const { pending, run } = useAuthAttempt(
+    "OAuth sign-up",
+    message("OAuth sign-in failed"),
+    {
+      onReactivationRequired: () => setReactivationRequired(true),
+      onFailure: async () => {
+        // Another tab may have signed in, or the attempt used up the pending link.
+        await loadSession()
+        props.onStale()
+      },
+    },
+  )
   const displayName = () => props.link.provider.displayName
   // Signing in with SSO again would only match the claim again and nest
   // another link redirect, so offer the other sign-in methods.
   const signInConfig = () => ({ ...props.config, oidc: null })
 
   async function createAccount() {
-    if (pending()) return
-    setPending(true)
-    try {
-      const { url } = await api.signUpPendingOAuth()
-      window.location.assign(url)
-    } catch (cause) {
-      setPending(false)
-      if (isApiError(cause, AUTH_ERROR_CODES.accountReactivationRequired)) {
-        setReactivationRequired(true)
-        return
-      }
-      toastAuthAttemptFailure(
-        "OAuth sign-up",
-        message("OAuth sign-in failed"),
-        cause,
-      )
-      // The server refuses while signed in, e.g. from another tab, so refresh
-      // the session to show the link step. A failed attempt may also have
-      // used up the pending sign-in.
-      await loadSession()
-      props.onStale()
-    }
+    const { url } = await api.signUpPendingOAuth()
+    window.location.assign(url)
   }
 
   return (
@@ -136,7 +125,7 @@ function OAuthLinkSignIn(props: Omit<OAuthLinkPageProps, "redirectTo">) {
                 type="button"
                 class="text-foreground hover:text-accent font-medium underline-offset-4 hover:underline disabled:opacity-50"
                 disabled={pending()}
-                onClick={() => void createAccount()}
+                onClick={() => void run(createAccount)}
               >
                 {t("Create a new account")}
               </button>
@@ -161,31 +150,20 @@ function OAuthLinkConfirm(props: {
 }) {
   const navigate = useNavigate()
   const displayName = () => props.link.provider.displayName
-  // Stays true once the browser is leaving this page.
-  const [pending, setPending] = createSignal(false)
+  const { pending, run } = useAuthAttempt(
+    "OAuth link",
+    message("Couldn't link account"),
+    {
+      onFailure: () => props.onStale(),
+    },
+  )
 
   async function link() {
-    if (pending()) return
-    setPending(true)
-    try {
-      // Goes back to where the OAuth sign-in started.
-      const { url } = await api.linkPendingOAuth()
-      window.location.assign(url)
-    } catch (cause) {
-      setPending(false)
-      toastAuthAttemptFailure(
-        "OAuth link",
-        message("Couldn't link account"),
-        cause,
-      )
-      // A failed attempt may have used up the pending sign-in.
-      props.onStale()
-    }
+    const { url } = await api.linkPendingOAuth()
+    window.location.assign(url)
   }
 
   async function skip() {
-    if (pending()) return
-    setPending(true)
     try {
       await api.discardPendingOAuthLink()
     } catch (cause) {
@@ -224,7 +202,7 @@ function OAuthLinkConfirm(props: {
           size="lg"
           class="w-full gap-3"
           disabled={pending()}
-          onClick={() => void link()}
+          onClick={() => void run(link)}
         >
           <LinkIcon class="size-4" />
           {pending()
@@ -237,7 +215,7 @@ function OAuthLinkConfirm(props: {
           size="lg"
           class="w-full"
           disabled={pending()}
-          onClick={() => void skip()}
+          onClick={() => void run(skip)}
         >
           {t("Not now")}
         </Button>

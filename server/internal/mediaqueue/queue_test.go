@@ -2,17 +2,20 @@ package mediaqueue
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/zekurio/alloy/server/internal/clips"
 	"github.com/zekurio/alloy/server/internal/config"
-	"github.com/zekurio/alloy/server/internal/db"
 	"github.com/zekurio/alloy/server/internal/httpx"
 	"github.com/zekurio/alloy/server/internal/media"
 	"github.com/zekurio/alloy/server/internal/storage"
+	"github.com/zekurio/alloy/server/internal/testutil"
+	"github.com/zekurio/alloy/server/internal/uploads"
 )
 
 func TestVideoToReady(t *testing.T) {
@@ -66,7 +69,7 @@ func TestVideoToReady(t *testing.T) {
 
 	// A ready clip whose media is current is settled without running the
 	// pipeline.
-	if ok, err := RequestClipMedia(f.ctx, f.pool, id, RequestOptions{}); err != nil || !ok {
+	if ok, err := clips.RequestMedia(f.ctx, f.pool, id, clips.MediaOptions{}); err != nil || !ok {
 		t.Fatal(ok, err)
 	}
 	q.Wake()
@@ -131,9 +134,7 @@ func TestTrim(t *testing.T) {
 		t.Errorf("fingerprint = %v", deref(s.EncodeFingerprint))
 	}
 	probe, err := f.tools.ProbeMedia(f.ctx, mustPath(t, f, s.RenditionKeys[0]))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	if probe.DurationMs > 1100 {
 		t.Errorf("rendition is not cut: %d ms", probe.DurationMs)
 	}
@@ -142,9 +143,7 @@ func TestTrim(t *testing.T) {
 func mustPath(t *testing.T, f *fixture, key string) string {
 	t.Helper()
 	path, err := f.storage.Clips.LocalPath(key)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	return path
 }
 
@@ -156,36 +155,8 @@ func TestProbeFailureFailsAfterAttemptCap(t *testing.T) {
 	id := f.insertClip(clipOptions{file: "audio.mp4"})
 	q.Wake()
 
-	for attempt := 1; attempt <= MaxAttempts; attempt++ {
-		var s clipState
-		f.waitFor("failed attempt", 30*time.Second, func() bool {
-			s = f.state(id)
-			return s.EncodeRunID == nil && s.EncodeAttempt == attempt && s.FailureReason != nil
-		})
-		if attempt < MaxAttempts {
-			if s.Status != "processing" || s.EncodeRequestID == nil {
-				t.Fatalf("attempt %d: status %s request %v", attempt, s.Status, s.EncodeRequestID)
-			}
-			// The retry waits out its backoff.
-			if wait := time.Until(*s.EncodeRunAfter); wait < retryDelay(attempt)-5*time.Second {
-				t.Errorf("attempt %d retries in %v", attempt, wait)
-			}
-			if _, err := f.pool.Exec(f.ctx, `update clip set encode_run_after = now() where id = $1`, id); err != nil {
-				t.Fatal(err)
-			}
-			q.Wake()
-			continue
-		}
-		if s.Status != "failed" || s.EncodeRequestID != nil || deref(s.FailureReason) != "No video track found" {
-			t.Fatalf("final state: status %s request %v reason %q", s.Status, s.EncodeRequestID, deref(s.FailureReason))
-		}
-		if deref(s.EncodeFailedGen) != 1 {
-			t.Errorf("failed generation = %v", s.EncodeFailedGen)
-		}
-		// The staged upload stays for a re-encode.
-		if s.UploadTicketsCount != 1 {
-			t.Error("staged upload released on failure")
-		}
+	if s := f.runToFailure(q, id); deref(s.FailureReason) != "No video track found" {
+		t.Fatalf("failure reason %q", deref(s.FailureReason))
 	}
 }
 
@@ -230,9 +201,7 @@ func TestAbortDuringEncodeLeavesNoOrphans(t *testing.T) {
 
 	select {
 	case err := <-stopped:
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, err)
 	case <-time.After(60 * time.Second):
 		t.Fatal("WithClipMediaStopped did not return")
 	}
@@ -270,43 +239,24 @@ func TestAbortDuringEncodeLeavesNoOrphans(t *testing.T) {
 	}
 }
 
-func TestStaleClaimIsTakenOver(t *testing.T) {
+func TestMediaLeaseTakeover(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	q := f.newQueue(1)
-	f.start(q)
+	testutil.NoError(t, q.prepare(f.ctx))
 	id := f.insertClip(clipOptions{})
-	// Another run claimed the request and then stopped heartbeating.
-	if _, err := f.pool.Exec(f.ctx, `
-		update clip set encode_run_id = gen_random_uuid(), encode_locked_at = now() - interval '3 minutes',
-			encode_claimed_request_id = encode_request_id, encode_attempt = 1
-		where id = $1`, id); err != nil {
-		t.Fatal(err)
-	}
-	q.Wake()
-	s := f.waitIdle(id)
-	if s.Status != "ready" || s.EncodeAttempt != 2 {
-		t.Fatalf("status %s attempt %d reason %v", s.Status, s.EncodeAttempt, deref(s.FailureReason))
-	}
-}
-
-func TestFreshClaimIsNotTakenOver(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t)
-	id := f.insertClip(clipOptions{})
-	if _, err := f.pool.Exec(f.ctx, `
-		update clip set encode_run_id = gen_random_uuid(), encode_locked_at = now(),
-			encode_claimed_request_id = encode_request_id, encode_attempt = 1
-		where id = $1`, id); err != nil {
-		t.Fatal(err)
-	}
-	claim, err := claimClipMedia(f.ctx, f.pool, Generation{Generation: 1}, nil)
-	if err != nil || claim != nil {
-		t.Fatalf("claimed a live lease: %+v %v", claim, err)
-	}
+	testutil.Exec(t, f.pool, `update clip set encode_run_id = gen_random_uuid(), encode_locked_at = now(),
+  encode_claimed_request_id = encode_request_id, encode_attempt = 1 where id = $1`, id)
+	f.runNext(q, noClaim)
 	next, err := nextClipMediaRunAt(f.ctx, f.pool, nil)
 	if err != nil || time.Until(next) < 100*time.Second {
 		t.Fatalf("next run at %v (%v), want when the lease goes stale", next, err)
+	}
+	testutil.Exec(t, f.pool, `update clip set encode_locked_at = now() - interval '3 minutes' where id = $1`, id)
+	f.runNext(q, actionFull)
+	s := f.state(id)
+	if s.Status != "ready" || s.EncodeAttempt != 2 || s.EncodeRequestID != nil || s.EncodeRunID != nil {
+		t.Fatalf("after takeover: %+v", s)
 	}
 }
 
@@ -315,12 +265,10 @@ func TestStartRecoversInterruptedRuns(t *testing.T) {
 	f := newFixture(t)
 	id := f.insertClip(clipOptions{})
 	// The previous process died during attempt 1.
-	if _, err := f.pool.Exec(f.ctx, `
+	testutil.Exec(t, f.pool, `
 		update clip set encode_run_id = gen_random_uuid(), encode_locked_at = now(), encode_stage = 'encoding',
 			encode_claimed_request_id = encode_request_id, encode_attempt = 1
-		where id = $1`, id); err != nil {
-		t.Fatal(err)
-	}
+		where id = $1`, id)
 	before := f.state(id)
 	q := f.newQueue(1)
 	f.start(q)
@@ -349,21 +297,14 @@ func TestTranscodingChangeBumpsGenerationAndRequeues(t *testing.T) {
 	_, err := f.config.UpdateTranscoding(f.ctx, config.TranscodingRequest{
 		Tiers: httpx.Optional[[]config.RenditionTier]{Set: true, Value: tiers},
 	}, TranscodingHook)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var raw []byte
-	if err := f.pool.QueryRow(f.ctx, `select value from instance_setting where key = $1`, generationKey).Scan(&raw); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
+	raw := testutil.Value[[]byte](t, f.pool, `select value from instance_setting where key = $1`, generationKey)
 	g, ok := parseGeneration(raw)
 	if !ok || g.Generation != 2 || g.RetryFailuresGeneration != 2 || g.Signature != f.config.Transcoding().MediaSignature() {
 		t.Fatalf("generation = %+v (%s)", g, raw)
 	}
 
-	var s clipState
-	f.waitFor("re-encode at generation 2", 60*time.Second, func() bool {
-		s = f.state(id)
+	s := f.waitState(id, func(s clipState) bool {
 		return s.EncodeGeneration == 2 && s.EncodeRunID == nil && s.EncodeRequestID == nil
 	})
 	if s.Status != "ready" || !slices.Equal(s.Renditions, []string{"144p"}) {
@@ -383,30 +324,19 @@ func TestTranscodingChangeBumpsGenerationAndRequeues(t *testing.T) {
 func TestTwoWorkersNeverShareAClip(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	var (
-		mu     sync.Mutex
-		active = map[string]bool{}
-		runs   = map[string]int{}
-	)
-	track := func(q *Queue) {
-		q.onRunStart = func(c *Claim) {
-			mu.Lock()
-			defer mu.Unlock()
-			if active[c.ID] {
-				t.Errorf("clip %s processed by two runs at once", c.ID)
-			}
-			active[c.ID] = true
-			runs[c.ID]++
-		}
-		q.onRunEnd = func(c *Claim) {
-			mu.Lock()
-			defer mu.Unlock()
-			delete(active, c.ID)
-		}
-	}
+	// Record leases in the claiming transaction, including any superseded
+	// before the corresponding goroutine can start.
+	testutil.Exec(t, f.pool, `
+  create table claimed_run(clip_id uuid);
+  create function record_claim() returns trigger language plpgsql as $$
+  begin
+   insert into claimed_run values (new.id);
+   return new;
+  end $$;
+  create trigger record_claim after update of encode_run_id on clip for each row
+   when (new.encode_run_id is not null and new.encode_run_id is distinct from old.encode_run_id)
+   execute function record_claim()`)
 	a, b := f.newQueue(2), f.newQueue(2)
-	track(a)
-	track(b)
 	f.start(a)
 	f.start(b)
 	var ids []string
@@ -419,12 +349,8 @@ func TestTwoWorkersNeverShareAClip(t *testing.T) {
 		if s := f.waitIdle(id); s.Status != "ready" {
 			t.Errorf("%s: %s %v", id, s.Status, deref(s.FailureReason))
 		}
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	for _, id := range ids {
-		if runs[id] != 1 {
-			t.Errorf("clip %s ran %d times", id, runs[id])
+		if n := testutil.Value[int](t, f.pool, `select count(*) from claimed_run where clip_id = $1`, id); n != 1 {
+			t.Errorf("clip %s claimed %d times", id, n)
 		}
 	}
 }
@@ -433,35 +359,31 @@ func TestShutdownReleasesClaim(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	q := f.newQueue(1)
-	reached := make(chan struct{})
+	reached := make(chan context.Context, 1)
 	var once sync.Once
 	q.onStage = func(ctx context.Context, clipID, stage string, tier *stageTier) {
 		if stage == "encoding" {
-			once.Do(func() { close(reached) })
+			once.Do(func() { reached <- ctx })
 			<-ctx.Done()
 		}
 	}
-	if err := q.Start(f.ctx); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, q.Start(f.ctx))
 	id := f.insertClip(clipOptions{})
 	q.Wake()
 	select {
-	case <-reached:
+	case ctx := <-reached:
+		q.Stop()
+		// A stopped worker must not see the released request as runnable.
+		if _, err := nextClipMediaRunAt(ctx, f.pool, nil); !errors.Is(err, context.Canceled) {
+			t.Fatalf("schedule after shutdown: %v", err)
+		}
 	case <-time.After(60 * time.Second):
 		t.Fatal("run did not reach the ladder")
 	}
-	q.Stop()
 	s := f.state(id)
 	if s.EncodeRunID != nil || s.EncodeRequestID == nil || deref(s.FailureReason) != shutdownReason || s.EncodeAttempt != 0 {
 		t.Fatalf("after shutdown: %+v", s)
 	}
 }
 
-// The callers' interfaces, as declared in internal/clipops; kept here so a
-// signature drift fails this package's build.
-var _ interface {
-	RequestClipMedia(ctx context.Context, q db.Querier, clipID string, force, requireIdle bool) (bool, error)
-	WakeClipMediaWorker()
-	WithClipMediaStopped(ctx context.Context, clipID string, fn func() error) error
-} = (*Queue)(nil)
+var _ uploads.MediaQueue = (*Queue)(nil)

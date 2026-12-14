@@ -15,17 +15,11 @@ import {
 } from "@/ui/components/dropdown-menu"
 import { ChevronDownIcon, CloudIcon, Trash2Icon } from "@/ui/icons"
 
-type LocationDeleteAction = {
-  disabled: boolean
-  label: string
-  pending: boolean
-  pendingLabel: string
-  onSelect: () => void
-}
-
 export function ClipFileLocation(props: {
   row: ClipRow
-  deleteAction?: LocationDeleteAction | null
+  onDelete?: () => void
+  deleting: boolean
+  disabled: boolean
 }) {
   const sizeBytes = () => {
     const size = props.row.sourceSizeBytes
@@ -56,17 +50,17 @@ export function ClipFileLocation(props: {
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" class="min-w-56">
             <ClipBrowserDownloadMenuItem row={props.row} />
-            <Show when={props.deleteAction}>
-              {(action) => (
+            <Show when={props.onDelete}>
+              {(onDelete) => (
                 <>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
                     variant="destructive"
-                    disabled={action().disabled}
-                    onSelect={() => action().onSelect()}
+                    disabled={props.disabled}
+                    onSelect={onDelete()}
                   >
                     <Trash2Icon />
-                    {action().pending ? action().pendingLabel : action().label}
+                    {props.deleting ? t("Deleting...") : t("Delete clip")}
                   </DropdownMenuItem>
                 </>
               )}

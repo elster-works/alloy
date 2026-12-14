@@ -8,6 +8,10 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
+
+	"github.com/zekurio/alloy/server/internal/config"
+	"github.com/zekurio/alloy/server/internal/identity"
+	"github.com/zekurio/alloy/server/internal/testutil"
 )
 
 // discardWriter is a reusable ResponseWriter. Its ReadFrom stands in for
@@ -29,9 +33,7 @@ func (w *discardWriter) ReadFrom(src io.Reader) (int64, error) {
 func TestAssetCopyHandsOverTheFile(t *testing.T) {
 	f := newFixture(t)
 	w := &discardWriter{header: http.Header{}}
-	if err := f.web.Serve(w, httptest.NewRequest("GET", "/assets/app-abc123.js", nil)); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, f.web.Serve(w, httptest.NewRequest("GET", "/assets/app-abc123.js", nil)))
 	// net's sendfile accepts a file, or what io.Copy and httpx.Copy wrap it
 	// in: an *io.LimitedReader around one, or os.File's own wrapper, which
 	// still exposes the descriptor. A plain reader would mean a userspace
@@ -60,9 +62,14 @@ func realisticWeb(b *testing.B) *Web {
 	w, err := New(Options{
 		Dir: dist, PublicServerURL: "https://alloy.example",
 		Clips: fakeClips{visibleID: visibleClip},
-		Instance: &fakeInstance{config: `{"setupRequired":false,"openRegistrations":true,"passkeyEnabled":true,` +
-			`"requireAuthToBrowse":false,"oidc":{"displayName":"Authentik","allowSignUp":true},` +
-			`"loginSplash":{"enabled":true,"blurPx":8,"darkenOpacity":0.4},"accentColors":{"light":"#654abb","dark":null}}`},
+		PublicAuthConfig: func() identity.PublicAuthConfig {
+			return identity.PublicAuthConfig{
+				OpenRegistrations: true, PasskeyEnabled: true,
+				OIDC:         &identity.PublicOIDCConfig{DisplayName: "Authentik", AllowSignUp: true},
+				LoginSplash:  config.LoginSplash{Enabled: true, BlurPx: 8, DarkenOpacity: 0.4},
+				AccentColors: config.AccentColors{Light: new("#654abb")},
+			}
+		},
 		Sessions: &fakeSessions{},
 	})
 	if err != nil {

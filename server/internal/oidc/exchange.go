@@ -67,33 +67,16 @@ func (c *Client) Exchange(ctx context.Context, cb Callback) (*Profile, error) {
 // validateCallback checks the authorization response parameters the way
 // oauth4webapi's validateAuthResponse does and returns the code.
 func validateCallback(meta *metadata, q url.Values, expectedState string) (string, error) {
-	param := func(name string) (string, bool, error) {
-		values := q[name]
-		if len(values) > 1 {
-			return "", false, failf(StageCallback, msgInvalid, "%q parameter must be provided only once", name)
+	duplicate := func(name string) error {
+		return failf(StageCallback, msgInvalid, "%q parameter must be provided only once", name)
+	}
+	for _, name := range []string{"response", "iss", "state", "error"} {
+		if len(q[name]) > 1 {
+			return "", duplicate(name)
 		}
-		if len(values) == 0 {
-			return "", false, nil
-		}
-		return values[0], true, nil
 	}
-	response, _, err := param("response")
-	if err != nil {
-		return "", err
-	}
-	iss, _, err := param("iss")
-	if err != nil {
-		return "", err
-	}
-	state, hasState, err := param("state")
-	if err != nil {
-		return "", err
-	}
-	errCode, _, err := param("error")
-	if err != nil {
-		return "", err
-	}
-	if response != "" {
+	iss, hasState := q.Get("iss"), len(q["state"]) > 0
+	if q.Get("response") != "" {
 		return "", failf(StageCallback, msgInvalid, "callback carries a JARM response")
 	}
 	if iss == "" && truthy(meta.raw["authorization_response_iss_parameter_supported"]) {
@@ -107,28 +90,21 @@ func validateCallback(meta *metadata, q url.Values, expectedState string) (strin
 		return "", failf(StageCallback, msgInvalid, "unexpected state parameter")
 	case expectedState != "" && !hasState:
 		return "", failf(StageCallback, msgInvalid, "callback has no state parameter")
-	case expectedState != "" && state != expectedState:
+	case expectedState != "" && q.Get("state") != expectedState:
 		return "", failf(StageCallback, msgInvalid, "callback state does not match")
 	}
-	if errCode != "" {
-		description := q.Get("error_description")
-		return "", &Error{
-			Stage:               StageAuthorization,
-			Message:             providerMessage("OAuth provider rejected the sign-in", errCode, description, 0),
-			ProviderError:       errCode,
-			ProviderDescription: description,
-		}
+	if errCode := q.Get("error"); errCode != "" {
+		msg := providerMessage("OAuth provider rejected the sign-in", errCode, q.Get("error_description"), 0)
+		return "", fail(StageAuthorization, msg, nil)
 	}
-	if _, ok := q["id_token"]; ok {
+	if q.Has("id_token") || q.Has("token") {
 		return "", failf(StageCallback, msgUnsupported, "implicit and hybrid flows are not supported")
 	}
-	if _, ok := q["token"]; ok {
-		return "", failf(StageCallback, msgUnsupported, "implicit and hybrid flows are not supported")
+	// A provider error takes precedence over any returned code.
+	if len(q["code"]) > 1 {
+		return "", duplicate("code")
 	}
-	code, _, err := param("code")
-	if err != nil {
-		return "", err
-	}
+	code := q.Get("code")
 	if code == "" {
 		return "", failf(StageCallback, msgInvalid, "no authorization code in the callback")
 	}
@@ -240,23 +216,20 @@ func tokenErrorResponse(res *response) error {
 		if decodeJSON(res.body, &body) == nil {
 			if code, ok := body["error"].(string); ok && code != "" {
 				description, _ := body["error_description"].(string)
-				return &Error{
-					Stage:               StageToken,
-					Message:             providerMessage("OAuth provider rejected the request", code, description, res.status),
-					ProviderError:       code,
-					ProviderDescription: description,
-					Status:              res.status,
-				}
+				msg := providerMessage("OAuth provider rejected the request", code, description, res.status)
+				return fail(StageToken, msg, nil)
 			}
 		}
 	}
 	return failf(StageToken, msgStatus, "token endpoint answered HTTP %d", res.status)
 }
 
+var basicEscapes = strings.NewReplacer("-", "%2D", "_", "%5F", ".", "%2E", "~", "%7E")
+
 // formURLEncode is oauth4webapi's encoding of Basic credentials:
 // application/x-www-form-urlencoded with -_.~ escaped too.
 func formURLEncode(value string) string {
-	return strings.NewReplacer("-", "%2D", "_", "%5F", ".", "%2E", "~", "%7E").Replace(url.QueryEscape(value))
+	return basicEscapes.Replace(url.QueryEscape(value))
 }
 
 var jsFloatPrefix = regexp.MustCompile(`^[+-]?(Infinity|(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?)`)

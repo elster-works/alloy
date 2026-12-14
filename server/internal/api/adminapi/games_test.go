@@ -9,10 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zekurio/alloy/server/internal/api/adminapi/admingames"
 	"github.com/zekurio/alloy/server/internal/games"
 	"github.com/zekurio/alloy/server/internal/httpx"
-	"github.com/zekurio/alloy/server/internal/logx"
 	"github.com/zekurio/alloy/server/internal/spectest"
 	"github.com/zekurio/alloy/server/internal/storage"
 	"github.com/zekurio/alloy/server/internal/testutil"
@@ -23,8 +21,7 @@ const unknownGame = "00000000-0000-4000-8000-000000000000"
 func adminGame(t *testing.T, res *testutil.Response, op string, status int) games.ListItem {
 	t.Helper()
 	spectest.Check(t, res.Expect(t, status), op)
-	var item games.ListItem
-	res.JSON(t, &item)
+	item := testutil.ReadJSON[games.ListItem](t, res)
 	return item
 }
 
@@ -77,14 +74,11 @@ func TestUpdateAdminGame(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			res := expectError(t, f.admin.Do(http.MethodPatch, tc.path, tc.body), op, http.StatusBadRequest, "validation_failed")
-			if paths := issuePaths(t, res); !slices.Contains(paths, tc.issue) {
-				t.Errorf("issue paths %q, want %q", paths, tc.issue)
-			}
+			spectest.Check(t, f.admin.Do(http.MethodPatch, tc.path, tc.body), op).ExpectIssue(t, tc.issue)
 		})
 	}
 
-	expectError(t, f.admin.Do(http.MethodPatch, "/api/v1/admin/games/"+unknownGame, map[string]any{"name": "x"}),
+	spectest.CheckError(t, f.admin.Do(http.MethodPatch, "/api/v1/admin/games/"+unknownGame, map[string]any{"name": "x"}),
 		op, http.StatusNotFound, "not_found")
 
 	// Seconds are optional, although the spec's date-time requires them; so
@@ -121,10 +115,10 @@ func TestDeleteAdminGame(t *testing.T) {
 	f.insertClip(f.adminID, &used, "failed", "private", nil)
 	free := f.insertGame("Free", "free", 0)
 
-	expectError(t, f.admin.Do(http.MethodDelete, "/api/v1/admin/games/"+used, nil), op, http.StatusConflict, "game_has_clips")
-	expectBadParam(t, f.admin.Do(http.MethodDelete, "/api/v1/admin/games/bad", nil), op, "gameId")
+	spectest.CheckError(t, f.admin.Do(http.MethodDelete, "/api/v1/admin/games/"+used, nil), op, http.StatusConflict, "game_has_clips")
+	spectest.Check(t, f.admin.Do(http.MethodDelete, "/api/v1/admin/games/bad", nil), op).ExpectIssue(t, "gameId")
 	spectest.Check(t, f.admin.Do(http.MethodDelete, "/api/v1/admin/games/"+free, nil).Expect(t, http.StatusNoContent), op)
-	expectError(t, f.admin.Do(http.MethodDelete, "/api/v1/admin/games/"+free, nil), op, http.StatusNotFound, "not_found")
+	spectest.CheckError(t, f.admin.Do(http.MethodDelete, "/api/v1/admin/games/"+free, nil), op, http.StatusNotFound, "not_found")
 }
 
 func TestListAdminGameArtwork(t *testing.T) {
@@ -134,9 +128,9 @@ func TestListAdminGameArtwork(t *testing.T) {
 	custom := f.insertGame("Custom", "custom", 0)
 	url := func(id, role string) string { return "/api/v1/admin/games/" + id + "/artwork?role=" + role }
 
-	f.sgdb.respond(http.StatusOK, `{"success":true,"data":[
+	f.sgdb.Data("/heroes/game/11", `[
 		{"id":1,"url":"https://cdn.example.com/1.png","thumb":"https://cdn.example.com/1t.png","width":1920,"height":620,"style":"official"},
-		{"id":2,"url":"https://cdn.example.com/2.png"}]}`)
+		{"id":2,"url":"https://cdn.example.com/2.png"}]`)
 	res := spectest.Check(t, f.admin.Get(url(sgdb, "hero")).Expect(t, http.StatusOK), op)
 	var body struct {
 		Items []games.Asset `json:"items"`
@@ -146,22 +140,22 @@ func TestListAdminGameArtwork(t *testing.T) {
 		t.Fatalf("artwork %s", res.Body)
 	}
 
-	expectError(t, f.admin.Get(url(custom, "hero")), op, http.StatusBadRequest, "game_not_on_steamgriddb")
-	expectError(t, f.admin.Get(url(unknownGame, "grid")), op, http.StatusNotFound, "not_found")
-	expectBadParam(t, f.admin.Get(url("not-a-uuid", "grid")), op, "gameId")
+	spectest.CheckError(t, f.admin.Get(url(custom, "hero")), op, http.StatusBadRequest, "game_not_on_steamgriddb")
+	spectest.CheckError(t, f.admin.Get(url(unknownGame, "grid")), op, http.StatusNotFound, "not_found")
+	spectest.Check(t, f.admin.Get(url("not-a-uuid", "grid")), op).ExpectIssue(t, "gameId")
 	for _, query := range []string{"", "?role=banner"} {
-		res := expectError(t, f.admin.Get("/api/v1/admin/games/"+sgdb+"/artwork"+query), op, http.StatusBadRequest, "validation_failed")
-		if paths := issuePaths(t, res); !slices.Equal(paths, []string{"role"}) {
+		res := spectest.CheckError(t, f.admin.Get("/api/v1/admin/games/"+sgdb+"/artwork"+query), op, http.StatusBadRequest, "validation_failed")
+		if paths := res.IssuePaths(t); !slices.Equal(paths, []string{"role"}) {
 			t.Errorf("issue paths %q", paths)
 		}
 	}
 
 	// Upstream failures are reported, not hidden as an empty list.
-	f.sgdb.respond(http.StatusInternalServerError, `{}`)
-	expectError(t, f.admin.Get(url(sgdb, "logo")), op, http.StatusServiceUnavailable, "upstream_unavailable")
-	f.sgdb.respond(http.StatusTeapot, `{}`)
-	expectError(t, f.admin.Get(url(sgdb, "icon")), op, http.StatusBadGateway, "upstream_error")
-	f.sgdb.respond(http.StatusNotFound, `{}`)
+	f.sgdb.Status("/logos/game/11", http.StatusInternalServerError)
+	spectest.CheckError(t, f.admin.Get(url(sgdb, "logo")), op, http.StatusServiceUnavailable, "upstream_unavailable")
+	f.sgdb.Status("/icons/game/11", http.StatusTeapot)
+	spectest.CheckError(t, f.admin.Get(url(sgdb, "icon")), op, http.StatusBadGateway, "upstream_error")
+	f.sgdb.Status("/grids/game/11", http.StatusNotFound)
 	res = spectest.Check(t, f.admin.Get(url(sgdb, "grid")).Expect(t, http.StatusOK), op)
 	res.JSON(t, &body)
 	if len(body.Items) != 0 {
@@ -181,7 +175,7 @@ func TestReplaceAdminGameAsset(t *testing.T) {
 		t.Errorf("game after upload %+v", item)
 	}
 	first := keyOf(t, item.HeroURL)
-	if !games.AssetKeyPattern.MatchString(first) || !f.assetExists(first) {
+	if !storage.IsGameAssetKey(first) || !f.assetExists(first) {
 		t.Fatalf("stored key %q", first)
 	}
 	if found, _ := f.pendingDeletion(first); found {
@@ -207,45 +201,43 @@ func TestReplaceAdminGameAsset(t *testing.T) {
 	}
 
 	t.Run("errors", func(t *testing.T) {
-		expectError(t, f.admin.Do(http.MethodPut, path("hero"), png, "Content-Type", "text/plain"),
+		spectest.CheckError(t, f.admin.Do(http.MethodPut, path("hero"), png, "Content-Type", "text/plain"),
 			op, http.StatusUnsupportedMediaType, "unsupported_media_type")
-		expectError(t, f.admin.Do(http.MethodPut, path("hero"), []byte{}, "Content-Type", "image/png"),
+		spectest.CheckError(t, f.admin.Do(http.MethodPut, path("hero"), []byte{}, "Content-Type", "image/png"),
 			op, http.StatusBadRequest, "invalid_image")
-		res := expectError(t, f.admin.Do(http.MethodPut, path("hero"), png, "Content-Type", "image/jpeg"),
+		res := spectest.CheckError(t, f.admin.Do(http.MethodPut, path("hero"), png, "Content-Type", "image/jpeg"),
 			op, http.StatusBadRequest, "invalid_image")
-		if msg := errorMessage(t, res); msg != "Image content type did not match bytes" {
+		if msg := res.ErrorMessage(t); msg != "Image content type did not match bytes" {
 			t.Errorf("message %q", msg)
 		}
-		expectError(t, f.admin.Do(http.MethodPut, path("hero"), []byte("not an image at all"), "Content-Type", "image/png"),
+		spectest.CheckError(t, f.admin.Do(http.MethodPut, path("hero"), []byte("not an image at all"), "Content-Type", "image/png"),
 			op, http.StatusBadRequest, "invalid_image")
 		// A truncated image passes the header check but not the decoder.
-		expectError(t, f.admin.Do(http.MethodPut, path("grid"), png[:len(png)/2], "Content-Type", "image/png"),
+		spectest.CheckError(t, f.admin.Do(http.MethodPut, path("grid"), png[:len(png)/2], "Content-Type", "image/png"),
 			op, http.StatusBadRequest, "invalid_image")
-		expectError(t, f.admin.Do(http.MethodPut, "/api/v1/admin/games/"+unknownGame+"/assets/hero", png, "Content-Type", "image/png"),
+		spectest.CheckError(t, f.admin.Do(http.MethodPut, "/api/v1/admin/games/"+unknownGame+"/assets/hero", png, "Content-Type", "image/png"),
 			op, http.StatusNotFound, "not_found")
-		expectBadParam(t, f.admin.Do(http.MethodPut, "/api/v1/admin/games/not-a-uuid/assets/hero", png, "Content-Type", "image/png"),
-			op, "gameId")
-		res = expectError(t, f.admin.Do(http.MethodPut, path("banner"), png, "Content-Type", "image/png"),
+		spectest.Check(t, f.admin.Do(http.MethodPut, "/api/v1/admin/games/not-a-uuid/assets/hero", png, "Content-Type", "image/png"), op).ExpectIssue(t, "gameId")
+		res = spectest.CheckError(t, f.admin.Do(http.MethodPut, path("banner"), png, "Content-Type", "image/png"),
 			op, http.StatusBadRequest, "validation_failed")
-		if paths := issuePaths(t, res); !slices.Equal(paths, []string{"role"}) {
+		if paths := res.IssuePaths(t); !slices.Equal(paths, []string{"role"}) {
 			t.Errorf("issue paths %q", paths)
 		}
 
 		// Over the limit but within the body slack: the image check says so.
 		f.admin.Do(http.MethodPut, "/api/v1/admin/config/upload-limits",
 			map[string]any{"gameAssetMaxBytes": 100}).Expect(t, http.StatusOK)
-		res = expectError(t, f.admin.Do(http.MethodPut, path("hero"), png, "Content-Type", "image/png"),
+		res = spectest.CheckError(t, f.admin.Do(http.MethodPut, path("hero"), png, "Content-Type", "image/png"),
 			op, http.StatusRequestEntityTooLarge, "payload_too_large")
-		if msg := errorMessage(t, res); !strings.HasPrefix(msg, "Image too large. Max ") {
+		if msg := res.ErrorMessage(t); !strings.HasPrefix(msg, "Image too large. Max ") {
 			t.Errorf("message %q", msg)
 		}
 		// Beyond the slack: the body limit cuts it off.
-		expectError(t, f.admin.Do(http.MethodPut, path("hero"), bytes.Repeat([]byte{1}, 20<<10), "Content-Type", "image/png"),
+		spectest.CheckError(t, f.admin.Do(http.MethodPut, path("hero"), bytes.Repeat([]byte{1}, 20<<10), "Content-Type", "image/png"),
 			op, http.StatusRequestEntityTooLarge, "payload_too_large")
 	})
 
-	var leftovers int
-	f.scalar(&leftovers, `select count(*) from storage_deletion where source_type = 'storage-prewrite'`)
+	leftovers := f.Count(`select count(*) from storage_deletion where source_type = 'storage-prewrite'`)
 	if leftovers != 0 {
 		t.Errorf("%d reservations left", leftovers)
 	}
@@ -265,18 +257,16 @@ func TestDeleteAdminGameAsset(t *testing.T) {
 		t.Error("removed image not queued for deletion")
 	}
 	var gridURL, gridHash *string
-	if err := f.pool.QueryRow(t.Context(), `select grid_url, grid_blur_hash from game where id = $1`, id).Scan(&gridURL, &gridHash); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, f.Pool.QueryRow(t.Context(), `select grid_url, grid_blur_hash from game where id = $1`, id).Scan(&gridURL, &gridHash))
 	if gridURL != nil || gridHash != nil {
 		t.Errorf("slot not cleared: %v %v", gridURL, gridHash)
 	}
 	// Clearing an empty slot succeeds.
 	spectest.Check(t, f.admin.Do(http.MethodDelete, path, nil).Expect(t, http.StatusNoContent), op)
 
-	expectError(t, f.admin.Do(http.MethodDelete, "/api/v1/admin/games/"+unknownGame+"/assets/grid", nil), op, http.StatusNotFound, "not_found")
-	expectBadParam(t, f.admin.Do(http.MethodDelete, "/api/v1/admin/games/not-a-uuid/assets/grid", nil), op, "gameId")
-	expectError(t, f.admin.Do(http.MethodDelete, "/api/v1/admin/games/"+id+"/assets/poster", nil), op, http.StatusBadRequest, "validation_failed")
+	spectest.CheckError(t, f.admin.Do(http.MethodDelete, "/api/v1/admin/games/"+unknownGame+"/assets/grid", nil), op, http.StatusNotFound, "not_found")
+	spectest.Check(t, f.admin.Do(http.MethodDelete, "/api/v1/admin/games/not-a-uuid/assets/grid", nil), op).ExpectIssue(t, "gameId")
+	spectest.CheckError(t, f.admin.Do(http.MethodDelete, "/api/v1/admin/games/"+id+"/assets/poster", nil), op, http.StatusBadRequest, "validation_failed")
 }
 
 func TestCreateAdminGame(t *testing.T) {
@@ -325,55 +315,53 @@ func TestCreateAdminGame(t *testing.T) {
 	}
 
 	t.Run("errors", func(t *testing.T) {
-		var before int
-		f.scalar(&before, `select count(*) from game`)
+		before := f.Count(`select count(*) from game`)
 
-		res := expectError(t, post(formPart{name: "releaseDate", data: []byte("yesterday")}), op, http.StatusBadRequest, "validation_failed")
-		if paths := issuePaths(t, res); !slices.Equal(paths, []string{"name", "releaseDate"}) {
+		res := spectest.CheckError(t, post(formPart{name: "releaseDate", data: []byte("yesterday")}), op, http.StatusBadRequest, "validation_failed")
+		if paths := res.IssuePaths(t); !slices.Equal(paths, []string{"name", "releaseDate"}) {
 			t.Errorf("issue paths %q", paths)
 		}
-		res = expectError(t, post(formPart{name: "name", data: []byte("x")}, formPart{name: "logo", data: []byte("text")}),
+		res = spectest.CheckError(t, post(formPart{name: "name", data: []byte("x")}, formPart{name: "logo", data: []byte("text")}),
 			op, http.StatusBadRequest, "validation_failed")
-		if paths := issuePaths(t, res); !slices.Equal(paths, []string{"logo"}) {
+		if paths := res.IssuePaths(t); !slices.Equal(paths, []string{"logo"}) {
 			t.Errorf("issue paths %q", paths)
 		}
 
 		// Images are checked in role order: hero before grid.
-		res = expectError(t, post(
+		res = spectest.CheckError(t, post(
 			formPart{name: "name", data: []byte("x")},
 			formPart{name: "grid", filename: "g.png", contentType: "image/png", data: []byte("garbage")},
 			formPart{name: "hero", filename: "h.png", contentType: "image/png", data: png},
 		), op, http.StatusBadRequest, "invalid_image")
-		if msg := errorMessage(t, res); msg != "grid: Unsupported or invalid image data" {
+		if msg := res.ErrorMessage(t); msg != "grid: Unsupported or invalid image data" {
 			t.Errorf("message %q", msg)
 		}
-		res = expectError(t, post(
+		res = spectest.CheckError(t, post(
 			formPart{name: "name", data: []byte("x")},
 			formPart{name: "hero", filename: "h.txt", contentType: "text/plain", data: png},
 		), op, http.StatusUnsupportedMediaType, "unsupported_media_type")
-		if msg := errorMessage(t, res); msg != "hero: Unsupported image type" {
+		if msg := res.ErrorMessage(t); msg != "hero: Unsupported image type" {
 			t.Errorf("message %q", msg)
 		}
-		expectError(t, f.admin.Do(http.MethodPost, "/api/v1/admin/games", map[string]any{"name": "x"}),
+		spectest.CheckError(t, f.admin.Do(http.MethodPost, "/api/v1/admin/games", map[string]any{"name": "x"}),
 			op, http.StatusUnsupportedMediaType, "unsupported_media_type")
 
 		f.admin.Do(http.MethodPut, "/api/v1/admin/config/upload-limits",
 			map[string]any{"gameAssetMaxBytes": 100}).Expect(t, http.StatusOK)
-		res = expectError(t, post(
+		res = spectest.CheckError(t, post(
 			formPart{name: "name", data: []byte("x")},
 			formPart{name: "icon", filename: "i.png", contentType: "image/png", data: png},
 		), op, http.StatusRequestEntityTooLarge, "payload_too_large")
-		if msg := errorMessage(t, res); !strings.HasPrefix(msg, "icon: Image too large") {
+		if msg := res.ErrorMessage(t); !strings.HasPrefix(msg, "icon: Image too large") {
 			t.Errorf("message %q", msg)
 		}
 		// The whole body is capped at 4 × gameAssetMaxBytes + 16 KiB.
-		expectError(t, post(
+		spectest.CheckError(t, post(
 			formPart{name: "name", data: []byte("x")},
 			formPart{name: "icon", filename: "i.png", contentType: "image/png", data: bytes.Repeat([]byte{1}, 20<<10)},
 		), op, http.StatusRequestEntityTooLarge, "payload_too_large")
 
-		var after int
-		f.scalar(&after, `select count(*) from game`)
+		after := f.Count(`select count(*) from game`)
 		if after != before {
 			t.Errorf("failed creates left %d games", after-before)
 		}
@@ -385,31 +373,17 @@ func TestCreateAdminGame(t *testing.T) {
 // reservation comes due.
 func TestUploadForVanishedGame(t *testing.T) {
 	f := newFixture(t)
-	store := admingames.New(admingames.Options{
-		Pool: f.pool, Games: f.games, Storage: f.storage, Media: f.tools,
-		TempDir: f.tempDir, Logger: logx.Discard(),
-	})
-	src := filepath.Join(t.TempDir(), "in.png")
-	png := f.image(16, 16, "png")
-	if err := os.WriteFile(src, png, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	prepared, err := store.Prepare(t.Context(), games.RoleIcon,
-		admingames.Upload{Path: src, Size: int64(len(png)), ContentType: "image/png"}, 1<<20)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer prepared.Close()
-
-	_, err = store.Upload(t.Context(), unknownGame, prepared)
+	path := filepath.Join(t.TempDir(), "in.webp")
+	testutil.NoError(t, os.WriteFile(path, f.image(16, 16, "webp"), 0o644))
+	_, err := f.deps.Games.UploadAsset(t.Context(), unknownGame, games.PreparedAsset{Role: games.RoleIcon, Path: path})
 	if apiErr, ok := httpx.AsError(err); !ok || apiErr.Status != http.StatusNotFound {
 		t.Fatalf("err %v, want a 404", err)
 	}
 	var key, sourceType string
 	var due bool
-	f.scalar(&key, `select storage_key from storage_deletion where namespace = 'assets'`)
-	f.scalar(&sourceType, `select source_type from storage_deletion where storage_key = $1`, key)
-	f.scalar(&due, `select next_attempt_at <= now() from storage_deletion where storage_key = $1`, key)
+	testutil.NoError(t, f.Pool.QueryRow(t.Context(),
+		`select storage_key, source_type, next_attempt_at <= now() from storage_deletion where namespace = 'assets'`).
+		Scan(&key, &sourceType, &due))
 	if !strings.Contains(key, unknownGame) || sourceType != storage.SourcePrewrite || !due || !f.assetExists(key) {
 		t.Errorf("key %q, source %q, due %v", key, sourceType, due)
 	}

@@ -23,6 +23,146 @@ test.beforeEach(async ({ context, baseURL }) => {
   ])
 })
 
+test("keep a sign-in provider draft across immediate registration changes", async ({
+  page,
+}) => {
+  await page.goto("/settings/admin/authentication")
+  const name = page.getByRole("textbox", { name: "Display name" })
+  const registrations = page.getByRole("switch", { name: "Open registrations" })
+  const save = page.getByRole("button", { name: "Save changes", exact: true })
+  const original = await name.inputValue()
+  const open = await registrations.isChecked()
+
+  await name.fill("Test provider")
+  await expect(save).toBeEnabled()
+  await expect(page.getByRole("contentinfo").getByRole("alert")).toHaveCount(0)
+  for (const checked of [!open, open]) {
+    await registrations.click()
+    await expect(registrations).toBeChecked({ checked })
+    await expect(name).toHaveValue("Test provider")
+  }
+  await page.getByRole("button", { name: "Cancel", exact: true }).click()
+  await expect(name).toHaveValue(original)
+  await expect(save).toBeHidden()
+})
+
+function badRequest(message: string) {
+  return { status: 400, json: { error: { code: "bad_request", message } } }
+}
+
+test("keep a profile draft when saving with Enter fails", async ({ page }) => {
+  await page.goto("/settings/profile")
+  const name = page.getByRole("textbox", { name: "Display name" })
+  const original = await name.inputValue()
+  await page.route("**/api/v1/me", (route) =>
+    route.request().method() === "PATCH"
+      ? route.fulfill(badRequest("Name rejected"))
+      : route.continue(),
+  )
+  await name.fill("New name")
+  await name.press("Enter")
+  await expect(page.getByText("Name rejected", { exact: true })).toBeVisible()
+  const appearance = page.getByRole("button", { name: "Appearance" })
+  await appearance.click()
+  await expect(name).toHaveValue("New name")
+  await page.getByRole("button", { name: "Cancel", exact: true }).click()
+  await expect(name).toHaveValue(original)
+  await appearance.click()
+  await expect(page).toHaveURL(/\/settings\/appearance/)
+})
+
+test("a failed disable cannot turn Delete account into a retry", async ({
+  page,
+}) => {
+  await page.route("**/api/v1/me/disable", (route) =>
+    route.fulfill(badRequest("Disable failed")),
+  )
+  await page.goto("/settings/account")
+  const dialog = page.getByRole("alertdialog")
+  await page.getByRole("button", { name: "Disable", exact: true }).click()
+  await dialog.getByRole("button", { name: "Disable account" }).click()
+  await expect(dialog.getByRole("alert")).toHaveText("Disable failed")
+  await dialog.getByRole("button", { name: "Cancel" }).click()
+  await page.getByRole("button", { name: "Delete account" }).click()
+  await expect(
+    dialog.getByRole("button", { name: "Delete account" }),
+  ).toBeEnabled()
+  await expect(dialog.getByRole("alert")).toHaveCount(0)
+})
+
+test("create one game when the form is submitted twice", async ({ page }) => {
+  await page.goto("/settings/admin/games")
+  await page.getByRole("button", { name: "Add game" }).click()
+  const name = page.getByRole("textbox", { name: "Name", exact: true })
+  await name.fill("Firefly")
+  const create = page.getByRole("button", { name: "Create", exact: true })
+  await expect(create).toBeEnabled()
+  // Trigger both submits before the first one finishes validating.
+  await create.evaluate((button: HTMLButtonElement) => {
+    button.click()
+    button.click()
+  })
+  await expect(name).toBeHidden()
+  await expect(page.getByText("Firefly", { exact: true })).toHaveCount(1)
+})
+
+test("show a usable invite only until the admin closes the dialog", async ({
+  page,
+  visitor,
+}) => {
+  await page.goto("/settings/admin/users")
+  const invite = page.getByRole("button", { name: "Invite someone" })
+  await invite.click()
+  await page.getByRole("button", { name: "Create link" }).click()
+  const result = page.getByRole("dialog", { name: "Invite link" })
+  await expect(result).toBeVisible()
+  const link = new URL(await result.locator("code").innerText())
+  await result.getByRole("button", { name: "Done" }).click()
+  await invite.click()
+  await expect(page.getByRole("button", { name: "Create link" })).toBeVisible()
+  await visitor.goto(link.pathname + link.hash)
+  await expect(
+    visitor.getByRole("button", { name: "Create account with passkey" }),
+  ).toBeVisible()
+})
+
+async function addHashtag(page: Page) {
+  await page.getByRole("button", { name: "Add hashtag" }).click()
+  const tag = page.getByRole("combobox", { name: "Add hashtag" })
+  await tag.fill("#Final_Round!")
+  await tag.press("Enter")
+  await expect(
+    page.getByRole("button", { name: "Remove #final_round" }),
+  ).toBeVisible()
+  await tag.press("Escape")
+}
+
+test("save metadata on a private screenshot without publishing it", async ({
+  page,
+}) => {
+  await page.goto("/library")
+  await page
+    .getByRole("button", { name: "Edit Practice 1", exact: true })
+    .click()
+  const description = page.getByPlaceholder("Add a description…")
+  await description.fill("  First attempt  ")
+  await addHashtag(page)
+  const save = page.getByRole("button", { name: "Save", exact: true })
+  const title = page.getByRole("textbox", { name: "Title" })
+  await title.fill(" ")
+  await expect(save).toBeDisabled()
+  await title.fill("Practice 1")
+  await save.click()
+  const post = page.getByRole("button", { name: "Post", exact: true })
+  await expect(post).toBeVisible()
+  await page.reload()
+  await expect(post).toBeVisible()
+  await expect(description).toHaveValue("First attempt")
+  await expect(
+    page.getByRole("button", { name: "Remove #final_round" }),
+  ).toBeVisible()
+})
+
 test("browse filtered screenshots across pages without losing an edit", async ({
   page,
 }) => {
@@ -156,6 +296,74 @@ test("unpost a screenshot, then revoke its shared link", async ({
   await expect(screenshot).toHaveCount(0)
 })
 
+async function selectUpload(page: Page, file: string, title: string) {
+  const inputs = process.env.ALLOY_E2E_INPUTS
+  if (!inputs) throw new Error("Missing media fixtures")
+  await page.goto("/library")
+  const chooser = page.waitForEvent("filechooser")
+  await page.getByRole("button", { name: "Upload", exact: true }).click()
+  await (await chooser).setFiles(join(inputs, file))
+  await page.getByRole("textbox", { name: "Title" }).fill(title)
+}
+
+test("cancel an upload while the server is reserving its clip id", async ({
+  page,
+}) => {
+  await selectUpload(page, "shot.png", "Interrupted upload")
+  const reserving = page.getByText("Reserving slot…", { exact: true })
+  // Hold creation until the local row is gone. An early delete would miss
+  // the clip, leaving it on the server after the reservation succeeds.
+  await page.route("**/api/v1/clips", async (route) => {
+    if (route.request().method() === "POST") {
+      await reserving.waitFor()
+      await reserving.waitFor({ state: "hidden" })
+    }
+    await route.continue()
+  })
+  const removed = page.waitForResponse(
+    (response) => response.request().method() === "DELETE",
+  )
+  await page.getByRole("button", { name: "Post", exact: true }).click()
+  await page.getByRole("button", { name: /^Upload center/ }).click()
+  await expect(reserving).toBeVisible()
+  await page.getByRole("button", { name: "Cancel", exact: true }).click()
+  expect((await removed).status()).toBe(204)
+  await page.reload()
+  await expect(
+    page.getByRole("button", { name: "Upload", exact: true }),
+  ).toBeVisible()
+  await expect(
+    page.getByText("Interrupted upload", { exact: true }),
+  ).toHaveCount(0)
+})
+
+async function checkHoverPreview(page: Page, title: string) {
+  const card = page.getByRole("link", {
+    name: `Play clip: ${title}`,
+    exact: true,
+  })
+  const preview = card.locator("video")
+  await page.evaluate(() => {
+    const play = HTMLMediaElement.prototype.play
+    HTMLMediaElement.prototype.play = function () {
+      HTMLMediaElement.prototype.play = play
+      this.dataset.blocked = "true"
+      return Promise.reject(
+        new DOMException("Autoplay blocked", "NotAllowedError"),
+      )
+    }
+  })
+  await card.hover()
+  await expect(preview).toHaveAttribute("data-blocked", "true")
+  // Readiness events after a rejected play must wait for another hover.
+  await preview.dispatchEvent("canplay")
+  expect(await preview.evaluate((v: HTMLVideoElement) => v.paused)).toBe(true)
+  await page.mouse.move(1, 1)
+  await card.hover()
+  await expect(preview).toHaveJSProperty("paused", false)
+  await expect(preview).toHaveJSProperty("muted", true)
+}
+
 for (const { kind, file, title, feed } of [
   {
     kind: "screenshot",
@@ -171,13 +379,8 @@ for (const { kind, file, title, feed } of [
   },
 ]) {
   test(`post a ${kind} and open it as a visitor`, async ({ page, visitor }) => {
-    const inputs = process.env.ALLOY_E2E_INPUTS
-    if (!inputs) throw new Error("Missing media fixtures")
-    await page.goto("/library")
-    const chooser = page.waitForEvent("filechooser")
-    await page.getByRole("button", { name: "Upload", exact: true }).click()
-    await (await chooser).setFiles(join(inputs, file))
-    await page.getByRole("textbox", { name: "Title" }).fill(title)
+    await selectUpload(page, file, title)
+    await addHashtag(page)
     await page.getByRole("button", { name: "Post", exact: true }).click()
 
     const post = visitor.getByRole("link", { name: `Open ${kind}: ${title}` })
@@ -188,8 +391,12 @@ for (const { kind, file, title, feed } of [
     await expect(
       visitor.getByRole("link", { name: /Open screenshot: Practice / }),
     ).toHaveCount(0)
+    if (kind === "clip") await checkHoverPreview(visitor, title)
     await post.click()
     await expect(visitor).toHaveURL(/\/games\/uncategorised\/clips\//)
+    await expect(
+      visitor.getByRole("link", { name: "#final_round" }),
+    ).toHaveAttribute("href", "/tags/final_round")
     if (kind === "screenshot") {
       await expect(
         visitor.getByRole("img", { name: "Screenshot", exact: true }),

@@ -20,20 +20,11 @@ export interface SelectedFile {
   sizeBytes: number
 }
 
-type Visibility = ClipPrivacy
-
-export interface PublishPayload {
-  file: File
-  /** Canonical server-accepted MIME — see `SelectedFile.contentType`. */
-  contentType: AcceptedMediaContentType
+export interface PublishPayload extends Omit<SelectedFile, "name"> {
   title: string
   description: string | null
   gameId: string | null
-  privacy: Visibility
-  width: number
-  height: number
-  durationMs: number
-  sizeBytes: number
+  privacy: ClipPrivacy
   /**
    * Kept source range in the uploaded file's timeline; the server derives
    * the cut at ingest. Absent when the whole file is kept.
@@ -43,23 +34,6 @@ export interface PublishPayload {
   mentionedUserIds: string[]
   /** Bare, canonical hashtags for the clip. */
   tags: string[]
-}
-
-export interface DeferredPublishPayload {
-  kind: "deferred"
-  title: string
-  sizeBytes: number
-  thumbUrl: string | null
-  thumbBlurHash: string | null
-  prepare: (signal: AbortSignal) => Promise<PublishPayload>
-}
-
-export type PublishClipInput = PublishPayload | DeferredPublishPayload
-
-export function isDeferredPublishPayload(
-  input: PublishClipInput,
-): input is DeferredPublishPayload {
-  return "kind" in input && input.kind === "deferred"
 }
 
 const ACCEPTED_CLIP_CONTENT_TYPE_SET = new Set<string>(

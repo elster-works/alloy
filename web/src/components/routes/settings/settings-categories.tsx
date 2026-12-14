@@ -1,16 +1,14 @@
 import type { Accessor, Component } from "solid-js"
-import { createMemo, createSignal, For, lazy, Show } from "solid-js"
+import { createMemo, createSignal, lazy, Show } from "solid-js"
 
 import { ClipAnnouncementRow } from "@/components/routes/settings/clip-announcement-settings"
 import { DangerZoneCard } from "@/components/routes/settings/danger-zone-card"
-import {
-  ClipDataCard,
-  StorageUsageCard,
-} from "@/components/routes/settings/data-card"
+import { ClipDataCard } from "@/components/routes/settings/data-card"
 import { ProfileCard } from "@/components/routes/settings/profile-card"
 import { SecuritySettings } from "@/components/routes/settings/security-settings"
 import { SessionsCard } from "@/components/routes/settings/sessions-card"
 import {
+  ChoiceRow,
   SettingsSections,
   SettingsSubsection,
 } from "@/components/routes/settings/settings-panel"
@@ -21,10 +19,10 @@ import {
   type SettingsSearchCategory,
 } from "@/components/routes/settings/settings-search"
 import { ThemeSettings } from "@/components/routes/settings/theme-settings"
+import { StorageQuota } from "@/components/storage-quota"
 import {
   getClientLocale,
   LOCALE_LABELS,
-  normalizeLocale,
   setClientLocale,
   SUPPORTED_LOCALES,
   t,
@@ -34,14 +32,7 @@ import { isAdmin } from "@/lib/auth-access"
 import { hasDesktopSlot } from "@/lib/desktop"
 import { publicConfig } from "@/lib/public-config"
 import { currentUser } from "@/lib/session"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/ui/components/select"
-import { SettingRow, SettingRows } from "@/ui/components/setting-row"
+import { SettingRows } from "@/ui/components/setting-row"
 import {
   DatabaseIcon,
   FilmIcon,
@@ -83,24 +74,9 @@ export const SETTINGS_GROUPS: { id: SettingsGroup; label: string }[] = [
 const loadAdminPanels = () =>
   import("@/components/routes/settings/admin-tab-content")
 
-const AdminAppearancePanel = lazy(loadAdminPanels, {
-  export: "AdminAppearancePanel",
-})
-const AdminAuthPanel = lazy(loadAdminPanels, { export: "AdminAuthPanel" })
-const AdminUploadLimitsPanel = lazy(loadAdminPanels, {
-  export: "AdminUploadLimitsPanel",
-})
-const AdminTranscodingPanel = lazy(loadAdminPanels, {
-  export: "AdminTranscodingPanel",
-})
-const AdminGameSuggestionsPanel = lazy(loadAdminPanels, {
-  export: "AdminGameSuggestionsPanel",
-})
-const AdminUsersPanel = lazy(loadAdminPanels, { export: "AdminUsersPanel" })
-const AdminGamesPanel = lazy(loadAdminPanels, { export: "AdminGamesPanel" })
-const AdminWebhooksPanel = lazy(loadAdminPanels, {
-  export: "AdminWebhooksPanel",
-})
+function adminPanel(name: keyof Awaited<ReturnType<typeof loadAdminPanels>>) {
+  return lazy(loadAdminPanels, { export: name })
+}
 
 function ProfilePanel() {
   const user = currentUser
@@ -143,7 +119,7 @@ function StoragePanel() {
   return (
     <SettingsSections>
       <SettingsSubsection id="storage" title={t("Storage")} titleHidden>
-        <StorageUsageCard />
+        <StorageQuota class="py-0" />
       </SettingsSubsection>
       <SettingsSubsection id="clips" title={t("Clips")}>
         <ClipDataCard />
@@ -163,9 +139,8 @@ function AppearancePanel() {
 function GeneralPanel() {
   const [locale, setLocale] = createSignal<Locale>(getClientLocale())
 
-  function changeLocale(value: string | null) {
-    const nextLocale = normalizeLocale(value)
-    if (!nextLocale || nextLocale === locale()) return
+  function changeLocale(nextLocale: Locale) {
+    if (nextLocale === locale()) return
     setLocale(nextLocale)
     setClientLocale(nextLocale)
     window.location.reload()
@@ -175,22 +150,16 @@ function GeneralPanel() {
     <SettingsSections>
       <SettingsSubsection id="preferences" title={t("Preferences")}>
         <SettingRows>
-          <SettingRow title={t("Language")} htmlFor="locale">
-            <Select value={locale()} onValueChange={changeLocale}>
-              <SelectTrigger id="locale" size="sm" class="w-40">
-                <SelectValue>{LOCALE_LABELS[locale()]}</SelectValue>
-              </SelectTrigger>
-              <SelectContent align="end">
-                <For each={SUPPORTED_LOCALES}>
-                  {(option) => (
-                    <SelectItem value={option}>
-                      {LOCALE_LABELS[option]}
-                    </SelectItem>
-                  )}
-                </For>
-              </SelectContent>
-            </Select>
-          </SettingRow>
+          <ChoiceRow
+            title={t("Language")}
+            id="locale"
+            triggerClass="w-40"
+            stack={false}
+            value={locale()}
+            options={SUPPORTED_LOCALES}
+            getOptionLabel={(option) => LOCALE_LABELS[option]}
+            onChange={changeLocale}
+          />
           <ClipAnnouncementRow />
         </SettingRows>
       </SettingsSubsection>
@@ -208,20 +177,32 @@ const CATEGORY_PANELS = {
     icon: MonitorIcon,
     Panel: () => <div data-alloy-slot="settings" />,
   },
-  "admin/branding": { icon: PaintbrushIcon, Panel: AdminAppearancePanel },
-  "admin/authentication": { icon: KeyRoundIcon, Panel: AdminAuthPanel },
+  "admin/branding": {
+    icon: PaintbrushIcon,
+    Panel: adminPanel("AdminAppearancePanel"),
+  },
+  "admin/authentication": {
+    icon: KeyRoundIcon,
+    Panel: adminPanel("AdminAuthPanel"),
+  },
   "admin/upload-limits": {
     icon: GaugeIcon,
-    Panel: AdminUploadLimitsPanel,
+    Panel: adminPanel("AdminUploadLimitsPanel"),
   },
-  "admin/transcoding": { icon: FilmIcon, Panel: AdminTranscodingPanel },
+  "admin/transcoding": {
+    icon: FilmIcon,
+    Panel: adminPanel("AdminTranscodingPanel"),
+  },
   "admin/game-suggestions": {
     icon: SparklesIcon,
-    Panel: AdminGameSuggestionsPanel,
+    Panel: adminPanel("AdminGameSuggestionsPanel"),
   },
-  "admin/users": { icon: UsersIcon, Panel: AdminUsersPanel },
-  "admin/games": { icon: Gamepad2Icon, Panel: AdminGamesPanel },
-  "admin/webhooks": { icon: WebhookIcon, Panel: AdminWebhooksPanel },
+  "admin/users": { icon: UsersIcon, Panel: adminPanel("AdminUsersPanel") },
+  "admin/games": { icon: Gamepad2Icon, Panel: adminPanel("AdminGamesPanel") },
+  "admin/webhooks": {
+    icon: WebhookIcon,
+    Panel: adminPanel("AdminWebhooksPanel"),
+  },
 } satisfies {
   [Id in SettingsCategoryId]: {
     icon: SettingsIcon

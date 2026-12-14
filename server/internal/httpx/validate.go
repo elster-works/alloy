@@ -4,6 +4,8 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"net/http"
+	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -28,7 +30,7 @@ func NewValidator(where string) *Validator {
 // Check records an issue when ok is false and returns ok.
 func (v *Validator) Check(ok bool, path, message string) bool {
 	if !ok {
-		v.issues = append(v.issues, Issue{Path: path, Message: message})
+		v.Add(path, message)
 	}
 	return ok
 }
@@ -75,6 +77,13 @@ func NewUUID() string {
 	rand.Read(b[:]) //nolint:errcheck // never fails on supported platforms
 	b[6] = b[6]&0x0f | 0x40
 	b[8] = b[8]&0x3f | 0x80
+	out := FormatUUID(b)
+	return string(out[:])
+}
+
+// FormatUUID returns the canonical lowercase UUID without allocating a string.
+// The session and clip row readers can copy it straight into their own storage.
+func FormatUUID(b [16]byte) [36]byte {
 	var out [36]byte
 	hex.Encode(out[0:8], b[0:4])
 	out[8] = '-'
@@ -85,7 +94,7 @@ func NewUUID() string {
 	hex.Encode(out[19:23], b[8:10])
 	out[23] = '-'
 	hex.Encode(out[24:36], b[10:16])
-	return string(out[:])
+	return out
 }
 
 // PathUUID reads a uuid path parameter, lowercased. Postgres returns uuids
@@ -99,49 +108,51 @@ func PathUUID(r *http.Request, name string) (string, error) {
 	return strings.ToLower(value), nil
 }
 
+// WithUUID passes the validated path parameter to the handler. Like any
+// other handler it runs after the route's session and rate limit checks.
+func WithUUID(name string, handle func(http.ResponseWriter, *http.Request, string) error) HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		id, err := PathUUID(r, name)
+		if err != nil {
+			return err
+		}
+		return handle(w, r, id)
+	}
+}
+
 // Query reads typed query parameters and collects their issues.
 type Query struct {
-	values map[string][]string
-	v      *Validator
+	*Validator
+	values url.Values
 }
 
-// NewQuery parses the request's query string.
 func NewQuery(r *http.Request) *Query {
-	return &Query{values: r.URL.Query(), v: NewValidator("query parameters")}
+	return &Query{Validator: NewValidator("query parameters"), values: r.URL.Query()}
 }
 
-// Err returns the validation error for everything read so far.
-func (q *Query) Err() error { return q.v.Err() }
+// Get returns the first value, or "" when the parameter is absent.
+func (q *Query) Get(name string) string { return q.values.Get(name) }
 
-// Validator exposes the underlying validator for cross-field rules.
-func (q *Query) Validator() *Validator { return q.v }
-
-// Has reports whether the parameter was sent with a non-empty value.
-func (q *Query) Has(name string) bool {
-	values := q.values[name]
-	return len(values) > 0 && values[0] != ""
-}
-
-// String returns the parameter, or fallback when absent or empty.
-func (q *Query) String(name, fallback string) string {
-	if q.Has(name) {
-		return q.values[name][0]
-	}
-	return fallback
+// Required rejects both a missing parameter and an empty first value.
+func (q *Query) Required(name string) string {
+	value := q.Get(name)
+	q.Check(value != "", name, "Required")
+	return value
 }
 
 // Int reads an integer within [low, high], or fallback when absent.
 func (q *Query) Int(name string, fallback, low, high int) int {
-	if !q.Has(name) {
+	raw := q.Get(name)
+	if raw == "" {
 		return fallback
 	}
-	value, err := strconv.Atoi(strings.TrimSpace(q.values[name][0]))
+	value, err := strconv.Atoi(strings.TrimSpace(raw))
 	if err != nil {
-		q.v.Add(name, "Expected an integer")
+		q.Add(name, "Expected an integer")
 		return fallback
 	}
 	if value < low || value > high {
-		q.v.Add(name, "Must be between "+strconv.Itoa(low)+" and "+strconv.Itoa(high))
+		q.Add(name, "Must be between "+strconv.Itoa(low)+" and "+strconv.Itoa(high))
 		return fallback
 	}
 	return value
@@ -155,15 +166,13 @@ func (q *Query) Limit(fallback, max int) int {
 // Enum reads a parameter that must be one of allowed, or fallback when
 // absent.
 func (q *Query) Enum(name, fallback string, allowed ...string) string {
-	if !q.Has(name) {
+	value := q.Get(name)
+	if value == "" {
 		return fallback
 	}
-	value := q.values[name][0]
-	for _, candidate := range allowed {
-		if value == candidate {
-			return value
-		}
+	if slices.Contains(allowed, value) {
+		return value
 	}
-	q.v.Add(name, "Must be one of: "+strings.Join(allowed, ", "))
+	q.Add(name, "Must be one of: "+strings.Join(allowed, ", "))
 	return fallback
 }

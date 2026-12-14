@@ -184,8 +184,8 @@ isAdmin()
 A request that answers 401 while signed in rechecks the session
 (`onUnauthorized` → `@/lib/session`); once the server no longer
 knows it, the session is cleared and cached reads are revalidated. Sign-in
-helpers in `@/lib/auth-client` store the new session themselves; sign out
-with `completeSignOutFlow()` from `@/lib/auth-flow`.
+helpers in `@/lib/auth-client` store the new session. Pass a navigation
+callback to `signOut` from `@/lib/auth-flow` so it runs as the session clears.
 
 When the web dev server runs without an API server, the config falls back
 to a fixed signed-out one (DEV only; the branch is not in builds).

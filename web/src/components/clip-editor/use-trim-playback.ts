@@ -11,14 +11,7 @@ export type TrimRange = { startMs: number; endMs: number }
 
 type Timeline = { durationMs: number; trim: TrimRange }
 
-/** A plain value, or an accessor for one read where it is used. */
-type MaybeAccessor<T> = T | Accessor<T>
-
-function read<T>(value: MaybeAccessor<T>): T {
-  // SAFETY: none of the option values is itself a function, so a function
-  // here is always the accessor form.
-  return typeof value === "function" ? (value as Accessor<T>)() : value
-}
+export type TrimTarget = "start" | "end" | "move"
 
 /** Persisted trim representation: a full-range selection is stored as null. */
 export function toPersistedTrimRange(
@@ -38,24 +31,20 @@ export function sameTrimRange(
   return left.startMs === right.startMs && left.endMs === right.endMs
 }
 
-function seedTimeline(
-  initialDurationMs: number,
-  initialTrim: TrimRange | undefined,
-): Timeline {
+function seedTimeline(durationMs: number, initial?: TrimRange): Timeline {
+  if (!initial) return { durationMs, trim: { startMs: 0, endMs: durationMs } }
   return {
-    durationMs: initialDurationMs,
-    trim: initialTrim
-      ? {
-          startMs: Math.min(
-            Math.max(0, initialTrim.startMs),
-            Math.max(0, initialDurationMs - MIN_TRIM_MS),
-          ),
-          endMs: Math.max(
-            Math.min(initialDurationMs, initialTrim.endMs),
-            Math.min(initialDurationMs, initialTrim.startMs + MIN_TRIM_MS),
-          ),
-        }
-      : { startMs: 0, endMs: initialDurationMs },
+    durationMs,
+    trim: {
+      startMs: Math.min(
+        Math.max(0, initial.startMs),
+        Math.max(0, durationMs - MIN_TRIM_MS),
+      ),
+      endMs: Math.min(
+        durationMs,
+        Math.max(initial.endMs, initial.startMs + MIN_TRIM_MS),
+      ),
+    },
   }
 }
 
@@ -64,22 +53,20 @@ function seedTimeline(
  * uploaded clip editor: one kept source range, the playhead in source time,
  * and playback that loops within the trimmed range.
  *
- * `initialDurationMs` and `initialTrim` seed the state once (pass values or
- * accessors); `canTrim` is read on every change. Everything returned is an
+ * `initialDurationMs` and `initialTrim` seed the state once.
+ * `canTrim` is read on every change. Everything returned is an
  * accessor or a handler. Pass `playerRef` to the player's `playerRef` prop.
  */
 export function useTrimPlayback(options: {
-  initialDurationMs: MaybeAccessor<number>
-  initialTrim?: MaybeAccessor<TrimRange | undefined>
-  canTrim?: MaybeAccessor<boolean>
+  initialDurationMs: Accessor<number>
+  initialTrim?: Accessor<TrimRange | undefined>
+  canTrim?: Accessor<boolean>
 }) {
   let player: VideoPlayerHandle | null = null
   const playerRef = (handle: VideoPlayerHandle | null) => {
     player = handle
   }
   const [playing, setPlaying] = createSignal(false)
-  const canTrim = () =>
-    options.canTrim === undefined ? true : read(options.canTrim)
   // Mount-time fact: whether the trim was seeded from persisted bounds. A
   // seeded end is a real cut point, so duration adoption must never treat it
   // as an "untouched full range" and expand it.
@@ -90,16 +77,15 @@ export function useTrimPlayback(options: {
   // seed is taken once; later changes to the inputs don't reset an edit.
   const [timeline, setTimeline] = createSignal<Timeline>((previous) => {
     if (previous) return previous
-    const initialTrim =
-      options.initialTrim === undefined ? undefined : read(options.initialTrim)
+    const initialTrim = options.initialTrim?.()
     seededTrim = initialTrim !== undefined
-    const seeded = seedTimeline(read(options.initialDurationMs), initialTrim)
+    const seeded = seedTimeline(options.initialDurationMs(), initialTrim)
     latestMs = seeded.trim.startMs
     return seeded
   })
   const durationMs = createMemo(() => timeline().durationMs)
   const trim = createMemo(() => timeline().trim, {
-    equals: (a, b) => a.startMs === b.startMs && a.endMs === b.endMs,
+    equals: sameTrimRange,
   })
   const setTrim = (next: TrimRange) => {
     setTimeline((current) => ({ ...current, trim: next }))
@@ -120,9 +106,7 @@ export function useTrimPlayback(options: {
   }
   const subscribeCurrentMs = (listener: () => void) => {
     currentMsListeners.add(listener)
-    return () => {
-      currentMsListeners.delete(listener)
-    }
+    return () => currentMsListeners.delete(listener)
   }
 
   // While playing, follow the player every animation frame and loop playback
@@ -144,35 +128,35 @@ export function useTrimPlayback(options: {
     // re-fit the trim into the actual media bounds.
     const reported = Math.round((player?.getDuration() ?? 0) * 1000)
     if (reported <= 0 || reported === durationMs()) return
-    setTimeline((current) =>
-      current.durationMs === reported
-        ? current
-        : {
-            durationMs: reported,
-            trim: {
-              startMs: Math.min(
-                current.trim.startMs,
-                Math.max(0, reported - MIN_TRIM_MS),
-              ),
-              // An untouched full-range trim simply adopts the new duration. A
-              // seeded trim keeps its end — even one that happens to sit at the
-              // previously known duration — and only clamps into the real media.
-              endMs:
-                current.trim.endMs <= 0 ||
-                (!seededTrim &&
-                  current.trim.endMs >=
-                    current.durationMs - FULL_CLIP_TOLERANCE_MS)
-                  ? reported
-                  : Math.min(current.trim.endMs, reported),
-            },
-          },
-    )
+    setTimeline((current) => {
+      if (current.durationMs === reported) return current
+      const { startMs, endMs } = current.trim
+      // Only an untouched end follows a longer duration. A persisted cut
+      // that coincides with the duration hint must stay put.
+      const full =
+        !seededTrim && endMs >= current.durationMs - FULL_CLIP_TOLERANCE_MS
+      return {
+        durationMs: reported,
+        trim: {
+          startMs: Math.min(startMs, Math.max(0, reported - MIN_TRIM_MS)),
+          endMs: endMs <= 0 || full ? reported : Math.min(endMs, reported),
+        },
+      }
+    })
   }
 
-  const seek = (sourceMs: number) => {
-    const clamped = Math.min(Math.max(0, sourceMs), durationMs() || sourceMs)
-    setCurrentMs(clamped)
-    player?.seek(clamped / 1000, false)
+  // A pause event can arrive after this seek. Never auto-resume a scrub.
+  const seekPaused = (ms: number) => {
+    setCurrentMs(ms)
+    player?.seek(ms / 1000, false)
+  }
+
+  const seek = (ms: number) =>
+    seekPaused(Math.min(Math.max(0, ms), durationMs() || ms))
+
+  const scrub = (ms: number) => {
+    player?.pause()
+    seek(ms)
   }
 
   const togglePlayback = () => {
@@ -198,11 +182,7 @@ export function useTrimPlayback(options: {
   const stopPlayback = () => {
     if (!player) return
     player.pause()
-    // Seek without resuming: the player still reports "playing" until the
-    // pause event lands, so a plain seek would restart playback.
-    const { startMs } = trim()
-    setCurrentMs(startMs)
-    player.seek(startMs / 1000, false)
+    seekPaused(trim().startMs)
   }
 
   const handleEnded = () => {
@@ -210,50 +190,33 @@ export function useTrimPlayback(options: {
     void player?.play()
   }
 
-  // Trim handles update live while dragging: the edge follows the pointer
-  // and the (paused) player scrubs to the cut frame.
-  const handleTrimStartChange = (sourceMs: number) => {
-    if (!canTrim()) return
-    const clamped = Math.round(
-      Math.min(Math.max(0, sourceMs), trim().endMs - MIN_TRIM_MS),
-    )
-    setTimeline((current) => ({
-      ...current,
-      trim: { ...current.trim, startMs: clamped },
-    }))
-    player?.pause()
-    setCurrentMs(clamped)
-    player?.seek(clamped / 1000, false)
-  }
-
-  const handleTrimEndChange = (sourceMs: number) => {
-    if (!canTrim()) return
-    const clamped = Math.round(
-      Math.max(Math.min(durationMs(), sourceMs), trim().startMs + MIN_TRIM_MS),
-    )
-    setTimeline((current) => ({
-      ...current,
-      trim: { ...current.trim, endMs: clamped },
-    }))
-    player?.pause()
-    setCurrentMs(clamped)
-    player?.seek(clamped / 1000, false)
-  }
-
-  // Dragging the grab bar slides the whole kept range: length is preserved,
-  // both edges clamp to the media bounds, and the (paused) player scrubs to
-  // the new cut-in frame.
-  const handleTrimMove = (sourceStartMs: number) => {
-    if (!canTrim()) return
+  // Keep the grabbed edge under the pointer. Moving the whole window
+  // preserves its length and scrubs to the new cut-in frame.
+  const adjustTrim = (target: TrimTarget, ms: number) => {
+    if (options.canTrim && !options.canTrim()) return
     const { startMs, endMs } = trim()
-    const lengthMs = endMs - startMs
-    if (lengthMs <= 0) return
-    const maxStartMs = Math.max(0, durationMs() - lengthMs)
-    const clamped = Math.round(Math.min(Math.max(0, sourceStartMs), maxStartMs))
-    setTrim({ startMs: clamped, endMs: clamped + lengthMs })
+    let cut: number
+    if (target === "move") {
+      const length = endMs - startMs
+      if (length <= 0) return
+      const maxStart = Math.max(0, durationMs() - length)
+      cut = Math.round(Math.min(Math.max(0, ms), maxStart))
+      setTrim({ startMs: cut, endMs: cut + length })
+    } else {
+      const start = target === "start"
+      cut = Math.round(
+        start
+          ? Math.min(Math.max(0, ms), endMs - MIN_TRIM_MS)
+          : Math.max(Math.min(durationMs(), ms), startMs + MIN_TRIM_MS),
+      )
+      // Merge with queued edits to the other edge in the same frame.
+      setTimeline((current) => ({
+        ...current,
+        trim: { ...current.trim, [start ? "startMs" : "endMs"]: cut },
+      }))
+    }
     player?.pause()
-    setCurrentMs(clamped)
-    player?.seek(clamped / 1000, false)
+    seekPaused(cut)
   }
 
   const resetTrim = () => {
@@ -289,9 +252,8 @@ export function useTrimPlayback(options: {
     togglePlayback,
     stopPlayback,
     handleEnded,
-    handleTrimStartChange,
-    handleTrimEndChange,
-    handleTrimMove,
+    adjustTrim,
+    scrub,
     resetTrim,
   }
 }

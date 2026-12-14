@@ -28,19 +28,15 @@ const (
 // upload gate. Only the user who initiated the upload owns its ticket, so
 // another user's clip answers exactly like a clip that does not exist.
 func (s *Service) withClipUploadTicket(ctx context.Context, clipID, viewerID string, shared bool, lookup ticketLookup, fn func(*Ticket) error) error {
-	gate := s.WithUploadActivityStopped
-	if shared {
-		gate = s.WithUploadActivity
-	}
-	return gate(ctx, clipID, func() error {
-		ticket, err := SelectVideoTicket(ctx, s.pool, clipID, viewerID)
+	return s.deps.Activity.withLock(clipID, shared, func() error {
+		ticket, err := SelectVideoTicket(ctx, s.deps.Pool, clipID, viewerID)
 		if err != nil {
 			return err
 		}
 		if ticket == nil {
 			return httpx.NotFound()
 		}
-		if lookup == lookupUnused && !uploadTicketCanAcceptBytes(ticket.state(), time.Now()) {
+		if lookup == lookupUnused && !ticket.acceptsBytes(time.Now()) {
 			return ticketClosed()
 		}
 		return fn(ticket)
@@ -79,7 +75,7 @@ func (s *Service) WritePart(ctx context.Context, clipID, viewerID string, partNu
 			return httpx.PayloadTooLarge("Upload part exceeded declared size")
 		}
 		tracked := &bodyReader{r: body}
-		_, err = s.storage.Clips.WriteUploadPart(ticket.StorageKey, partNumber, storage.UploadPartSize, ticket.ExpectedBytes, tracked)
+		_, err = s.deps.Storage.Clips.WriteUploadPart(ticket.StorageKey, partNumber, storage.UploadPartSize, ticket.ExpectedBytes, tracked)
 		if err == nil {
 			return nil
 		}
@@ -89,18 +85,18 @@ func (s *Service) WritePart(ctx context.Context, clipID, viewerID string, partNu
 		case httpx.IsTimeout(tracked.err):
 			// The client sent too slowly for the upload deadline
 			// (httpx.Timeouts); the router answers 408.
-			s.log.Info("upload stopped: the client stalled below the minimum upload rate", "clip", clipID, "part", partNumber)
+			s.deps.Logger.Info("upload stopped: the client stalled below the minimum upload rate", "clip", clipID, "part", partNumber)
 			return interrupted()
 		case ctx.Err() != nil || tracked.err != nil:
 			// The client went away mid-stream; nothing reads this answer
 			// and nothing is wrong with the server.
-			s.log.Info("upload stopped: the client disconnected mid-stream", "clip", clipID, "part", partNumber)
+			s.deps.Logger.Info("upload stopped: the client disconnected mid-stream", "clip", clipID, "part", partNumber)
 			return interrupted()
 		case errors.Is(err, storage.ErrPartSizeMismatch):
-			s.log.Warn("upload part was short", "clip", clipID, "part", partNumber)
+			s.deps.Logger.Warn("upload part was short", "clip", clipID, "part", partNumber)
 			return httpx.BadRequest("Upload part did not match declared size")
 		case storage.IsDiskFull(err):
-			s.log.Error("upload rejected, storage is full", "clip", clipID, "err", err)
+			s.deps.Logger.Error("upload rejected, storage is full", "clip", clipID, "err", err)
 			return storageFull()
 		}
 		return httpx.Internal(fmt.Errorf("upload part write failed: %w", err))
@@ -111,22 +107,21 @@ func (s *Service) WritePart(ctx context.Context, clipID, viewerID string, partNu
 // the ticket used. It is idempotent once the exact object exists.
 func (s *Service) CompleteUpload(ctx context.Context, clipID, viewerID string) error {
 	return s.withClipUploadTicket(ctx, clipID, viewerID, false, lookupTerminal, func(ticket *Ticket) error {
-		store := s.storage.Clips
+		store := s.deps.Storage.Clips
 		existing, exists, err := statObject(store, ticket.StorageKey)
 		if err != nil {
 			return err
 		}
-		exact := exists && completedUploadMatches(existing, ticket.ExpectedBytes, ticket.ContentType)
-		if exists && !exact {
-			return httpx.BadRequest("Upload destination contains unexpected bytes")
-		}
-		if exact {
+		if exists {
+			if !ticket.matches(existing) {
+				return httpx.BadRequest("Upload destination contains unexpected bytes")
+			}
 			if ticket.UsedAt == nil {
 				return s.persistCompletedUpload(ctx, ticket.ID)
 			}
 			return nil
 		}
-		if !uploadTicketCanAcceptBytes(ticket.state(), time.Now()) {
+		if !ticket.acceptsBytes(time.Now()) {
 			return ticketClosed()
 		}
 
@@ -135,12 +130,12 @@ func (s *Service) CompleteUpload(ctx context.Context, clipID, viewerID string) e
 			// step failed. Accept only the exact staged object, so a retry
 			// can finish the ownership handoff.
 			recovered, ok, statErr := statObject(store, ticket.StorageKey)
-			if statErr != nil || !ok || !completedUploadMatches(recovered, ticket.ExpectedBytes, ticket.ContentType) {
+			if statErr != nil || !ok || !ticket.matches(recovered) {
 				if storage.IsDiskFull(err) {
-					s.log.Error("upload rejected, storage is full", "clip", clipID, "err", err)
+					s.deps.Logger.Error("upload rejected, storage is full", "clip", clipID, "err", err)
 					return storageFull()
 				}
-				s.log.Error("upload completion failed", "clip", clipID, "err", err)
+				s.deps.Logger.Error("upload completion failed", "clip", clipID, "err", err)
 				return httpx.BadRequest("Upload could not be completed").WithCause(err)
 			}
 		}
@@ -160,20 +155,20 @@ func statObject(store *storage.Store, key string) (storage.Info, bool, error) {
 }
 
 func (s *Service) persistCompletedUpload(ctx context.Context, ticketID string) error {
-	adopted, err := s.markUploadTicketUsedAndExtendDeadline(ctx, ticketID, s.config.Limits().UploadTTLSec, cleanupExpectation{})
+	adopted, err := s.adoptUpload(ctx, ticketID, s.deps.Config.Limits().UploadTTLSec, cleanupExpectation{})
 	if err != nil || adopted {
 		return err
 	}
 	// The compare-and-set lost: the ticket changed after this request read
 	// it. That is still success when the ticket was durably completed
 	// meanwhile.
-	var usedAt *time.Time
-	err = s.pool.QueryRow(ctx, `select used_at from upload_ticket where id = $1`, ticketID).Scan(&usedAt)
-	found := err == nil
-	if err != nil && !db.IsNoRows(err) {
+	var used bool
+	if err := s.deps.Pool.QueryRow(ctx,
+		`select exists (select from upload_ticket where id = $1 and used_at is not null)`, ticketID,
+	).Scan(&used); err != nil {
 		return fmt.Errorf("re-read upload ticket: %w", err)
 	}
-	if !completedUploadPersistenceSatisfied(adopted, usedAt, found) {
+	if !used {
 		return errors.New("completed upload ownership changed")
 	}
 	return nil
@@ -184,7 +179,7 @@ func (s *Service) persistCompletedUpload(ctx context.Context, ticketID string) e
 func (s *Service) CancelUpload(ctx context.Context, clipID, viewerID string) error {
 	return s.withClipUploadTicket(ctx, clipID, viewerID, false, lookupUnused, func(ticket *Ticket) error {
 		var queued int
-		err := db.Tx(ctx, s.pool, func(tx pgx.Tx) error {
+		err := db.Tx(ctx, s.deps.Pool, func(tx pgx.Tx) error {
 			var err error
 			queued, err = deleteUploadTicketWithStorageIntent(ctx, tx, ticket.ID, "upload cancelled")
 			return err
@@ -193,7 +188,7 @@ func (s *Service) CancelUpload(ctx context.Context, clipID, viewerID string) err
 			return err
 		}
 		if queued > 0 {
-			s.storage.Deletions.Wake()
+			s.deps.Storage.Deletions.Wake()
 		}
 		return nil
 	})

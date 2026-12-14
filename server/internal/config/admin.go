@@ -35,35 +35,25 @@ type AdminOIDC struct {
 	ClientSecretSource SecretSource `json:"clientSecretSource"`
 }
 
-// AdminConfigDefaults is what each editable setting resolves to without
-// saved values.
-type AdminConfigDefaults struct {
-	OpenRegistrations   bool               `json:"openRegistrations"`
-	PasskeyEnabled      bool               `json:"passkeyEnabled"`
-	RequireAuthToBrowse bool               `json:"requireAuthToBrowse"`
-	OIDC                AdminOIDC          `json:"oidc"`
-	Limits              Limits             `json:"limits"`
-	UploadLimits        UploadLimits       `json:"uploadLimits"`
-	Appearance          Appearance         `json:"appearance"`
-	Transcoding         Transcoding        `json:"transcoding"`
-	GameIdentification  GameIdentification `json:"gameIdentification"`
+// AdminSettings is the editable part of the admin response. The effective
+// settings and their defaults have exactly the same shape.
+type AdminSettings struct {
+	Auth
+	OIDC               AdminOIDC          `json:"oidc"`
+	Limits             Limits             `json:"limits"`
+	UploadLimits       UploadLimits       `json:"uploadLimits"`
+	Appearance         Appearance         `json:"appearance"`
+	Transcoding        Transcoding        `json:"transcoding"`
+	GameIdentification GameIdentification `json:"gameIdentification"`
 }
 
 // AdminConfig is the getAdminConfig response, and the response of every
 // admin config save.
 type AdminConfig struct {
-	OpenRegistrations   bool                `json:"openRegistrations"`
-	PasskeyEnabled      bool                `json:"passkeyEnabled"`
-	RequireAuthToBrowse bool                `json:"requireAuthToBrowse"`
-	OIDC                AdminOIDC           `json:"oidc"`
-	Limits              Limits              `json:"limits"`
-	UploadLimits        UploadLimits        `json:"uploadLimits"`
-	Storage             Storage             `json:"storage"`
-	Appearance          Appearance          `json:"appearance"`
-	Transcoding         Transcoding         `json:"transcoding"`
-	GameIdentification  GameIdentification  `json:"gameIdentification"`
-	Defaults            AdminConfigDefaults `json:"defaults"`
-	AuthBaseURL         string              `json:"authBaseURL"`
+	AdminSettings
+	Storage     Storage       `json:"storage"`
+	Defaults    AdminSettings `json:"defaults"`
+	AuthBaseURL string        `json:"authBaseURL"`
 }
 
 // AdminConfig builds the admin view of the current settings.
@@ -72,42 +62,32 @@ func (s *Store) AdminConfig() AdminConfig {
 }
 
 func (s *Store) adminConfig(snap *snapshot) AdminConfig {
-	v := snap.values.Clone()
-	d := s.defaults.Clone()
-	source := SecretNone
-	switch {
-	case snap.savedSecret != "":
-		source = SecretFromSettings
-	case s.envSecret != "":
-		source = SecretFromEnvironment
-	}
 	defaultSource := SecretNone
 	if s.envSecret != "" {
 		defaultSource = SecretFromEnvironment
 	}
+	source := defaultSource
+	if snap.savedSecret != "" {
+		source = SecretFromSettings
+	}
 	return AdminConfig{
-		OpenRegistrations:   v.Auth.OpenRegistrations,
-		PasskeyEnabled:      v.Auth.PasskeyEnabled,
-		RequireAuthToBrowse: v.Auth.RequireAuthToBrowse,
-		OIDC:                AdminOIDC{OIDC: v.OIDC, ClientSecretSource: source},
-		Limits:              v.Limits,
-		UploadLimits:        v.UploadLimits,
-		Storage:             s.storage,
-		Appearance:          v.Appearance,
-		Transcoding:         v.Transcoding,
-		GameIdentification:  v.GameIdentification,
-		Defaults: AdminConfigDefaults{
-			OpenRegistrations:   d.Auth.OpenRegistrations,
-			PasskeyEnabled:      d.Auth.PasskeyEnabled,
-			RequireAuthToBrowse: d.Auth.RequireAuthToBrowse,
-			OIDC:                AdminOIDC{OIDC: d.OIDC, ClientSecretSource: defaultSource},
-			Limits:              d.Limits,
-			UploadLimits:        d.UploadLimits,
-			Appearance:          d.Appearance,
-			Transcoding:         d.Transcoding,
-			GameIdentification:  d.GameIdentification,
-		},
-		AuthBaseURL: s.authBaseURL,
+		AdminSettings: adminSettings(snap.values, source),
+		Defaults:      adminSettings(s.defaults, defaultSource),
+		Storage:       s.storage,
+		AuthBaseURL:   s.authBaseURL,
+	}
+}
+
+func adminSettings(values Values, source SecretSource) AdminSettings {
+	v := values.Clone()
+	return AdminSettings{
+		Auth:               v.Auth,
+		OIDC:               AdminOIDC{OIDC: v.OIDC, ClientSecretSource: source},
+		Limits:             v.Limits,
+		UploadLimits:       v.UploadLimits,
+		Appearance:         v.Appearance,
+		Transcoding:        v.Transcoding,
+		GameIdentification: v.GameIdentification,
 	}
 }
 
@@ -183,7 +163,8 @@ func take[T any](is *issues, path string, field httpx.Optional[T], dst *T) {
 	*dst = field.Value
 }
 
-func failed(is issues) error {
+func checkRequest(next sectionValue, is issues) error {
+	next.normalizeAndValidate(&is)
 	if len(is) == 0 {
 		return nil
 	}
@@ -211,8 +192,7 @@ func (s *Store) ReplaceUploadLimits(ctx context.Context, req UploadLimitsRequest
 	take(&is, "avatarMaxBytes", req.AvatarMaxBytes, &next.AvatarMaxBytes)
 	take(&is, "bannerMaxBytes", req.BannerMaxBytes, &next.BannerMaxBytes)
 	take(&is, "gameAssetMaxBytes", req.GameAssetMaxBytes, &next.GameAssetMaxBytes)
-	next, problems := check(next)
-	if err := failed(append(is, problems...)); err != nil {
+	if err := checkRequest(&next, is); err != nil {
 		return AdminConfig{}, err
 	}
 	return s.commit(ctx, SectionUploadLimits, next, nil, nil)
@@ -235,8 +215,7 @@ func (s *Store) ReplaceLimits(ctx context.Context, req LimitsRequest) (AdminConf
 		next.DefaultStorageQuotaBytes = req.DefaultStorageQuotaBytes.Ptr()
 	}
 	take(&is, "uploadTtlSec", req.UploadTTLSec, &next.UploadTTLSec)
-	next, problems := check(next)
-	if err := failed(append(is, problems...)); err != nil {
+	if err := checkRequest(&next, is); err != nil {
 		return AdminConfig{}, err
 	}
 	return s.commit(ctx, SectionLimits, next, nil, nil)
@@ -263,8 +242,7 @@ func (s *Store) UpdateAuth(ctx context.Context, req AuthRequest, lockout Lockout
 	take(&is, "openRegistrations", req.OpenRegistrations, &next.OpenRegistrations)
 	take(&is, "passkeyEnabled", req.PasskeyEnabled, &next.PasskeyEnabled)
 	take(&is, "requireAuthToBrowse", req.RequireAuthToBrowse, &next.RequireAuthToBrowse)
-	next, problems := check(next)
-	if err := failed(append(is, problems...)); err != nil {
+	if err := checkRequest(&next, is); err != nil {
 		return AdminConfig{}, err
 	}
 	methods := SignInMethods{PasskeyEnabled: next.PasskeyEnabled, OIDCUsable: s.OIDCUsable()}
@@ -314,29 +292,20 @@ func (s *Store) ReplaceOIDC(ctx context.Context, req OIDCRequest, lockout Lockou
 	take(&is, "enabled", req.Enabled, &next.Enabled)
 	take(&is, "displayName", req.DisplayName, &next.DisplayName)
 	take(&is, "clientId", req.ClientID, &next.ClientID)
-	for _, field := range []struct {
-		path string
-		in   httpx.Optional[string]
-		dst  *string
-	}{
-		{"issuerUrl", req.IssuerURL, &next.IssuerURL},
-		{"authorizationUrl", req.AuthorizationURL, &next.AuthorizationURL},
-		{"tokenUrl", req.TokenURL, &next.TokenURL},
-		{"userInfoUrl", req.UserInfoURL, &next.UserInfoURL},
-	} {
-		// An empty URL is not "unset" here: the field was sent, and "" is
-		// not a URL.
-		if field.in.Set && !field.in.Null && !isURI(field.in.Value) {
-			is.add(field.path, "Expected a URL")
-			continue
+	// A URL sent as "" is invalid, even though unset URLs are stored as "".
+	takeURL := func(path string, field httpx.Optional[string], dst *string) {
+		if field.Set && !field.Null && !isURI(field.Value) {
+			is.add(path, "Expected a URL")
+			return
 		}
-		take(&is, field.path, field.in, field.dst)
+		take(&is, path, field, dst)
 	}
-	if req.Scopes.Set && !req.Scopes.Null {
-		next.Scopes = slices.Clone(req.Scopes.Value)
-	} else {
-		take(&is, "scopes", req.Scopes, &next.Scopes)
-	}
+	takeURL("issuerUrl", req.IssuerURL, &next.IssuerURL)
+	takeURL("authorizationUrl", req.AuthorizationURL, &next.AuthorizationURL)
+	takeURL("tokenUrl", req.TokenURL, &next.TokenURL)
+	takeURL("userInfoUrl", req.UserInfoURL, &next.UserInfoURL)
+	req.Scopes.Value = slices.Clone(req.Scopes.Value)
+	take(&is, "scopes", req.Scopes, &next.Scopes)
 	take(&is, "allowSignUp", req.AllowSignUp, &next.AllowSignUp)
 	take(&is, "manageUsernames", req.ManageUsernames, &next.ManageUsernames)
 	take(&is, "pkce", req.PKCE, &next.PKCE)
@@ -347,19 +316,14 @@ func (s *Store) ReplaceOIDC(ctx context.Context, req OIDCRequest, lockout Lockou
 	take(&is, "avatarClaim", req.AvatarClaim, &next.AvatarClaim)
 	take(&is, "quotaClaim", req.QuotaClaim, &next.QuotaClaim)
 	take(&is, "roleClaim", req.RoleClaim, &next.RoleClaim)
-	next, problems := check(next)
-	if err := failed(append(is, problems...)); err != nil {
+	if err := checkRequest(&next, is); err != nil {
 		return AdminConfig{}, err
 	}
 
 	saved := s.savedSecretAfter(req.ClientSecret)
-	secretAfter := saved
-	if secretAfter == "" {
-		secretAfter = s.envSecret
-	}
 	methods := SignInMethods{
 		PasskeyEnabled: s.PasskeyEnabled(),
-		OIDCUsable:     next.Enabled && secretAfter != "",
+		OIDCUsable:     next.Enabled && (saved != "" || s.envSecret != ""),
 	}
 	if err := s.checkSignIn(ctx, methods, lockout); err != nil {
 		return AdminConfig{}, err
@@ -430,8 +394,7 @@ func (s *Store) UpdateAppearance(ctx context.Context, req AppearanceRequest) (Ad
 		applyAccent(&is, "accentColors.light", patch.Light, &next.AccentColors.Light)
 		applyAccent(&is, "accentColors.dark", patch.Dark, &next.AccentColors.Dark)
 	}
-	next, problems := check(next)
-	if err := failed(append(is, problems...)); err != nil {
+	if err := checkRequest(&next, is); err != nil {
 		return AdminConfig{}, err
 	}
 	return s.commit(ctx, SectionAppearance, next, nil, nil)
@@ -483,8 +446,7 @@ func (s *Store) UpdateTranscoding(ctx context.Context, req TranscodingRequest, h
 	take(&is, "tiers", req.Tiers, &next.Tiers)
 	// The request owns its slice; the snapshot must not share it.
 	next = next.Clone()
-	next, problems := check(next)
-	if err := failed(append(is, problems...)); err != nil {
+	if err := checkRequest(&next, is); err != nil {
 		return AdminConfig{}, err
 	}
 	var extra func(tx pgx.Tx, resolved Values) error
@@ -522,8 +484,7 @@ func (s *Store) UpdateGameIdentification(ctx context.Context, req GameIdentifica
 		next.URL = req.URL.Ptr()
 	}
 	take(&is, "model", req.Model, &next.Model)
-	next, problems := check(next)
-	if err := failed(append(is, problems...)); err != nil {
+	if err := checkRequest(&next, is); err != nil {
 		return AdminConfig{}, err
 	}
 	return s.commit(ctx, SectionGameIdentification, next, nil, nil)

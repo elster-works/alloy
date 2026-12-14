@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/zekurio/alloy/server/internal/clips"
+	"github.com/zekurio/alloy/server/internal/db"
 	"github.com/zekurio/alloy/server/internal/games"
 	"github.com/zekurio/alloy/server/internal/httpx"
 	"github.com/zekurio/alloy/server/internal/users"
@@ -104,20 +105,12 @@ func (s *Service) FeedChips(ctx context.Context, media, viewerID string, limit i
 		join game g on g.id = k.game_id
 		order by k.interaction desc, k.clip_count desc, g.name, g.id
 		limit ` + w.Arg(limit)
-	rows, err := s.pool.Query(ctx, query, w.Args()...)
+	chips, err := db.Collect(ctx, s.pool, db.Scan(func(c *FeedChip) []any {
+		return []any{&c.ID, &c.SteamGridDBID, &c.Slug, &c.Name, &c.IconURL, &c.LogoURL, &c.Interaction, &c.ClipCount}
+	}),
+		query, w.Args()...)
 	if err != nil {
 		return nil, fmt.Errorf("list feed chips: %w", err)
-	}
-	chips, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (FeedChip, error) {
-		var c FeedChip
-		err := row.Scan(&c.ID, &c.SteamGridDBID, &c.Slug, &c.Name, &c.IconURL, &c.LogoURL, &c.Interaction, &c.ClipCount)
-		return c, err
-	})
-	if err != nil {
-		return nil, fmt.Errorf("list feed chips: %w", err)
-	}
-	if chips == nil {
-		chips = []FeedChip{}
 	}
 	return chips, nil
 }
@@ -138,7 +131,7 @@ func (s *Service) TagSuggestions(ctx context.Context, rawPrefix string) ([]strin
 	// "_" survives canonicalising and is a LIKE wildcard, so it is escaped.
 	// (clip_id, tag) is the key of clip_tag, so count(*) counts clips.
 	w.And(`t.tag like ` + w.Arg(games.EscapeLike(prefix)+"%") + ` escape '\'`)
-	rows, err := s.pool.Query(ctx,
+	tags, err := db.Collect(ctx, s.pool, pgx.RowTo[string],
 		`select t.tag
 		 from clip_tag t
 		 join clip c on c.id = t.clip_id
@@ -149,13 +142,6 @@ func (s *Service) TagSuggestions(ctx context.Context, rawPrefix string) ([]strin
 		 limit `+fmt.Sprint(tagSuggestionLimit), w.Args()...)
 	if err != nil {
 		return nil, fmt.Errorf("suggest tags: %w", err)
-	}
-	tags, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return nil, fmt.Errorf("suggest tags: %w", err)
-	}
-	if tags == nil {
-		tags = []string{}
 	}
 	return tags, nil
 }
@@ -187,7 +173,15 @@ func (s *Service) TagGames(ctx context.Context, tag string) (*TagGames, error) {
 	var w clips.Where
 	clips.PublicListing(&w, clips.MediaVideo)
 	w.And("t.tag = " + w.Arg(tag))
-	rows, err := s.pool.Query(ctx,
+	out := &TagGames{Items: []games.ListItem{}}
+	var ref games.RefRow
+	var count int
+	err := db.ForEach(ctx, s.pool, append(ref.ScanTargets(), &count, &out.ClipCount), func() {
+		// The group of clips without a game only feeds the total.
+		if r := ref.Ref(); r != nil {
+			out.Items = append(out.Items, games.ListItem{Ref: *r, ClipCount: count})
+		}
+	},
 		`with per_game as (
 			select c.game_id, count(*)::int as clip_count
 			from clip_tag t
@@ -201,23 +195,6 @@ func (s *Service) TagGames(ctx context.Context, tag string) (*TagGames, error) {
 		 left join game g on g.id = k.game_id
 		 order by k.clip_count desc, g.name, g.id`, w.Args()...)
 	if err != nil {
-		return nil, fmt.Errorf("list tag games: %w", err)
-	}
-	defer rows.Close()
-	out := &TagGames{Items: []games.ListItem{}}
-	for rows.Next() {
-		var ref games.RefRow
-		var count, total int
-		if err := rows.Scan(append(ref.ScanTargets(), &count, &total)...); err != nil {
-			return nil, fmt.Errorf("scan tag game: %w", err)
-		}
-		out.ClipCount = total
-		// The group of clips without a game only feeds the total.
-		if r := ref.Ref(); r != nil {
-			out.Items = append(out.Items, games.ListItem{Ref: *r, ClipCount: count})
-		}
-	}
-	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("list tag games: %w", err)
 	}
 	return out, nil
@@ -241,56 +218,45 @@ type SearchResults struct {
 // (trimmed, non-empty) as a case-insensitive substring, at most limit of
 // each. The lookups run concurrently on the pool: the clip, user and local
 // game statements, and SteamGridDB autocomplete followed by one statement
-// keeping its hits that have visible clips (and one loading their rows when
-// there are any). A SteamGridDB failure only drops its part. Results do not
-// depend on the viewer.
+// loading its hits with visible clips. A SteamGridDB failure only drops its
+// part. Results do not depend on the viewer.
 func (s *Service) Search(ctx context.Context, q string, limit int) (*SearchResults, error) {
 	pattern := "%" + games.EscapeLike(q) + "%"
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
 
 	var (
 		wg                   sync.WaitGroup
 		out                  SearchResults
 		upstreamGames, local []games.ListItem
-		errMu                sync.Mutex
-		firstErr             error
 	)
-	fail := func(err error) {
-		errMu.Lock()
-		defer errMu.Unlock()
-		if firstErr == nil {
-			firstErr = err
-			cancel()
-		}
-	}
 	wg.Go(func() {
 		var err error
 		if out.Clips, err = s.searchClips(ctx, pattern, limit); err != nil {
-			fail(err)
+			cancel(err)
 		}
 	})
 	wg.Go(func() {
 		var err error
 		if out.Users, err = s.searchUsers(ctx, pattern, limit); err != nil {
-			fail(err)
+			cancel(err)
 		}
 	})
 	wg.Go(func() {
 		var err error
 		if local, err = s.searchLocalGames(ctx, pattern, limit); err != nil {
-			fail(err)
+			cancel(err)
 		}
 	})
 	wg.Go(func() {
 		var err error
 		if upstreamGames, err = s.searchSteamGridDBGames(ctx, q, limit); err != nil {
-			fail(err)
+			cancel(err)
 		}
 	})
 	wg.Wait()
-	if firstErr != nil {
-		return nil, firstErr
+	if err := context.Cause(ctx); err != nil {
+		return nil, err
 	}
 	out.Games = mergeGames(upstreamGames, local, limit)
 	return &out, nil
@@ -321,11 +287,7 @@ func (s *Service) searchClips(ctx context.Context, pattern string, limit int) ([
 		if len(ids) >= limit {
 			break
 		}
-		rows, err := s.pool.Query(ctx, tier, searchPlans, pattern, limit-len(ids))
-		if err != nil {
-			return nil, fmt.Errorf("search clips: %w", err)
-		}
-		found, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		found, err := db.Collect(ctx, s.pool, pgx.RowTo[string], tier, searchPlans, pattern, limit-len(ids))
 		if err != nil {
 			return nil, fmt.Errorf("search clips: %w", err)
 		}
@@ -403,7 +365,9 @@ var clipSearchTiers = [4]string{
 // searchUsers matches enabled users by username, most ready public clips
 // first. Blocks are not applied and the viewer is not excluded.
 func (s *Service) searchUsers(ctx context.Context, pattern string, limit int) ([]UserListItem, error) {
-	rows, err := s.pool.Query(ctx,
+	out, err := db.Collect(ctx, s.pool, db.Scan(func(u *UserListItem) []any {
+		return append(u.ScanTargets(), &u.CreatedAt, &u.ClipCount)
+	}),
 		`select `+users.SummaryColumns+`, u.created_at,
 			(select count(*)::int from clip c
 			 where c.author_id = u.id and c.status = 'ready' and c.privacy = 'public') as clip_count
@@ -413,17 +377,6 @@ func (s *Service) searchUsers(ctx context.Context, pattern string, limit int) ([
 		 limit $2`, searchPlans, pattern, limit)
 	if err != nil {
 		return nil, fmt.Errorf("search users: %w", err)
-	}
-	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (UserListItem, error) {
-		var u UserListItem
-		err := row.Scan(append(u.ScanTargets(), &u.CreatedAt, &u.ClipCount)...)
-		return u, err
-	})
-	if err != nil {
-		return nil, fmt.Errorf("search users: %w", err)
-	}
-	if out == nil {
-		out = []UserListItem{}
 	}
 	return out, nil
 }
@@ -451,7 +404,8 @@ var visibleVideoClips = func() string {
 // a clip's snapshot is its game's name, so that second part finds nothing
 // and costs one index probe per pair.
 func (s *Service) searchLocalGames(ctx context.Context, pattern string, limit int) ([]games.ListItem, error) {
-	rows, err := s.pool.Query(ctx,
+	listedVideoClips := games.CountedClipConditions(games.MediaVideo)
+	items, err := db.Collect(ctx, s.pool, games.ScanListItem,
 		`with recursive matched as materialized (
 			select g.id from game g where g.name ilike $1 or g.slug ilike $1
 		 ), pairs(game_id, game) as (
@@ -491,20 +445,11 @@ func (s *Service) searchLocalGames(ctx context.Context, pattern string, limit in
 	if err != nil {
 		return nil, fmt.Errorf("search local games: %w", err)
 	}
-	return collectListItems(rows)
+	return items, nil
 }
 
-// listedVideoClips is visibleVideoClips over clip c alone: the author
-// test is an anti-join against the (few) disabled users instead of a join
-// to "user", so counts can come from clip_listed_game_idx without reading
-// clip rows. Every clip has an author, so the two agree.
-const listedVideoClips = `c.media_kind = 'video' and c.status = 'ready' and c.privacy = 'public'
-	and c.author_id not in (select du.id from "user" du where du.disabled_at is not null)`
-
-// searchSteamGridDBGames keeps SteamGridDB's ranked autocomplete hits that
-// the catalogue has with visible clips, in SteamGridDB's order. An upstream
-// failure is logged and yields nothing; only a database error fails. Two
-// statements when there are hits, one when none has visible clips.
+// searchSteamGridDBGames keeps SteamGridDB's ranked hits in order. Only a
+// database error fails the search.
 func (s *Service) searchSteamGridDBGames(ctx context.Context, q string, limit int) ([]games.ListItem, error) {
 	results, err := s.games.SearchSteamGridDB(ctx, q)
 	if err != nil {
@@ -521,80 +466,20 @@ func (s *Service) searchSteamGridDBGames(ctx context.Context, q string, limit in
 	for i, result := range results {
 		ids[i] = result.ID
 	}
-	type hit struct {
-		gameID    string
-		clipCount int
-	}
-	rows, err := s.pool.Query(ctx,
-		`select g.steamgriddb_id, g.id, count(*)::int
-		 from game g
-		 join clip c on c.game_id = g.id
-		 join "user" u on u.id = c.author_id
-		 where g.steamgriddb_id = any($1) and `+visibleVideoClips+`
-		 group by g.id`, ids)
-	if err != nil {
-		return nil, fmt.Errorf("count SteamGridDB search games: %w", err)
-	}
-	hits := map[int32]hit{}
-	var gameIDs []string
-	for rows.Next() {
-		var steamgriddbID int32
-		var h hit
-		if err := rows.Scan(&steamgriddbID, &h.gameID, &h.clipCount); err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("scan SteamGridDB search game: %w", err)
-		}
-		hits[steamgriddbID] = h
-		gameIDs = append(gameIDs, h.gameID)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("count SteamGridDB search games: %w", err)
-	}
-	if len(hits) == 0 {
-		return nil, nil
-	}
-	// The refs come through the catalogue rather than the count query so a
-	// hit whose 7-day refresh is due starts one in the background. It costs
-	// a statement only when SteamGridDB found games with visible clips.
-	refs, err := s.games.GetByIDs(ctx, gameIDs)
+	hits, err := s.games.ListedBySteamGridDBIDs(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]games.ListItem, 0, min(limit, len(hits)))
-	for _, result := range results {
-		h, ok := hits[result.ID]
-		if !ok {
-			continue
-		}
-		ref, ok := refs[h.gameID]
-		if !ok {
-			continue
-		}
-		out = append(out, games.ListItem{Ref: ref, ClipCount: h.clipCount})
-		if len(out) >= limit {
-			break
+	for _, id := range ids {
+		if hit, ok := hits[id]; ok {
+			out = append(out, hit)
+			if len(out) == limit {
+				break
+			}
 		}
 	}
 	return out, nil
-}
-
-func collectListItems(rows pgx.Rows) ([]games.ListItem, error) {
-	defer rows.Close()
-	items := []games.ListItem{}
-	for rows.Next() {
-		var ref games.RefRow
-		var item games.ListItem
-		if err := rows.Scan(append(ref.ScanTargets(), &item.ClipCount)...); err != nil {
-			return nil, fmt.Errorf("scan game: %w", err)
-		}
-		item.Ref = *ref.Ref()
-		items = append(items, item)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list games: %w", err)
-	}
-	return items, nil
 }
 
 // mergeGames concatenates the SteamGridDB hits and the local matches,

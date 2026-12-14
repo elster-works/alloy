@@ -1,19 +1,6 @@
-import {
-  finiteMediaDuration,
-  playbackDuration,
-  toPlaybackTime,
-} from "./video-player-timeline"
-import type { MediaPlaybackRange } from "./video-player-types"
+import type { PlaybackClock } from "./video-player-timeline"
 
 type PlayedRange = { start: number; end: number }
-
-type PlaybackSample = {
-  identity: string
-  played: TimeRanges
-  mediaDuration: number
-  playbackRange?: MediaPlaybackRange
-  durationHint?: number
-}
 
 // Keep watched portions on the clip's timeline across quality switches.
 // The browser's played ranges exclude seeks, pauses, and buffering; merging
@@ -23,36 +10,25 @@ export function createPlayThresholdTracker() {
   let watched: PlayedRange[] = []
   let fired = false
 
-  return (sample: PlaybackSample): boolean => {
-    if (identity !== sample.identity) {
-      identity = sample.identity
+  return (
+    source: string,
+    played: TimeRanges,
+    clock: PlaybackClock,
+  ): boolean => {
+    if (identity !== source) {
+      identity = source
       watched = []
       fired = false
     }
     if (fired) return false
 
-    const mediaDuration = finiteMediaDuration(sample.mediaDuration)
-    const duration = playbackDuration(
-      mediaDuration,
-      sample.playbackRange,
-      sample.durationHint,
-    )
+    const { duration, clamp } = clock
     if (!Number.isFinite(duration) || duration <= 0) return false
 
     const ranges = [...watched]
-    for (let i = 0; i < sample.played.length; i++) {
-      const start = toPlaybackTime(
-        sample.played.start(i),
-        mediaDuration,
-        sample.playbackRange,
-        sample.durationHint,
-      )
-      const end = toPlaybackTime(
-        sample.played.end(i),
-        mediaDuration,
-        sample.playbackRange,
-        sample.durationHint,
-      )
+    for (let i = 0; i < played.length; i++) {
+      const start = clamp(played.start(i))
+      const end = clamp(played.end(i))
       if (end > start) ranges.push({ start, end })
     }
     ranges.sort((a, b) => a.start - b.start)
@@ -62,7 +38,7 @@ export function createPlayThresholdTracker() {
       if (previous && range.start <= previous.end) {
         previous.end = Math.max(previous.end, range.end)
       } else {
-        watched.push({ ...range })
+        watched.push(range)
       }
     }
 

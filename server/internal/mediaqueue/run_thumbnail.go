@@ -9,13 +9,13 @@ import (
 // runThumbnailBackfill gives a ready clip whose media is current the poster
 // it lacks.
 func (q *Queue) runThumbnailBackfill(ctx context.Context, claim *Claim) error {
-	id, runID, row := claim.ID, claim.RunID, &claim.Row
+	id, row := claim.ID, &claim.Row
 	return q.withRunWorkspace(ctx, claim, "thumbnail", func(w *runWorkspace) error {
 		mediaPath, durationMs, err := q.materializeEffectiveMedia(ctx, claim, w.workDir)
 		if err != nil {
 			return err
 		}
-		if err := q.ensureStillPresent(ctx, id, runID); err != nil {
+		if err := q.ensureStillPresent(ctx, claim); err != nil {
 			return err
 		}
 		outcome, poster, err := q.extractPosterBestEffort(ctx, mediaPath, w.workDir, durationMs)
@@ -26,17 +26,17 @@ func (q *Queue) runThumbnailBackfill(ctx context.Context, claim *Claim) error {
 		case posterTransientError:
 			return errors.New("Thumbnail extraction failed transiently")
 		case posterPermanentEmpty:
-			return abortUnless(q.commitThumbFailed(ctx, id, runID, claim.completion()))
+			return abortUnless(q.finishThumbnailBackfill(ctx, claim, true))
 		}
 		thumb, err := q.publishRunThumbnail(ctx, claim, w, poster)
 		if err != nil {
 			return err
 		}
-		if err := abortUnless(q.commitThumb(ctx, id, runID, thumb)); err != nil {
+		if err := abortUnless(q.commitThumb(ctx, claim, thumb)); err != nil {
 			return err
 		}
 		w.retain(thumb.ThumbKey)
-		if err := abortUnless(q.finishThumbnailBackfill(ctx, id, runID, claim.completion())); err != nil {
+		if err := abortUnless(q.finishThumbnailBackfill(ctx, claim, false)); err != nil {
 			return err
 		}
 		q.hub.PublishUpsert(ctx, row.AuthorID, id)
@@ -48,7 +48,7 @@ func (q *Queue) runThumbnailBackfill(ctx context.Context, claim *Claim) error {
 // or the source when the clip is not trimmed.
 func (q *Queue) materializeEffectiveMedia(ctx context.Context, claim *Claim, workDir string) (string, int64, error) {
 	row := &claim.Row
-	if err := abortUnless(q.commitStage(ctx, claim.ID, claim.RunID, "downloading", nil)); err != nil {
+	if err := abortUnless(q.commitStage(ctx, claim, "downloading", nil)); err != nil {
 		return "", 0, err
 	}
 	if row.CutKey != nil {

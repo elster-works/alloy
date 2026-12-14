@@ -5,7 +5,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zekurio/alloy/server/internal/identity/identitytest"
 	"github.com/zekurio/alloy/server/internal/spectest"
+	"github.com/zekurio/alloy/server/internal/testutil"
 )
 
 func TestRecoveryKey(t *testing.T) {
@@ -60,26 +62,23 @@ func TestRecoveryKey(t *testing.T) {
 	}
 
 	// Listed regardless, refused to rotate while passkeys are off.
-	f.settings.set(func(s *fakeSettings) { s.passkeyEnabled = false })
+	f.settings.SetPasskeys(false)
 	status(t)
 	res := m.client.Do("POST", "/api/v1/me/recovery-key", nil)
-	expectCode(t, spectest.Check(t, res, "rotateMyRecoveryKey"), 400, "passkeys_disabled")
+	spectest.Check(t, res, "rotateMyRecoveryKey").ExpectError(t, 400, "passkeys_disabled")
 
-	expectCode(t, spectest.Check(t, f.anon.Get("/api/v1/me/recovery-key"), "getMyRecoveryKey"), 401, "unauthorized")
-	expectCode(t, spectest.Check(t, f.anon.Do("POST", "/api/v1/me/recovery-key", nil), "rotateMyRecoveryKey"), 401, "unauthorized")
+	spectest.Check(t, f.Client.Get("/api/v1/me/recovery-key"), "getMyRecoveryKey").ExpectError(t, 401, "unauthorized")
+	spectest.Check(t, f.Client.Do("POST", "/api/v1/me/recovery-key", nil), "rotateMyRecoveryKey").ExpectError(t, 401, "unauthorized")
 }
 
 type linkedAccount struct {
-	ID        string `json:"id"`
 	AccountID string `json:"accountId"`
 }
 
 func (m member) linkedAccounts(t *testing.T) []linkedAccount {
 	t.Helper()
 	res := spectest.Check(t, m.client.Get("/api/v1/me/accounts").Expect(t, 200), "listMyLinkedAccounts")
-	var body struct{ Items []linkedAccount }
-	res.JSON(t, &body)
-	return body.Items
+	return testutil.ReadItems[linkedAccount](t, res)
 }
 
 func TestListMyLinkedAccounts(t *testing.T) {
@@ -96,12 +95,12 @@ func TestListMyLinkedAccounts(t *testing.T) {
 	if len(got) != 2 || got[0].AccountID != "first" || got[1].AccountID != "second" {
 		t.Fatalf("accounts %+v", got)
 	}
-	expectCode(t, spectest.Check(t, f.anon.Get("/api/v1/me/accounts"), "listMyLinkedAccounts"), 401, "unauthorized")
+	spectest.Check(t, f.Client.Get("/api/v1/me/accounts"), "listMyLinkedAccounts").ExpectError(t, 401, "unauthorized")
 }
 
 func TestUnlinkMyAccount(t *testing.T) {
 	f := newFixture(t)
-	f.settings.set(func(s *fakeSettings) { s.oidcUsable = true })
+	f.settings.Update(func(s *identitytest.Values) { s.OIDC.Enabled = true })
 	m := f.member()
 	accountID := "user|42 /x"
 	f.link(m.user.ID, accountID)
@@ -109,16 +108,16 @@ func TestUnlinkMyAccount(t *testing.T) {
 
 	// The only sign-in method stays. The check runs before the existence
 	// check, so a user with no method is refused even for an unknown id.
-	expectCode(t, spectest.Check(t, m.client.Do("DELETE", path, nil), "unlinkMyAccount"), 400, "last_sign_in_method")
-	expectCode(t, spectest.Check(t, f.member().client.Do("DELETE", "/api/v1/me/accounts/unknown", nil), "unlinkMyAccount"), 400, "last_sign_in_method")
+	spectest.Check(t, m.client.Do("DELETE", path, nil), "unlinkMyAccount").ExpectError(t, 400, "last_sign_in_method")
+	spectest.Check(t, f.member().client.Do("DELETE", "/api/v1/me/accounts/unknown", nil), "unlinkMyAccount").ExpectError(t, 400, "last_sign_in_method")
 	// A passkey counts only while passkeys are on.
 	f.storedPasskey(m.user.ID)
-	f.settings.set(func(s *fakeSettings) { s.passkeyEnabled = false })
-	expectCode(t, spectest.Check(t, m.client.Do("DELETE", path, nil), "unlinkMyAccount"), 400, "last_sign_in_method")
-	f.settings.set(func(s *fakeSettings) { s.passkeyEnabled = true })
+	f.settings.SetPasskeys(false)
+	spectest.Check(t, m.client.Do("DELETE", path, nil), "unlinkMyAccount").ExpectError(t, 400, "last_sign_in_method")
+	f.settings.SetPasskeys(true)
 
-	expectCode(t, spectest.Check(t, m.client.Do("DELETE", "/api/v1/me/accounts/unknown", nil), "unlinkMyAccount"), 404, "not_found")
-	expectCode(t, spectest.Check(t, m.client.Do("DELETE", "/api/v1/me/accounts/%20%09", nil), "unlinkMyAccount"), 400, "validation_failed")
+	spectest.Check(t, m.client.Do("DELETE", "/api/v1/me/accounts/unknown", nil), "unlinkMyAccount").ExpectError(t, 404, "not_found")
+	spectest.Check(t, m.client.Do("DELETE", "/api/v1/me/accounts/%20%09", nil), "unlinkMyAccount").ExpectError(t, 400, "validation_failed")
 
 	// Surrounding whitespace is trimmed.
 	res := m.client.Do("DELETE", "/api/v1/me/accounts/"+url.PathEscape("  "+accountID+" "), nil)
@@ -130,10 +129,10 @@ func TestUnlinkMyAccount(t *testing.T) {
 	// Another user's identity is not found and stays linked.
 	other := f.member()
 	f.link(other.user.ID, "theirs")
-	expectCode(t, spectest.Check(t, m.client.Do("DELETE", "/api/v1/me/accounts/theirs", nil), "unlinkMyAccount"), 404, "not_found")
+	spectest.Check(t, m.client.Do("DELETE", "/api/v1/me/accounts/theirs", nil), "unlinkMyAccount").ExpectError(t, 404, "not_found")
 	if got := other.linkedAccounts(t); len(got) != 1 {
 		t.Fatalf("other's accounts %+v", got)
 	}
 
-	expectCode(t, spectest.Check(t, f.anon.Do("DELETE", path, nil), "unlinkMyAccount"), 401, "unauthorized")
+	spectest.Check(t, f.Client.Do("DELETE", path, nil), "unlinkMyAccount").ExpectError(t, 401, "unauthorized")
 }

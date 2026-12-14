@@ -36,12 +36,9 @@ _Schema = TypeVar("_Schema", bound=BaseModel)
 
 def select_execution_providers() -> list[str]:
     """Return available ONNX Runtime execution providers in priority order."""
-    available = set(ort.get_available_providers())
+    available = ort.get_available_providers()
     selected = [provider for provider in PREFERRED_PROVIDERS if provider in available]
-    if selected:
-        return selected
-    fallback = list(ort.get_available_providers())
-    return fallback if fallback else ["CPUExecutionProvider"]
+    return selected or available or ["CPUExecutionProvider"]
 
 
 def _read_bundle_file(model_dir: Path, filename: str, schema: type[_Schema]) -> _Schema:
@@ -68,7 +65,9 @@ def read_bundle_metadata(model_dir: Path) -> tuple[ModelConfig, list[LabelEntry]
     config = _read_bundle_file(model_dir, "model_config.json", ModelConfig)
     labels_file = _read_bundle_file(model_dir, "labels.json", LabelsFile)
     labels = sorted(labels_file.labels, key=lambda entry: entry.index)
-    if [entry.index for entry in labels] != list(range(config.num_classes)):
+    if len(labels) != config.num_classes or any(
+        entry.index != i for i, entry in enumerate(labels)
+    ):
         raise InvalidBundleError(
             model_dir,
             f"labels.json: the indices are not exactly 0..{config.num_classes - 1} "
@@ -94,10 +93,9 @@ class GameClassifier:
 
         self.config, self.labels = read_bundle_metadata(model_dir)
 
-        self._mean = np.array(self.config.mean, dtype=np.float32).reshape(1, 1, 3)
-        self._std = np.array(self.config.std, dtype=np.float32).reshape(1, 1, 3)
+        self._mean = np.array(self.config.mean, dtype=np.float32)
+        self._std = np.array(self.config.std, dtype=np.float32)
         self._resample = INTERPOLATION_MAP[self.config.interpolation]
-        self._target_height, self._target_width = self.config.input_size
 
         sess_options = ort.SessionOptions()
         sess_options.inter_op_num_threads = inter_op_threads
@@ -121,11 +119,13 @@ class GameClassifier:
         output_names = {item.name for item in self._session.get_outputs()}
         if "pixel_values" not in input_names:
             raise InvalidBundleError(
-                model_dir, f"ONNX model is missing expected input 'pixel_values'; found {sorted(input_names)}"
+                model_dir,
+                f"ONNX model is missing expected input 'pixel_values'; found {sorted(input_names)}",
             )
         if "logits" not in output_names:
             raise InvalidBundleError(
-                model_dir, f"ONNX model is missing expected output 'logits'; found {sorted(output_names)}"
+                model_dir,
+                f"ONNX model is missing expected output 'logits'; found {sorted(output_names)}",
             )
 
     def close(self) -> None:
@@ -145,22 +145,21 @@ class GameClassifier:
                     raise InvalidImageError(
                         f"Unsupported image format '{img_format or 'unknown'}'. Expected JPEG, PNG, or WebP."
                     )
-                opened.load()
-                oriented = ImageOps.exif_transpose(opened)
-                rgb = oriented.convert("RGB") if oriented.mode != "RGB" else oriented
-                resized = self._resize(rgb)
-                arr = np.asarray(resized, dtype=np.float32) / 255.0
+                ImageOps.exif_transpose(opened, in_place=True)
+                rgb = opened if opened.mode == "RGB" else opened.convert("RGB")
+                pixels = np.array(self._resize(rgb), dtype=np.float32)
         except InvalidImageError:
             raise
         except (UnidentifiedImageError, OSError, ValueError) as exc:
             raise InvalidImageError(f"Could not decode image: {exc}") from exc
 
-        normalized = (arr - self._mean) / self._std
-        return np.transpose(normalized, (2, 0, 1))
+        pixels /= 255.0
+        pixels -= self._mean
+        pixels /= self._std
+        return pixels.transpose(2, 0, 1)
 
     def _resize(self, img: Image.Image) -> Image.Image:
-        target_w = self._target_width
-        target_h = self._target_height
+        target_h, target_w = self.config.input_size
         if self.config.resize_mode == "direct":
             return img.resize((target_w, target_h), resample=self._resample)
 
@@ -169,9 +168,7 @@ class GameClassifier:
         new_h = max(1, round(img.height * scale))
         fitted = img.resize((new_w, new_h), resample=self._resample)
         canvas = Image.new("RGB", (target_w, target_h), (0, 0, 0))
-        pad_x = (target_w - new_w) // 2
-        pad_y = (target_h - new_h) // 2
-        canvas.paste(fitted, (pad_x, pad_y))
+        canvas.paste(fitted, ((target_w - new_w) // 2, (target_h - new_h) // 2))
         return canvas
 
     def predict(
@@ -189,40 +186,39 @@ class GameClassifier:
         if session is None:
             raise RuntimeError("Model session has been unloaded.")
 
-        tensors = [self.preprocess_image(frame) for frame in frames]
-        batch = np.ascontiguousarray(np.stack(tensors, axis=0), dtype=np.float32)
-
-        outputs = session.run(["logits"], {"pixel_values": batch})
-
-        logits = np.asarray(outputs[0], dtype=np.float64)
+        # Size one contiguous ONNX input from the first decoded frame.
+        first = self.preprocess_image(frames[0])
+        batch = np.empty((len(frames), *first.shape), dtype=first.dtype)
+        batch[0] = first
+        for i in range(1, len(frames)):
+            batch[i] = self.preprocess_image(frames[i])
+        (output,) = session.run(["logits"], {"pixel_values": batch})
+        logits = np.asarray(output, dtype=np.float64)
         if logits.ndim != 2 or logits.shape[1] != self.config.num_classes:
             raise RuntimeError(
                 f"Unexpected logits shape {logits.shape}; expected ({len(frames)}, {self.config.num_classes})"
             )
 
-        mean_logits = logits.mean(axis=0)
-        temperature = float(self.config.temperature)
-        scaled = mean_logits / temperature
+        temperature = self.config.temperature
+        scaled = logits.mean(axis=0) / temperature
         max_scaled = float(np.max(scaled))
         exp_scaled = np.exp(scaled - max_scaled)
         sum_exp = float(np.sum(exp_scaled))
-        logsumexp = max_scaled + float(np.log(sum_exp))
-        energy = -temperature * logsumexp
+        energy = -temperature * (max_scaled + float(np.log(sum_exp)))
         probs = exp_scaled / sum_exp
 
-        top1_prob = float(np.max(probs))
-        is_ood = bool(
-            (top1_prob < self.config.confidence_threshold)
-            or (energy > self.config.ood_energy_threshold)
+        is_ood = (
+            float(np.max(probs)) < self.config.confidence_threshold
+            or energy > self.config.ood_energy_threshold
         )
 
         ranked_indices = np.argsort(-probs)[:top_k]
         predictions: list[dict[str, Any]] = []
         for idx in ranked_indices:
-            score = float(probs[int(idx)])
+            score = float(probs[idx])
             if score < min_score:
                 continue
-            label = self.labels[int(idx)]
+            label = self.labels[idx]
             predictions.append(
                 {
                     "slug": label.slug,
@@ -237,6 +233,6 @@ class GameClassifier:
             "modelName": model_name,
             "framesProcessed": len(frames),
             "isOutOfDistribution": is_ood,
-            "oodScore": round(float(energy), 6),
+            "oodScore": round(energy, 6),
             "predictions": predictions,
         }

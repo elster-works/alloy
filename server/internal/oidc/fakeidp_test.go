@@ -218,6 +218,17 @@ func sleepOrDone(r *http.Request, d time.Duration) {
 	}
 }
 
+// A nil override removes the field so tests can model incomplete responses.
+func applyOverrides(fields, overrides map[string]any) {
+	for k, v := range overrides {
+		if v == nil {
+			delete(fields, k)
+		} else {
+			fields[k] = v
+		}
+	}
+}
+
 func (idp *fakeIdP) discovery(w http.ResponseWriter, r *http.Request) {
 	idp.discoveryHits.Add(1)
 	cfg := idp.config()
@@ -237,13 +248,7 @@ func (idp *fakeIdP) discovery(w http.ResponseWriter, r *http.Request) {
 		"jwks_uri":                              base + "/jwks",
 		"id_token_signing_alg_values_supported": []string{"RS256", "PS256", "ES256", "EdDSA", "HS256"},
 	}
-	for k, v := range cfg.discovery {
-		if v == nil {
-			delete(doc, k)
-		} else {
-			doc[k] = v
-		}
-	}
+	applyOverrides(doc, cfg.discovery)
 	writeJSON(w, 200, doc)
 }
 
@@ -264,13 +269,7 @@ func (idp *fakeIdP) idToken(cfg idpConfig) string {
 		"alloy_role":  []any{"user", "Admin"},
 		"alloy_quota": "2.5",
 	}
-	for k, v := range cfg.idClaims {
-		if v == nil {
-			delete(claims, k)
-		} else {
-			claims[k] = v
-		}
-	}
+	applyOverrides(claims, cfg.idClaims)
 	return signJWT(idp.t, cfg.idHeader, claims, cfg.idKey)
 }
 
@@ -316,13 +315,7 @@ func (idp *fakeIdP) token(w http.ResponseWriter, r *http.Request) {
 	if !cfg.noIDToken {
 		body["id_token"] = idp.idToken(cfg)
 	}
-	for k, v := range cfg.token {
-		if v == nil {
-			delete(body, k)
-		} else {
-			body[k] = v
-		}
-	}
+	applyOverrides(body, cfg.token)
 	writeJSON(w, 200, body)
 }
 

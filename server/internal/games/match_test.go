@@ -14,32 +14,32 @@ func TestMatchNames(t *testing.T) {
 	viewer := testutil.CreateUser(t, env.pool, testutil.UserOptions{Username: "viewer"})
 	other := testutil.CreateUser(t, env.pool, testutil.UserOptions{Username: "other"})
 
-	hollow := insertGame(t, env.pool, "Hollow Knight", "hollow-knight", int32p(1))
-	doom := insertGame(t, env.pool, "DOOM Eternal®", "doom-eternal", int32p(3))
+	hollow := insertGame(t, env.pool, "Hollow Knight", "hollow-knight", new(int32(1)))
+	doom := insertGame(t, env.pool, "DOOM Eternal®", "doom-eternal", new(int32(3)))
 	// An exact name beats a normalized one, whatever their clip counts.
 	clips(t, env.pool, 3, clipSpec{author: other.ID, game: insertGame(t, env.pool, "Half-Life", "half-life", nil)})
 	halfLife := insertGame(t, env.pool, "Half_Life", "half-life-variant", nil)
 	// Two games named "Portal": the viewer's own clip decides, and without a
 	// viewer the more clipped one.
-	portalA := insertGame(t, env.pool, "Portal", "portal", int32p(10))
-	portalB := insertGame(t, env.pool, "Portal", "portal-variant", int32p(11))
+	portalA := insertGame(t, env.pool, "Portal", "portal", new(int32(10)))
+	portalB := insertGame(t, env.pool, "Portal", "portal-variant", new(int32(11)))
 	clips(t, env.pool, 5, clipSpec{author: other.ID, game: portalA})
 	insertClip(t, env.pool, clipSpec{author: viewer.ID, game: portalB})
 	// Known to the catalogue under another name: found through SteamGridDB,
 	// with the row's own artwork.
-	mustExec(t, env.pool, `insert into game (steamgriddb_id, source, name, slug, icon_url)
+	testutil.Exec(t, env.pool, `insert into game (steamgriddb_id, source, name, slug, icon_url)
 		values (40, 'steamgriddb', 'CS2 (2023)', 'cs2', 'https://cdn.example/cs2.png')`)
 
-	env.fake.data("/search/autocomplete/Counter-Strike%202", `[{"id":41,"name":"Counter-Strike"},{"id":40,"name":"CS2"}]`)
-	env.fake.data("/search/autocomplete/Celeste", `[
+	env.fake.Data("/search/autocomplete/Counter-Strike%202", `[{"id":41,"name":"Counter-Strike"},{"id":40,"name":"CS2"}]`)
+	env.fake.Data("/search/autocomplete/Celeste", `[
 		{"id":21,"name":"Celeste Classic"},
 		{"id":20,"name":"Celeste","release_date":1516838400,"types":["game"],"verified":true}]`)
-	env.fake.data("/icons/game/20", `[{"id":1,"url":"https://cdn2.steamgriddb.com/icon/celeste.png"}]`)
-	env.fake.data("/search/autocomplete/Half%20Life%20Alyx", `[{"id":31,"name":"Half-Life 2"},{"id":30,"name":"Half-Life: Alyx"}]`)
-	env.fake.data("/icons/game/30", `[]`)
-	env.fake.data("/logos/game/30", `[{"id":2,"url":"https://cdn2.steamgriddb.com/logo/alyx.png"}]`)
-	env.fake.data("/search/autocomplete/Obscure", `[{"id":50,"name":"Something Else"},{"id":51,"name":"Another"}]`)
-	env.fake.handle("/search/autocomplete/Outage", statusHandler(http.StatusInternalServerError))
+	env.fake.Data("/icons/game/20", `[{"id":1,"url":"https://cdn2.steamgriddb.com/icon/celeste.png"}]`)
+	env.fake.Data("/search/autocomplete/Half%20Life%20Alyx", `[{"id":31,"name":"Half-Life 2"},{"id":30,"name":"Half-Life: Alyx"}]`)
+	env.fake.Data("/icons/game/30", `[]`)
+	env.fake.Data("/logos/game/30", `[{"id":2,"url":"https://cdn2.steamgriddb.com/logo/alyx.png"}]`)
+	env.fake.Data("/search/autocomplete/Obscure", `[{"id":50,"name":"Something Else"},{"id":51,"name":"Another"}]`)
+	env.fake.Handle("/search/autocomplete/Outage", statusHandler(http.StatusInternalServerError))
 	before := gameCount(t, env.pool, `true`)
 
 	queries := []NameQuery{
@@ -112,10 +112,10 @@ func TestMatchNames(t *testing.T) {
 	}
 
 	// A catalogue match never asks SteamGridDB, and nothing is persisted.
-	if n := env.fake.count("/search/autocomplete/hollow%20knight") + env.fake.count("/search/autocomplete/HK"); n != 0 {
+	if n := env.fake.Count("/search/autocomplete/hollow%20knight") + env.fake.Count("/search/autocomplete/HK"); n != 0 {
 		t.Errorf("catalogue matches searched SteamGridDB %d times", n)
 	}
-	if n := env.fake.count("/games/id/20"); n != 0 {
+	if n := env.fake.Count("/games/id/20"); n != 0 {
 		t.Errorf("a SteamGridDB match was ingested")
 	}
 	if after := gameCount(t, env.pool, `true`); after != before {

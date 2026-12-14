@@ -22,24 +22,8 @@ import (
 
 	"github.com/zekurio/alloy/server/internal/httpx"
 	"github.com/zekurio/alloy/server/internal/httpx/httpxtest"
+	"github.com/zekurio/alloy/server/internal/testutil"
 )
-
-type syncBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *syncBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *syncBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
-}
 
 // handlerResult is what a test route saw: the bytes it read and the error
 // it ended with.
@@ -50,7 +34,7 @@ type handlerResult struct {
 
 type bodyServer struct {
 	addr    string
-	logs    *syncBuffer
+	logs    *httpxtest.SyncBuffer
 	results chan handlerResult
 }
 
@@ -58,7 +42,7 @@ type bodyServer struct {
 // their whole body, behind Observe with fast deadlines.
 func newBodyServer(t *testing.T, timeouts httpx.Timeouts) *bodyServer {
 	t.Helper()
-	s := &bodyServer{logs: &syncBuffer{}, results: make(chan handlerResult, 4)}
+	s := &bodyServer{logs: &httpxtest.SyncBuffer{}, results: make(chan handlerResult, 4)}
 	read := func(w http.ResponseWriter, r *http.Request) error {
 		n, err := io.Copy(io.Discard, r.Body)
 		s.results <- handlerResult{read: n, err: err}
@@ -114,9 +98,7 @@ func (s *bodyServer) noErrorLogs(t *testing.T) {
 func sendHead(t *testing.T, addr, method, path string, length int) net.Conn {
 	t.Helper()
 	conn, err := net.Dial("tcp", addr)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	t.Cleanup(func() { conn.Close() })
 	head := fmt.Sprintf("%s %s HTTP/1.1\r\nHost: test\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n", method, path, length)
 	if _, err := io.WriteString(conn, head); err != nil {
@@ -300,9 +282,7 @@ func newFileServer(t *testing.T, timeouts httpx.Timeouts, size int64) *fileServe
 	t.Helper()
 	f := &fileServer{size: size, copies: make(chan error, 8)}
 	f.path = filepath.Join(t.TempDir(), "file.bin")
-	if err := os.WriteFile(f.path, bytes.Repeat([]byte("0123456789abcdef"), int(size/16)), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, os.WriteFile(f.path, bytes.Repeat([]byte("0123456789abcdef"), int(size/16)), 0o644))
 	router := httpx.NewRouter("/api/v1")
 	router.Handle("getFile", "GET", "/file", func(w http.ResponseWriter, r *http.Request) error {
 		file, err := os.Open(f.path)
@@ -331,33 +311,16 @@ func newFileServer(t *testing.T, timeouts httpx.Timeouts, size int64) *fileServe
 func TestCopyCutsOffStalledReader(t *testing.T) {
 	timeouts := httpxtest.Fast()
 	f := newFileServer(t, timeouts, 32<<20)
-	baseServe := httpxtest.Goroutines("net/http.(*conn).serve")
-	baseFiles := httpxtest.OpenFiles(t)
-
-	conn := httpxtest.Dial(t, f.addr)
-	start := time.Now()
-	if status := httpxtest.Request(t, conn, "/api/v1/file"); status != "HTTP/1.1 200 OK" {
-		t.Fatalf("status %q", status)
-	}
-	select {
-	case err := <-f.copies:
-		if !httpx.IsTimeout(err) {
-			t.Fatalf("copy ended with %v, want a deadline error", err)
+	httpxtest.CheckWriteStall(t, f.addr, "net/http.(*conn).serve", timeouts.WriteStall, func(conn net.Conn) {
+		httpxtest.Request(t, conn, "/api/v1/file", http.StatusOK)
+		select {
+		case err := <-f.copies:
+			if !httpx.IsTimeout(err) {
+				t.Fatalf("copy ended with %v, want a deadline error", err)
+			}
+		case <-time.After(timeouts.WriteStall + 5*time.Second):
+			t.Fatal("the copy to a stalled reader never ended")
 		}
-	case <-time.After(timeouts.WriteStall + 5*time.Second):
-		t.Fatal("the copy to a stalled reader never ended")
-	}
-	if elapsed := time.Since(start); elapsed < timeouts.WriteStall {
-		t.Errorf("cut off after %s, before the %s deadline", elapsed, timeouts.WriteStall)
-	}
-	httpxtest.Eventually(t, 5*time.Second, "the connection's goroutine to exit", func() (bool, string) {
-		n := httpxtest.Goroutines("net/http.(*conn).serve")
-		return n <= baseServe, fmt.Sprintf("%d serving, %d before", n, baseServe)
-	})
-	// Ours is the one descriptor left: the client end, still open.
-	httpxtest.Eventually(t, 5*time.Second, "the file and server socket to close", func() (bool, string) {
-		n := httpxtest.OpenFiles(t)
-		return n <= baseFiles+1, fmt.Sprintf("%d open, %d before", n, baseFiles)
 	})
 }
 
@@ -373,9 +336,7 @@ func TestCopyCompletesAndKeepsConnectionUsable(t *testing.T) {
 	base := "http://" + f.addr
 
 	res, err := client.Get(base + "/api/v1/file")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	data, err := io.ReadAll(res.Body)
 	res.Body.Close()
 	if err != nil || int64(len(data)) != f.size {
@@ -439,8 +400,10 @@ func TestStreamStopEndsBlockedWrite(t *testing.T) {
 	})
 	addr := httpxtest.Serve(t, httpx.ObserveWithTimeouts(slog.New(slog.DiscardHandler), timeouts, router))
 	conn := httpxtest.Dial(t, addr)
-	httpxtest.Request(t, conn, "/api/v1/stream")
-	time.Sleep(200 * time.Millisecond) // let the writes fill the buffers and block
+	httpxtest.Request(t, conn, "/api/v1/stream", http.StatusOK)
+	testutil.Eventually(t, 5*time.Second, "the stream to block writing", func() (bool, string) {
+		return httpxtest.Goroutines("httpx.(*Stream).WriteFlush", "waitWrite") > 0, ""
+	})
 	select {
 	case err := <-ended:
 		t.Fatalf("the stream ended before Stop: %v", err)

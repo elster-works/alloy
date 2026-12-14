@@ -13,48 +13,32 @@ import type {
 } from "@/api/schema.gen"
 
 import { setQueryValue } from "./clip-query-cache"
-import { clipKeys } from "./clip-query-keys"
 import { createInfiniteList, type InfiniteList } from "./infinite-list"
+import { queryPrefix } from "./query-keys"
 
 /**
  * Reads about users: profiles, the viewer's relation to them, their games,
  * user search, and the signed-in user's storage usage.
  */
 
-/** `query` names of the user family; `all` is the shared prefix. */
-export const userKeys = {
-  all: "users/",
-  profile: "users/profile",
-  profileViewer: "users/relationship",
-  search: "users/search",
-  storage: "users/storage",
-  profileGames: "users/games",
-} as const
-
-// Other families' prefixes, spelled here so this module imports none of
-// their query modules (clip-queries imports this one).
-const FEED_KEY = "feed/"
-const GAME_KEY = "games/"
-const SEARCH_KEY = "search/"
-
 const PROFILE_GAMES_PAGE_LIMIT = 24
 
 /** The signed-in user's storage use and quota (`GET /me/storage`). */
 export const getStorageUsage = query(
   (): Promise<StorageUsage> => api.getMyStorage(),
-  userKeys.storage,
+  `${queryPrefix.users}storage`,
 )
 
 /** Refetches the storage usage after an upload, delete or re-encode. */
 export function invalidateStorageUsage(): void {
-  revalidate(userKeys.storage)
+  revalidate(getStorageUsage.key)
 }
 
 /** A user's public profile and counts. A 404 rejects with `ApiError`. */
 export const getUserProfile = query(
   (username: string): Promise<UserProfile> =>
     api.getUserProfile({ path: { username } }),
-  userKeys.profile,
+  `${queryPrefix.users}profile`,
 )
 
 /**
@@ -72,7 +56,7 @@ export const getUserProfileViewer = query(
       throw error
     }
   },
-  userKeys.profileViewer,
+  `${queryPrefix.users}relationship`,
 )
 
 /** Shows a new viewer relation at once, after a block or unblock. */
@@ -94,7 +78,7 @@ const getProfileGamesPage = query(
       path: { username },
       query: { limit: PROFILE_GAMES_PAGE_LIMIT, cursor: cursor ?? undefined },
     }),
-  userKeys.profileGames,
+  `${queryPrefix.users}games`,
 )
 
 /** The profile games grid as a "load more" list; read under `<Loading>`. */
@@ -116,12 +100,18 @@ export const searchUsers = query(async (q: string): Promise<UserSummary[]> => {
   if (!trimmed) return []
   const result = await api.listUsers({ query: { q: trimmed } })
   return result.items
-}, userKeys.search)
+}, `${queryPrefix.users}search`)
 
 /**
  * Refetches everything that shows a user's name or avatar, after the
  * signed-in user changed theirs.
  */
 export function invalidateProfileIdentityCaches(): void {
-  revalidate([userKeys.all, clipKeys.all, FEED_KEY, GAME_KEY, SEARCH_KEY])
+  revalidate([
+    queryPrefix.users,
+    queryPrefix.clips,
+    queryPrefix.feed,
+    queryPrefix.games,
+    queryPrefix.search,
+  ])
 }

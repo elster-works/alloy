@@ -3,9 +3,7 @@ import { Errored, Loading, Show } from "solid-js"
 import type { Component } from "solid-js"
 
 import type { AdminConfig } from "@/api/schema.gen"
-import { AdminGamesCard } from "@/components/admin/admin-games-card"
 import { AdminUsersCard } from "@/components/admin/admin-users-card"
-import { AdminWebhooksCard } from "@/components/admin/admin-webhooks-card"
 import { AppearanceSettingsContent } from "@/components/routes/settings/admin-appearance-settings"
 import { AuthSettingsContent } from "@/components/routes/settings/admin-auth-settings"
 import { useAdminConfigContext } from "@/components/routes/settings/admin-config-context"
@@ -19,15 +17,14 @@ import { LoadingState } from "@/ui/components/loading-state"
 
 import { UploadLimitsSettingsContent } from "./admin-upload-limits-settings"
 
-function AdminLoadError(props: { message: string }) {
-  return <Callout tone="destructive">{props.message}</Callout>
-}
+export { AdminGamesCard as AdminGamesPanel } from "@/components/admin/admin-games-card"
+export { AdminWebhooksCard as AdminWebhooksPanel } from "@/components/admin/admin-webhooks-card"
 
 function adminLoadErrorFallback(error: () => unknown) {
   return (
-    <AdminLoadError
-      message={errorMessage(error(), t("Couldn't load settings"))}
-    />
+    <Callout tone="destructive">
+      {errorMessage(error(), t("Couldn't load settings"))}
+    </Callout>
   )
 }
 
@@ -72,12 +69,4 @@ export function AdminUsersPanel() {
       {(userId) => <AdminUsersCard currentUserId={userId()} />}
     </Show>
   )
-}
-
-export function AdminGamesPanel() {
-  return <AdminGamesCard />
-}
-
-export function AdminWebhooksPanel() {
-  return <AdminWebhooksCard />
 }

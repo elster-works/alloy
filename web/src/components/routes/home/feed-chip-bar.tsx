@@ -3,21 +3,13 @@ import { createDeferred } from "solid-js"
 import type { FeedChipList } from "@/api/schema.gen"
 import { GameFilterRail } from "@/components/routes/game-filter-rail"
 import { getFeedChips, type FeedFilter } from "@/lib/feed-queries"
-import type { HomeSearch } from "@/lib/home-search"
+import type { FeedSearch } from "@/lib/feed-search"
+import { searchHref } from "@/lib/route-search"
 
 type FeedChipBarProps = {
-  to?: "/" | "/screenshots"
+  to: "/" | "/screenshots"
   filter: FeedFilter
-  search: HomeSearch
-}
-
-/** `to` with the home search in its query string; defaults stay out. */
-export function homeSearchHref(to: string, search: HomeSearch): string {
-  const params = new URLSearchParams()
-  if (search.sort) params.set("sort", search.sort)
-  if (search.game) params.set("game", search.game)
-  const query = params.toString()
-  return query ? `${to}?${query}` : to
+  search: FeedSearch
 }
 
 const NO_CHIPS: FeedChipList = { items: [] }
@@ -42,12 +34,7 @@ export function FeedChipBar(props: FeedChipBarProps) {
       gameKey={(game) => game.id}
       activeGame={props.filter.kind === "game" ? props.filter.gameId : null}
       // Switching the game keeps the active sort.
-      renderLink={(game) => (linkProps) => (
-        <a
-          {...linkProps}
-          href={homeSearchHref(props.to ?? "/", { ...props.search, game })}
-        />
-      )}
+      href={(game) => searchHref(props.to, { sort: props.search.sort, game })}
     />
   )
 }

@@ -199,21 +199,13 @@ func firstFreeUsername(ctx context.Context, q db.Querier, candidates []string) (
 	for i, c := range candidates {
 		lowered[i] = strings.ToLower(c)
 	}
-	rows, err := q.Query(ctx,
-		`select lower(username) from "user" where lower(username) = any($1)`, lowered)
-	if err != nil {
-		return "", err
-	}
 	taken := map[string]bool{}
 	var name string
-	for rows.Next() {
-		if err := rows.Scan(&name); err != nil {
-			rows.Close()
-			return "", err
-		}
+	err := db.ForEach(ctx, q, []any{&name}, func() {
 		taken[name] = true
-	}
-	if err := rows.Err(); err != nil {
+	},
+		`select lower(username) from "user" where lower(username) = any($1)`, lowered)
+	if err != nil {
 		return "", err
 	}
 	for i, c := range candidates {

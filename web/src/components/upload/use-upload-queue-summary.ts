@@ -2,8 +2,8 @@ import { createMemo, type Accessor } from "solid-js"
 
 import { t } from "@/i18n"
 
-import { useUploadQueue } from "./upload-flow-context"
-import { isCompletedQueueStatus, type QueueItem } from "./upload-queue-types"
+import { useUploadQueue } from "./upload-flow-queue-items"
+import type { QueueItem } from "./upload-queue-types"
 
 interface UploadQueueSummary {
   /** All visible queue rows, including completed and failed work. */
@@ -25,17 +25,16 @@ interface UploadQueueSummary {
 export function useUploadQueueSummary(): Accessor<UploadQueueSummary | null> {
   const uploadQueue = useUploadQueue()
   return createMemo(() => {
-    const queue = uploadQueue.queue
+    const queue = uploadQueue()
     if (queue.length === 0) return null
 
     const active = queue.filter(
-      (item) =>
-        item.status !== "failed" && !isCompletedQueueStatus(item.status),
+      (item) => item.status !== "failed" && item.status !== "published",
     )
     const failedCount = queue.filter((item) => item.status === "failed").length
-    const measured = active.filter(
-      (item) => item.showProgress !== false && !item.indeterminate,
-    )
+    const measured = active
+      .map((item) => item.progress)
+      .filter((value) => value !== null)
 
     return {
       items: queue,
@@ -44,8 +43,7 @@ export function useUploadQueueSummary(): Accessor<UploadQueueSummary | null> {
       label: summaryLabel(active, failedCount),
       progress:
         measured.length > 0
-          ? measured.reduce((sum, item) => sum + item.progress, 0) /
-            measured.length
+          ? measured.reduce((sum, value) => sum + value, 0) / measured.length
           : null,
     }
   })
@@ -56,9 +54,7 @@ function summaryLabel(active: QueueItem[], failedCount: number): string {
     return t("{count} failed", { count: failedCount })
   }
   if (active.length === 0) return t("No active jobs")
-  if (active.some((item) => item.phase === "upload")) return t("Uploading…")
-  if (active.some((item) => item.phase === "processing")) {
+  if (active.every((item) => item.phase === "processing"))
     return t("Processing…")
-  }
   return t("Uploading…")
 }

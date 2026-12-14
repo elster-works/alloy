@@ -3,9 +3,6 @@ import { createEffect, createMemo, createSignal } from "solid-js"
 import { canPlayContainer, canPlaySource } from "@/lib/media-capability"
 import { createObjectUrl, revokeObjectUrl } from "@/lib/object-url"
 
-import type { MediaPlaybackRange } from "./video-player-types"
-import type { SourceSpec } from "./video-source"
-
 export interface RenditionSource {
   name: string
   url: string
@@ -18,12 +15,7 @@ export interface RenditionSource {
   contentType: string
 }
 
-/** Progressive playback config, source entry first. */
-export interface RenditionPlayback {
-  /** Quality tiers, best first; index 0 is the source. */
-  sources: RenditionSource[]
-  /** Always a concrete name — no null/Auto. */
-  selected: string
+export type RenditionPlayback = ReturnType<typeof resolvePlayback> & {
   /**
    * True when the viewer chose the tier from the quality menu. Pinned tiers
    * opt out of stall-based downgrades; fatal media errors still step down.
@@ -56,7 +48,8 @@ export function resolvePlayback(sources: RenditionSource[], selected: string) {
   )
   const active =
     playable.find((source) => source.name === selected) ?? playable[0] ?? null
-  return { playable, active }
+  const fallback = active ? playable[playable.indexOf(active) + 1] : undefined
+  return { playable, active, fallback }
 }
 
 /**
@@ -71,48 +64,39 @@ export function resolvePlayback(sources: RenditionSource[], selected: string) {
  * state.
  */
 export function useMediaEngine(
-  spec: () => SourceSpec,
+  source: () => string | File,
   video: () => HTMLVideoElement | undefined,
   renditionPlayback: () => RenditionPlayback | null | undefined,
-  playbackRange: () => MediaPlaybackRange | undefined,
 ) {
   const [objectUrl, setObjectUrl] = createSignal<string | null>(null)
   const [switchingRendition, setSwitchingRendition] = createSignal(false)
 
   // Object URL lifecycle for local File sources.
-  createEffect(spec, (current) => {
-    if (current.kind !== "file") {
+  createEffect(source, (current) => {
+    if (typeof current === "string") {
       setObjectUrl(null)
       return
     }
-    const url = createObjectUrl(current.file, "media source URL")
+    const url = createObjectUrl(current, "media source URL")
     setObjectUrl(url)
     return () => revokeObjectUrl(url, "media source URL")
   })
 
-  const resolved = createMemo(() => {
-    const current = spec()
-    const playback = renditionPlayback()
-    return current.kind === "url" && playback
-      ? resolvePlayback(playback.sources, playback.selected)
-      : { playable: [], active: null }
-  })
-  const sourcesKey = createMemo(() =>
-    resolved()
-      .playable.map((source) => source.url)
-      .join("|"),
+  const playback = createMemo(() =>
+    typeof source() === "string" ? renditionPlayback() : null,
   )
-  const activeUrl = createMemo(() => resolved().active?.url ?? null)
-  const activeIndex = () => {
-    const { playable, active } = resolved()
-    return active ? playable.indexOf(active) : -1
-  }
+  const sourcesKey = createMemo(
+    () =>
+      playback()
+        ?.playable.map((tier) => tier.url)
+        .join("|") ?? "",
+  )
+  const activeUrl = createMemo(() => playback()?.active?.url ?? null)
 
   const onMediaError = () => {
-    const index = activeIndex()
-    const next = index >= 0 ? resolved().playable[index + 1] : undefined
-    if (!next) return false
-    renditionPlayback()?.onFallback(next.name)
+    const current = playback()
+    if (!current?.fallback) return false
+    current.onFallback(current.fallback.name)
     return true
   }
 
@@ -122,14 +106,12 @@ export function useMediaEngine(
   // (keyframe-aligned buffer misses are normal), and paused in hidden tabs
   // where browsers throttle media on purpose.
   const stallFallbackName = createMemo(() => {
-    const index = activeIndex()
-    return !renditionPlayback()?.pinned && index >= 0
-      ? (resolved().playable[index + 1]?.name ?? null)
-      : null
+    const current = playback()
+    return current?.pinned ? null : (current?.fallback?.name ?? null)
   })
   // Its own memo, so a rebuilt playback config with the same callback
   // doesn't restart the stall counters.
-  const fallbackCallback = createMemo(() => renditionPlayback()?.onFallback)
+  const fallbackCallback = createMemo(() => playback()?.onFallback)
   createEffect(
     () => ({
       fallbackName: stallFallbackName(),
@@ -215,31 +197,22 @@ export function useMediaEngine(
     },
   )
 
-  const src = createMemo((): string | null => {
-    const current = spec()
-    if (current.kind === "file") return objectUrl()
-    return activeUrl() ?? current.url
+  const src = createMemo(() => {
+    const current = source()
+    return typeof current === "string" ? (activeUrl() ?? current) : objectUrl()
   })
 
-  const mediaKey = createMemo((): string => {
-    const current = spec()
-    const range = playbackRangeKey(playbackRange())
-    if (current.kind === "file") {
-      const url = objectUrl()
-      return url ? `file:${url}:${range}` : "file"
-    }
-    return `url:${activeUrl() ?? current.url}:${range}`
+  const mediaKey = createMemo(() => {
+    const url = src()
+    if (url === null) return "file"
+    const kind = typeof source() === "string" ? "url" : "file"
+    return `${kind}:${url}`
   })
 
   return {
     src,
     mediaKey,
     onMediaError,
-    switchingRendition: () =>
-      spec().kind === "url" && activeUrl() !== null && switchingRendition(),
+    switchingRendition: () => activeUrl() !== null && switchingRendition(),
   }
-}
-
-function playbackRangeKey(range: MediaPlaybackRange | undefined): string {
-  return range ? `${range.start}-${range.end}` : "full"
 }

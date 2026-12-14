@@ -4,8 +4,8 @@ import type { PublicAuthConfig } from "@/api/schema.gen"
 import { OAuthSignIn } from "@/components/routes/login/oauth-sign-in"
 import { t } from "@/i18n"
 import { canOidcSignUp } from "@/lib/auth-access"
-import { useSignedOut } from "@/lib/auth-hooks"
 import { passkeysSupported } from "@/lib/passkey-support"
+import { currentSession } from "@/lib/session"
 import { Separator } from "@/ui/components/separator"
 
 import { PasskeySignUpForm } from "./passkey-sign-up-form"
@@ -81,10 +81,8 @@ export function SignUpForm(props: {
 }
 
 export function SignUpPageInner(props: { config: PublicAuthConfig }) {
-  const canRender = useSignedOut()
-
   return (
-    <Show when={canRender()}>
+    <Show when={!currentSession()}>
       <SignUpForm
         config={props.config}
         passkeySupported={passkeysSupported()}

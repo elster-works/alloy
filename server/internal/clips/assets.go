@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"strings"
 
+	"github.com/zekurio/alloy/server/internal/httpx"
 	"github.com/zekurio/alloy/server/internal/media"
 )
 
@@ -24,14 +25,6 @@ func assetVersion(key []byte) [16]byte {
 	var out [16]byte
 	hex.Encode(out[:], sum[:8])
 	return out
-}
-
-func assetVersionPtr(key *string) *string {
-	if key == nil {
-		return nil
-	}
-	v := AssetVersion(*key)
-	return &v
 }
 
 // MediaCacheControl is the Cache-Control of clip media bytes. Access can
@@ -96,7 +89,10 @@ func DownloadFilename(clipID, title string, sourceContentType *string) string {
 	if base == "" {
 		base = clipID
 	}
-	return base + cmp.Or(media.SourceExtension(deref(sourceContentType)), ".bin")
+	if sourceContentType == nil {
+		return base + ".bin"
+	}
+	return base + cmp.Or(media.SourceExtension(*sourceContentType), ".bin")
 }
 
 // ContentDisposition builds an attachment header with an ASCII fallback name
@@ -116,26 +112,5 @@ func ContentDisposition(filename string) string {
 			inRun = true
 		}
 	}
-	return `attachment; filename="` + ascii.String() + `"; filename*=UTF-8''` + encodeURIComponent(filename)
-}
-
-// encodeURIComponent matches JavaScript's: everything but A-Z a-z 0-9 and
-// - _ . ! ~ * ' ( ) is percent-encoded as UTF-8.
-func encodeURIComponent(s string) string {
-	const hexDigits = "0123456789ABCDEF"
-	var b strings.Builder
-	b.Grow(len(s))
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		switch {
-		case c >= 'A' && c <= 'Z', c >= 'a' && c <= 'z', c >= '0' && c <= '9',
-			c == '-', c == '_', c == '.', c == '!', c == '~', c == '*', c == '\'', c == '(', c == ')':
-			b.WriteByte(c)
-		default:
-			b.WriteByte('%')
-			b.WriteByte(hexDigits[c>>4])
-			b.WriteByte(hexDigits[c&15])
-		}
-	}
-	return b.String()
+	return `attachment; filename="` + ascii.String() + `"; filename*=UTF-8''` + httpx.EncodeURIComponent(filename)
 }

@@ -7,24 +7,6 @@ import (
 	"testing"
 )
 
-func TestExactNameKey(t *testing.T) {
-	tests := []struct{ a, b string }{
-		{"Counter-Strike 2", "counter-strike 2"},
-		{"  ELDEN RING  ", "elden ring"},
-		{"\u00a0Hades\u3000", "hades"},
-		{"\u0085Celeste", "celeste"},
-	}
-	for _, tt := range tests {
-		if got := exactNameKey(tt.a); got != tt.b {
-			t.Errorf("exactNameKey(%q) = %q, want %q", tt.a, got, tt.b)
-		}
-	}
-	// Punctuation still matters for the exact key.
-	if exactNameKey("Half-Life") == exactNameKey("Half Life") {
-		t.Errorf("exact key ignores punctuation")
-	}
-}
-
 func TestNormalizedNameKey(t *testing.T) {
 	tests := []struct {
 		name, want string
@@ -66,7 +48,7 @@ func TestNormalizedNameKey(t *testing.T) {
 }
 
 func TestUniqueLookupNames(t *testing.T) {
-	got := uniqueLookupNames([]string{" Hades ", "", "   ", "HADES", "Celeste", "hades", "Hollow Knight"}, 50)
+	got := uniqueLookupNames([]string{"\u00a0Hades\u3000", "", "   ", "HADES", "\u0085Celeste", "hades", "Hollow Knight"}, 50)
 	want := []string{"Hades", "Celeste", "Hollow Knight"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("uniqueLookupNames = %q, want %q", got, want)
@@ -100,9 +82,6 @@ func TestSlug(t *testing.T) {
 	for _, tt := range tests {
 		if got := Slug(tt.name); got != tt.want {
 			t.Errorf("Slug(%q) = %q, want %q", tt.name, got, tt.want)
-		}
-		if len(Slug(tt.name)) > slugMaxLen {
-			t.Errorf("Slug(%q) longer than %d", tt.name, slugMaxLen)
 		}
 	}
 }

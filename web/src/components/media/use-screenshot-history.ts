@@ -3,77 +3,48 @@ import { createSignal } from "solid-js"
 import type { ScreenshotEdit } from "./screenshot-edit"
 
 type Snapshot = { edit: ScreenshotEdit; aspectRatio: string }
+// Keep immutable stacks so a step never copies the rest of a long edit history.
+type Step = { value: Snapshot; next: Step | null }
 type History = {
-  past: Snapshot[]
+  past: Step | null
   present: Snapshot
-  future: Snapshot[]
+  future: Step | null
   start: Snapshot | null
 }
-type Action =
-  | { type: "change" | "preview"; snapshot: Snapshot }
-  | { type: "commit" | "undo" | "redo" }
+
 const same = (a: Snapshot, b: Snapshot) =>
   JSON.stringify(a) === JSON.stringify(b)
 
-function createScreenshotHistory(edit: ScreenshotEdit): History {
+function record(
+  past: Step | null,
+  before: Snapshot,
+  present: Snapshot,
+): History {
   return {
-    past: [],
-    present: { edit, aspectRatio: "free" },
-    future: [],
+    past: { value: before, next: past },
+    present,
+    future: null,
     start: null,
   }
 }
 
-function screenshotHistory(history: History, action: Action): History {
-  if (action.type === "preview") {
-    if (same(history.present, action.snapshot)) return history
-    return {
-      ...history,
-      start: history.start ?? history.present,
-      present: action.snapshot,
-    }
+function commit(state: History): History {
+  if (!state.start) return state
+  return same(state.start, state.present)
+    ? { ...state, start: null }
+    : record(state.past, state.start, state.present)
+}
+
+function move(state: History, undo: boolean): History {
+  const { past, present, future } = state
+  const step = undo ? past : future
+  if (!step) return state
+  return {
+    past: undo ? step.next : { value: present, next: past },
+    present: step.value,
+    future: undo ? { value: present, next: future } : step.next,
+    start: null,
   }
-  let next = history
-  if (history.start) {
-    next = same(history.start, history.present)
-      ? { ...history, start: null }
-      : {
-          past: [...history.past, history.start],
-          present: history.present,
-          future: [],
-          start: null,
-        }
-  }
-  if (action.type === "commit") return next
-  if (action.type === "change") {
-    if (same(next.present, action.snapshot)) return next
-    return {
-      past: [...next.past, next.present],
-      present: action.snapshot,
-      future: [],
-      start: null,
-    }
-  }
-  if (action.type === "undo") {
-    const previous = next.past.at(-1)
-    return previous
-      ? {
-          past: next.past.slice(0, -1),
-          present: previous,
-          future: [next.present, ...next.future],
-          start: null,
-        }
-      : next
-  }
-  const following = next.future[0]
-  return following
-    ? {
-        past: [...next.past, next.present],
-        present: following,
-        future: next.future.slice(1),
-        start: null,
-      }
-    : next
 }
 
 /**
@@ -85,38 +56,47 @@ export function useScreenshotHistory(
   initial: () => ScreenshotEdit,
   onChange: (edit: ScreenshotEdit) => void,
 ) {
-  const [history, setHistory] = createSignal<History>((previous) =>
-    previous ? previous : createScreenshotHistory(initial()),
+  const [history, setHistory] = createSignal<History>(
+    (previous) =>
+      previous ?? {
+        past: null,
+        present: { edit: initial(), aspectRatio: "free" },
+        future: null,
+        start: null,
+      },
   )
-  // Handlers run several actions in one event; each builds on the last
-  // result, not on the signal, whose read lags until the next flush.
-  let current: History | null = null
-  const dispatch = (action: Action) => {
-    const previous = current ?? history()
-    const next = screenshotHistory(previous, action)
+  // Multiple actions can run before Solid flushes the signal.
+  let current: History | undefined
+  const latest = () => current ?? history()
+  const publish = (next: History) => {
+    const changed = latest().present !== next.present
     current = next
     setHistory(next)
-    if (next.present !== previous.present) onChange(next.present.edit)
+    if (changed) onChange(next.present.edit)
   }
-  const latest = () => current ?? history()
   return {
     snapshot: () => history().present,
     canUndo: () => {
       const { past, start, present } = history()
-      return past.length > 0 || (start !== null && !same(start, present))
+      return past !== null || (start !== null && !same(start, present))
     },
-    canRedo: () => history().future.length > 0 && history().start === null,
-    change: (
+    canRedo: () => history().future !== null && history().start === null,
+    change(
       edit: ScreenshotEdit,
       aspectRatio = latest().present.aspectRatio,
       preview = false,
-    ) =>
-      dispatch({
-        type: preview ? "preview" : "change",
-        snapshot: { edit, aspectRatio },
-      }),
-    commit: () => dispatch({ type: "commit" }),
-    undo: () => dispatch({ type: "undo" }),
-    redo: () => dispatch({ type: "redo" }),
+    ) {
+      const state = preview ? latest() : commit(latest())
+      const present = { edit, aspectRatio }
+      if (same(state.present, present)) return publish(state)
+      publish(
+        preview
+          ? { ...state, start: state.start ?? state.present, present }
+          : record(state.past, state.present, present),
+      )
+    },
+    commit: () => publish(commit(latest())),
+    undo: () => publish(move(commit(latest()), true)),
+    redo: () => publish(move(commit(latest()), false)),
   }
 }

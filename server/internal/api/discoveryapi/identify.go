@@ -2,7 +2,6 @@ package discoveryapi
 
 import (
 	"bytes"
-	"errors"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -44,7 +43,7 @@ type identifyResponse struct {
 func (a *API) identifyGame(w http.ResponseWriter, r *http.Request) error {
 	// Read once per request: an admin may change the classifier or its
 	// model at any time, and one request must see one pair of them.
-	settings := a.config.GameIdentification()
+	settings := a.Config.GameIdentification()
 	if !settings.Active() {
 		return httpx.NewError(http.StatusServiceUnavailable, "game_identification_disabled",
 			"Game identification is not configured")
@@ -53,7 +52,7 @@ func (a *API) identifyGame(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	classification, err := a.classifier.Predict(r.Context(), *settings.URL, settings.Model, frames)
+	classification, err := a.Classifier.Predict(r.Context(), *settings.URL, settings.Model, frames)
 	if err != nil {
 		return ml.HTTPError(err)
 	}
@@ -84,7 +83,7 @@ func (a *API) identifyGame(w http.ResponseWriter, r *http.Request) error {
 			break
 		}
 	}
-	matches, err := a.games.MatchNames(r.Context(), queries, auth.ViewerID(r.Context()))
+	matches, err := a.Games.MatchNames(r.Context(), queries, auth.ViewerID(r))
 	if err != nil {
 		return err
 	}
@@ -101,37 +100,30 @@ func (a *API) identifyGame(w http.ResponseWriter, r *http.Request) error {
 // server did not cut mid-upload, and a body over the route's limit is a 413
 // whatever it contains.
 func readIdentifyFrames(r *http.Request) ([]ml.Frame, error) {
-	reader, err := r.MultipartReader()
-	if err != nil {
-		return nil, httpx.UnsupportedMediaType("Expected a multipart/form-data request body")
-	}
 	var frames []ml.Frame
 	var invalid error
-	for {
-		part, err := reader.NextPart()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return nil, formReadError(err)
-		}
+	err := httpx.ReadMultipart(r, func(part *multipart.Part) error {
 		if part.FormName() != "frames" || invalid != nil {
-			continue
+			return nil
 		}
 		if len(frames) == identifyMaxFrames {
 			invalid = httpx.ValidationFailed("request body",
 				httpx.Issue{Path: "frames", Message: "Must have at most " + strconv.Itoa(identifyMaxFrames) + " items"})
-			continue
+			return nil
 		}
 		frame, err := readIdentifyFrame(part, len(frames))
 		if err != nil {
 			if _, ok := httpx.AsError(err); !ok {
-				return nil, formReadError(err)
+				return httpx.MultipartReadError(err)
 			}
 			invalid = err
-			continue
+			return nil
 		}
 		frames = append(frames, frame)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	if invalid != nil {
 		return nil, invalid
@@ -170,14 +162,4 @@ func readIdentifyFrame(part *multipart.Part, index int) (ml.Frame, error) {
 		return ml.Frame{}, invalid(err.Error())
 	}
 	return ml.Frame{Data: data, ContentType: contentType}, nil
-}
-
-// formReadError keeps the body-limit error for the router, which answers it
-// with 413, and makes anything else a malformed form.
-func formReadError(err error) error {
-	var tooLarge *http.MaxBytesError
-	if errors.As(err, &tooLarge) {
-		return err
-	}
-	return httpx.BadRequest("Malformed multipart body").WithCause(err)
 }

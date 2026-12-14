@@ -9,6 +9,7 @@ import { omit, Show } from "solid-js"
 import { useImageLoaded } from "@/ui/hooks/use-image-loaded"
 import { UserIcon } from "@/ui/icons"
 import { mergeRefs } from "@/ui/lib/merge-refs"
+import { divSlot } from "@/ui/lib/styled"
 import { cn, type WithClass } from "@/ui/lib/utils"
 
 const avatarRootSizeClasses = [
@@ -104,18 +105,48 @@ function AvatarFallback(
   )
 }
 
-function AvatarGroup(props: ComponentProps<"div">) {
-  const rest = omit(props, "class")
+export type UserAvatar = {
+  src?: string
+  bg: string
+  fg: string
+}
+
+/** Use the user's colors on the placeholder, and by default behind the photo. */
+export function TintedAvatar(props: {
+  avatar: UserAvatar
+  alt?: string
+  size?: AvatarRootProps["size"]
+  class?: string
+  "aria-hidden"?: "true"
+  fallbackOnly?: boolean
+  priority?: boolean
+}) {
+  const tint = () => ({ background: props.avatar.bg, color: props.avatar.fg })
   return (
-    <div
-      data-slot="avatar-group"
-      class={cn(
-        "group/avatar-group flex -space-x-2 *:data-[slot=avatar]:ring-2 *:data-[slot=avatar]:ring-background",
-        props.class,
-      )}
-      {...rest}
-    />
+    <AvatarRoot
+      size={props.size}
+      class={props.class}
+      aria-hidden={props["aria-hidden"]}
+      style={props.fallbackOnly ? undefined : tint()}
+    >
+      <Show when={props.avatar.src}>
+        {(src) => (
+          <AvatarImage
+            src={src()}
+            alt={props.alt ?? ""}
+            fetchpriority={props.priority ? "high" : undefined}
+            loading={props.priority ? "eager" : undefined}
+          />
+        )}
+      </Show>
+      <AvatarFallback style={tint()} />
+    </AvatarRoot>
   )
 }
+
+const AvatarGroup = divSlot(
+  "avatar-group",
+  "group/avatar-group flex -space-x-2 *:data-[slot=avatar]:ring-2 *:data-[slot=avatar]:ring-background",
+)
 
 export { AvatarRoot as Avatar, AvatarFallback, AvatarGroup, AvatarImage }

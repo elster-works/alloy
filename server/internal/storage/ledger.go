@@ -108,10 +108,10 @@ func boundedLabel(value, label string, limit int) (string, error) {
 	return trimmed, nil
 }
 
-// RetryAt is when a deletion that failed after previousAttempts earlier
+// retryAt is when a deletion that failed after previousAttempts earlier
 // failures is tried again: exponential from 5 s, capped at one hour, and
 // never terminal.
-func RetryAt(previousAttempts int, attemptedAt time.Time) time.Time {
+func retryAt(previousAttempts int, attemptedAt time.Time) time.Time {
 	exponent := min(max(0, previousAttempts), 10)
 	delay := min(retryBase<<exponent, retryMax)
 	return attemptedAt.Add(delay)
@@ -194,20 +194,12 @@ func enqueue(ctx context.Context, q db.Querier, inputs []DeletionInput) ([]strin
 		namespaces[i], keys[i], aborts[i] = v.namespace, v.key, v.abortUpload
 		reasons[i], sourceTypes[i], sourceIDs[i], runAts[i] = v.reason, v.sourceType, v.sourceID, v.runAt
 	}
-	rows, err := q.Query(ctx, enqueueSQL, namespaces, keys, aborts, reasons, sourceTypes, sourceIDs, runAts, now)
-	if err != nil {
-		return nil, fmt.Errorf("enqueue storage deletion: %w", err)
-	}
-	defer rows.Close()
 	ids := make([]string, 0, n)
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("enqueue storage deletion: %w", err)
-		}
+	var id string
+	err := db.ForEach(ctx, q, []any{&id}, func() {
 		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
+	}, enqueueSQL, namespaces, keys, aborts, reasons, sourceTypes, sourceIDs, runAts, now)
+	if err != nil {
 		return nil, fmt.Errorf("enqueue storage deletion: %w", err)
 	}
 	if len(ids) != n {
@@ -370,7 +362,7 @@ func managedAssetKey(publicURL, pathPrefix, ownerID string, role AssetRole) (str
 		return "", false
 	}
 	version, ok := strings.CutSuffix(rest, ".webp")
-	if !ok || !isLowerHex(version, 32) {
+	if !ok || !isHex(version, 32) {
 		return "", false
 	}
 	return key, true

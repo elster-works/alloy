@@ -2,10 +2,8 @@ package adminapi_test
 
 import (
 	"net/http"
-	"slices"
 	"testing"
 
-	"github.com/zekurio/alloy/server/internal/api/adminapi"
 	"github.com/zekurio/alloy/server/internal/config"
 	"github.com/zekurio/alloy/server/internal/httpx"
 	"github.com/zekurio/alloy/server/internal/logx"
@@ -41,26 +39,17 @@ func TestAdminOperationsRequireAdmin(t *testing.T) {
 	f := newFixture(t)
 	for _, tc := range adminOperations {
 		t.Run(tc.op, func(t *testing.T) {
-			expectError(t, f.anon.Do(tc.method, "/api/v1"+tc.path, map[string]any{}), tc.op, http.StatusUnauthorized, "unauthorized")
-			expectError(t, f.user.Do(tc.method, "/api/v1"+tc.path, map[string]any{}), tc.op, http.StatusForbidden, "forbidden")
+			spectest.CheckError(t, f.Client.Do(tc.method, "/api/v1"+tc.path, map[string]any{}), tc.op, http.StatusUnauthorized, "unauthorized")
+			spectest.CheckError(t, f.user.Do(tc.method, "/api/v1"+tc.path, map[string]any{}), tc.op, http.StatusForbidden, "forbidden")
 		})
 	}
 }
 
-func adminConfig(t *testing.T, res *testutil.Response, op string) config.AdminConfig {
+func adminConfig(t testing.TB, res *testutil.Response, op string) config.AdminConfig {
 	t.Helper()
 	spectest.Check(t, res.Expect(t, http.StatusOK), op)
-	var out config.AdminConfig
-	res.JSON(t, &out)
+	out := testutil.ReadJSON[config.AdminConfig](t, res)
 	return out
-}
-
-func TestGetAdminConfig(t *testing.T) {
-	f := newFixture(t)
-	cfg := adminConfig(t, f.admin.Get("/api/v1/admin/config"), "getAdminConfig")
-	if cfg.AuthBaseURL != "http://localhost:2552" || !cfg.PasskeyEnabled {
-		t.Errorf("config %+v", cfg)
-	}
 }
 
 func TestReplaceAdminUploadLimits(t *testing.T) {
@@ -72,16 +61,10 @@ func TestReplaceAdminUploadLimits(t *testing.T) {
 		t.Errorf("upload limits %+v", cfg.UploadLimits)
 	}
 
-	res := expectError(t, f.admin.Do(http.MethodPut, "/api/v1/admin/config/upload-limits",
-		map[string]any{"screenshotMaxBytes": 0}), op, http.StatusBadRequest, "validation_failed")
-	if paths := issuePaths(t, res); !slices.Contains(paths, "screenshotMaxBytes") {
-		t.Errorf("issue paths %q", paths)
-	}
-	res = expectError(t, f.admin.Do(http.MethodPut, "/api/v1/admin/config/upload-limits",
-		map[string]any{"avatarMaxBytes": "10"}), op, http.StatusBadRequest, "validation_failed")
-	if paths := issuePaths(t, res); !slices.Contains(paths, "avatarMaxBytes") {
-		t.Errorf("issue paths %q", paths)
-	}
+	spectest.Check(t, f.admin.Do(http.MethodPut, "/api/v1/admin/config/upload-limits",
+		map[string]any{"screenshotMaxBytes": 0}), op).ExpectIssue(t, "screenshotMaxBytes")
+	spectest.Check(t, f.admin.Do(http.MethodPut, "/api/v1/admin/config/upload-limits",
+		map[string]any{"avatarMaxBytes": "10"}), op).ExpectIssue(t, "avatarMaxBytes")
 }
 
 func TestReplaceAdminLimits(t *testing.T) {
@@ -92,22 +75,22 @@ func TestReplaceAdminLimits(t *testing.T) {
 	if cfg.Limits.DefaultStorageQuotaBytes != nil || cfg.Limits.UploadTTLSec != 600 {
 		t.Errorf("limits %+v", cfg.Limits)
 	}
-	res := expectError(t, f.admin.Do(http.MethodPut, "/api/v1/admin/config/limits",
-		map[string]any{"uploadTtlSec": 10}), op, http.StatusBadRequest, "validation_failed")
-	if paths := issuePaths(t, res); !slices.Contains(paths, "uploadTtlSec") {
-		t.Errorf("issue paths %q", paths)
-	}
+	spectest.Check(t, f.admin.Do(http.MethodPut, "/api/v1/admin/config/limits",
+		map[string]any{"uploadTtlSec": 10}), op).ExpectIssue(t, "uploadTtlSec")
 }
 
 func TestUpdateAdminAuthConfig(t *testing.T) {
 	f := newFixture(t)
 	const op = "updateAdminAuthConfig"
 	path := "/api/v1/admin/config/auth"
+	if cfg := adminConfig(t, f.admin.Get("/api/v1/admin/config"), "getAdminConfig"); cfg.AuthBaseURL != "http://localhost:2552" || !cfg.PasskeyEnabled {
+		t.Errorf("initial auth %+v", cfg)
+	}
 
-	expectError(t, f.admin.Do(http.MethodPatch, path, map[string]any{}), op, http.StatusBadRequest, "validation_failed")
+	spectest.CheckError(t, f.admin.Do(http.MethodPatch, path, map[string]any{}), op, http.StatusBadRequest, "validation_failed")
 
 	// Neither passkeys nor a usable OIDC provider would remain.
-	expectError(t, f.admin.Do(http.MethodPatch, path, map[string]any{"passkeyEnabled": false}),
+	spectest.CheckError(t, f.admin.Do(http.MethodPatch, path, map[string]any{"passkeyEnabled": false}),
 		op, http.StatusConflict, "sign_in_method_required")
 
 	// The lockout check runs on every save, under the admin-access lock.
@@ -116,12 +99,12 @@ func TestUpdateAdminAuthConfig(t *testing.T) {
 		seen = append(seen, next)
 		return config.AdminSignInMethodRequired()
 	})
-	expectError(t, f.admin.Do(http.MethodPatch, path, map[string]any{"openRegistrations": true}),
+	spectest.CheckError(t, f.admin.Do(http.MethodPatch, path, map[string]any{"openRegistrations": true}),
 		op, http.StatusConflict, "admin_sign_in_method_required")
 	if len(seen) != 1 || !seen[0].PasskeyEnabled || seen[0].OIDCUsable {
 		t.Errorf("lockout saw %+v", seen)
 	}
-	if f.config.OpenRegistrations() {
+	if f.deps.Config.OpenRegistrations() {
 		t.Error("refused save was applied")
 	}
 
@@ -142,11 +125,7 @@ func TestReplaceAdminOidcConfig(t *testing.T) {
 	const op = "replaceAdminOidcConfig"
 	path := "/api/v1/admin/config/oidc"
 
-	res := expectError(t, f.admin.Do(http.MethodPut, path, map[string]any{"enabled": true}),
-		op, http.StatusBadRequest, "validation_failed")
-	if paths := issuePaths(t, res); !slices.Contains(paths, "clientId") {
-		t.Errorf("issue paths %q", paths)
-	}
+	spectest.Check(t, f.admin.Do(http.MethodPut, path, map[string]any{"enabled": true}), op).ExpectIssue(t, "clientId")
 
 	provider := map[string]any{
 		"enabled":      true,
@@ -156,7 +135,7 @@ func TestReplaceAdminOidcConfig(t *testing.T) {
 		"clientSecret": "s3cret",
 	}
 	f.setLockout(func(config.SignInMethods) error { return config.AdminSignInMethodRequired() })
-	expectError(t, f.admin.Do(http.MethodPut, path, provider), op, http.StatusConflict, "admin_sign_in_method_required")
+	spectest.CheckError(t, f.admin.Do(http.MethodPut, path, provider), op, http.StatusConflict, "admin_sign_in_method_required")
 
 	f.setLockout(func(config.SignInMethods) error { return nil })
 	cfg := adminConfig(t, f.admin.Do(http.MethodPut, path, spectest.Request(t, op, provider)), op)
@@ -167,7 +146,7 @@ func TestReplaceAdminOidcConfig(t *testing.T) {
 	// With passkeys off, OIDC is the only way in: disabling it is refused.
 	f.admin.Do(http.MethodPatch, "/api/v1/admin/config/auth", map[string]any{"passkeyEnabled": false}).
 		Expect(t, http.StatusOK)
-	expectError(t, f.admin.Do(http.MethodPut, path, map[string]any{}), op, http.StatusConflict, "sign_in_method_required")
+	spectest.CheckError(t, f.admin.Do(http.MethodPut, path, map[string]any{}), op, http.StatusConflict, "sign_in_method_required")
 }
 
 func TestUpdateAdminAppearanceConfig(t *testing.T) {
@@ -185,11 +164,8 @@ func TestUpdateAdminAppearanceConfig(t *testing.T) {
 	}
 	adminConfig(t, f.admin.Do(http.MethodPatch, path, map[string]any{}), op)
 
-	res := expectError(t, f.admin.Do(http.MethodPatch, path,
-		map[string]any{"loginSplash": map[string]any{"blurPx": 100}}), op, http.StatusBadRequest, "validation_failed")
-	if paths := issuePaths(t, res); !slices.Contains(paths, "loginSplash.blurPx") {
-		t.Errorf("issue paths %q", paths)
-	}
+	spectest.Check(t, f.admin.Do(http.MethodPatch, path,
+		map[string]any{"loginSplash": map[string]any{"blurPx": 100}}), op).ExpectIssue(t, "loginSplash.blurPx")
 }
 
 func TestUpdateAdminTranscodingConfig(t *testing.T) {
@@ -203,11 +179,7 @@ func TestUpdateAdminTranscodingConfig(t *testing.T) {
 		t.Errorf("quality %d, hook runs %d", cfg.Transcoding.Quality, f.hookRuns.Load())
 	}
 
-	res := expectError(t, f.admin.Do(http.MethodPatch, path, map[string]any{"videoCodec": "mpeg2"}),
-		op, http.StatusBadRequest, "validation_failed")
-	if paths := issuePaths(t, res); !slices.Contains(paths, "videoCodec") {
-		t.Errorf("issue paths %q", paths)
-	}
+	spectest.Check(t, f.admin.Do(http.MethodPatch, path, map[string]any{"videoCodec": "mpeg2"}), op).ExpectIssue(t, "videoCodec")
 	if f.hookRuns.Load() != 1 {
 		t.Error("hook ran for a refused save")
 	}
@@ -222,8 +194,8 @@ func TestGetAdminTranscodingCapabilities(t *testing.T) {
 	deps := f.deps
 	deps.Media = tools
 	router := httpx.NewRouter("/api/v1")
-	adminapi.New(deps).Register(router)
-	client := testutil.Serve(t, router).As(testutil.SessionCookie(t, f.pool, f.adminID))
+	deps.Register(router)
+	client := testutil.ServeSite(t, f.Pool, router).SignedIn(f.adminID)
 
 	for _, query := range []string{"", "?refresh=true", "?refresh=yes"} {
 		res := spectest.Check(t, client.Get("/api/v1/admin/transcoding/capabilities"+query).Expect(t, http.StatusOK), op)

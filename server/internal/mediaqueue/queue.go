@@ -13,6 +13,7 @@
 package mediaqueue
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -31,6 +32,8 @@ import (
 	"github.com/zekurio/alloy/server/internal/db"
 	"github.com/zekurio/alloy/server/internal/media"
 	"github.com/zekurio/alloy/server/internal/storage"
+	"github.com/zekurio/alloy/server/internal/uploads"
+	"github.com/zekurio/alloy/server/internal/webhooks"
 	"github.com/zekurio/alloy/server/internal/work"
 )
 
@@ -60,9 +63,9 @@ type Deps struct {
 	Hub     *clips.Hub
 	// Uploads is the per-clip upload gate; nil runs the commits ungated
 	// (only for tests and setups without uploads).
-	Uploads UploadActivity
+	Uploads *uploads.Activity
 	// Webhooks announces first publishes; nil announces nothing.
-	Webhooks PublishWebhooks
+	Webhooks webhooks.Publisher
 	// Concurrency caps simultaneous runs; 0 uses Tools.Concurrency.
 	Concurrency int
 	Log         *slog.Logger
@@ -72,12 +75,10 @@ type Deps struct {
 // the snapshot they started with.
 type snapshot struct {
 	generation Generation
-	transcode  config.Transcoding
 	settings   media.Settings
 }
 
 type activeRun struct {
-	claim  *Claim
 	cancel context.CancelCauseFunc
 	done   chan struct{}
 }
@@ -89,30 +90,24 @@ type Queue struct {
 	tools       *media.Tools
 	config      *config.Store
 	hub         *clips.Hub
-	uploads     UploadActivity
-	webhooks    PublishWebhooks
+	uploads     *uploads.Activity
+	webhooks    webhooks.Publisher
 	concurrency int
 	log         *slog.Logger
-	heartbeat   time.Duration
 
 	scheduler *work.SerialWorker
 
 	mu          sync.Mutex
 	active      map[string]*activeRun
 	blocked     map[string]int
-	snap        *snapshot
+	snap        *snapshot // set by prepare before the worker starts
 	started     bool
 	stopping    bool
-	unsubscribe func()
-	refreshCh   chan struct{}
-	stopRefresh context.CancelFunc
-	refreshDone chan struct{}
+	stopRefresh func()
 	runs        sync.WaitGroup
 
-	// Test hooks.
-	onStage    func(ctx context.Context, clipID, stage string, tier *stageTier)
-	onRunStart func(claim *Claim)
-	onRunEnd   func(claim *Claim)
+	// Test hook.
+	onStage func(ctx context.Context, clipID, stage string, tier *stageTier)
 }
 
 // New builds a stopped queue.
@@ -135,7 +130,6 @@ func New(d Deps) *Queue {
 		webhooks:    d.Webhooks,
 		concurrency: concurrency,
 		log:         log.With("scope", "media-worker"),
-		heartbeat:   heartbeatInterval,
 		active:      map[string]*activeRun{},
 		blocked:     map[string]int{},
 	}
@@ -148,16 +142,8 @@ func New(d Deps) *Queue {
 	return q
 }
 
-// Start clears the scratch a killed process left, requeues the runs it left
-// behind, synchronizes the encode generation with the current settings and
-// starts the worker. Call it before the server takes requests.
-func (q *Queue) Start(ctx context.Context) error {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	if q.started {
-		return nil
-	}
-	if err := ClearMediaWorkDirs(q.storage.Clips); err != nil {
+func (q *Queue) prepare(ctx context.Context) error {
+	if err := q.storage.ClearMediaWorkDirs(); err != nil {
 		return fmt.Errorf("clear media work dirs: %w", err)
 	}
 	interrupted, err := recoverClipMediaWork(ctx, q.pool)
@@ -174,24 +160,39 @@ func (q *Queue) Start(ctx context.Context) error {
 		return fmt.Errorf("synchronize media generation: %w", err)
 	}
 	q.snap = snap
+	return nil
+}
+
+// Start clears the scratch a killed process left, requeues the runs it left
+// behind, synchronizes the encode generation with the current settings and
+// starts the worker. Call it before the server takes requests.
+func (q *Queue) Start(ctx context.Context) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.started {
+		return nil
+	}
+	if err := q.prepare(ctx); err != nil {
+		return err
+	}
 	q.started = true
 	q.stopping = false
 
-	refreshCtx, stopRefresh := context.WithCancel(context.Background())
-	q.refreshCh = make(chan struct{}, 1)
-	q.stopRefresh = stopRefresh
-	q.refreshDone = make(chan struct{})
-	go q.refreshLoop(refreshCtx, q.refreshCh, q.refreshDone)
-	refreshCh := q.refreshCh
-	q.unsubscribe = q.config.Subscribe(func(section config.Section) {
-		if section != config.SectionTranscoding {
-			return
-		}
-		select {
-		case refreshCh <- struct{}{}:
-		default:
+	refresh := work.NewSerialWorker(work.SerialWorkerOptions{
+		ErrorRetry: errorRetry,
+		RunOne:     q.refresh,
+		OnError:    func(err error) { q.log.Error("failed to refresh media generation", "err", err) },
+	})
+	refresh.Start()
+	unsubscribe := q.config.Subscribe(func(section config.Section) {
+		if section == config.SectionTranscoding {
+			refresh.Wake()
 		}
 	})
+	q.stopRefresh = func() {
+		unsubscribe()
+		refresh.Stop()
+	}
 	q.scheduler.Start()
 	return nil
 }
@@ -205,15 +206,12 @@ func (q *Queue) Stop() {
 		return
 	}
 	q.stopping = true
-	unsubscribe, stopRefresh, refreshDone := q.unsubscribe, q.stopRefresh, q.refreshDone
 	for _, run := range q.active {
 		run.cancel(errShutdown)
 	}
 	q.mu.Unlock()
 
-	unsubscribe()
-	stopRefresh()
-	<-refreshDone
+	q.stopRefresh()
 	q.scheduler.Stop()
 	q.runs.Wait()
 
@@ -226,16 +224,6 @@ func (q *Queue) Stop() {
 // Wake asks the worker to look for work now. Call it after the transaction
 // that requested media work commits.
 func (q *Queue) Wake() { q.scheduler.Wake() }
-
-// WakeClipMediaWorker is Wake under the name internal/clipops declares.
-func (q *Queue) WakeClipMediaWorker() { q.Wake() }
-
-// RequestClipMedia is the package function RequestClipMedia as a method, in
-// the shape internal/clipops declares: it requests through qr (normally the
-// caller's transaction) and does not wake the worker.
-func (q *Queue) RequestClipMedia(ctx context.Context, qr db.Querier, clipID string, force, requireIdle bool) (bool, error) {
-	return RequestClipMedia(ctx, qr, clipID, RequestOptions{Force: force, RequireIdle: requireIdle})
-}
 
 // WithClipMediaStopped runs fn while the clip's media processing is held:
 // a run in progress is cancelled (its ffmpeg children with it) and its claim
@@ -279,38 +267,22 @@ func (q *Queue) synchronize(ctx context.Context) (*snapshot, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &snapshot{generation: generation, transcode: transcode, settings: Settings(transcode)}, nil
+	return &snapshot{generation: generation, settings: Settings(transcode)}, nil
 }
 
-// refreshLoop picks up transcoding changes, retrying after a failure.
-func (q *Queue) refreshLoop(ctx context.Context, trigger <-chan struct{}, done chan<- struct{}) {
-	defer close(done)
-	var retry <-chan time.Time
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-trigger:
-		case <-retry:
-		}
-		retry = nil
-		snap, err := q.synchronize(ctx)
-		if err != nil {
-			if ctx.Err() != nil {
-				return
-			}
-			q.log.Error("failed to refresh media generation", "err", err)
-			retry = time.After(errorRetry)
-			continue
-		}
-		q.mu.Lock()
-		// Never step back to an older generation.
-		if q.snap == nil || q.snap.generation.Generation <= snap.generation.Generation {
-			q.snap = snap
-		}
-		q.mu.Unlock()
-		q.Wake()
+func (q *Queue) refresh(ctx context.Context) (work.RunResult, error) {
+	snap, err := q.synchronize(ctx)
+	if err != nil {
+		return work.RunResult{}, err
 	}
+	q.mu.Lock()
+	// Never step back to an older generation.
+	if q.snap.generation.Generation <= snap.generation.Generation {
+		q.snap = snap
+	}
+	q.mu.Unlock()
+	q.Wake()
+	return work.RunResult{}, nil
 }
 
 // pump claims runs until the concurrency limit is reached or nothing is due.
@@ -320,11 +292,7 @@ func (q *Queue) pump(ctx context.Context) (work.RunResult, error) {
 	bg := context.WithoutCancel(ctx)
 	for {
 		q.mu.Lock()
-		if !q.started || q.stopping || ctx.Err() != nil {
-			q.mu.Unlock()
-			return work.RunResult{}, nil
-		}
-		if len(q.active) >= q.concurrency {
+		if !q.started || q.stopping || ctx.Err() != nil || len(q.active) >= q.concurrency {
 			q.mu.Unlock()
 			return work.RunResult{}, nil
 		}
@@ -332,10 +300,6 @@ func (q *Queue) pump(ctx context.Context) (work.RunResult, error) {
 		excluded := slices.Collect(maps.Keys(q.blocked))
 		excluded = slices.AppendSeq(excluded, maps.Keys(q.active))
 		q.mu.Unlock()
-		if snap == nil {
-			return work.RunResult{}, errNoSnapshot
-		}
-
 		claim, err := claimClipMedia(bg, q.pool, snap.generation, excluded)
 		if err != nil {
 			return work.RunResult{}, err
@@ -344,7 +308,7 @@ func (q *Queue) pump(ctx context.Context) (work.RunResult, error) {
 		if !q.started || q.stopping || ctx.Err() != nil {
 			q.mu.Unlock()
 			if claim != nil {
-				if err := ReleaseClipMediaForShutdown(bg, q.pool, claim); err != nil {
+				if err := releaseClipMedia(bg, q.pool, claim, shutdownReason); err != nil {
 					return work.RunResult{}, err
 				}
 			}
@@ -358,7 +322,7 @@ func (q *Queue) pump(ctx context.Context) (work.RunResult, error) {
 		if q.blocked[claim.ID] > 0 {
 			blocked := slices.Collect(maps.Keys(q.blocked))
 			q.mu.Unlock()
-			if err := ReleaseClipMediaForCancellation(bg, q.pool, claim); err != nil {
+			if err := releaseClipMedia(bg, q.pool, claim, cancellationReason); err != nil {
 				return work.RunResult{}, err
 			}
 			next, err := nextClipMediaRunAt(ctx, q.pool, blocked)
@@ -375,20 +339,15 @@ func (q *Queue) startRunLocked(claim *Claim, snap *snapshot) {
 	// skip the request-facing image limiter: a burst of avatar uploads must
 	// neither fail a clip's run with ErrBusy nor hold up its transcode.
 	ctx, cancel := context.WithCancelCause(media.WithoutImageLimit(context.Background()))
-	run := &activeRun{claim: claim, cancel: cancel, done: make(chan struct{})}
+	run := &activeRun{cancel: cancel, done: make(chan struct{})}
 	q.active[claim.ID] = run
-	q.runs.Add(1)
-	go func() {
-		defer q.runs.Done()
+	q.runs.Go(func() {
 		defer func() {
 			cancel(nil)
 			q.mu.Lock()
 			delete(q.active, claim.ID)
 			q.mu.Unlock()
 			close(run.done)
-			if q.onRunEnd != nil {
-				q.onRunEnd(claim)
-			}
 			q.Wake()
 		}()
 		defer func() {
@@ -396,11 +355,8 @@ func (q *Queue) startRunLocked(claim *Claim, snap *snapshot) {
 				q.log.Error("media run panicked", "clip", claim.ID, "run", claim.RunID, "panic", r)
 			}
 		}()
-		if q.onRunStart != nil {
-			q.onRunStart(claim)
-		}
 		q.processRun(ctx, cancel, claim, snap)
-	}()
+	})
 }
 
 func (q *Queue) processRun(ctx context.Context, cancel context.CancelCauseFunc, claim *Claim, snap *snapshot) {
@@ -414,7 +370,7 @@ func (q *Queue) processRun(ctx context.Context, cancel context.CancelCauseFunc, 
 	var err error
 	switch {
 	case act == actionSkip || act == actionQuarantine:
-		_, err = CompleteClipMediaWithoutPipeline(ctx, q.pool, claim, act == actionQuarantine)
+		_, err = completeClipMediaWithoutPipeline(ctx, q.pool, claim, act == actionQuarantine)
 	case claim.Attempt > MaxAttempts:
 		// The previous attempt never reported back: the process died or the
 		// run stalled until its lease expired. Running it again could take
@@ -427,28 +383,25 @@ func (q *Queue) processRun(ctx context.Context, cancel context.CancelCauseFunc, 
 		err = q.runMediaProcessing(ctx, claim, snap.settings)
 	}
 
-	if err == nil {
-		if ctx.Err() == nil {
-			return
-		}
-		if done, cerr := q.finishCommittedClaim(bg, claim, "", log); cerr != nil || done {
-			if cerr != nil {
-				log.Error("media run failed", "err", cerr)
-			}
-			return
-		}
-		q.handleAbort(bg, claim, context.Cause(ctx), log)
+	var reason string
+	if err != nil {
+		reason = cmp.Or(strings.TrimSpace(err.Error()), "Media processing failed")
+	} else if ctx.Err() == nil {
 		return
 	}
-
-	reason := errorMessage(err, "Media processing failed")
-	if done, cerr := q.finishCommittedClaim(bg, claim, reason, log); cerr != nil || done {
-		if cerr != nil {
-			log.Error("media run failed", "err", cerr)
+	// A late failure cannot undo an already committed request.
+	completed, checkErr := clipMediaClaimCompleted(bg, q.pool, claim)
+	if checkErr != nil {
+		log.Error("media run failed", "err", checkErr)
+		return
+	}
+	if completed {
+		if reason != "" {
+			log.Warn("media run completed durably before tail work failed", "err", reason)
 		}
 		return
 	}
-	if isAbort(err) || ctx.Err() != nil {
+	if ctx.Err() != nil || isAbort(err) {
 		q.handleAbort(bg, claim, context.Cause(ctx), log)
 		return
 	}
@@ -466,7 +419,7 @@ func (q *Queue) failRun(ctx context.Context, claim *Claim, snap *snapshot, act a
 	}
 	var fingerprint *string
 	if facts != nil {
-		fingerprint = ptr(media.EncodeFingerprint(snap.settings, *facts))
+		fingerprint = new(media.EncodeFingerprint(snap.settings, *facts))
 	}
 	outcome, err := q.failClipMedia(ctx, claim, reason, fingerprint, act == actionThumbnail)
 	if err != nil {
@@ -485,7 +438,7 @@ func (q *Queue) startHeartbeat(ctx context.Context, cancel context.CancelCauseFu
 	finished := make(chan struct{})
 	go func() {
 		defer close(finished)
-		ticker := time.NewTicker(q.heartbeat)
+		ticker := time.NewTicker(heartbeatInterval)
 		defer ticker.Stop()
 		for {
 			select {
@@ -495,24 +448,16 @@ func (q *Queue) startHeartbeat(ctx context.Context, cancel context.CancelCauseFu
 				return
 			case <-ticker.C:
 			}
-			held, err := heartbeatClipMedia(ctx, q.pool, claim)
+			valid, err := heartbeatClipMedia(ctx, q.pool, claim)
+			if err == nil && !valid {
+				// Committing a request also clears the lease.
+				valid, err = clipMediaClaimCompleted(ctx, q.pool, claim)
+			}
 			if err != nil {
 				if ctx.Err() == nil {
 					log.Error("media heartbeat failed", "err", err)
 				}
-				continue
-			}
-			if held {
-				continue
-			}
-			completed, err := clipMediaClaimCompleted(ctx, q.pool, claim)
-			if err != nil {
-				if ctx.Err() == nil {
-					log.Error("media heartbeat failed", "err", err)
-				}
-				continue
-			}
-			if !completed {
+			} else if !valid {
 				cancel(errLeaseLost)
 				return
 			}
@@ -524,62 +469,17 @@ func (q *Queue) startHeartbeat(ctx context.Context, cancel context.CancelCauseFu
 	}
 }
 
-// finishCommittedClaim reports whether the run's request already completed
-// durably, in which case a late failure in its tail work changes nothing.
-func (q *Queue) finishCommittedClaim(ctx context.Context, claim *Claim, tailFailure string, log *slog.Logger) (bool, error) {
-	completed, err := clipMediaClaimCompleted(ctx, q.pool, claim)
-	if err != nil || !completed {
-		return false, err
-	}
-	if tailFailure != "" {
-		log.Warn("media run completed durably before tail work failed", "err", tailFailure)
-	}
-	return true, nil
-}
-
 // handleAbort releases the claim of a run that was stopped rather than
 // failed. A run that lost its lease has nothing to release.
 func (q *Queue) handleAbort(ctx context.Context, claim *Claim, cause error, log *slog.Logger) {
 	var err error
 	switch {
 	case errors.Is(cause, errShutdown):
-		err = ReleaseClipMediaForShutdown(ctx, q.pool, claim)
+		err = releaseClipMedia(ctx, q.pool, claim, shutdownReason)
 	case errors.Is(cause, errCancel):
-		err = ReleaseClipMediaForCancellation(ctx, q.pool, claim)
+		err = releaseClipMedia(ctx, q.pool, claim, cancellationReason)
 	}
 	if err != nil {
 		log.Error("failed to release media claim", "err", err)
 	}
-}
-
-func actionFor(claim *Claim, snap *snapshot) action {
-	if ct := claim.Row.SourceContentType; ct != nil && strings.HasPrefix(*ct, "image/") {
-		return actionFull
-	}
-	return chooseAction(policyInput{
-		force:                   claim.Force,
-		status:                  claim.Status,
-		facts:                   claim.Facts,
-		encodeFingerprint:       claim.EncodeFingerprint,
-		encodeFailedFingerprint: claim.EncodeFailedFingerprint,
-		encodeFailedGeneration:  claim.EncodeFailedGeneration,
-		hasSource:               claim.Row.SourceKey != nil,
-		hasCut:                  claim.Row.CutKey != nil,
-		hasThumbnail:            claim.Row.ThumbKey != nil,
-		thumbnailFailed:         claim.Row.ThumbFailedAt != nil,
-		settings:                snap.settings,
-		retryFailuresGeneration: snap.generation.RetryFailuresGeneration,
-	})
-}
-
-// errorMessage is the user-visible text of a run failure: the error's own
-// message, or fallback when it has none.
-func errorMessage(err error, fallback string) string {
-	if err == nil {
-		return fallback
-	}
-	if message := strings.TrimSpace(err.Error()); message != "" {
-		return message
-	}
-	return fallback
 }

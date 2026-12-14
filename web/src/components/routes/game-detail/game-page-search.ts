@@ -1,46 +1,15 @@
-import type { FeedSort, MediaFilter } from "@/api/schema.gen"
-import { FEED_PAGE_LIMIT } from "@/components/routes/home/home-feed"
-import { gameHref } from "@/lib/app-paths"
-import { DEFAULT_CLIP_SORT } from "@/lib/clip-sort"
 import { getFeedPage, type FeedFilter } from "@/lib/feed-queries"
 import { getGame, getGameCreators } from "@/lib/game-queries"
-import {
-  gameClipsSort,
-  parseGameSearch,
-  type GameSearch,
-} from "@/lib/game-search"
+import { parseGameSearch, type GameSearch } from "@/lib/game-search"
 import { parseSearch } from "@/lib/route-search"
 
-/** Search params for the game page; the defaults stay out of the URL. */
-export function gamePageSearch(
-  sort: FeedSort,
-  creator: string | null,
-  media: MediaFilter,
-): GameSearch {
+export function gameFeedFilter(gameId: string, search: GameSearch): FeedFilter {
   return {
-    sort: sort === DEFAULT_CLIP_SORT ? undefined : sort,
-    creator: creator ?? undefined,
-    media: media === "all" ? undefined : media,
+    kind: "game",
+    media: search.media,
+    gameId,
+    authorId: search.creator ?? undefined,
   }
-}
-
-/** `/games/<slug>` with `search` in its query string. */
-export function gamePageHref(slug: string, search: GameSearch): string {
-  const params = new URLSearchParams()
-  if (search.sort) params.set("sort", search.sort)
-  if (search.creator) params.set("creator", search.creator)
-  if (search.media) params.set("media", search.media)
-  const query = params.toString()
-  return query ? `${gameHref(slug)}?${query}` : gameHref(slug)
-}
-
-/** The feed a game page lists: every kind of media unless narrowed. */
-export function gameFeedFilter(
-  gameId: string,
-  creator: string | null,
-  media: MediaFilter,
-): FeedFilter {
-  return { kind: "game", media, gameId, authorId: creator ?? undefined }
 }
 
 /**
@@ -54,21 +23,13 @@ export function preloadGamePage(
 ): void {
   if (!slug) return
   const search = parseGameSearch(parseSearch(locationSearch))
-  const media = search.media ?? "all"
   void getGameCreators(slug, "all")
-  if (media !== "all") void getGameCreators(slug, media)
-  getGame(slug).then(
-    (game) =>
-      void getFeedPage(
-        gameFeedFilter(game.id, search.creator ?? null, media),
-        gameClipsSort(search),
-        null,
-        FEED_PAGE_LIMIT,
-      ).catch(() => {
-        // The page reads it again and shows the failure.
-      }),
-    () => {
-      // The page reads the game again and shows the failure.
-    },
-  )
+  if (search.media !== "all") void getGameCreators(slug, search.media)
+  getGame(slug)
+    .then((game) =>
+      getFeedPage(gameFeedFilter(game.id, search), search.sort, null),
+    )
+    .catch(() => {
+      // The page reads the game and feed again and shows any failure.
+    })
 }

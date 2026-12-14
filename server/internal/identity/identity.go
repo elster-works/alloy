@@ -7,7 +7,7 @@
 //
 // It does no WebAuthn cryptography and no network calls: the webauthn and
 // oidc packages verify credentials and fetch profiles, and their handlers
-// pass the results in through PasskeyCredential and OAuthProfile.
+// pass the verified webauthn.Registration and OAuthProfile to this package.
 package identity
 
 import (
@@ -82,6 +82,7 @@ type Service struct {
 	syncAvatar      func(ctx context.Context, userID, avatarURL string)
 	wakeChallenges  func()
 	setup           setupToken
+	deletions       *DeletionState
 
 	// adminAccess is the admin-access lock: a one-slot semaphore, so a
 	// waiter can give up when its request is cancelled.
@@ -106,9 +107,13 @@ func New(opts Options) *Service {
 		wakeChallenges:  opts.WakeChallengeExpiry,
 		setup:           newSetupToken(opts.SetupToken, opts.Production, opts.PublicServerURL),
 		adminAccess:     make(chan struct{}, 1),
+		deletions:       NewDeletionState(),
 		now:             time.Now,
 	}
 }
+
+// Deletions is shared with account cleanup and upload initiation.
+func (s *Service) Deletions() *DeletionState { return s.deletions }
 
 // WithAdminAccess runs fn holding the admin-access lock. The lock serialises
 // every change that can take away the last admin's access or create the

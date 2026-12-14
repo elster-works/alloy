@@ -9,55 +9,20 @@ import { formatTrimMs } from "@/lib/media-time"
 import type { MediaWaveformState } from "@/lib/media-waveform"
 import { cn } from "@/ui/lib/utils"
 
-import { TrimHandle, trimNudgeMs } from "./trim-handle"
-import type { TrimPlayback } from "./use-trim-playback"
+import { TrimHandles, nudgeTrim } from "./trim-handle"
+import type { TrimPlayback, TrimTarget } from "./use-trim-playback"
 
 const TRIM_DRAG_THRESHOLD_PX = 4
 
-type DragState =
-  | { pointerId: number; mode: "seek" }
-  | {
-      pointerId: number
-      mode: "pending-start" | "pending-end"
-      seekMs: number
-      startClientX: number
-      startClientY: number
-    }
-  | { pointerId: number; mode: "start" | "end" }
-  | {
-      pointerId: number
-      mode: "pending-move"
-      grabOffsetMs: number
-      seekMs: number
-      startClientX: number
-      startClientY: number
-    }
-  | { pointerId: number; mode: "move"; grabOffsetMs: number }
-
-type PendingTrimDrag = Extract<
-  DragState,
-  { mode: "pending-start" | "pending-end" | "pending-move" }
->
-
 type TrackPointerEvent = PointerEvent & { currentTarget: HTMLDivElement }
-
-function isPendingTrimDrag(drag: DragState): drag is PendingTrimDrag {
-  return (
-    drag.mode === "pending-start" ||
-    drag.mode === "pending-end" ||
-    drag.mode === "pending-move"
-  )
-}
-
-function movedPastTrimThreshold(
-  drag: PendingTrimDrag,
-  clientX: number,
-  clientY: number,
-): boolean {
-  return (
-    Math.hypot(clientX - drag.startClientX, clientY - drag.startClientY) >=
-    TRIM_DRAG_THRESHOLD_PX
-  )
+type DragState = {
+  pointerId: number
+  target: TrimTarget | "seek"
+  startX: number
+  startY: number
+  grabOffsetMs: number
+  // A click on a handle or the selection seeks until it becomes a drag.
+  tapMs: number | null
 }
 
 /**
@@ -74,129 +39,89 @@ export function TrimBar(props: {
   const durationMs = () => props.playback.durationMs()
   const startMs = () => props.playback.trim().startMs
   const endMs = () => props.playback.trim().endMs
-  const onSeek = (sourceMs: number) => {
-    props.playback.player()?.pause()
-    props.playback.seek(sourceMs)
-  }
-  let track: HTMLDivElement | undefined
   // Per-pointer drag bookkeeping stays out of reactive state; only whether
   // a drag is on (for the cursor) renders.
   let drag: DragState | null = null
   const [dragging, setDragging] = createSignal(false)
   const ready = () => durationMs() > 0
 
-  const sourceMsFromClientX = (clientX: number): number => {
-    const rect = track?.getBoundingClientRect()
-    if (!rect || !ready()) return 0
-    const pct = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width))
+  const sourceMs = (e: TrackPointerEvent) => {
+    const rect = e.currentTarget.getBoundingClientRect()
+    const pct = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width))
     return pct * durationMs()
   }
 
-  const applyDrag = (next: DragState, clientX: number, clientY: number) => {
-    const sourceMs = sourceMsFromClientX(clientX)
-    if (next.mode === "seek") onSeek(sourceMs)
-    else if (isPendingTrimDrag(next)) {
-      if (!movedPastTrimThreshold(next, clientX, clientY)) return
-      const activeDrag: DragState =
-        next.mode === "pending-move"
-          ? {
-              pointerId: next.pointerId,
-              mode: "move",
-              grabOffsetMs: next.grabOffsetMs,
-            }
-          : {
-              pointerId: next.pointerId,
-              mode: next.mode === "pending-start" ? "start" : "end",
-            }
-      drag = activeDrag
-      applyDrag(activeDrag, clientX, clientY)
-    } else if (next.mode === "start")
-      props.playback.handleTrimStartChange(sourceMs)
-    else if (next.mode === "end") props.playback.handleTrimEndChange(sourceMs)
-    else if (next.mode === "move")
-      props.playback.handleTrimMove(sourceMs - next.grabOffsetMs)
-  }
-
   const onPointerDown = (e: TrackPointerEvent) => {
-    if (!ready() || e.button !== 0) return
-    if (!(e.target instanceof Element)) return
-    const target = e.target
-    const handleEl = target.closest<HTMLElement>("[data-trim-handle]")
-    const next: DragState = handleEl
-      ? {
-          pointerId: e.pointerId,
-          mode:
-            handleEl.dataset.trimHandle === "start"
-              ? "pending-start"
-              : "pending-end",
-          seekMs: handleEl.dataset.trimHandle === "start" ? startMs() : endMs(),
-          startClientX: e.clientX,
-          startClientY: e.clientY,
-        }
-      : target.closest("[data-trim-move]")
-        ? {
-            pointerId: e.pointerId,
-            mode: "pending-move",
-            // Keep the grabbed spot under the pointer instead of snapping
-            // the window start to it.
-            grabOffsetMs: sourceMsFromClientX(e.clientX) - startMs(),
-            seekMs: sourceMsFromClientX(e.clientX),
-            startClientX: e.clientX,
-            startClientY: e.clientY,
-          }
-        : { pointerId: e.pointerId, mode: "seek" }
+    if (!ready() || e.button !== 0 || !(e.target instanceof Element)) return
+    const handle = e.target.closest<HTMLElement>("[data-trim-handle]")
+    const target = handle
+      ? handle.dataset.trimHandle === "start"
+        ? "start"
+        : "end"
+      : e.target.closest("[data-trim-move]")
+        ? "move"
+        : "seek"
+    const ms = sourceMs(e)
     e.currentTarget.setPointerCapture(e.pointerId)
-    drag = next
+    drag = {
+      pointerId: e.pointerId,
+      target,
+      startX: e.clientX,
+      startY: e.clientY,
+      // Keep the grabbed point under the pointer when sliding a selection.
+      grabOffsetMs: target === "move" ? ms - startMs() : 0,
+      tapMs:
+        target === "start"
+          ? startMs()
+          : target === "end"
+            ? endMs()
+            : target === "move"
+              ? ms
+              : null,
+    }
     setDragging(true)
-    // Seeks apply immediately; handle and move drags only react to movement
-    // so grabbing never nudges the window by the grab offset.
-    if (next.mode === "seek") applyDrag(next, e.clientX, e.clientY)
+    if (target === "seek") props.playback.scrub(ms)
   }
 
   const onPointerMove = (e: TrackPointerEvent) => {
     if (!drag || drag.pointerId !== e.pointerId) return
-    applyDrag(drag, e.clientX, e.clientY)
+    if (drag.tapMs !== null) {
+      if (
+        Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) <
+        TRIM_DRAG_THRESHOLD_PX
+      )
+        return
+      drag.tapMs = null
+    }
+    const ms = sourceMs(e)
+    if (drag.target === "seek") props.playback.scrub(ms)
+    else props.playback.adjustTrim(drag.target, ms - drag.grabOffsetMs)
   }
 
-  const finishPointer = (e: TrackPointerEvent, cancelled = false) => {
-    const current = drag
-    if (!current || current.pointerId !== e.pointerId) return
+  const finishPointer = (e: TrackPointerEvent) => {
+    if (!drag || drag.pointerId !== e.pointerId) return
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId)
     }
+    const { tapMs } = drag
     drag = null
     setDragging(false)
-    if (!cancelled && isPendingTrimDrag(current)) onSeek(current.seekMs)
+    if (e.type === "pointerup" && tapMs !== null) props.playback.scrub(tapMs)
   }
-
-  const handleKeyDown =
-    (edge: "start" | "end" | "move") => (e: KeyboardEvent) => {
-      if (!ready()) return
-      const deltaMs = trimNudgeMs(e)
-      if (deltaMs === null) return
-      e.preventDefault()
-      e.stopPropagation()
-      if (edge === "start")
-        props.playback.handleTrimStartChange(startMs() + deltaMs)
-      else if (edge === "end")
-        props.playback.handleTrimEndChange(endMs() + deltaMs)
-      else props.playback.handleTrimMove(startMs() + deltaMs)
-    }
 
   const startPct = () => (ready() ? (startMs() / durationMs()) * 100 : 0)
   const endPct = () => (ready() ? (endMs() / durationMs()) * 100 : 100)
 
   return (
     <div
-      ref={(element) => (track = element)}
       class={cn(
         "relative h-20 touch-none select-none",
         ready() && (dragging() ? "cursor-grabbing" : "cursor-pointer"),
       )}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
-      onPointerUp={(e) => finishPointer(e)}
-      onPointerCancel={(e) => finishPointer(e, true)}
+      onPointerUp={finishPointer}
+      onPointerCancel={finishPointer}
     >
       <div class="bg-surface-raised absolute inset-x-0 top-4 bottom-0 overflow-hidden rounded-md">
         <WaveformCanvas
@@ -242,7 +167,7 @@ export function TrimBar(props: {
           aria-valuenow={Math.round(startMs() / 1000)}
           aria-valuetext={`${formatTrimMs(startMs())} - ${formatTrimMs(endMs())}`}
           tabindex={0}
-          onKeyDown={handleKeyDown("move")}
+          onKeyDown={(e) => nudgeTrim(props.playback, "move", e)}
           class="bg-accent text-accent-foreground focus-visible:ring-ring flex h-4 items-center gap-1 px-4 text-[10px] leading-none font-semibold focus-visible:ring-2 focus-visible:outline-none"
         >
           <span class="truncate">{t("Trim selection")}</span>
@@ -250,20 +175,7 @@ export function TrimBar(props: {
             {formatTrimMs(endMs() - startMs())}
           </span>
         </div>
-        <TrimHandle
-          edge="start"
-          valueMs={startMs()}
-          durationMs={durationMs()}
-          variant="bar"
-          onKeyDown={handleKeyDown("start")}
-        />
-        <TrimHandle
-          edge="end"
-          valueMs={endMs()}
-          durationMs={durationMs()}
-          variant="bar"
-          onKeyDown={handleKeyDown("end")}
-        />
+        <TrimHandles variant="bar" playback={props.playback} />
       </div>
 
       <Show when={ready()}>

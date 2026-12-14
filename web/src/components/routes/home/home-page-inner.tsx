@@ -1,20 +1,24 @@
 import { createMemo, Show } from "solid-js"
 
-import { SortDropdown } from "@/components/clip/sort-dropdown"
-import { CLIP_SORT_OPTIONS, DEFAULT_CLIP_SORT } from "@/lib/clip-sort"
+import { SortDropdown } from "@/components/clip/toolbar-controls"
 import { feedFilterId } from "@/lib/feed-queries"
-import type { HomeSearch } from "@/lib/home-search"
+import {
+  CLIP_SORT_OPTIONS,
+  DEFAULT_CLIP_SORT,
+  type FeedSearch,
+} from "@/lib/feed-search"
+import { searchHref } from "@/lib/route-search"
 import { currentUser } from "@/lib/session"
 import { AppMainColumn, AppMainScroll } from "@/ui/components/app-shell"
 import { PageToolbar } from "@/ui/components/page-toolbar"
 
-import { FeedChipBar, homeSearchHref } from "./feed-chip-bar"
+import { FeedChipBar } from "./feed-chip-bar"
 import { FeedSection, useIsFeedEmpty } from "./feed-section"
 import { homeFeed } from "./home-feed"
 
 export function HomePageInner(props: {
   screenshots?: boolean
-  search: HomeSearch
+  search: FeedSearch
 }) {
   const to = () => (props.screenshots ? "/screenshots" : "/")
   const feed = () =>
@@ -42,17 +46,12 @@ export function HomePageInner(props: {
           value={sort()}
           options={CLIP_SORT_OPTIONS}
           contentClassName="w-40"
-          renderOptionLink={(opt, active) => (linkProps) => (
-            <a
-              {...linkProps}
-              href={homeSearchHref(to(), {
-                ...props.search,
-                // The default sort stays out of the URL.
-                sort: opt.key === DEFAULT_CLIP_SORT ? undefined : opt.key,
-              })}
-              data-active={active ? "true" : undefined}
-            />
-          )}
+          href={(sort) =>
+            searchHref(to(), {
+              sort: sort === DEFAULT_CLIP_SORT ? undefined : sort,
+              game: props.search.game,
+            })
+          }
         />
       </div>
     </PageToolbar>

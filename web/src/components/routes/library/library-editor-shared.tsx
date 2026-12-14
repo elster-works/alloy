@@ -1,5 +1,5 @@
 import { useBeforeLeave, type BeforeLeaveEventArgs } from "@solidjs/router"
-import { createEffect, createSignal } from "solid-js"
+import { createSignal } from "solid-js"
 
 import { t } from "@/i18n"
 import { librarySearchHref } from "@/lib/library-search"
@@ -14,10 +14,11 @@ import {
   AlertDialogTitle,
 } from "@/ui/components/alert-dialog"
 import { Button } from "@/ui/components/button"
+import { useBeforeUnload } from "@/ui/hooks/use-event-listener"
 import { ArrowLeftIcon } from "@/ui/icons"
 
 import {
-  isLeavingOnPurpose,
+  type LibraryNavigation,
   useLibrarySearch,
 } from "./library-entry-navigation"
 
@@ -48,14 +49,16 @@ function leavesPath(event: BeforeLeaveEventArgs): boolean {
  * Asks before an editor with unsaved edits is left: the prev/next arrows,
  * sidebar links and the browser's back button all go through the router, so
  * one leave handler covers them. Closing or reloading the window gets the
- * browser's own prompt. Leaving on purpose (Cancel, or after a delete) goes
- * through `leaveEditorWithoutPrompt`.
+ * browser's own prompt.
  */
-export function LibraryEditorLeaveGuard(props: { hasUnsavedEdits: boolean }) {
+export function LibraryEditorLeaveGuard(props: {
+  navigation: LibraryNavigation
+  hasUnsavedEdits: boolean
+}) {
   const [blocked, setBlocked] = createSignal<BeforeLeaveEventArgs | null>(null)
 
   useBeforeLeave((event) => {
-    if (isLeavingOnPurpose() || event.defaultPrevented) return
+    if (props.navigation.leaving() || event.defaultPrevented) return
     if (!props.hasUnsavedEdits) return
     // Search-only updates keep the editor mounted, so the edits survive them.
     if (!leavesPath(event)) return
@@ -63,15 +66,7 @@ export function LibraryEditorLeaveGuard(props: { hasUnsavedEdits: boolean }) {
     setBlocked(() => event)
   })
 
-  createEffect(
-    () => props.hasUnsavedEdits,
-    (dirty) => {
-      if (!dirty) return
-      const block = (event: BeforeUnloadEvent) => event.preventDefault()
-      window.addEventListener("beforeunload", block)
-      return () => window.removeEventListener("beforeunload", block)
-    },
-  )
+  useBeforeUnload(() => props.hasUnsavedEdits)
 
   return (
     <AlertDialog

@@ -11,8 +11,8 @@ type viewerKey struct{}
 
 // Viewer returns the session a Require* middleware authenticated. It panics
 // when the route has none, which is a wiring bug, not a request error.
-func Viewer(ctx context.Context) *SessionData {
-	data, ok := ctx.Value(viewerKey{}).(*SessionData)
+func Viewer(r *http.Request) *SessionData {
+	data, ok := r.Context().Value(viewerKey{}).(*SessionData)
 	if !ok {
 		panic("auth: Viewer called on a route without a Require middleware")
 	}
@@ -20,7 +20,7 @@ func Viewer(ctx context.Context) *SessionData {
 }
 
 // ViewerID returns the id of the user a Require* middleware authenticated.
-func ViewerID(ctx context.Context) string { return Viewer(ctx).User.ID }
+func ViewerID(r *http.Request) string { return Viewer(r).User.ID }
 
 func (s *Sessions) require(check func(*User) error) httpx.Middleware {
 	return func(next httpx.HandlerFunc) httpx.HandlerFunc {

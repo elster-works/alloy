@@ -21,8 +21,6 @@ const MaxEventStreamsPerUser = 16
 // stall timeout for a client that stopped reading.
 const eventStreamRetryAfterSec = 30
 
-func viewerID(r *http.Request) string { return auth.ViewerID(r.Context()) }
-
 var heartbeatEvent = []byte("event: heartbeat\ndata: \n\n")
 
 // streamClipQueueEvents is the Server-Sent Events stream of the caller's
@@ -42,14 +40,14 @@ var heartbeatEvent = []byte("event: heartbeat\ndata: \n\n")
 // end a write already blocked, instead of waiting for that deadline.
 func (a *API) streamClipQueueEvents(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
-	viewer := auth.Viewer(ctx)
+	viewer := auth.Viewer(r)
 	userID, sessionID := viewer.User.ID, viewer.Session.ID
 
 	// Subscribe before reading the snapshot, so events that happen while it
 	// is read are held and sent after it rather than lost.
-	sub := a.hub.Subscribe(userID)
+	sub := a.Hub.Subscribe(userID)
 	defer sub.Close()
-	snapshot, err := clips.QueueSnapshot(ctx, a.pool, userID)
+	snapshot, err := clips.QueueSnapshot(ctx, a.Pool, userID)
 	if err != nil {
 		return err
 	}
@@ -71,7 +69,7 @@ func (a *API) streamClipQueueEvents(w http.ResponseWriter, r *http.Request) erro
 		defer close(watcherDone)
 		select {
 		case <-ctx.Done():
-		case <-a.shutdown:
+		case <-a.Shutdown:
 		case <-sub.Done():
 		case <-stopWatching:
 			return
@@ -90,7 +88,7 @@ func (a *API) streamClipQueueEvents(w http.ResponseWriter, r *http.Request) erro
 	}
 	snapshot = nil
 
-	timer := time.NewTimer(a.heartbeat)
+	timer := time.NewTimer(a.Heartbeat)
 	defer timer.Stop()
 	// The stream authenticates only when it opens. Look the session up again
 	// once per interval, busy or idle, so a revoked or expired session stops
@@ -100,7 +98,7 @@ func (a *API) streamClipQueueEvents(w http.ResponseWriter, r *http.Request) erro
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-a.shutdown:
+		case <-a.Shutdown:
 			return nil
 		case event, ok := <-sub.Events():
 			if !ok {
@@ -109,22 +107,22 @@ func (a *API) streamClipQueueEvents(w http.ResponseWriter, r *http.Request) erro
 			if err := stream.event(event.Name(), event); err != nil {
 				return nil
 			}
-			timer.Reset(a.heartbeat)
+			timer.Reset(a.Heartbeat)
 		case <-timer.C:
 			if err := stream.WriteFlush(heartbeatEvent); err != nil {
 				return nil
 			}
-			timer.Reset(a.heartbeat)
+			timer.Reset(a.Heartbeat)
 		}
-		if time.Since(checkedAt) < a.heartbeat {
+		if time.Since(checkedAt) < a.Heartbeat {
 			continue
 		}
 		checkedAt = time.Now()
-		active, err := a.sessions.IsActive(ctx, sessionID)
+		active, err := a.Sessions.IsActive(ctx, sessionID)
 		if err != nil {
 			// Ending is safe: the reconnect authenticates from scratch.
 			if ctx.Err() == nil {
-				a.log.WarnContext(ctx, "event stream session check failed", "err", err)
+				a.Log.WarnContext(ctx, "event stream session check failed", "err", err)
 			}
 			return nil
 		}

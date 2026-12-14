@@ -18,12 +18,8 @@ func TestWorkerStartStop(t *testing.T) {
 
 	// Stop before Start and a second Start are no-ops.
 	s.Deletions.Stop()
-	if err := s.Deletions.Start(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Deletions.Start(ctx); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, s.Deletions.Start(ctx))
+	testutil.NoError(t, s.Deletions.Start(ctx))
 
 	keys := []string{"aa/bb/x/a.mp4", "aa/bb/x/b.mp4", "aa/bb/y/c.mp4"}
 	for _, key := range keys {
@@ -39,18 +35,16 @@ func TestWorkerStartStop(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	s.Deletions.Wake()
 
-	deadline := time.Now().Add(10 * time.Second)
-	for ledgerCount(t, pool) > 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("worker did not drain the ledger")
-		}
-		time.Sleep(10 * time.Millisecond)
+	waitEmpty := func() {
+		t.Helper()
+		testutil.Eventually(t, 10*time.Second, "the deletion worker to drain its ledger", func() (bool, string) {
+			return ledgerCount(t, pool) == 0, "pending deletions"
+		})
 	}
+	waitEmpty()
 	for _, key := range keys {
 		if exists(t, s.Clips, key) {
 			t.Fatalf("%s survives", key)
@@ -71,33 +65,21 @@ func TestWorkerStartStop(t *testing.T) {
 
 	// A stopped worker leaves new work alone; a restart picks it up.
 	putObject(t, s.Clips, "aa/bb/z/d.mp4")
-	if err := s.EnqueueDeletions(ctx, []DeletionInput{{Namespace: NamespaceClips, Key: "aa/bb/z/d.mp4", Reason: "r", Source: DeletionSource{Type: "t"}}}); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, s.EnqueueDeletions(ctx, []DeletionInput{{Namespace: NamespaceClips, Key: "aa/bb/z/d.mp4", Reason: "r", Source: DeletionSource{Type: "t"}}}))
 	time.Sleep(50 * time.Millisecond)
 	if ledgerCount(t, pool) != 1 {
 		t.Fatal("stopped worker ran")
 	}
-	if err := s.Deletions.Start(ctx); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, s.Deletions.Start(ctx))
 	defer s.Deletions.Stop()
-	deadline = time.Now().Add(10 * time.Second)
-	for ledgerCount(t, pool) > 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("restarted worker did not recover the pending deletion")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitEmpty()
 }
 
 func TestWorkerStartFailsWithoutLedger(t *testing.T) {
 	t.Parallel()
 	s, pool := newTestStorage(t)
 	ctx := context.Background()
-	if _, err := pool.Exec(ctx, `drop table storage_deletion`); err != nil {
-		t.Fatal(err)
-	}
+	testutil.Exec(t, pool, `drop table storage_deletion`)
 	if err := s.Deletions.Start(ctx); err == nil {
 		s.Deletions.Stop()
 		t.Fatal("Start succeeded without the ledger table")
@@ -118,12 +100,10 @@ func TestQuota(t *testing.T) {
 	insertClip(t, pool, alice.ID, map[string]any{"source_size_bytes": int64(1000), "status": "failed"})
 	// A failed clip that still owns its upload keeps counting.
 	failedWithUpload := insertClip(t, pool, alice.ID, map[string]any{"source_size_bytes": int64(7), "status": "failed"})
-	if _, err := pool.Exec(ctx,
+	testutil.Exec(t, pool,
 		`insert into upload_ticket (owner_id, target_id, storage_key, content_type, expected_bytes, expires_at)
 		 values ($1, $2, 'uploads/x/y/source.mp4', 'video/mp4', 7, now() + interval '1 hour')`,
-		alice.ID, failedWithUpload); err != nil {
-		t.Fatal(err)
-	}
+		alice.ID, failedWithUpload)
 	insertClip(t, pool, bob.ID, map[string]any{"source_size_bytes": int64(5), "status": "processing"})
 	insertClip(t, pool, bob.ID, map[string]any{"status": "pending"})
 
@@ -139,9 +119,7 @@ func TestQuota(t *testing.T) {
 		t.Fatalf("empty usage = %v, %v", usage, err)
 	}
 
-	if _, err := pool.Exec(ctx, `update "user" set storage_quota_bytes = 150 where id = $1`, alice.ID); err != nil {
-		t.Fatal(err)
-	}
+	testutil.Exec(t, pool, `update "user" set storage_quota_bytes = 150 where id = $1`, alice.ID)
 	err = db.Tx(ctx, pool, func(tx pgx.Tx) error {
 		state, err := LockedQuotaState(ctx, tx, alice.ID)
 		if err != nil {
@@ -150,15 +128,12 @@ func TestQuota(t *testing.T) {
 		if state.QuotaBytes == nil || *state.QuotaBytes != 150 || state.UsedBytes != 147 {
 			t.Errorf("alice state = %+v", state)
 		}
-		if UploadWouldExceedQuota(*state.QuotaBytes, state.UsedBytes, 3, 0) {
-			t.Error("3 bytes should fit")
-		}
-		if !UploadWouldExceedQuota(*state.QuotaBytes, state.UsedBytes, 4, 0) {
-			t.Error("4 bytes should not fit")
-		}
-		// Replacing the 40-byte pending source frees its bytes.
-		if UploadWouldExceedQuota(*state.QuotaBytes, state.UsedBytes, 43, 40) {
-			t.Error("replacement within quota rejected")
+		// Replacing the pending source frees its 40 bytes.
+		for _, reserved := range []int64{0, 40} {
+			if UploadWouldExceedQuota(*state.QuotaBytes, state.UsedBytes, reserved+3, reserved) ||
+				!UploadWouldExceedQuota(*state.QuotaBytes, state.UsedBytes, reserved+4, reserved) {
+				t.Errorf("wrong quota boundary with %d bytes reserved", reserved)
+			}
 		}
 
 		// The row is locked: another transaction cannot take it now.
@@ -179,10 +154,11 @@ func TestQuota(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 
+	if UploadWouldExceedQuota(0, 0, 0, 0) || !UploadWouldExceedQuota(0, 0, 1, 0) {
+		t.Error("zero quota should only allow zero bytes")
+	}
 	state, err := LockedQuotaState(ctx, pool, bob.ID)
 	if err != nil || state.QuotaBytes != nil || state.UsedBytes != 5 {
 		t.Fatalf("bob state = %+v, %v", state, err)

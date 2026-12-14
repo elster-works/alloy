@@ -18,12 +18,17 @@ type Ref struct {
 	Name          string      `json:"name"`
 	Slug          string      `json:"slug"`
 	ReleaseDate   *httpx.Time `json:"releaseDate"`
-	HeroURL       *string     `json:"heroUrl"`
-	HeroBlurHash  *string     `json:"heroBlurHash"`
-	GridURL       *string     `json:"gridUrl"`
-	GridBlurHash  *string     `json:"gridBlurHash"`
-	LogoURL       *string     `json:"logoUrl"`
-	IconURL       *string     `json:"iconUrl"`
+	Artwork
+}
+
+// Artwork holds the four game images. Only hero and grid have placeholders.
+type Artwork struct {
+	HeroURL      *string `json:"heroUrl"`
+	HeroBlurHash *string `json:"heroBlurHash"`
+	GridURL      *string `json:"gridUrl"`
+	GridBlurHash *string `json:"gridBlurHash"`
+	LogoURL      *string `json:"logoUrl"`
+	IconURL      *string `json:"iconUrl"`
 }
 
 // RefColumns lists the game columns behind a Ref, qualified with the alias
@@ -40,12 +45,7 @@ type RefRow struct {
 	Name          *string
 	Slug          *string
 	ReleaseDate   *time.Time
-	HeroURL       *string
-	HeroBlurHash  *string
-	GridURL       *string
-	GridBlurHash  *string
-	LogoURL       *string
-	IconURL       *string
+	Artwork
 }
 
 // ScanTargets returns the destinations for RefColumns.
@@ -61,6 +61,9 @@ func (r *RefRow) Ref() *Ref {
 	if r.ID == nil {
 		return nil
 	}
+	art := r.Artwork
+	art.HeroBlurHash = blurhash.Normalize(art.HeroBlurHash)
+	art.GridBlurHash = blurhash.Normalize(art.GridBlurHash)
 	return &Ref{
 		ID:            *r.ID,
 		SteamGridDBID: r.SteamGridDBID,
@@ -68,12 +71,7 @@ func (r *RefRow) Ref() *Ref {
 		Name:          deref(r.Name),
 		Slug:          deref(r.Slug),
 		ReleaseDate:   httpx.TimePtr(r.ReleaseDate),
-		HeroURL:       r.HeroURL,
-		HeroBlurHash:  blurhash.Normalize(r.HeroBlurHash),
-		GridURL:       r.GridURL,
-		GridBlurHash:  blurhash.Normalize(r.GridBlurHash),
-		LogoURL:       r.LogoURL,
-		IconURL:       r.IconURL,
+		Artwork:       art,
 	}
 }
 

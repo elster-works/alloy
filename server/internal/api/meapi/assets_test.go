@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/zekurio/alloy/server/internal/media"
+	"github.com/zekurio/alloy/server/internal/media/mediatest"
 	"github.com/zekurio/alloy/server/internal/spectest"
 	"github.com/zekurio/alloy/server/internal/storage"
 	"github.com/zekurio/alloy/server/internal/testutil"
@@ -17,30 +18,29 @@ import (
 
 // storedImage reads the header of a stored asset.
 func (f *fixture) storedImage(key string) media.ImageHeader {
-	f.t.Helper()
+	f.T.Helper()
 	path, err := f.storage.Assets.LocalPath(key)
 	if err != nil {
-		f.t.Fatalf("stored asset %s: %v", key, err)
+		f.T.Fatalf("stored asset %s: %v", key, err)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		f.t.Fatal(err)
+		f.T.Fatal(err)
 	}
 	header, ok := media.ParseImageBytes(data)
 	if !ok {
-		f.t.Fatalf("stored asset %s is not an image", key)
+		f.T.Fatalf("stored asset %s is not an image", key)
 	}
 	return header
 }
 
 func TestPutMyAvatar(t *testing.T) {
-	requireFFmpeg(t)
+	testutil.RequireTool(t, "ffmpeg")
 	f := newFixture(t, nil)
-	user, client := f.user(testutil.UserOptions{})
+	user, client := f.NewUser(testutil.UserOptions{})
 
-	res := spectest.Check(t, client.Do("PUT", "/api/v1/me/avatar", pngBytes(t, 64, 40), "Content-Type", "image/png").Expect(t, 200), "putMyAvatar")
-	var first users.Public
-	res.JSON(t, &first)
+	res := spectest.Check(t, client.Do("PUT", "/api/v1/me/avatar", mediatest.PNG(t, 64, 40), "Content-Type", "image/png").Expect(t, 200), "putMyAvatar")
+	first := testutil.ReadJSON[users.Public](t, res)
 	if first.ID != user.ID || first.Image == nil {
 		t.Fatalf("response: %s", res.Body)
 	}
@@ -53,9 +53,8 @@ func TestPutMyAvatar(t *testing.T) {
 		t.Fatal("live avatar queued for deletion")
 	}
 
-	res = spectest.Check(t, client.Do("PUT", "/api/v1/me/avatar", jpegBytes(t, 30, 30), "Content-Type", "image/jpeg").Expect(t, 200), "putMyAvatar")
-	var second users.Public
-	res.JSON(t, &second)
+	res = spectest.Check(t, client.Do("PUT", "/api/v1/me/avatar", mediatest.JPEG(t, 30, 30), "Content-Type", "image/jpeg").Expect(t, 200), "putMyAvatar")
+	second := testutil.ReadJSON[users.Public](t, res)
 	secondKey := assetKey(t, *second.Image)
 	if secondKey == firstKey || !time.Time(second.UpdatedAt).After(time.Time(first.UpdatedAt)) {
 		t.Fatalf("second upload did not replace the first: %s", res.Body)
@@ -68,7 +67,7 @@ func TestPutMyAvatar(t *testing.T) {
 	}
 
 	spectest.Check(t, client.Do("DELETE", "/api/v1/me/avatar", nil).Expect(t, 204), "deleteMyAvatar")
-	if n := f.count(`select count(*) from "user" where id = $1 and image is null`, user.ID); n != 1 {
+	if n := f.Count(`select count(*) from "user" where id = $1 and image is null`, user.ID); n != 1 {
 		t.Fatal("avatar not cleared")
 	}
 	if !f.pendingDeletion(storage.NamespaceAssets, secondKey) {
@@ -76,19 +75,18 @@ func TestPutMyAvatar(t *testing.T) {
 	}
 	// Removing an absent avatar is fine.
 	spectest.Check(t, client.Do("DELETE", "/api/v1/me/avatar", nil).Expect(t, 204), "deleteMyAvatar")
-	spectest.Check(t, f.anon.Do("DELETE", "/api/v1/me/avatar", nil).Expect(t, 401), "deleteMyAvatar")
-	_, disabled := f.user(testutil.UserOptions{Status: "disabled"})
+	spectest.Check(t, f.Client.Do("DELETE", "/api/v1/me/avatar", nil).Expect(t, 401), "deleteMyAvatar")
+	_, disabled := f.NewUser(testutil.UserOptions{Status: "disabled"})
 	spectest.Check(t, disabled.Do("DELETE", "/api/v1/me/avatar", nil).Expect(t, 403), "deleteMyAvatar")
 }
 
 func TestPutMyBanner(t *testing.T) {
-	requireFFmpeg(t)
+	testutil.RequireTool(t, "ffmpeg")
 	f := newFixture(t, nil)
-	user, client := f.user(testutil.UserOptions{})
+	user, client := f.NewUser(testutil.UserOptions{})
 
-	res := spectest.Check(t, client.Do("PUT", "/api/v1/me/banner", jpegBytes(t, 120, 30), "Content-Type", "image/jpeg").Expect(t, 200), "putMyBanner")
-	var got users.Public
-	res.JSON(t, &got)
+	res := spectest.Check(t, client.Do("PUT", "/api/v1/me/banner", mediatest.JPEG(t, 120, 30), "Content-Type", "image/jpeg").Expect(t, 200), "putMyBanner")
+	got := testutil.ReadJSON[users.Public](t, res)
 	if got.Banner == nil || got.Image != nil {
 		t.Fatalf("response: %s", res.Body)
 	}
@@ -98,14 +96,14 @@ func TestPutMyBanner(t *testing.T) {
 	}
 
 	spectest.Check(t, client.Do("DELETE", "/api/v1/me/banner", nil).Expect(t, 204), "deleteMyBanner")
-	if n := f.count(`select count(*) from "user" where id = $1 and banner is null`, user.ID); n != 1 {
+	if n := f.Count(`select count(*) from "user" where id = $1 and banner is null`, user.ID); n != 1 {
 		t.Fatal("banner not cleared")
 	}
 	if !f.pendingDeletion(storage.NamespaceAssets, key) {
 		t.Fatal("removed banner not queued for deletion")
 	}
-	spectest.Check(t, f.anon.Do("DELETE", "/api/v1/me/banner", nil).Expect(t, 401), "deleteMyBanner")
-	_, disabled := f.user(testutil.UserOptions{Status: "disabled"})
+	spectest.Check(t, f.Client.Do("DELETE", "/api/v1/me/banner", nil).Expect(t, 401), "deleteMyBanner")
+	_, disabled := f.NewUser(testutil.UserOptions{Status: "disabled"})
 	spectest.Check(t, disabled.Do("DELETE", "/api/v1/me/banner", nil).Expect(t, 403), "deleteMyBanner")
 }
 
@@ -131,10 +129,10 @@ func hugePNG() []byte {
 }
 
 func TestPutUserAssetErrors(t *testing.T) {
-	requireFFmpeg(t)
+	testutil.RequireTool(t, "ffmpeg")
 	f := newFixture(t, map[string]string{"ALLOY_UPLOAD_BANNER_MAX_BYTES": "2048"})
-	user, client := f.user(testutil.UserOptions{})
-	valid := pngBytes(t, 16, 16)
+	user, client := f.NewUser(testutil.UserOptions{})
+	valid := mediatest.PNG(t, 16, 16)
 	corrupt := append([]byte{}, valid[:len(valid)/2]...)
 
 	cases := []struct {
@@ -166,16 +164,16 @@ func TestPutUserAssetErrors(t *testing.T) {
 			}
 		})
 	}
-	if n := f.count(`select count(*) from "user" where id = $1 and image is null and banner is null`, user.ID); n != 1 {
+	if n := f.Count(`select count(*) from "user" where id = $1 and image is null and banner is null`, user.ID); n != 1 {
 		t.Fatal("a failed upload changed the user")
 	}
-	if n := f.count(`select count(*) from storage_deletion`); n != 0 {
+	if n := f.Count(`select count(*) from storage_deletion`); n != 0 {
 		t.Fatalf("%d deletion intents after rejected uploads", n)
 	}
 
-	spectest.Check(t, f.anon.Do("PUT", "/api/v1/me/avatar", valid, "Content-Type", "image/png").Expect(t, 401), "putMyAvatar")
-	spectest.Check(t, f.anon.Do("PUT", "/api/v1/me/banner", valid, "Content-Type", "image/png").Expect(t, 401), "putMyBanner")
-	_, disabled := f.user(testutil.UserOptions{Status: "disabled"})
+	spectest.Check(t, f.Client.Do("PUT", "/api/v1/me/avatar", valid, "Content-Type", "image/png").Expect(t, 401), "putMyAvatar")
+	spectest.Check(t, f.Client.Do("PUT", "/api/v1/me/banner", valid, "Content-Type", "image/png").Expect(t, 401), "putMyBanner")
+	_, disabled := f.NewUser(testutil.UserOptions{Status: "disabled"})
 	spectest.Check(t, disabled.Do("PUT", "/api/v1/me/avatar", valid, "Content-Type", "image/png").Expect(t, 403), "putMyAvatar")
 	spectest.Check(t, disabled.Do("PUT", "/api/v1/me/banner", valid, "Content-Type", "image/png").Expect(t, 403), "putMyBanner")
 }

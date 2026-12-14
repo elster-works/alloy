@@ -1,17 +1,5 @@
-import type { ComponentProps } from "@solidjs/web"
-import { omit } from "solid-js"
+import { divSlot } from "@/ui/lib/styled"
 
-import { cn } from "@/ui/lib/utils"
-
-function Skeleton(props: ComponentProps<"div">) {
-  const rest = omit(props, "class")
-  return (
-    <div
-      data-slot="skeleton"
-      class={cn("animate-pulse rounded-md bg-muted", props.class)}
-      {...rest}
-    />
-  )
-}
+const Skeleton = divSlot("skeleton", "animate-pulse rounded-md bg-muted")
 
 export { Skeleton }

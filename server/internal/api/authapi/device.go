@@ -82,7 +82,7 @@ func (a *API) startDeviceSignIn(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if a.identity.SetupRequired() {
+	if a.Identity.SetupRequired() {
 		return deviceRedirect(w, "/setup")
 	}
 	return deviceRedirect(w, "/device/authorize?"+params.Encode())
@@ -122,10 +122,10 @@ func (a *API) authorizeDevice(w http.ResponseWriter, r *http.Request) error {
 	default:
 		return httpx.BadRequest("Invalid device login request.")
 	}
-	if a.identity.SetupRequired() {
+	if a.Identity.SetupRequired() {
 		return deviceRedirect(w, "/setup")
 	}
-	viewer, err := a.sessions.Get(r)
+	viewer, err := a.Sessions.Get(r)
 	if err != nil {
 		return err
 	}
@@ -139,7 +139,7 @@ func (a *API) authorizeDevice(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	code := auth.RandomToken(32)
-	_, err = a.challenges.Insert(r.Context(), a.pool, webauthn.NewChallengeRow{
+	_, err = a.Challenges.Insert(r.Context(), a.Pool, webauthn.NewChallengeRow{
 		Purpose:    devicePurpose,
 		UserID:     viewer.User.ID,
 		Identifier: deviceCodeID(code, params.Get("redirect_uri")),
@@ -173,7 +173,7 @@ type deviceSession struct {
 func (a *API) exchangeDeviceCode(w http.ResponseWriter, r *http.Request) error {
 	// Only the native HTTP client receives a bearer token. No browser
 	// credentials or fetches, even from a trusted web origin.
-	if r.Header.Get("Cookie") != "" || r.Header.Get("Origin") != "" || r.Header.Get("Sec-Fetch-Site") != "" || a.identity.SetupRequired() {
+	if r.Header.Get("Cookie") != "" || r.Header.Get("Origin") != "" || r.Header.Get("Sec-Fetch-Site") != "" || a.Identity.SetupRequired() {
 		return httpx.Forbidden()
 	}
 	var body exchangeDeviceCodeRequest
@@ -191,7 +191,7 @@ func (a *API) exchangeDeviceCode(w http.ResponseWriter, r *http.Request) error {
 
 	// A single DELETE matches both hashes and the deadline. A wrong
 	// verifier cannot redeem the code or invalidate the client's attempt.
-	challenge, err := a.challenges.Consume(r.Context(), a.pool, webauthn.ChallengeMatch{
+	challenge, err := a.Challenges.Consume(r.Context(), a.Pool, webauthn.ChallengeMatch{
 		Purpose:    devicePurpose,
 		Identifier: deviceCodeID(body.Code, body.RedirectURI),
 		Challenge:  auth.HashToken(body.CodeVerifier),
@@ -206,7 +206,7 @@ func (a *API) exchangeDeviceCode(w http.ResponseWriter, r *http.Request) error {
 	if challenge.UserID == nil || json.Unmarshal(challenge.Payload, &grant.BrowserSessionID) != nil || !httpx.IsUUID(grant.BrowserSessionID) {
 		return httpx.BadRequest("Invalid or expired code.")
 	}
-	token, _, err := a.sessions.CreateDevice(r.Context(), r, *challenge.UserID, grant)
+	token, _, err := a.Sessions.CreateDevice(r.Context(), r, *challenge.UserID, grant)
 	if errors.Is(err, auth.ErrInactiveAccount) {
 		return httpx.Forbidden()
 	}

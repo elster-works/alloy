@@ -23,6 +23,9 @@ func TestAppendJSONStringMatchesEncodingJSON(t *testing.T) {
 	}
 	for _, in := range inputs {
 		want, _ := json.Marshal(in)
+		if got := appendJSONString(nil, []byte(in)); !bytes.Equal(got, want) {
+			t.Errorf("appendJSONString([]byte(%q)) = %s, json.Marshal gives %s", in, got, want)
+		}
 		if got := appendJSONString(nil, in); !bytes.Equal(got, want) {
 			t.Errorf("appendJSONString(%q) = %s, json.Marshal gives %s", in, got, want)
 		}

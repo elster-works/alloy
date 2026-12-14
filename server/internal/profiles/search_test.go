@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/zekurio/alloy/server/internal/clips"
 	"github.com/zekurio/alloy/server/internal/games"
@@ -52,7 +51,7 @@ func legacySearchLocalGames(ctx context.Context, s *Service, pattern string, lim
 	if err != nil {
 		return nil, err
 	}
-	return collectListItems(rows)
+	return pgx.CollectRows(rows, games.ScanListItem)
 }
 
 // searchCorpus is the vocabulary of the generated rows. Few, short pieces
@@ -82,7 +81,6 @@ func wordsFrom(r *rand.Rand, corpus []string, words int) string {
 
 type searchFixture struct {
 	svc  *Service
-	pool *pgxpool.Pool
 	text []string // every generated string, for substring queries
 }
 
@@ -94,7 +92,7 @@ func newSearchFixture(t *testing.T, seed uint64) *searchFixture {
 	ctx := context.Background()
 	pool := testutil.DB(t)
 	r := rand.New(rand.NewPCG(seed, 1))
-	f := &searchFixture{pool: pool}
+	f := &searchFixture{}
 
 	var userIDs []string
 	for i := range 40 {
@@ -105,11 +103,9 @@ func newSearchFixture(t *testing.T, seed uint64) *searchFixture {
 			disabled = &now
 		}
 		var id string
-		if err := pool.QueryRow(ctx,
+		testutil.NoError(t, pool.QueryRow(ctx,
 			`insert into "user" (username, disabled_at) values ($1, $2) returning id`, name, disabled,
-		).Scan(&id); err != nil {
-			t.Fatal(err)
-		}
+		).Scan(&id))
 		userIDs = append(userIDs, id)
 		f.text = append(f.text, name)
 	}
@@ -121,11 +117,9 @@ func newSearchFixture(t *testing.T, seed uint64) *searchFixture {
 		name := wordsFrom(r, nonTitleCorpus, 1+r.IntN(2))
 		slug := strings.ToLower(corpusText(r, 1)) + fmt.Sprintf("-%d", i)
 		var id string
-		if err := pool.QueryRow(ctx,
+		testutil.NoError(t, pool.QueryRow(ctx,
 			`insert into game (source, name, slug) values ('custom', $1, $2) returning id`, name, slug,
-		).Scan(&id); err != nil {
-			t.Fatal(err)
-		}
+		).Scan(&id))
 		gameRows = append(gameRows, gameRow{id, name})
 		f.text = append(f.text, name, slug)
 	}
@@ -181,18 +175,12 @@ func newSearchFixture(t *testing.T, seed uint64) *searchFixture {
 	// higher rank's matches would spend a page slot of three on the clip
 	// already returned, and the page would come up short.
 	boundaryUser := func(name string) string {
-		var id string
-		if err := pool.QueryRow(ctx, `insert into "user" (username) values ($1) returning id`, name).Scan(&id); err != nil {
-			t.Fatal(err)
-		}
-		return id
+		return testutil.Value[string](t, pool, `insert into "user" (username) values ($1) returning id`, name)
 	}
 	var boundaryGame string
-	if err := pool.QueryRow(ctx,
+	testutil.NoError(t, pool.QueryRow(ctx,
 		`insert into game (source, name, slug) values ('custom', 'jqg game', 'jqg-game') returning id`,
-	).Scan(&boundaryGame); err != nil {
-		t.Fatal(err)
-	}
+	).Scan(&boundaryGame))
 	plainAuthor := userIDs[1]
 	type boundaryClip struct {
 		author, title string
@@ -242,12 +230,10 @@ func newSearchFixture(t *testing.T, seed uint64) *searchFixture {
 		pgx.CopyFromRows(rows)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `analyze`); err != nil {
-		t.Fatal(err)
-	}
+	testutil.Exec(t, pool, `analyze`)
 	gameService := games.New(games.Options{Pool: pool, Logger: logx.Discard()})
 	t.Cleanup(gameService.Close)
-	f.svc = New(Options{Pool: pool, Clips: clips.NewStore(pool), Games: gameService, Logger: logx.Discard()})
+	f.svc = New(pool, gameService, logx.Discard())
 	return f
 }
 
@@ -292,13 +278,9 @@ func TestSearchMatchesLegacy(t *testing.T) {
 		pattern := "%" + games.EscapeLike(q) + "%"
 		for _, limit := range []int{1, 3, 8, 20} {
 			want, err := legacySearchClips(ctx, f.svc, pattern, limit)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testutil.NoError(t, err)
 			got, err := f.svc.searchClips(ctx, pattern, limit)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testutil.NoError(t, err)
 			if !reflect.DeepEqual(got, want) {
 				t.Errorf("searchClips(%q, %d) = %v, want %v", q, limit, clipIDs(got), clipIDs(want))
 			}
@@ -307,13 +289,9 @@ func TestSearchMatchesLegacy(t *testing.T) {
 			}
 
 			wantGames, err := legacySearchLocalGames(ctx, f.svc, pattern, limit)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testutil.NoError(t, err)
 			gotGames, err := f.svc.searchLocalGames(ctx, pattern, limit)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testutil.NoError(t, err)
 			if !reflect.DeepEqual(gotGames, wantGames) {
 				t.Errorf("searchLocalGames(%q, %d) = %v, want %v", q, limit, gotGames, wantGames)
 			}

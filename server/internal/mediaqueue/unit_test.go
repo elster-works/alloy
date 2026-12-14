@@ -2,19 +2,21 @@ package mediaqueue
 
 import (
 	"context"
+	"slices"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/zekurio/alloy/server/internal/media"
+	"github.com/zekurio/alloy/server/internal/testutil"
 )
 
 func mustTx(t *testing.T, f *fixture) pgx.Tx {
 	t.Helper()
 	tx, err := f.pool.Begin(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
 	return tx
 }
@@ -27,49 +29,54 @@ func TestChooseAction(t *testing.T) {
 	trim := int64(10)
 	trimmed := &media.FingerprintFacts{Height: 1080, SourceFPS: 60, TrimStartMs: &trim, TrimEndMs: &trim}
 	trimmedFP := media.EncodeFingerprint(settings, *trimmed)
-	base := func() policyInput {
-		return policyInput{status: "ready", facts: facts, encodeFingerprint: &fp, hasSource: true, hasThumbnail: true,
-			settings: settings, retryFailuresGeneration: 1}
+	type scenario struct {
+		Claim
+		snapshot
+	}
+	base := scenario{
+		Claim:    Claim{Status: "ready", Facts: facts, EncodeFingerprint: &fp, Row: MediaRow{SourceKey: new("source"), ThumbKey: new("poster")}},
+		snapshot: snapshot{settings: settings, generation: Generation{RetryFailuresGeneration: 1}},
 	}
 	cases := []struct {
 		name string
-		edit func(*policyInput)
+		edit func(*scenario)
 		want action
 	}{
-		{"current", func(*policyInput) {}, actionSkip},
-		{"forced", func(in *policyInput) { in.force = true }, actionFull},
-		{"not ready", func(in *policyInput) { in.status = "processing" }, actionFull},
-		{"no facts", func(in *policyInput) { in.facts = nil }, actionFull},
-		{"stale fingerprint", func(in *policyInput) { in.encodeFingerprint = ptr("x") }, actionFull},
-		{"no fingerprint", func(in *policyInput) { in.encodeFingerprint = nil }, actionFull},
-		{"failed this generation", func(in *policyInput) {
-			in.encodeFingerprint = ptr("x")
-			in.encodeFailedFingerprint = &fp
-			in.encodeFailedGeneration = &one
+		{"current", func(*scenario) {}, actionSkip},
+		{"screenshot", func(in *scenario) { in.Row.SourceContentType = new("image/webp") }, actionFull},
+		{"forced", func(in *scenario) { in.Force = true }, actionFull},
+		{"not ready", func(in *scenario) { in.Status = "processing" }, actionFull},
+		{"no facts", func(in *scenario) { in.Facts = nil }, actionFull},
+		{"stale fingerprint", func(in *scenario) { in.EncodeFingerprint = new("x") }, actionFull},
+		{"no fingerprint", func(in *scenario) { in.EncodeFingerprint = nil }, actionFull},
+		{"failed this generation", func(in *scenario) {
+			in.EncodeFingerprint = new("x")
+			in.EncodeFailedFingerprint = &fp
+			in.EncodeFailedGeneration = &one
 		}, actionQuarantine},
-		{"failed before the retry generation", func(in *policyInput) {
-			in.encodeFingerprint = ptr("x")
-			in.encodeFailedFingerprint = &fp
-			in.encodeFailedGeneration = &one
-			in.retryFailuresGeneration = 2
+		{"failed before the retry generation", func(in *scenario) {
+			in.EncodeFingerprint = new("x")
+			in.EncodeFailedFingerprint = &fp
+			in.EncodeFailedGeneration = &one
+			in.generation.RetryFailuresGeneration = 2
 		}, actionFull},
-		{"failed later generation", func(in *policyInput) {
-			in.encodeFailedFingerprint = &fp
-			in.encodeFailedGeneration = &two
+		{"failed later generation", func(in *scenario) {
+			in.EncodeFailedFingerprint = &fp
+			in.EncodeFailedGeneration = &two
 		}, actionQuarantine},
-		{"cut missing", func(in *policyInput) {
-			in.facts = trimmed
-			in.encodeFingerprint = &trimmedFP
+		{"cut missing", func(in *scenario) {
+			in.Facts = trimmed
+			in.EncodeFingerprint = &trimmedFP
 		}, actionFull},
-		{"cut stale", func(in *policyInput) { in.hasCut = true }, actionFull},
-		{"thumbnail missing", func(in *policyInput) { in.hasThumbnail = false }, actionThumbnail},
-		{"thumbnail failed", func(in *policyInput) { in.hasThumbnail = false; in.thumbnailFailed = true }, actionSkip},
-		{"no source", func(in *policyInput) { in.hasThumbnail = false; in.hasSource = false }, actionSkip},
+		{"cut stale", func(in *scenario) { in.Row.CutKey = new("cut") }, actionFull},
+		{"thumbnail missing", func(in *scenario) { in.Row.ThumbKey = nil }, actionThumbnail},
+		{"thumbnail failed", func(in *scenario) { in.Row.ThumbKey = nil; in.Row.ThumbFailedAt = new(time.Now()) }, actionSkip},
+		{"no source", func(in *scenario) { in.Row.ThumbKey = nil; in.Row.SourceKey = nil }, actionSkip},
 	}
 	for _, tc := range cases {
-		in := base()
+		in := base
 		tc.edit(&in)
-		if got := chooseAction(in); got != tc.want {
+		if got := actionFor(&in.Claim, &in.snapshot); got != tc.want {
 			t.Errorf("%s: got %s, want %s", tc.name, got, tc.want)
 		}
 	}
@@ -79,40 +86,39 @@ func TestProgress(t *testing.T) {
 	ladder := []media.LadderStep{{Height: 1080, FPS: 60}, {Height: 720, FPS: 30}}
 	var got []int
 	p := newProgressTracker(ladder, func(pct int) { got = append(got, pct) })
-	total := 1.8 + 1080*60 + 720*30
 	p.complete(sourcePhaseCost)
 	p.complete(posterPhaseCost)
+	// The larger tier accounts for 75% of encoding. Clamp each fraction
+	// to [0, 1] and leave the final percent for the ready commit.
+	p.writeAt(1080*60, -1)
 	p.writeAt(1080*60, 0.5)
+	p.writeAt(1080*60, 2)
 	p.complete(1080 * 60)
-	p.writeAt(720*30, 2) // clamped to 1
 	p.complete(720 * 30)
 	p.complete(finalizePhaseCost)
-	want := []int{
-		int(1 / total * 100), int(1.4 / total * 100), int((1.4 + 1080*30) / total * 100),
-		int((1.4 + 1080*60) / total * 100), 99, 99, 99,
-	}
-	if len(got) != len(want) {
+	if want := []int{0, 0, 0, 37, 75, 75, 99, 99}; !slices.Equal(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("got %v, want %v", got, want)
-		}
-	}
 
-	var written []int
-	w := &progressWriter{
-		commit:      func(pct int) (bool, error) { written = append(written, pct); return true, nil },
-		onCommitted: func(int) {},
-		onError:     func(error) {},
-	}
-	for _, pct := range []int{5, 3, 10, 50, 99, 99} {
-		w.write(pct)
-	}
-	// 10 and 50 fall inside the two-second window; 99 always goes, once.
-	if len(written) != 2 || written[0] != 5 || written[1] != 99 {
-		t.Errorf("written = %v", written)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		var written []int
+		w := &progressWriter{
+			commit:      func(pct int) (bool, error) { written = append(written, pct); return true, nil },
+			onCommitted: func(int) {},
+			onError:     func(err error) { t.Fatal(err) },
+		}
+		w.write(5)
+		time.Sleep(2*time.Second - time.Nanosecond)
+		w.write(10)
+		time.Sleep(time.Nanosecond)
+		w.write(3) // cannot go backwards, even outside the throttle window
+		w.write(50)
+		w.write(99) // the last update bypasses the throttle, once
+		w.write(99)
+		if !slices.Equal(written, []int{5, 50, 99}) {
+			t.Errorf("written = %v", written)
+		}
+	})
 }
 
 func TestParseGeneration(t *testing.T) {

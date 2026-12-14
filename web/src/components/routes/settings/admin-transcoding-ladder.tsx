@@ -31,6 +31,7 @@ import {
   parseNumberInput,
   sortTiers,
   suggestMaxrateKbps,
+  TIER_FIELDS,
   TRANSCODE_VIDEO_CODECS,
   VIDEO_CODEC_LABELS,
 } from "./admin-transcoding-validation"
@@ -142,35 +143,18 @@ export function TranscodingLadder(props: {
                       ? tierNames()[index()]
                       : "–"}
                   </span>
-                  <LadderField
-                    label={t("Height")}
-                    unit={t("px")}
-                    min={144}
-                    max={4320}
-                    value={tier().height}
-                    error={rowErrors()?.height}
-                    onChange={(height) => updateTier(index(), { height })}
-                  />
-                  <LadderField
-                    label={t("Max FPS")}
-                    unit={t("fps")}
-                    min={1}
-                    max={240}
-                    value={tier().maxFps}
-                    error={rowErrors()?.maxFps}
-                    onChange={(maxFps) => updateTier(index(), { maxFps })}
-                  />
-                  <LadderField
-                    label={t("Max bitrate")}
-                    unit={t("kbps")}
-                    min={100}
-                    max={100000}
-                    value={tier().maxrateKbps}
-                    error={rowErrors()?.maxrateKbps}
-                    onChange={(maxrateKbps) =>
-                      updateTier(index(), { maxrateKbps })
-                    }
-                  />
+                  <For each={TIER_FIELDS}>
+                    {(field) => (
+                      <LadderField
+                        field={field}
+                        value={tier()[field.key]}
+                        error={rowErrors()?.[field.key]}
+                        onChange={(value) =>
+                          updateTier(index(), { [field.key]: value })
+                        }
+                      />
+                    )}
+                  </For>
                   <LadderCodecField
                     value={tier().codec}
                     defaultCodec={props.values.videoCodec}
@@ -231,9 +215,7 @@ function LadderHeader() {
       )}
     >
       <span>{t("Rendition")}</span>
-      <span>{t("Height")}</span>
-      <span>{t("Max FPS")}</span>
-      <span>{t("Max bitrate")}</span>
+      <For each={TIER_FIELDS}>{(field) => <span>{t(field.label)}</span>}</For>
       <span>{t("Codec")}</span>
       <span class="text-center">{t("Link preview")}</span>
       <span class="sr-only">{t("Remove tier")}</span>
@@ -242,24 +224,21 @@ function LadderHeader() {
 }
 
 function LadderField(props: {
-  label: string
-  unit: string
+  field: (typeof TIER_FIELDS)[number]
   value: number
-  min: number
-  max: number
   error?: string
   onChange: (value: number) => void
 }) {
   const id = createUniqueId()
   return (
-    <LadderFieldFrame id={id} label={props.label}>
+    <LadderFieldFrame id={id} label={t(props.field.label)}>
       <InputGroup>
         <InputGroupInput
           id={id}
           type="number"
           inputmode="numeric"
-          min={props.min}
-          max={props.max}
+          min={props.field.min}
+          max={props.field.max}
           value={Number.isNaN(props.value) ? "" : props.value}
           aria-invalid={props.error ? "true" : undefined}
           class="pr-0 text-right font-mono tabular-nums"
@@ -268,7 +247,7 @@ function LadderField(props: {
           }
         />
         <InputGroupAddon align="inline-end">
-          <InputGroupText>{props.unit}</InputGroupText>
+          <InputGroupText>{t(props.field.unit)}</InputGroupText>
         </InputGroupAddon>
       </InputGroup>
     </LadderFieldFrame>

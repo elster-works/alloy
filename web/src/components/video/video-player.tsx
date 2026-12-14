@@ -1,43 +1,389 @@
-import { createMemo, merge, omit } from "solid-js"
+import { createEffect, createMemo, createSignal, merge, Show } from "solid-js"
 
-import type { RenditionPlayback } from "./video-media-engine"
-import { PlayerCore } from "./video-player-core"
-import type {
-  MediaPlaybackRange,
-  SharedPlayerProps,
-} from "./video-player-types"
-import { sourceSpecKey, toSourceSpec } from "./video-source"
+import { t } from "@/i18n"
+import { errorMessage, isAbortError } from "@/lib/error-message"
+import { applyPlayerVolume, usePlayerVolume } from "@/lib/player-volume"
+import { useMediaQuery } from "@/ui/hooks/use-media-query"
+
+import { useMediaEngine } from "./video-media-engine"
+import { useActiveVideoPlayer } from "./video-player-active"
+import { useVideoPlayerControls } from "./video-player-controls"
+import {
+  type PlaybackFlags,
+  usePlaybackEvents,
+} from "./video-player-core-events"
+import { useFrameLoop, useVideoChromeVisibility } from "./video-player-hooks"
+import {
+  BareShell,
+  ChromeBar,
+  ChromeShell,
+  LoadOverlay,
+} from "./video-player-shell"
+import { createPlayerStore, PlayerStoreProvider } from "./video-player-store"
+import { readPlaybackClock } from "./video-player-timeline"
+import type { VideoMouseEvent, VideoPlayerProps } from "./video-player-types"
+import { VideoFrame } from "./video-player-video"
+import { createPlayThresholdTracker } from "./video-player-view"
+import { mediaErrorMessage, sourceKey } from "./video-source"
 
 export { useExternalVideoVolume, VolumeControl } from "./video-volume-control"
 
-interface VideoPlayerProps extends SharedPlayerProps {
-  src: string | File
-  /** Rendition config for sources with committed tiers; src stays the fallback. */
-  renditionPlayback?: RenditionPlayback | null
-  poster?: string
-  posterBlurHash?: string | null
-  fallbackSeed?: string | number
-  aspectRatio?: number
-  sourceIdentity?: string
-  controls?: boolean
-  autoPlay?: boolean
-  loop?: boolean
-  /** Initial position in this player's zero-based timeline, in seconds. */
-  initialTime?: number
-  /** Window in `src` that maps to this player's zero-based timeline. */
-  playbackRange?: MediaPlaybackRange
-}
-
 export function VideoPlayer(input: VideoPlayerProps) {
   const props = merge(
-    { controls: true, autoPlay: false, loop: false, initialTime: 0 },
+    {
+      controls: true,
+      autoPlay: false,
+      chromeSize: "default" as const,
+      enableHorizontalSeekShortcuts: true,
+    },
     input,
   )
-  const rest = omit(props, "src", "sourceIdentity")
-  const spec = createMemo(() => toSourceSpec(props.src))
   const identity = createMemo(
-    () => props.sourceIdentity ?? sourceSpecKey(spec()),
+    () => props.sourceIdentity ?? sourceKey(props.src),
+  )
+  // Plain variables, not signals: the elements exist before anything reads
+  // them, and switching shells replaces both through their refs.
+  let video: HTMLVideoElement | undefined
+  let container: HTMLDivElement | undefined
+  // The container as a signal too, for the settings menu, which renders
+  // into it and so must see it once it exists.
+  const [containerElement, setContainerElement] = createSignal<
+    HTMLDivElement | undefined
+  >(undefined, { ownedWrite: true })
+  const getVideo = () => video
+  const getContainer = () => container
+  const store = createPlayerStore()
+  const state = store.state
+  const engine = useMediaEngine(
+    () => props.src,
+    getVideo,
+    () => props.renditionPlayback,
+  )
+  const volumeState = usePlayerVolume()
+  const flags: PlaybackFlags = { playRequestId: 0, ended: false }
+  let bufferingTimer: number | null = null
+
+  const isCoarsePointer = useMediaQuery("(pointer: coarse)")
+  const chrome = useVideoChromeVisibility(
+    store,
+    getContainer,
+    isCoarsePointer,
+    () => props.autoPlay,
   )
 
-  return <PlayerCore {...rest} spec={spec()} identity={identity()} />
+  const readClock = (element: HTMLVideoElement) =>
+    readPlaybackClock(element, props.durationHint)
+  const readDuration = () => (video ? readClock(video).duration : 0)
+  const readCurrentTime = () => (video ? readClock(video).currentTime : 0)
+
+  const trackPlayback = createPlayThresholdTracker()
+  const syncTime = () => {
+    if (!video) return
+    const clock = readClock(video)
+    store.set({ currentTime: clock.currentTime, duration: clock.duration })
+    props.onTimeUpdate?.(clock.currentTime)
+    if (
+      props.onPlayThreshold &&
+      trackPlayback(identity(), video.played, clock)
+    ) {
+      props.onPlayThreshold()
+    }
+  }
+
+  const syncBuffered = () => {
+    if (!video || video.buffered.length === 0) {
+      store.set({ bufferedEnd: 0 })
+      return
+    }
+    store.set({
+      bufferedEnd: readClock(video).clamp(
+        video.buffered.end(video.buffered.length - 1),
+      ),
+    })
+  }
+
+  const clearBuffering = () => {
+    if (bufferingTimer !== null) {
+      window.clearTimeout(bufferingTimer)
+      bufferingTimer = null
+    }
+    store.set({ buffering: false })
+  }
+
+  // `waiting`/`stalled` fire spuriously while paused and on keyframe-aligned
+  // seeks; only a stall during intended playback should surface the spinner,
+  // and only after a short debounce so brief buffer refills don't flicker it.
+  const handleWaiting = () => {
+    if (!video || video.paused) return
+    if (bufferingTimer !== null) return
+    bufferingTimer = window.setTimeout(() => {
+      bufferingTimer = null
+      store.set({ buffering: true })
+    }, 200)
+  }
+
+  const setPlayingState = (next: boolean) => {
+    if (store.get().playing === next) return
+    store.set(next ? { playing: true, posterHeld: false } : { playing: false })
+    props.onPlayingChange?.(next)
+  }
+
+  const showPlaybackError = (message: string) => {
+    if (props.onPlaybackError) {
+      store.set({ status: { kind: "ready" } })
+      props.onPlaybackError(message)
+    } else {
+      store.set({ status: { kind: "error", message } })
+    }
+  }
+
+  const reportError = () => {
+    // The engine may recover by stepping down one playable quality tier;
+    // the media key change resets load state.
+    syncTime()
+    if (engine.onMediaError()) return
+    const message = mediaErrorMessage(video ?? null)
+    clearBuffering()
+    setPlayingState(false)
+    showPlaybackError(message)
+  }
+
+  const playInternal = async (reportBlocked = true) => {
+    const element = video
+    if (!element) return
+    const clock = readClock(element)
+    if (clock.duration > 0 && clock.currentTime >= clock.duration - 0.01) {
+      element.currentTime = 0
+      store.set({ currentTime: 0 })
+    }
+    flags.ended = false
+    const requestId = flags.playRequestId + 1
+    flags.playRequestId = requestId
+    try {
+      await element.play()
+    } catch (err) {
+      if (requestId !== flags.playRequestId || isAbortError(err)) {
+        return
+      }
+      if (!reportBlocked) return
+      showPlaybackError(errorMessage(err, t("Playback failed")))
+    }
+  }
+
+  const pauseInternal = () => {
+    flags.playRequestId += 1
+    video?.pause()
+  }
+
+  const seekInternal = (targetSec: number, keepPlaying?: boolean) => {
+    if (!video) return
+    const clock = readClock(video)
+    const clamped = clock.clamp(Number.isFinite(targetSec) ? targetSec : 0)
+    video.currentTime = clamped
+    flags.ended = clock.duration > 0 && clamped >= clock.duration - 0.01
+    store.set({ posterHeld: false, currentTime: clamped })
+    props.onTimeUpdate?.(clamped)
+    if (keepPlaying ?? !video.paused) void playInternal()
+  }
+
+  // Volume changes from other players or tabs land through the shared store.
+  // `muted` and `volume` are element properties; the markup can't set them.
+  createEffect(volumeState, (value) => {
+    if (video) applyPlayerVolume(video, value)
+  })
+
+  useFrameLoop(() => state.playing, syncTime)
+
+  const {
+    keyCommand,
+    setPlaybackRate,
+    setVolume,
+    finishVolumeChange,
+    fullscreenContainer,
+    toggleFullscreen,
+    toggleMute,
+    togglePlay,
+  } = useVideoPlayerControls({
+    store,
+    container: getContainer,
+    getCurrentTime: readCurrentTime,
+    getDuration: readDuration,
+    isCoarsePointer,
+    pauseInternal,
+    playerRef: () => props.playerRef,
+    playInternal,
+    seekInternal,
+    setChromeVisible: chrome.setChromeVisible,
+    video: getVideo,
+  })
+
+  const { activatePlayer, focusPlayerContainer } = useActiveVideoPlayer({
+    autoPlay: () => props.autoPlay,
+    controls: () => props.controls,
+    container: getContainer,
+    enableHorizontalSeekShortcuts: () => props.enableHorizontalSeekShortcuts,
+    keyCommand,
+  })
+
+  const {
+    handleLoadedMetadata,
+    handleTimeUpdate,
+    handleEnded,
+    markFrameRendered,
+  } = usePlaybackEvents(props, {
+    store,
+    video: getVideo,
+    identity,
+    mediaKey: engine.mediaKey,
+    isCoarsePointer,
+    flags,
+    setPlayingState,
+    clearBuffering,
+    clearChromeHideTimer: chrome.clearChromeHideTimer,
+    syncTime,
+    syncBuffered,
+    playInternal,
+  })
+
+  const handleControlledVideoClick = (event: VideoMouseEvent) => {
+    props.onVideoClick?.(event)
+    if (isCoarsePointer()) {
+      chrome.toggleTouchControls()
+    } else {
+      chrome.setChromeVisible(true)
+      togglePlay()
+    }
+  }
+
+  const loadingLabel = () =>
+    engine.switchingRendition() ? t("Loading quality...") : undefined
+  const overlayBuffering = () => state.buffering || engine.switchingRendition()
+
+  const setVideo = (element: HTMLVideoElement) => {
+    video = element
+    // The element starts at the shared volume; the effect above follows
+    // later changes.
+    applyPlayerVolume(element)
+  }
+  const setContainer = (element: HTMLDivElement) => {
+    container = element
+    setContainerElement(element)
+  }
+
+  const renderVideo = (onClick?: (event: VideoMouseEvent) => void) => (
+    <VideoFrame
+      videoRef={setVideo}
+      mediaUrl={engine.src()}
+      poster={props.poster}
+      posterBlurHash={props.posterBlurHash}
+      fallbackSeed={props.fallbackSeed ?? identity()}
+      aspectRatio={props.aspectRatio}
+      placeholderVisible={!state.hasRenderedFrame}
+      posterVisible={
+        Boolean(props.poster) && (state.posterHeld || !state.hasRenderedFrame)
+      }
+      onPointerDown={focusPlayerContainer}
+      onClick={onClick}
+      onLoadedMetadata={handleLoadedMetadata}
+      onLoadedData={markFrameRendered}
+      onCanPlay={() => {
+        markFrameRendered()
+        clearBuffering()
+      }}
+      onWaiting={handleWaiting}
+      onStalled={handleWaiting}
+      onPlaying={(event) => {
+        clearBuffering()
+        if (
+          event.currentTarget.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA
+        )
+          markFrameRendered()
+      }}
+      onDurationChange={syncTime}
+      onTimeUpdate={handleTimeUpdate}
+      onProgress={syncBuffered}
+      onPlay={() => setPlayingState(true)}
+      onPause={() => {
+        setPlayingState(false)
+        clearBuffering()
+        syncTime()
+      }}
+      onEnded={handleEnded}
+      onError={reportError}
+      onDetachWhilePlaying={() => {
+        setPlayingState(false)
+        clearBuffering()
+      }}
+    />
+  )
+
+  return (
+    <Show
+      when={props.controls}
+      fallback={
+        <BareShell
+          containerRef={setContainer}
+          class={props.class}
+          status={state.status}
+          buffering={overlayBuffering()}
+          loadingLabel={loadingLabel()}
+          aspectRatio={props.aspectRatio}
+          maxDisplayHeight={props.maxDisplayHeight}
+          onPointerDown={activatePlayer}
+          onFocus={activatePlayer}
+        >
+          {renderVideo((event) => props.onVideoClick?.(event))}
+        </BareShell>
+      }
+    >
+      <PlayerStoreProvider value={store}>
+        <ChromeShell
+          containerRef={setContainer}
+          class={props.class}
+          aspectRatio={props.aspectRatio}
+          maxDisplayHeight={props.maxDisplayHeight}
+          playing={state.playing}
+          onPointerDown={activatePlayer}
+          onPointerMove={chrome.handlePointerMove}
+          onPointerLeave={chrome.handlePointerLeave}
+          onFocus={activatePlayer}
+          isFullscreen={fullscreenContainer() !== null}
+          onKeyCommand={keyCommand}
+          enableHorizontalSeekShortcuts={props.enableHorizontalSeekShortcuts}
+          bar={
+            <ChromeBar
+              container={containerElement()}
+              fullscreenContainer={fullscreenContainer()}
+              isCoarsePointer={isCoarsePointer()}
+              muted={volumeState().muted}
+              volume={volumeState().volume}
+              size={props.chromeSize}
+              onTogglePlay={togglePlay}
+              onToggleMute={toggleMute}
+              onVolumeChange={setVolume}
+              onVolumeChangeEnd={finishVolumeChange}
+              onSeek={(seconds) => seekInternal(seconds)}
+              onToggleFullscreen={toggleFullscreen}
+              qualityOptions={props.qualityOptions}
+              selectedQualityId={props.selectedQualityId}
+              onSelectQuality={(id) => {
+                syncTime()
+                props.onSelectQuality?.(id)
+              }}
+              onPlaybackRateChange={setPlaybackRate}
+              onSettingsOpenChange={chrome.setChromePinned}
+            />
+          }
+        >
+          {renderVideo(handleControlledVideoClick)}
+
+          <LoadOverlay
+            status={state.status}
+            buffering={overlayBuffering()}
+            loadingLabel={loadingLabel()}
+          />
+        </ChromeShell>
+      </PlayerStoreProvider>
+    </Show>
+  )
 }

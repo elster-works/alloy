@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"reflect"
+	"strings"
 )
 
 // Saved overrides are a JSON object
@@ -36,85 +37,66 @@ func decodeTree(data []byte) (any, error) {
 	return out, nil
 }
 
-// toTree converts a section value to its JSON tree.
-func toTree(v any) any {
+// A section always encodes as an object. Each call makes a private copy
+// that merging and pruning can update without touching a published snapshot.
+func sectionTree(v any) tree {
 	out, err := decodeTree(marshalJSON(v))
 	if err != nil {
 		panic("config: decode own JSON: " + err.Error())
 	}
-	return out
+	return out.(tree)
 }
 
-// mergeTree lays override over base. Objects merge key by key; anything
-// else, arrays and null included, replaces the base value whole.
-func mergeTree(base, override any) any {
-	baseObj, ok1 := base.(tree)
-	overObj, ok2 := override.(tree)
-	if !ok1 || !ok2 {
-		return override
-	}
-	merged := make(tree, len(baseObj)+len(overObj))
-	for key, value := range baseObj {
-		merged[key] = value
-	}
-	for key, value := range overObj {
-		if prev, ok := merged[key]; ok {
-			merged[key] = mergeTree(prev, value)
+// Objects merge by key. Arrays, scalars and explicit nulls replace the value.
+func mergeTree(base, overrides tree) {
+	for key, value := range overrides {
+		prev, ok1 := base[key].(tree)
+		next, ok2 := value.(tree)
+		if ok1 && ok2 {
+			mergeTree(prev, next)
 		} else {
-			merged[key] = value
+			base[key] = value
 		}
 	}
-	return merged
 }
 
-// diffTree returns the parts of value that differ from defaults, and false
-// when there are none. A key value leaves out is not an override: it falls
-// back to the default, so clearing an optional field hands it back to the
-// environment. A null that differs from its default is an override.
-func diffTree(value, defaults any) (any, bool) {
-	valueObj, ok1 := value.(tree)
-	defaultObj, ok2 := defaults.(tree)
-	if ok1 && ok2 {
-		out := tree{}
-		for key, child := range valueObj {
-			def, present := defaultObj[key]
-			if !present {
-				out[key] = child
+// Omitted fields inherit the environment. Keep explicit nulls if they
+// override a non-null default, and drop objects emptied by pruning.
+func pruneDefaults(value, defaults tree) {
+	for key, child := range value {
+		def, present := defaults[key]
+		if !present {
+			continue
+		}
+		obj, ok1 := child.(tree)
+		base, ok2 := def.(tree)
+		if ok1 && ok2 {
+			pruneDefaults(obj, base)
+			if len(obj) > 0 {
 				continue
 			}
-			if override, ok := diffTree(child, def); ok {
-				out[key] = override
-			}
+		} else if !reflect.DeepEqual(child, def) {
+			continue
 		}
-		return out, len(out) > 0
+		delete(value, key)
 	}
-	if reflect.DeepEqual(value, defaults) {
-		return nil, false
-	}
-	return value, true
 }
 
-// sectionOverrides is diffTree for a whole section: always an object, empty
-// when nothing differs.
 func sectionOverrides(value, defaults any) tree {
-	out, ok := diffTree(toTree(value), toTree(defaults))
-	if obj, isObj := out.(tree); ok && isObj {
-		return obj
-	}
-	return tree{}
+	overrides := sectionTree(value)
+	pruneDefaults(overrides, sectionTree(defaults))
+	return overrides
 }
 
 // hasPath reports whether the tree holds a value (null included) at path.
-func hasPath(t tree, path []string) bool {
-	var current any = t
-	for _, key := range path {
-		obj, ok := current.(tree)
-		if !ok {
-			return false
+func hasPath(t tree, path string) bool {
+	for {
+		key, rest, nested := strings.Cut(path, ".")
+		value, ok := t[key]
+		if !nested {
+			return ok
 		}
-		if current, ok = obj[key]; !ok {
-			return false
-		}
+		t, _ = value.(tree)
+		path = rest
 	}
-	return true
 }

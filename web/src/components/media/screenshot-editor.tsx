@@ -26,6 +26,7 @@ import { cn } from "@/ui/lib/utils"
 import { ImageZoomControls, useImageZoom } from "./image-zoom"
 import {
   canMoveScreenshotCropAt,
+  CROP_HANDLE_NAMES,
   type CropHandle,
   DEFAULT_SCREENSHOT_EDIT,
   drawScreenshot,
@@ -53,13 +54,11 @@ const ASPECT_RATIOS = [
 
 type CropDrag = {
   pointerId: number
-  startX: number
-  startY: number
-} & (
-  | { kind: "create" }
-  | { kind: "move"; startCrop: ScreenshotEdit["crop"] }
-  | { kind: "resize"; handle: CropHandle; startCrop: ScreenshotEdit["crop"] }
-)
+  x: number
+  y: number
+  crop: ScreenshotEdit["crop"]
+  action: CropHandle | "move" | "create"
+}
 
 const CROP_HANDLES = {
   n: "inset-x-3 top-0 h-3 cursor-ns-resize",
@@ -71,17 +70,6 @@ const CROP_HANDLES = {
   sw: "bottom-0 left-0 size-5 cursor-nesw-resize border-b-2 border-l-2",
   se: "bottom-0 right-0 size-5 cursor-nwse-resize border-b-2 border-r-2",
 } satisfies Record<CropHandle, string>
-
-const CROP_HANDLE_NAMES: CropHandle[] = [
-  "n",
-  "s",
-  "e",
-  "w",
-  "nw",
-  "ne",
-  "sw",
-  "se",
-]
 
 type ElementPointerEvent = PointerEvent & { currentTarget: HTMLElement }
 
@@ -216,21 +204,25 @@ export function ScreenshotEditor(props: {
     { equals: (a, b) => a.width === b.width && a.height === b.height },
   )
   const ratio = () => aspectRatioValue(aspectRatio(), image())
-  const transform = (change: Partial<ScreenshotEdit>, preview = false) => {
+  const transform = (
+    change: Partial<ScreenshotEdit>,
+    { preview = false, aspect = aspectRatio() } = {},
+  ) => {
     const next = { ...value(), ...change }
     const bitmap = image()
     const size = bitmap
       ? screenshotDimensions(bitmap.width, bitmap.height, next.rotation)
       : dimensions()
-    history.change(
-      {
-        ...next,
-        crop: fitScreenshotCrop(DEFAULT_SCREENSHOT_EDIT.crop, size, ratio()),
-      },
-      aspectRatio(),
-      preview,
+    next.crop = fitScreenshotCrop(
+      DEFAULT_SCREENSHOT_EDIT.crop,
+      size,
+      aspectRatioValue(aspect, bitmap),
     )
+    history.change(next, aspect, preview)
   }
+  const rotate = (by: number) =>
+    transform({ rotation: ((value().rotation + by + 540) % 360) - 180 })
+
   const hasCrop = () => !isFullScreenshotCrop(value().crop)
   const edited = () =>
     value().rotation !== 0 || value().flipX || value().flipY || hasCrop()
@@ -259,63 +251,44 @@ export function ScreenshotEditor(props: {
     else history.undo()
   }
 
-  // Arrow keys move the crop by 1% of the image; with Shift they resize it
-  // from the bottom-right corner, like dragging that handle.
+  const adjustCrop = (
+    start: ScreenshotEdit["crop"],
+    action: CropHandle | "move",
+    dx: number,
+    dy: number,
+  ) => {
+    const crop =
+      action === "move"
+        ? moveScreenshotCrop(start, dx, dy)
+        : resizeScreenshotCrop(start, action, dx, dy, dimensions(), ratio())
+    history.change({ ...value(), crop }, aspectRatio(), true)
+  }
+
+  // Shift + arrow resizes from the bottom-right corner like the matching handle.
   const handleCropKeyDown = (event: KeyboardEvent) => {
-    if (
-      !cropping() ||
-      unavailable() ||
-      !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)
-    )
-      return
-    event.preventDefault()
+    if (!cropping() || unavailable()) return
     const dx =
       event.key === "ArrowLeft" ? -0.01 : event.key === "ArrowRight" ? 0.01 : 0
     const dy =
       event.key === "ArrowUp" ? -0.01 : event.key === "ArrowDown" ? 0.01 : 0
-    const edit = value()
-    const crop = event.shiftKey
-      ? resizeScreenshotCrop(edit.crop, "se", dx, dy, dimensions(), ratio())
-      : moveScreenshotCrop(edit.crop, dx, dy)
-    history.change({ ...edit, crop }, aspectRatio(), true)
+    if (!dx && !dy) return
+    event.preventDefault()
+    adjustCrop(value().crop, event.shiftKey ? "se" : "move", dx, dy)
   }
 
   const handleCropPointerDown = (event: ElementPointerEvent) => {
-    if (
-      props.disabled ||
-      !image() ||
-      !cropping() ||
-      event.button !== 0 ||
-      !event.isPrimary
-    )
+    if (unavailable() || !cropping() || event.button !== 0 || !event.isPrimary)
       return
     event.currentTarget.focus()
-    const { x: startX, y: startY } = pointerFraction(event)
+    const { x, y } = pointerFraction(event)
     const crop = value().crop
-    const insideCrop = canMoveScreenshotCropAt(crop, startX, startY)
     const target = event.target
-    const handle = CROP_HANDLE_NAMES.find(
-      (name) =>
-        target instanceof HTMLElement && target.dataset.cropHandle === name,
-    )
-    drag = handle
-      ? {
-          kind: "resize",
-          handle,
-          pointerId: event.pointerId,
-          startX,
-          startY,
-          startCrop: { ...crop },
-        }
-      : insideCrop
-        ? {
-            kind: "move",
-            pointerId: event.pointerId,
-            startX,
-            startY,
-            startCrop: { ...crop },
-          }
-        : { kind: "create", pointerId: event.pointerId, startX, startY }
+    const handle =
+      target instanceof HTMLElement ? target.dataset.cropHandle : undefined
+    const action =
+      CROP_HANDLE_NAMES.find((name) => name === handle) ??
+      (canMoveScreenshotCropAt(crop, x, y) ? "move" : "create")
+    drag = { action, pointerId: event.pointerId, x, y, crop: { ...crop } }
     event.currentTarget.setPointerCapture(event.pointerId)
   }
 
@@ -329,47 +302,35 @@ export function ScreenshotEditor(props: {
     )
       return
     const { x, y } = pointerFraction(event)
-    const edit = value()
-    if (start.kind === "move" || start.kind === "resize") {
-      history.change(
-        {
-          ...edit,
-          crop:
-            start.kind === "resize"
-              ? resizeScreenshotCrop(
-                  start.startCrop,
-                  start.handle,
-                  x - start.startX,
-                  y - start.startY,
-                  dimensions(),
-                  ratio(),
-                )
-              : moveScreenshotCrop(
-                  start.startCrop,
-                  x - start.startX,
-                  y - start.startY,
-                ),
-        },
-        aspectRatio(),
-        true,
-      )
+    const dx = x - start.x
+    const dy = y - start.y
+    if (start.action !== "create") {
+      adjustCrop(start.crop, start.action, dx, dy)
       return
     }
-    if (Math.abs(x - start.startX) < 0.01 || Math.abs(y - start.startY) < 0.01)
-      return
+    const width = Math.abs(dx)
+    const height = Math.abs(dy)
+    if (width < 0.01 || height < 0.01) return
     const crop = fitScreenshotCrop(
-      {
-        x: Math.min(start.startX, x),
-        y: Math.min(start.startY, y),
-        width: Math.abs(x - start.startX),
-        height: Math.abs(y - start.startY),
-      },
+      { x: start.x, y: start.y, width, height },
       dimensions(),
       ratio(),
     )
-    crop.x = x < start.startX ? start.startX - crop.width : start.startX
-    crop.y = y < start.startY ? start.startY - crop.height : start.startY
-    history.change({ ...edit, crop }, aspectRatio(), true)
+    // Fitting centers the rectangle. Anchor it at the initial pointer instead.
+    crop.x = dx < 0 ? start.x - crop.width : start.x
+    crop.y = dy < 0 ? start.y - crop.height : start.y
+    history.change({ ...value(), crop }, aspectRatio(), true)
+  }
+
+  const finishCropDrag = (event: ElementPointerEvent) => {
+    if (drag?.pointerId !== event.pointerId) return
+    drag = null
+    if (
+      event.type === "pointerup" &&
+      event.currentTarget.hasPointerCapture(event.pointerId)
+    )
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    history.commit()
   }
 
   const tools = (): {
@@ -387,18 +348,12 @@ export function ScreenshotEditor(props: {
     {
       label: t("Rotate left"),
       icon: RotateCcwIcon,
-      action: () =>
-        transform({
-          rotation: ((value().rotation - 90 + 540) % 360) - 180,
-        }),
+      action: () => rotate(-90),
     },
     {
       label: t("Rotate right"),
       icon: RotateCwIcon,
-      action: () =>
-        transform({
-          rotation: ((value().rotation + 90 + 180) % 360) - 180,
-        }),
+      action: () => rotate(90),
     },
     {
       label: t("Flip horizontal"),
@@ -464,22 +419,12 @@ export function ScreenshotEditor(props: {
               : undefined
           }
           onKeyDown={handleCropKeyDown}
-          onKeyUp={() => history.commit()}
-          onBlur={() => history.commit()}
+          onKeyUp={history.commit}
+          onBlur={history.commit}
           onPointerDown={handleCropPointerDown}
           onPointerMove={handleCropPointerMove}
-          onPointerUp={(event) => {
-            if (drag?.pointerId !== event.pointerId) return
-            drag = null
-            if (event.currentTarget.hasPointerCapture(event.pointerId))
-              event.currentTarget.releasePointerCapture(event.pointerId)
-            history.commit()
-          }}
-          onPointerCancel={(event) => {
-            if (drag?.pointerId !== event.pointerId) return
-            drag = null
-            history.commit()
-          }}
+          onPointerUp={finishCropDrag}
+          onPointerCancel={finishCropDrag}
         >
           <canvas
             ref={(element) => (canvas = element)}
@@ -570,11 +515,11 @@ export function ScreenshotEditor(props: {
             value={[value().rotation]}
             disabled={unavailable()}
             size="touch"
-            onValueCommit={() => history.commit()}
+            onValueCommit={history.commit}
             onValueChange={(next: number | number[]) =>
               transform(
                 { rotation: Array.isArray(next) ? (next[0] ?? 0) : next },
-                true,
+                { preview: true },
               )
             }
           />
@@ -596,21 +541,9 @@ export function ScreenshotEditor(props: {
             disabled={unavailable()}
             onValueChange={(selected: string | null) => {
               const next = ASPECT_RATIOS.find((option) => option === selected)
-              const bitmap = image()
-              if (!next || !bitmap) return
-              const nextRatio = aspectRatioValue(next, bitmap)
+              if (!next || !image()) return
               setCropping(true)
-              history.change(
-                {
-                  ...value(),
-                  crop: fitScreenshotCrop(
-                    DEFAULT_SCREENSHOT_EDIT.crop,
-                    dimensions(),
-                    nextRatio,
-                  ),
-                },
-                next,
-              )
+              transform({}, { aspect: next })
             }}
           >
             <SelectTrigger

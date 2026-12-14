@@ -1,4 +1,4 @@
-import { createSignal, Errored, latest, Loading, Show } from "solid-js"
+import { createSignal, Errored, For, latest, Loading, Show } from "solid-js"
 
 import { ListEmpty } from "@/components/feedback/empty-state"
 import { ListFooter } from "@/components/feedback/list-footer"
@@ -18,7 +18,7 @@ import { SearchIcon, XIcon } from "@/ui/icons"
 import { adminLoadError } from "./admin-load-error"
 import { InviteDialog } from "./admin-passkey-link"
 import { useAdminUsers } from "./admin-user-hooks"
-import { UsersList } from "./admin-user-list"
+import { UserCard } from "./admin-user-list"
 
 export function AdminUsersCard(props: { currentUserId: string }) {
   const [search, setSearch] = createSignal("")
@@ -82,7 +82,7 @@ export function AdminUsersCard(props: { currentUserId: string }) {
             }
           >
             <Show
-              when={adminUsers.users().length > 0}
+              when={adminUsers.list.items().length > 0}
               fallback={
                 <ListEmpty
                   title={
@@ -91,14 +91,21 @@ export function AdminUsersCard(props: { currentUserId: string }) {
                 />
               }
             >
-              <UsersList
-                users={adminUsers.users()}
-                currentUserId={props.currentUserId}
-                busyId={adminUsers.busyId()}
-                onUpdate={adminUsers.onUpdate}
-                onToggleStatus={adminUsers.onToggleStatus}
-                onDelete={adminUsers.onDelete}
-              />
+              <div class="grid grid-cols-[repeat(auto-fill,minmax(min(100%,360px),1fr))] gap-3">
+                <For each={adminUsers.list.items()} keyed={(user) => user.id}>
+                  {(user) => (
+                    <UserCard
+                      user={user()}
+                      self={user().id === props.currentUserId}
+                      busy={adminUsers.busyId() === user().id}
+                      onUpdate={(changes) =>
+                        adminUsers.update(user().id, changes)
+                      }
+                      onDelete={() => adminUsers.remove(user().id)}
+                    />
+                  )}
+                </For>
+              </div>
               <ListFooter
                 list={adminUsers.list}
                 errorTitle={t("Couldn't load more users")}

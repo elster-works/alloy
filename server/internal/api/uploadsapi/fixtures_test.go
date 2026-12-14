@@ -4,248 +4,119 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
-	"image"
-	"image/color"
-	"image/png"
 	"io"
-	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
-	"sync"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
-
-	"github.com/zekurio/alloy/server/internal/auth"
+	"github.com/zekurio/alloy/server/internal/clipops/clipopstest"
 	"github.com/zekurio/alloy/server/internal/clips"
 	"github.com/zekurio/alloy/server/internal/config"
 	"github.com/zekurio/alloy/server/internal/db"
 	"github.com/zekurio/alloy/server/internal/games"
 	"github.com/zekurio/alloy/server/internal/httpx"
+	"github.com/zekurio/alloy/server/internal/identity"
 	"github.com/zekurio/alloy/server/internal/logx"
 	"github.com/zekurio/alloy/server/internal/media"
+	"github.com/zekurio/alloy/server/internal/media/mediatest"
 	"github.com/zekurio/alloy/server/internal/spectest"
 	"github.com/zekurio/alloy/server/internal/storage"
 	"github.com/zekurio/alloy/server/internal/testutil"
 	"github.com/zekurio/alloy/server/internal/uploads"
 )
 
-// fakeMedia stands in for the media queue: it records requests on the row
-// the way the real one does (encode_request_id) and counts wakes.
-type fakeMedia struct {
-	mu        sync.Mutex
-	requested []string
-	wakes     int
-	stopped   []string
-}
-
-func (f *fakeMedia) RequestClipMedia(ctx context.Context, tx pgx.Tx, clipID string, force bool) (bool, error) {
-	tag, err := tx.Exec(ctx, `update clip set encode_request_id = gen_random_uuid(), encode_request_force = $2 where id = $1`, clipID, force)
-	if err != nil {
-		return false, err
-	}
-	f.mu.Lock()
-	f.requested = append(f.requested, clipID)
-	f.mu.Unlock()
-	return tag.RowsAffected() > 0, nil
-}
-
-func (f *fakeMedia) WakeClipMediaWorker() {
-	f.mu.Lock()
-	f.wakes++
-	f.mu.Unlock()
-}
-
-func (f *fakeMedia) WithClipMediaStopped(_ context.Context, clipID string, fn func() error) error {
-	f.mu.Lock()
-	f.stopped = append(f.stopped, clipID)
-	f.mu.Unlock()
-	return fn()
-}
-
-func (f *fakeMedia) snapshot() (requested []string, wakes int) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]string{}, f.requested...), f.wakes
-}
-
-// fakeAccounts marks users whose account deletion is in progress.
-type fakeAccounts struct {
-	mu       sync.Mutex
-	deleting map[string]bool
-}
-
-func (f *fakeAccounts) WithInactive(userID string, operation func() error) (bool, error) {
-	f.mu.Lock()
-	deleting := f.deleting[userID]
-	f.mu.Unlock()
-	if deleting {
-		return false, nil
-	}
-	return true, operation()
-}
-
 type fixture struct {
-	t        *testing.T
-	pool     *pgxpool.Pool
-	cfg      *config.Store
-	storage  *storage.Storage
-	uploads  *uploads.Service
-	media    *fakeMedia
-	accounts *fakeAccounts
-	tools    *media.Tools
-	client   *testutil.Client
-	// handler is what client talks to, for tests that need their own
-	// server.
-	handler http.Handler
+	testutil.Site
+	cfg       *config.Store
+	storage   *storage.Storage
+	uploads   *uploads.Service
+	media     *clipopstest.Media
+	deletions *identity.DeletionState
+	tools     *media.Tools
 }
 
 func setup(t *testing.T) *fixture {
 	t.Helper()
-	ctx := context.Background()
-	url := testutil.DatabaseURL(t)
-	pool, err := db.Open(ctx, url, 16)
-	if err != nil {
-		t.Fatalf("open database: %v", err)
-	}
-	t.Cleanup(pool.Close)
-	e := testutil.Env(t, url, nil)
-	cfg, err := config.Load(ctx, pool, e, logx.Discard())
-	if err != nil {
-		t.Fatalf("load config: %v", err)
-	}
-	st, err := storage.New(e.Storage, pool, logx.Discard())
-	if err != nil {
-		t.Fatalf("storage: %v", err)
-	}
-	t.Cleanup(st.Deletions.Stop)
+	pool := testutil.DBWithLimit(t, 16)
+	cfg, st, tools := mediatest.Setup(t, pool, nil)
 	gameService := games.New(games.Options{Pool: pool, Logger: logx.Discard()})
 	t.Cleanup(gameService.Close)
-	tools := media.NewTools(e.Transcode)
-	tools.Logger = logx.Discard()
-	fm := &fakeMedia{}
-	accounts := &fakeAccounts{deleting: map[string]bool{}}
+	fm := &clipopstest.Media{}
+	deletions := identity.NewDeletionState()
 	svc := uploads.New(uploads.Options{
-		Pool:     pool,
-		Storage:  st,
-		Config:   cfg,
-		Games:    gameService,
-		Hub:      clips.NewHub(pool, logx.Discard()),
-		Tools:    tools,
-		Media:    fm,
-		Accounts: accounts,
-		Logger:   logx.Discard(),
+		Pool:      pool,
+		Storage:   st,
+		Config:    cfg,
+		Games:     gameService,
+		Hub:       clips.NewHub(pool, logx.Discard()),
+		Tools:     tools,
+		Media:     fm,
+		Deletions: deletions,
+		Logger:    logx.Discard(),
 	})
 	t.Cleanup(svc.Stop)
 	sessions := testutil.Sessions(pool)
 	router := httpx.NewRouter("/api/v1")
-	New(Deps{Sessions: sessions, Uploads: svc}).Register(router)
-	spectest.AssertRoutesInSpec(t, router.Routes())
+	API{Sessions: sessions, Uploads: svc}.Register(router)
 	return &fixture{
-		t:        t,
-		pool:     pool,
-		cfg:      cfg,
-		storage:  st,
-		uploads:  svc,
-		media:    fm,
-		accounts: accounts,
-		tools:    tools,
-		client:   testutil.Serve(t, sessions.Attach(router)),
-		handler:  sessions.Attach(router),
-	}
-}
-
-// user creates an account and a client signed in as it.
-func (f *fixture) user(opts testutil.UserOptions) (auth.User, *testutil.Client) {
-	f.t.Helper()
-	u := testutil.CreateUser(f.t, f.pool, opts)
-	return u, f.client.As(testutil.SessionCookie(f.t, f.pool, u.ID))
-}
-
-func (f *fixture) exec(sql string, args ...any) {
-	f.t.Helper()
-	if _, err := f.pool.Exec(context.Background(), sql, args...); err != nil {
-		f.t.Fatalf("exec %q: %v", sql, err)
+		cfg:       cfg,
+		storage:   st,
+		uploads:   svc,
+		media:     fm,
+		deletions: deletions,
+		tools:     tools,
+		Site:      testutil.ServeSite(t, pool, sessions.Attach(router)),
 	}
 }
 
 func (f *fixture) setQuota(userID string, quota int64) {
-	f.t.Helper()
-	f.exec(`update "user" set storage_quota_bytes = $2 where id = $1`, userID, quota)
+	f.T.Helper()
+	f.Exec(`update "user" set storage_quota_bytes = $2 where id = $1`, userID, quota)
 }
 
 func (f *fixture) clipStatus(clipID string) string {
-	f.t.Helper()
+	f.T.Helper()
 	var status string
-	err := f.pool.QueryRow(context.Background(), `select status from clip where id = $1`, clipID).Scan(&status)
+	err := f.Pool.QueryRow(context.Background(), `select status from clip where id = $1`, clipID).Scan(&status)
 	if db.IsNoRows(err) {
 		return ""
 	}
-	if err != nil {
-		f.t.Fatal(err)
-	}
+	testutil.NoError(f.T, err)
 	return status
 }
 
 func (f *fixture) ticket(clipID string) *uploads.Ticket {
-	f.t.Helper()
-	ticket, err := uploads.SelectVideoTicket(context.Background(), f.pool, clipID, "")
-	if err != nil {
-		f.t.Fatal(err)
-	}
+	f.T.Helper()
+	ticket, err := uploads.SelectVideoTicket(context.Background(), f.Pool, clipID, "")
+	testutil.NoError(f.T, err)
 	return ticket
 }
 
 // waitDeletions starts the deletion worker and waits until the ledger has
 // nothing due.
 func (f *fixture) waitDeletions() {
-	f.t.Helper()
+	f.T.Helper()
 	ctx := context.Background()
-	if err := f.storage.Deletions.Start(ctx); err != nil {
-		f.t.Fatal(err)
-	}
+	testutil.NoError(f.T, f.storage.Deletions.Start(ctx))
 	f.storage.Deletions.Wake()
-	deadline := time.Now().Add(15 * time.Second)
-	for {
-		var n int
-		if err := f.pool.QueryRow(ctx, `select count(*) from storage_deletion where next_attempt_at <= now()`).Scan(&n); err != nil {
-			f.t.Fatal(err)
-		}
-		if n == 0 {
-			return
-		}
-		if time.Now().After(deadline) {
-			f.t.Fatalf("%d deletions still due", n)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	testutil.Eventually(f.T, 15*time.Second, "due deletions to drain", func() (bool, string) {
+		n := testutil.Value[int](f.T, f.Pool, `select count(*) from storage_deletion where next_attempt_at <= now()`)
+		return n == 0, strconv.Itoa(n) + " outstanding"
+	})
 }
 
-// filesUnder lists the regular files below a directory of a store root.
-func filesUnder(t *testing.T, root, dir string) []string {
-	t.Helper()
-	var files []string
-	err := filepath.WalkDir(filepath.Join(root, dir), func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			if os.IsNotExist(err) {
-				return nil
-			}
-			return err
+func checkOperation(t testing.TB, id string) func(*testutil.Response, int, string) *testutil.Response {
+	return func(res *testutil.Response, status int, code string) *testutil.Response {
+		t.Helper()
+		if code != "" {
+			return spectest.CheckError(t, res, id, status, code)
 		}
-		if entry.Type().IsRegular() {
-			files = append(files, path)
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
+		return spectest.Check(t, res.Expect(t, status), id)
 	}
-	return files
 }
 
 type createBody map[string]any
@@ -288,21 +159,11 @@ func uploadSmall(t *testing.T, c *testutil.Client, data []byte) string {
 	return id
 }
 
-func requireFFmpeg(t *testing.T) {
-	t.Helper()
-	if _, err := exec.LookPath("ffmpeg"); err != nil {
-		t.Skip("ffmpeg not on PATH")
-	}
-	if _, err := exec.LookPath("ffprobe"); err != nil {
-		t.Skip("ffprobe not on PATH")
-	}
-}
-
 // makeMP4 writes a short real MP4 (with the moov atom first) and returns
 // its path.
 func makeMP4(t *testing.T, dir string, seconds int) string {
 	t.Helper()
-	requireFFmpeg(t)
+	testutil.FFmpegTools(t)
 	out := filepath.Join(dir, "clip.mp4")
 	cmd := exec.Command("ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
 		"-f", "lavfi", "-i", "testsrc=size=320x240:rate=25:duration="+strconv.Itoa(seconds),
@@ -320,14 +181,10 @@ func makeMP4(t *testing.T, dir string, seconds int) string {
 func padMP4(t *testing.T, path string, size int64) {
 	t.Helper()
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	defer file.Close()
 	st, err := file.Stat()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	pad := size - st.Size()
 	if pad < 8 {
 		pad = 8
@@ -350,36 +207,15 @@ func (zeroReader) Read(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// pngBytes encodes a small opaque PNG.
-func pngBytes(t *testing.T, w, h int) []byte {
-	t.Helper()
-	img := image.NewRGBA(image.Rect(0, 0, w, h))
-	for y := range h {
-		for x := range w {
-			img.Set(x, y, color.RGBA{uint8(x * 255 / w), uint8(y * 255 / h), 90, 255})
-		}
-	}
-	var buf bytes.Buffer
-	if err := png.Encode(&buf, img); err != nil {
-		t.Fatal(err)
-	}
-	return buf.Bytes()
-}
-
 // readyClip inserts a ready clip row of author with the given media and
 // source key, returning its id.
 func (f *fixture) readyClip(authorID, mediaKind, sourceKey, contentType string, durationMs *int32) string {
-	f.t.Helper()
-	var id string
-	err := f.pool.QueryRow(context.Background(), `
+	f.T.Helper()
+	return testutil.Value[string](f.T, f.Pool, `
 		insert into clip (author_id, title, privacy, status, media_kind, source_key, source_content_type,
 			source_size_bytes, duration_ms, width, height, published_at)
 		values ($1, 'ready clip', 'public', 'ready', $2, $3, $4, 100, $5, 320, 240, now())
 		returning id`,
 		authorID, mediaKind, sourceKey, contentType, durationMs,
-	).Scan(&id)
-	if err != nil {
-		f.t.Fatalf("insert clip: %v", err)
-	}
-	return id
+	)
 }

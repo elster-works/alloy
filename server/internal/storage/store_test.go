@@ -10,14 +10,14 @@ import (
 	"testing"
 	"testing/iotest"
 	"time"
+
+	"github.com/zekurio/alloy/server/internal/testutil"
 )
 
 func newTestStore(t *testing.T) *Store {
 	t.Helper()
 	store, err := NewStore(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	return store
 }
 
@@ -25,7 +25,7 @@ func TestPathTraversal(t *testing.T) {
 	store := newTestStore(t)
 	tests := []struct {
 		key  string
-		want string // "" means rejected
+		want string // "!" means rejected
 	}{
 		{"aa/bb/file.mp4", "/aa/bb/file.mp4"},
 		{"", ""},
@@ -84,7 +84,7 @@ func TestPutAtomic(t *testing.T) {
 	store := newTestStore(t)
 	key := "aa/bb/id/source.mp4"
 
-	size, err := store.Put(key, strings.NewReader("first"))
+	size, err := store.Put(key, iotest.OneByteReader(strings.NewReader("first")))
 	if err != nil || size != 5 {
 		t.Fatalf("Put = %d, %v", size, err)
 	}
@@ -110,20 +110,19 @@ func TestPutAtomic(t *testing.T) {
 	// A reader holding the old object keeps seeing whole old bytes while it
 	// is replaced.
 	obj, err := store.Open(key)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	defer obj.File.Close()
-	if _, err := store.Put(key, strings.NewReader("second!")); err != nil {
-		t.Fatal(err)
+	payload := bytes.Repeat([]byte("0123456789"), 100_000)
+	if n, err := store.Put(key, bytes.NewReader(payload)); err != nil || n != int64(len(payload)) {
+		t.Fatalf("replacing object = %d bytes, %v", n, err)
 	}
 	old, _ := io.ReadAll(obj.File)
 	if string(old) != "first" || obj.Size != 5 {
 		t.Fatalf("open reader saw %q (size %d)", old, obj.Size)
 	}
-	data, _ = os.ReadFile(full)
-	if string(data) != "second!" {
-		t.Fatalf("replaced object = %q", data)
+	data, err = os.ReadFile(full)
+	if err != nil || !bytes.Equal(data, payload) {
+		t.Fatalf("wrong replacement contents (%d bytes): %v", len(data), err)
 	}
 }
 
@@ -146,9 +145,7 @@ func TestOpenAndStat(t *testing.T) {
 		t.Fatalf("Stat = %+v, %v", info, err)
 	}
 	obj, err := store.Open("dir/thumb.jpg")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, err)
 	defer obj.File.Close()
 	if obj.Info != info {
 		t.Fatalf("Open info %+v != Stat info %+v", obj.Info, info)
@@ -188,18 +185,14 @@ func TestDeletePrunesEmptyFolders(t *testing.T) {
 	if _, err := store.WriteUploadPart("aa/bb/id/a.mp4", 1, 4, 8, strings.NewReader("abcd")); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Delete("aa/bb/id/a.mp4"); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, store.Delete("aa/bb/id/a.mp4"))
 	if _, err := os.Stat(store.Root() + "/aa/bb/id/a.mp4.parts"); !os.IsNotExist(err) {
 		t.Fatalf("parts not removed: %v", err)
 	}
 	if _, err := os.Stat(store.Root() + "/aa/bb/id"); err != nil {
 		t.Fatalf("non-empty folder pruned: %v", err)
 	}
-	if err := store.Delete("aa/bb/id/b.mp4"); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, store.Delete("aa/bb/id/b.mp4"))
 	if _, err := os.Stat(store.Root() + "/aa"); !os.IsNotExist(err) {
 		t.Fatalf("empty folders not pruned: %v", err)
 	}
@@ -219,24 +212,24 @@ func TestList(t *testing.T) {
 		}
 	}
 	var keys []string
-	for item, err := range store.List("aa/bb/id") {
-		if err != nil {
-			t.Fatal(err)
-		}
-		keys = append(keys, item.Key)
+	for key, err := range store.List("aa/bb/id") {
+		testutil.NoError(t, err)
+		keys = append(keys, key)
 	}
 	if strings.Join(keys, ",") != "aa/bb/id/source.mp4,aa/bb/id/sub/x.webp" {
 		t.Fatalf("List = %v", keys)
 	}
 	for _, prefix := range []string{"missing", "aa/bb/id/source.mp4"} {
-		for item, err := range store.List(prefix) {
-			t.Fatalf("List(%q) yielded %v, %v", prefix, item, err)
+		for key, err := range store.List(prefix) {
+			t.Fatalf("List(%q) yielded %v, %v", prefix, key, err)
 		}
 	}
+	var listErr error
 	for _, err := range store.List("../x") {
-		if !errors.Is(err, ErrKeyEscapesRoot) {
-			t.Fatalf("List escape: %v", err)
-		}
+		listErr = err
+	}
+	if !errors.Is(listErr, ErrKeyEscapesRoot) {
+		t.Fatalf("List escape: %v", listErr)
 	}
 }
 
@@ -244,13 +237,9 @@ func TestDownloadAndUploadFromFile(t *testing.T) {
 	store := newTestStore(t)
 	work := t.TempDir()
 	local := filepath.Join(work, "encoded.mp4")
-	if err := os.WriteFile(local, []byte("encoded"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, os.WriteFile(local, []byte("encoded"), 0o644))
 	old := time.Now().Add(-time.Hour)
-	if err := os.Chtimes(local, old, old); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, os.Chtimes(local, old, old))
 	size, err := store.UploadFromFile(local, "aa/bb/id/720p.mp4")
 	if err != nil || size != 7 {
 		t.Fatalf("UploadFromFile = %d, %v", size, err)
@@ -261,17 +250,13 @@ func TestDownloadAndUploadFromFile(t *testing.T) {
 	}
 
 	dest := filepath.Join(work, "nested", "copy.mp4")
-	if err := store.DownloadToFile("aa/bb/id/720p.mp4", dest); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, store.DownloadToFile("aa/bb/id/720p.mp4", dest))
 	data, _ := os.ReadFile(dest)
 	if string(data) != "encoded" {
 		t.Fatalf("downloaded %q", data)
 	}
 	// An existing destination is replaced.
-	if err := store.DownloadToFile("aa/bb/id/720p.mp4", dest); err != nil {
-		t.Fatal(err)
-	}
+	testutil.NoError(t, store.DownloadToFile("aa/bb/id/720p.mp4", dest))
 
 	path, err := store.LocalPath("aa/bb/id/720p.mp4")
 	if err != nil || !strings.HasSuffix(path, "/aa/bb/id/720p.mp4") {
@@ -279,18 +264,5 @@ func TestDownloadAndUploadFromFile(t *testing.T) {
 	}
 	if _, err := store.LocalPath("aa/bb/id/missing.mp4"); err == nil {
 		t.Fatal("LocalPath of a missing object succeeded")
-	}
-}
-
-func TestPutStreamsWithoutLength(t *testing.T) {
-	store := newTestStore(t)
-	payload := bytes.Repeat([]byte("0123456789"), 100_000)
-	size, err := store.Put("big.bin", iotest.OneByteReader(bytes.NewReader(payload[:1000])))
-	if err != nil || size != 1000 {
-		t.Fatalf("Put = %d, %v", size, err)
-	}
-	size, err = store.Put("big.bin", bytes.NewReader(payload))
-	if err != nil || size != int64(len(payload)) {
-		t.Fatalf("Put = %d, %v", size, err)
 	}
 }

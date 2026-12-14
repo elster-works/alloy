@@ -1,40 +1,20 @@
 import type { Component } from "solid-js"
 
-import type { ClipPrivacy } from "@/api/schema.gen"
+import type { ClipPrivacy, GameRef, UserSummary } from "@/api/schema.gen"
 import { t } from "@/i18n"
 import { GlobeIcon, type IconProps, Link2Icon, LockIcon } from "@/ui/icons"
-
-import { normalizeTags } from "./contracts"
 
 // The server's limits (api/openapi.yaml, UpdateClipRequest).
 export const CLIP_TITLE_MAX = 100
 export const CLIP_DESCRIPTION_MAX = 2000
 
-export function normalizeClipTitle(value: string): string {
-  return value.trim()
-}
-
-export function normalizeClipDescription(value: string): string {
-  return value.trim()
-}
-
-export function nullableClipDescription(value: string): string | null {
-  const description = normalizeClipDescription(value)
-  return description.length > 0 ? description : null
-}
-
-/**
- * Parse a free-form hashtag string ("#ace #ranked") into the canonical tag
- * list. Splits on whitespace/commas then sanitizes/dedupes via the shared
- * normalizer.
- */
-export function parseTagString(value: string): string[] {
-  return normalizeTags(value.split(/[\s,]+/))
-}
-
-/** Join a tag list back into a space-separated hashtag string. */
-export function formatTags(tags: string[]): string {
-  return tags.join(" ")
+/** Fields shared by the library editor and new uploads. Tags are bare names. */
+export interface ClipMetadata {
+  title: string
+  description: string
+  game: GameRef | null
+  mentions: UserSummary[]
+  tags: string[]
 }
 
 interface PrivacyOption {

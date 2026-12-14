@@ -2,6 +2,7 @@ import type { ComponentProps } from "@solidjs/web"
 import { omit } from "solid-js"
 
 import { t } from "@/i18n"
+import { divSlot, styledProps } from "@/ui/lib/styled"
 import { cn } from "@/ui/lib/utils"
 
 /** Target of the shell's skip link; every main variant carries it. */
@@ -86,13 +87,11 @@ const scrollRegionClass = cn(
  * inset on every side.
  */
 function AppMain(props: ComponentProps<"main">) {
-  const rest = omit(props, "class")
   return (
     <main
       id={APP_MAIN_ID}
       data-slot="app-main"
-      class={cn(scrollRegionClass, props.class)}
-      {...rest}
+      {...styledProps(props, scrollRegionClass)}
     />
   )
 }
@@ -105,27 +104,20 @@ function AppMain(props: ComponentProps<"main">) {
  * unreliable in mobile WebKit.
  */
 function AppMainColumn(props: ComponentProps<"main">) {
-  const rest = omit(props, "class")
   return (
     <main
       id={APP_MAIN_ID}
       data-slot="app-main"
-      class={cn("flex min-h-0 flex-col overflow-hidden", props.class)}
-      {...rest}
+      {...styledProps(props, "flex min-h-0 flex-col overflow-hidden")}
     />
   )
 }
 
 /** Scrolling content region of `AppMainColumn`; carries AppMain's padding. */
-function AppMainScroll(props: ComponentProps<"div">) {
-  const rest = omit(props, "class")
-  return (
-    <div
-      data-slot="app-main-scroll"
-      class={cn("min-h-0 flex-1", scrollRegionClass, props.class)}
-      {...rest}
-    />
-  )
-}
+const AppMainScroll = divSlot(
+  "app-main-scroll",
+  "min-h-0 flex-1",
+  scrollRegionClass,
+)
 
 export { AppMain, AppMainColumn, AppMainScroll, AppShell }

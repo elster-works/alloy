@@ -11,6 +11,7 @@ import { t } from "@/i18n"
 import { formatCalendarDate } from "@/lib/date-format"
 import { errorMessage } from "@/lib/error-message"
 import { currentUser } from "@/lib/session"
+import { useDialogAction } from "@/lib/use-action-feedback"
 import {
   AlertDialog,
   AlertDialogContent,
@@ -67,28 +68,20 @@ function RecoveryKeyStatus() {
   const [shown, setShown] = createSignal<NewRecoveryKey | null>(null)
   // Lives outside the dialogs, so closing one mid-request still shows the
   // key that request made.
-  const [pending, setPending] = createSignal(false)
-  const [error, setError] = createSignal<string | null>(null)
+  const { pending, error, submit, clearError } = useDialogAction()
 
-  async function create() {
-    if (pending()) return
-    setPending(true)
-    setError(null)
-    try {
+  function create() {
+    submit(async () => {
       const key = await api.rotateMyRecoveryKey()
       setConfirmOpen(false)
       setShown(key)
       setCreatedAt(key.createdAt)
-    } catch (cause) {
-      setError(errorMessage(cause, t("Could not create a recovery key")))
-    } finally {
-      setPending(false)
-    }
+    }, t("Could not create a recovery key"))
   }
 
   function dismissKey() {
     setShown(null)
-    setError(null)
+    clearError()
   }
 
   return (
@@ -104,7 +97,7 @@ function RecoveryKeyStatus() {
               pendingLabel={t("Creating…")}
               errorLabel={t("Try again")}
               disabled={pending()}
-              onClick={() => void create()}
+              onClick={create}
             >
               <KeySquareIcon />
               {t("Create recovery key")}
@@ -116,7 +109,7 @@ function RecoveryKeyStatus() {
             variant="secondary"
             disabled={pending()}
             onClick={() => {
-              setError(null)
+              clearError()
               setConfirmOpen(true)
             }}
           >
@@ -151,9 +144,7 @@ function RecoveryKeyStatus() {
 
       <ConfirmActionDialog
         open={confirmOpen()}
-        onOpenChange={(open) => {
-          if (!open && !pending()) setConfirmOpen(false)
-        }}
+        onOpenChange={setConfirmOpen}
         title={t("Replace your recovery key?")}
         description={t(
           "Your current recovery key stops working as soon as the new one is made.",
@@ -163,7 +154,7 @@ function RecoveryKeyStatus() {
         pending={pending()}
         error={confirmOpen() ? (error() ?? undefined) : undefined}
         confirmVariant="destructive"
-        onConfirm={() => void create()}
+        onConfirm={create}
       />
 
       <AlertDialog

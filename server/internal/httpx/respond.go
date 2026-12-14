@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"mime"
+	"mime/multipart"
 	"net/http"
 	"strconv"
 	"strings"
@@ -62,6 +63,23 @@ func Created(w http.ResponseWriter, v any) error { return JSON(w, http.StatusCre
 func NoContent(w http.ResponseWriter) error {
 	w.WriteHeader(http.StatusNoContent)
 	return nil
+}
+
+// OKResult writes a successful result or passes the error back to the router
+// without starting a response.
+func OKResult(w http.ResponseWriter, value any, err error) error {
+	if err != nil {
+		return err
+	}
+	return OK(w, value)
+}
+
+// NoContentResult writes 204 only when the operation succeeded.
+func NoContentResult(w http.ResponseWriter, err error) error {
+	if err != nil {
+		return err
+	}
+	return NoContent(w)
 }
 
 // Page is the list envelope every list endpoint returns.
@@ -151,6 +169,37 @@ func TimePtr(t *time.Time) *Time {
 // its own with MaxBody.
 const DefaultMaxBody = 1 << 20
 
+// ReadMultipart streams the form in wire order. Each part belongs to read
+// for the duration of the call. Unread bytes are discarded before moving on.
+func ReadMultipart(r *http.Request, read func(*multipart.Part) error) error {
+	reader, err := r.MultipartReader()
+	if err != nil {
+		return UnsupportedMediaType("Expected a multipart/form-data request body")
+	}
+	for {
+		part, err := reader.NextPart()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return MultipartReadError(err)
+		}
+		err = read(part)
+		part.Close()
+		if err != nil {
+			return err
+		}
+	}
+}
+
+// MultipartReadError keeps the body-limit error for the router's 413.
+func MultipartReadError(err error) error {
+	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+		return err
+	}
+	return BadRequest("Malformed multipart body").WithCause(err)
+}
+
 // DecodeJSON reads a JSON request body into dst. The body must be a single
 // JSON value; unknown fields are ignored. Problems are 400s, an oversized
 // body a 413.
@@ -163,15 +212,13 @@ func DecodeJSON(r *http.Request, dst any) error {
 	}
 	dec := json.NewDecoder(r.Body)
 	if err := dec.Decode(dst); err != nil {
-		var maxBytes *http.MaxBytesError
-		if errors.As(err, &maxBytes) {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			return PayloadTooLarge("Request body is too large")
 		}
 		if errors.Is(err, io.EOF) {
 			return ValidationFailed("request body", Issue{Message: "Expected a JSON body"})
 		}
-		var typeErr *json.UnmarshalTypeError
-		if errors.As(err, &typeErr) {
+		if typeErr, ok := errors.AsType[*json.UnmarshalTypeError](err); ok {
 			return ValidationFailed("request body", Issue{
 				Path:    typeErr.Field,
 				Message: "Expected " + jsonTypeName(typeErr.Type.Kind().String()),

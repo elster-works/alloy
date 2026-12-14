@@ -212,7 +212,13 @@ func (s *Store) DownloadToFile(key, destPath string) error {
 	if !isCopyFallback(err) {
 		return err
 	}
-	return copyFile(src, destPath)
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	_, err = writeFile(destPath, in)
+	return err
 }
 
 // UploadFromFile publishes a local file under key, hardlinking where
@@ -232,17 +238,12 @@ func (s *Store) UploadFromFile(localPath, key string) (int64, error) {
 		if !isCopyFallback(err) {
 			return 0, err
 		}
-		if err := s.copyIntoPlace(localPath, dst); err != nil {
-			return 0, err
-		}
-	} else {
-		// A hardlink shares the source inode's timestamps. Refresh them so
-		// mtime says when the object became visible, not when the work file
-		// was written.
-		now := time.Now()
-		if err := os.Chtimes(dst, now, now); err != nil {
-			return 0, err
-		}
+		return s.PutFile(key, localPath)
+	}
+	// A hardlink shares its source's timestamps. Mark when it was published.
+	now := time.Now()
+	if err := os.Chtimes(dst, now, now); err != nil {
+		return 0, err
 	}
 	st, err := os.Stat(dst)
 	if err != nil {
@@ -251,33 +252,14 @@ func (s *Store) UploadFromFile(localPath, key string) (int64, error) {
 	return st.Size(), nil
 }
 
-// copyIntoPlace copies src to dst through dst's staging folder, so the key
-// only ever holds a whole object.
-func (s *Store) copyIntoPlace(src, dst string) error {
-	partDir := dst + ".parts"
-	if err := os.MkdirAll(partDir, 0o755); err != nil {
-		return err
-	}
-	defer os.Remove(partDir) //nolint:errcheck
-	tmp := partDir + "/" + randomName() + ".tmp"
-	err := copyFile(src, tmp)
-	if err == nil {
-		err = os.Rename(tmp, dst)
-	}
+// PutFile copies a local file through the same staging area as Put.
+func (s *Store) PutFile(key, path string) (int64, error) {
+	file, err := os.Open(path)
 	if err != nil {
-		os.Remove(tmp) //nolint:errcheck
+		return 0, err
 	}
-	return err
-}
-
-func copyFile(src, dst string) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	_, err = writeFile(dst, in)
-	return err
+	defer file.Close()
+	return s.Put(key, file)
 }
 
 // Delete removes the object at key and its staging folder, then prunes
@@ -312,20 +294,13 @@ func (s *Store) pruneEmptyAncestors(dir string) error {
 	return nil
 }
 
-// Listed is one object found by List.
-type Listed struct {
-	Key     string
-	ModTime time.Time
-}
-
-// List walks every regular file under a key prefix (a folder). A missing
-// prefix, or one that is a file, yields nothing. Files that vanish during
-// the walk are skipped.
-func (s *Store) List(prefix string) iter.Seq2[Listed, error] {
-	return func(yield func(Listed, error) bool) {
+// List yields the keys of regular files beneath a folder. Missing folders,
+// non-directory prefixes and files that disappear during the walk are skipped.
+func (s *Store) List(prefix string) iter.Seq2[string, error] {
+	return func(yield func(string, error) bool) {
 		start, err := s.Path(prefix)
 		if err != nil {
-			yield(Listed{}, err)
+			yield("", err)
 			return
 		}
 		st, err := os.Stat(start)
@@ -333,24 +308,20 @@ func (s *Store) List(prefix string) iter.Seq2[Listed, error] {
 			return
 		}
 		if err != nil {
-			yield(Listed{}, err)
+			yield("", err)
 			return
 		}
 		if !st.IsDir() {
 			return
 		}
-		stop := errors.New("stop")
 		err = filepath.WalkDir(start, func(path string, entry fs.DirEntry, err error) error {
-			if err != nil {
-				if errors.Is(err, fs.ErrNotExist) {
+			if err == nil {
+				if !entry.Type().IsRegular() {
 					return nil
 				}
-				return err
+				// Skip a file removed after its directory was read.
+				_, err = entry.Info()
 			}
-			if !entry.Type().IsRegular() {
-				return nil
-			}
-			info, err := entry.Info()
 			if errors.Is(err, fs.ErrNotExist) {
 				return nil
 			}
@@ -361,13 +332,13 @@ func (s *Store) List(prefix string) iter.Seq2[Listed, error] {
 			if err != nil {
 				return err
 			}
-			if !yield(Listed{Key: filepath.ToSlash(rel), ModTime: info.ModTime()}, nil) {
-				return stop
+			if !yield(filepath.ToSlash(rel), nil) {
+				return fs.SkipAll
 			}
 			return nil
 		})
-		if err != nil && err != stop {
-			yield(Listed{}, err)
+		if err != nil {
+			yield("", err)
 		}
 	}
 }

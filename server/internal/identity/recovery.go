@@ -15,6 +15,7 @@ import (
 	"github.com/zekurio/alloy/server/internal/auth"
 	"github.com/zekurio/alloy/server/internal/db"
 	"github.com/zekurio/alloy/server/internal/httpx"
+	"github.com/zekurio/alloy/server/internal/webauthn"
 )
 
 // A recovery key gets someone back into an account after they lose every
@@ -208,7 +209,7 @@ func (s *Service) StartRecovery(ctx context.Context, username, recoveryKey strin
 // lost a signed-in device with them. The swap only happens while the
 // presented key is still the stored one, so of two recoveries started on
 // one key, one wins.
-func (s *Service) recoverAccount(ctx context.Context, userID, recoveryHash string, credential PasskeyCredential) (NewRecoveryKey, error) {
+func (s *Service) recoverAccount(ctx context.Context, userID, recoveryHash string, credential webauthn.Registration) (NewRecoveryKey, error) {
 	hash, key := s.generateRecoveryKey()
 	err := db.Tx(ctx, s.pool, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx,
@@ -234,7 +235,7 @@ func (s *Service) recoverAccount(ctx context.Context, userID, recoveryHash strin
 // passkey, ends every session, then signs in as a passkey sign-in does. The
 // key is returned only with a session; on a reactivation or ban result it
 // was still replaced and the passkey added, but the new key is not shown.
-func (s *Service) FinishRecovery(ctx context.Context, r *http.Request, userID, recoveryHash string, credential PasskeyCredential) (*SignIn, *NewRecoveryKey, error) {
+func (s *Service) FinishRecovery(ctx context.Context, r *http.Request, userID, recoveryHash string, credential webauthn.Registration) (*SignIn, *NewRecoveryKey, error) {
 	key, err := s.recoverAccount(ctx, userID, recoveryHash, credential)
 	if err != nil {
 		return nil, nil, err

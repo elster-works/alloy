@@ -1,12 +1,10 @@
-import type { ComponentProps, JSX } from "@solidjs/web"
+import type { ComponentProps } from "@solidjs/web"
 import {
   Drawer as DrawerPrimitive,
   DrawerBackdrop as DrawerBackdropPrimitive,
-  DrawerClose as DrawerClosePrimitive,
   DrawerContent as DrawerContentPrimitive,
   DrawerDescription as DrawerDescriptionPrimitive,
   DrawerTitle as DrawerTitlePrimitive,
-  DrawerTrigger as DrawerTriggerPrimitive,
 } from "@ui-sdk/solid/drawer"
 import { omit } from "solid-js"
 
@@ -14,9 +12,8 @@ import {
   MODAL_FOOTER_BUTTON_CLASS_NAME,
   MODAL_OVERLAY_CLASS_NAME,
 } from "@/ui/lib/modal"
-import { cn } from "@/ui/lib/utils"
-
-type ClassProp = { class?: string }
+import { divSlot, styledProps } from "@/ui/lib/styled"
+import { cn, type WithClass } from "@/ui/lib/utils"
 
 /** A sheet that rises from the bottom edge and swipes down to close. */
 function DrawerRoot(props: ComponentProps<typeof DrawerPrimitive>) {
@@ -24,45 +21,22 @@ function DrawerRoot(props: ComponentProps<typeof DrawerPrimitive>) {
 }
 
 /**
- * Compose with another element through `render` (see `dialog.tsx`).
- */
-function DrawerTrigger(props: ComponentProps<typeof DrawerTriggerPrimitive>) {
-  return <DrawerTriggerPrimitive {...props} />
-}
-
-function DrawerClose(props: ComponentProps<typeof DrawerClosePrimitive>) {
-  return <DrawerClosePrimitive {...props} />
-}
-
-/**
  * The grab bar at the top of the sheet. Decorative: the whole sheet takes
  * the swipe, so this isn't UI SDK's snap-point `DrawerHandle` button.
  */
-function DrawerHandle(props: JSX.HTMLAttributes<HTMLDivElement>) {
-  const rest = omit(props, "class")
-  return (
-    <div
-      data-slot="drawer-handle"
-      class={cn(
-        "mx-auto mt-2 mb-1 h-1 w-10 shrink-0 rounded-full bg-white/20",
-        props.class,
-      )}
-      {...rest}
-    />
-  )
-}
+const DrawerHandle = divSlot(
+  "drawer-handle",
+  "mx-auto mt-2 mb-1 h-1 w-10 shrink-0 rounded-full bg-white/20",
+)
 
 /** UI SDK fades the backdrop with the sheet's position, so it has no motion classes. */
 function DrawerOverlay(
-  props: Omit<ComponentProps<typeof DrawerBackdropPrimitive>, "class"> &
-    ClassProp,
+  props: WithClass<ComponentProps<typeof DrawerBackdropPrimitive>>,
 ) {
-  const rest = omit(props, "class")
   return (
     <DrawerBackdropPrimitive
       data-name="drawer-overlay"
-      class={cn("fixed inset-0 z-50", MODAL_OVERLAY_CLASS_NAME, props.class)}
-      {...rest}
+      {...styledProps(props, "fixed inset-0 z-50", MODAL_OVERLAY_CLASS_NAME)}
     />
   )
 }
@@ -75,8 +49,7 @@ function DrawerOverlay(
  * `translate`: a margin here would push the sheet off the bottom edge.
  */
 function DrawerContent(
-  props: Omit<ComponentProps<typeof DrawerContentPrimitive>, "class"> &
-    ClassProp,
+  props: WithClass<ComponentProps<typeof DrawerContentPrimitive>>,
 ) {
   const rest = omit(props, "class")
   return (
@@ -93,53 +66,38 @@ function DrawerContent(
   )
 }
 
-function DrawerFooter(props: JSX.HTMLAttributes<HTMLDivElement>) {
-  const rest = omit(props, "class")
-  return (
-    <div
-      data-slot="drawer-footer"
-      class={cn(
-        "mt-auto flex flex-col gap-2 p-4",
-        MODAL_FOOTER_BUTTON_CLASS_NAME,
-        props.class,
-      )}
-      {...rest}
-    />
-  )
-}
+const DrawerFooter = divSlot(
+  "drawer-footer",
+  "mt-auto flex flex-col gap-2 p-4",
+  MODAL_FOOTER_BUTTON_CLASS_NAME,
+)
 
 function DrawerTitle(
-  props: Omit<ComponentProps<typeof DrawerTitlePrimitive>, "class"> & ClassProp,
+  props: WithClass<ComponentProps<typeof DrawerTitlePrimitive>>,
 ) {
-  const rest = omit(props, "class")
   return (
     <DrawerTitlePrimitive
-      class={cn("font-semibold text-foreground", props.class)}
-      {...rest}
+      {...styledProps(props, "font-semibold text-foreground")}
     />
   )
 }
 
 function DrawerDescription(
-  props: Omit<ComponentProps<typeof DrawerDescriptionPrimitive>, "class"> &
-    ClassProp,
+  props: WithClass<ComponentProps<typeof DrawerDescriptionPrimitive>>,
 ) {
-  const rest = omit(props, "class")
   return (
     <DrawerDescriptionPrimitive
-      class={cn("text-sm text-muted-foreground", props.class)}
-      {...rest}
+      {...styledProps(props, "text-sm text-muted-foreground")}
     />
   )
 }
 
+export { DrawerClose, DrawerTrigger } from "@ui-sdk/solid/drawer"
 export {
   DrawerRoot as Drawer,
-  DrawerClose,
   DrawerContent,
   DrawerDescription,
   DrawerFooter,
   DrawerHandle,
   DrawerTitle,
-  DrawerTrigger,
 }

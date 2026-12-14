@@ -59,10 +59,12 @@ function useSubmitButtonValidity(
     }
 
     update()
-    form.addEventListener("input", update)
-    form.addEventListener("change", update)
-    form.addEventListener("reset", updateAfterReset)
-    form.addEventListener("invalid", update, true)
+    const listeners = new AbortController()
+    const { signal } = listeners
+    form.addEventListener("input", update, { signal })
+    form.addEventListener("change", update, { signal })
+    form.addEventListener("reset", updateAfterReset, { signal })
+    form.addEventListener("invalid", update, { signal, capture: true })
 
     const observer = new MutationObserver(update)
     observer.observe(form, {
@@ -83,10 +85,7 @@ function useSubmitButtonValidity(
     })
 
     return () => {
-      form.removeEventListener("input", update)
-      form.removeEventListener("change", update)
-      form.removeEventListener("reset", updateAfterReset)
-      form.removeEventListener("invalid", update, true)
+      listeners.abort()
       window.clearTimeout(resetTimer)
       observer.disconnect()
       setFormInvalid(false)

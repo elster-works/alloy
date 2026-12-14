@@ -14,14 +14,13 @@ import (
 
 func TestUpdateMe(t *testing.T) {
 	f := newFixture(t, nil)
-	user, client := f.user(testutil.UserOptions{Username: "alice"})
-	testutil.CreateUser(t, f.pool, testutil.UserOptions{Username: "Bob"})
+	user, client := f.NewUser(testutil.UserOptions{Username: "alice"})
+	testutil.CreateUser(t, f.Pool, testutil.UserOptions{Username: "Bob"})
 
 	res := spectest.Check(t, client.Do("PATCH", "/api/v1/me", map[string]any{
 		"username": "  alice2 ", "displayName": " Alice ", "clipAnnouncementsEnabled": false,
 	}).Expect(t, 200), "updateMe")
-	var got identity.AuthUser
-	res.JSON(t, &got)
+	got := testutil.ReadJSON[identity.AuthUser](t, res)
 	if got.Username != "alice2" || got.DisplayName == nil || *got.DisplayName != "Alice" || got.ClipAnnouncementsEnabled {
 		t.Fatalf("unexpected user: %+v", got)
 	}
@@ -61,8 +60,8 @@ func TestUpdateMe(t *testing.T) {
 		})
 	}
 
-	spectest.Check(t, f.anon.Do("PATCH", "/api/v1/me", map[string]any{}).Expect(t, 401), "updateMe")
-	_, disabled := f.user(testutil.UserOptions{Status: "disabled"})
+	spectest.Check(t, f.Client.Do("PATCH", "/api/v1/me", map[string]any{}).Expect(t, 401), "updateMe")
+	_, disabled := f.NewUser(testutil.UserOptions{Status: "disabled"})
 	spectest.Check(t, disabled.Do("PATCH", "/api/v1/me", map[string]any{}).Expect(t, 403), "updateMe")
 }
 
@@ -77,8 +76,8 @@ func TestUpdateMeUsernameManaged(t *testing.T) {
 	if !f.config.OIDCUsable() {
 		t.Fatal("OIDC not usable in this fixture")
 	}
-	user, client := f.user(testutil.UserOptions{Username: "managed"})
-	f.exec(`insert into auth_account (user_id, provider_id, provider_account_id, account_label)
+	user, client := f.NewUser(testutil.UserOptions{Username: "managed"})
+	f.Exec(`insert into auth_account (user_id, provider_id, provider_account_id, account_label)
 		values ($1, 'oidc', 'sub-1', 'managed')`, user.ID)
 
 	res := spectest.Check(t, client.Do("PATCH", "/api/v1/me", map[string]any{"username": "other"}).Expect(t, 400), "updateMe")
@@ -89,14 +88,13 @@ func TestUpdateMeUsernameManaged(t *testing.T) {
 	spectest.Check(t, client.Do("PATCH", "/api/v1/me", map[string]any{"username": "managed", "displayName": "M"}).Expect(t, 200), "updateMe")
 }
 
-func TestUpdateMeRateLimit(t *testing.T) {
+func TestUpdateAndDeleteShareRateLimit(t *testing.T) {
 	f := newFixture(t, nil)
-	_, client := f.user(testutil.UserOptions{})
-	for i := range 30 {
-		if res := client.Do("PATCH", "/api/v1/me", map[string]any{}); res.StatusCode != 200 {
-			t.Fatalf("request %d: status %d", i, res.StatusCode)
-		}
+	_, client := f.NewUser(testutil.UserOptions{})
+	for range 30 {
+		client.Do("PATCH", "/api/v1/me", map[string]any{}).Expect(t, 200)
 	}
+	spectest.Check(t, client.Do("DELETE", "/api/v1/me", nil).Expect(t, 429), "deleteMe")
 	res := spectest.Check(t, client.Do("PATCH", "/api/v1/me", map[string]any{}).Expect(t, 429), "updateMe")
 	if res.Header.Get("Retry-After") == "" {
 		t.Fatal("no Retry-After")
@@ -105,12 +103,11 @@ func TestUpdateMeRateLimit(t *testing.T) {
 
 func TestThemePreferences(t *testing.T) {
 	f := newFixture(t, nil)
-	user, client := f.user(testutil.UserOptions{})
+	user, client := f.NewUser(testutil.UserOptions{})
 
 	res := spectest.Check(t, client.Do("PUT", "/api/v1/me/theme", spectest.Request(t, "updateMyThemePreferences",
 		map[string]any{"mode": "dark", "light": "alloy", "dark": "custom-1a2b3c4d:dark"})).Expect(t, 200), "updateMyThemePreferences")
-	var got identity.AuthUser
-	res.JSON(t, &got)
+	got := testutil.ReadJSON[identity.AuthUser](t, res)
 	var prefs map[string]string
 	if err := json.Unmarshal(got.ThemePreferences, &prefs); err != nil || len(prefs) != 3 ||
 		prefs["mode"] != "dark" || prefs["light"] != "alloy" || prefs["dark"] != "custom-1a2b3c4d:dark" {
@@ -131,8 +128,8 @@ func TestThemePreferences(t *testing.T) {
 			t.Fatalf("code %q", res.ErrorCode())
 		}
 	}
-	spectest.Check(t, f.anon.Do("PUT", "/api/v1/me/theme", map[string]any{}).Expect(t, 401), "updateMyThemePreferences")
-	_, disabled := f.user(testutil.UserOptions{Status: "disabled"})
+	spectest.Check(t, f.Client.Do("PUT", "/api/v1/me/theme", map[string]any{}).Expect(t, 401), "updateMyThemePreferences")
+	_, disabled := f.NewUser(testutil.UserOptions{Status: "disabled"})
 	spectest.Check(t, disabled.Do("PUT", "/api/v1/me/theme", map[string]any{}).Expect(t, 403), "updateMyThemePreferences")
 }
 
@@ -149,7 +146,7 @@ func themeBody(name string, variantIDs ...string) map[string]any {
 
 func TestThemes(t *testing.T) {
 	f := newFixture(t, nil)
-	user, client := f.user(testutil.UserOptions{})
+	user, client := f.NewUser(testutil.UserOptions{})
 
 	res := spectest.Check(t, client.Get("/api/v1/me/themes").Expect(t, 200), "listMyThemes")
 	if strings.TrimSpace(string(res.Body)) != `{"items":[]}` {
@@ -168,7 +165,7 @@ func TestThemes(t *testing.T) {
 	spectest.Check(t, client.Do("PUT", "/api/v1/me/themes/custom-0000aaaa", themeBody("Night 2", "dark")).Expect(t, 200), "saveMyTheme")
 
 	// A stored theme that no longer fits the schema is left out.
-	f.exec(`insert into user_theme (user_id, id, name, variants, guided, created_at)
+	f.Exec(`insert into user_theme (user_id, id, name, variants, guided, created_at)
 		values ($1, 'custom-0000cccc', 'Old', '[{"id":"x","name":null,"appearance":"dark","colors":{"renamedRole":"#000000"}}]', false, now() + interval '1 hour')`, user.ID)
 
 	res = spectest.Check(t, client.Get("/api/v1/me/themes").Expect(t, 200), "listMyThemes")
@@ -215,9 +212,9 @@ func TestThemes(t *testing.T) {
 		{"PUT", "/api/v1/me/themes/custom-0000aaaa", "saveMyTheme"},
 		{"DELETE", "/api/v1/me/themes/custom-0000aaaa", "deleteMyTheme"},
 	} {
-		spectest.Check(t, f.anon.Do(op.method, op.path, nil).Expect(t, 401), op.id)
+		spectest.Check(t, f.Client.Do(op.method, op.path, nil).Expect(t, 401), op.id)
 	}
-	_, disabled := f.user(testutil.UserOptions{Status: "disabled"})
+	_, disabled := f.NewUser(testutil.UserOptions{Status: "disabled"})
 	spectest.Check(t, disabled.Get("/api/v1/me/themes").Expect(t, 403), "listMyThemes")
 	spectest.Check(t, disabled.Do("PUT", "/api/v1/me/themes/custom-0000aaaa", themeBody("X", "a")).Expect(t, 403), "saveMyTheme")
 	spectest.Check(t, disabled.Do("DELETE", "/api/v1/me/themes/custom-0000aaaa", nil).Expect(t, 403), "deleteMyTheme")
@@ -225,8 +222,8 @@ func TestThemes(t *testing.T) {
 
 func TestThemeLimit(t *testing.T) {
 	f := newFixture(t, nil)
-	user, client := f.user(testutil.UserOptions{})
-	f.exec(`insert into user_theme (user_id, id, name, variants)
+	user, client := f.NewUser(testutil.UserOptions{})
+	f.Exec(`insert into user_theme (user_id, id, name, variants)
 		select $1, 'custom-' || lpad(to_hex(i), 8, '0'), 'T',
 			'[{"id":"a","name":null,"appearance":"dark","colors":{}}]'
 		from generate_series(1, 50) as i`, user.ID)
@@ -245,8 +242,8 @@ func TestThemeLimit(t *testing.T) {
 
 func TestThemeRateLimit(t *testing.T) {
 	f := newFixture(t, nil)
-	_, client := f.user(testutil.UserOptions{})
-	_, other := f.user(testutil.UserOptions{})
+	_, client := f.NewUser(testutil.UserOptions{})
+	_, other := f.NewUser(testutil.UserOptions{})
 	paths := []struct{ method, path, op string }{
 		{"DELETE", "/api/v1/me/themes/custom-00000001", "deleteMyTheme"},
 		{"PUT", "/api/v1/me/theme", "updateMyThemePreferences"},
@@ -276,32 +273,32 @@ func TestThemeRateLimit(t *testing.T) {
 
 func TestGetMyStorage(t *testing.T) {
 	f := newFixture(t, nil)
-	user, client := f.user(testutil.UserOptions{})
-	f.exec(`update "user" set storage_quota_bytes = 1000000 where id = $1`, user.ID)
+	user, client := f.NewUser(testutil.UserOptions{})
+	f.Exec(`update "user" set storage_quota_bytes = 1000000 where id = $1`, user.ID)
 	now := time.Now()
 	f.insertClip(user.ID, "a", "k/a.mp4", "video/mp4", 1000, now)
 	f.insertClip(user.ID, "b", "k/b.mp4", "video/mp4", 234, now)
 	failed := f.insertClip(user.ID, "c", "k/c.mp4", "video/mp4", 5000, now)
-	f.exec(`update clip set status = 'failed' where id = $1`, failed)
+	f.Exec(`update clip set status = 'failed' where id = $1`, failed)
 
 	res := spectest.Check(t, client.Get("/api/v1/me/storage").Expect(t, 200), "getMyStorage")
 	if got := strings.TrimSpace(string(res.Body)); got != `{"usedBytes":1234,"quotaBytes":1000000}` {
 		t.Fatalf("storage: %s", got)
 	}
-	_, unlimited := f.user(testutil.UserOptions{})
+	_, unlimited := f.NewUser(testutil.UserOptions{})
 	res = spectest.Check(t, unlimited.Get("/api/v1/me/storage").Expect(t, 200), "getMyStorage")
 	if got := strings.TrimSpace(string(res.Body)); got != `{"usedBytes":0,"quotaBytes":null}` {
 		t.Fatalf("storage: %s", got)
 	}
-	spectest.Check(t, f.anon.Get("/api/v1/me/storage").Expect(t, 401), "getMyStorage")
-	_, disabled := f.user(testutil.UserOptions{Status: "disabled"})
+	spectest.Check(t, f.Client.Get("/api/v1/me/storage").Expect(t, 401), "getMyStorage")
+	_, disabled := f.NewUser(testutil.UserOptions{Status: "disabled"})
 	spectest.Check(t, disabled.Get("/api/v1/me/storage").Expect(t, 403), "getMyStorage")
 }
 
 func TestDisableMe(t *testing.T) {
 	f := newFixture(t, nil)
-	user, client := f.user(testutil.UserOptions{})
-	testutil.SessionCookie(t, f.pool, user.ID) // a second device
+	user, client := f.NewUser(testutil.UserOptions{})
+	testutil.SessionCookie(t, f.Pool, user.ID) // a second device
 
 	res := spectest.Check(t, client.Do("POST", "/api/v1/me/disable", nil).Expect(t, 200), "disableMe")
 	cleared := clearedCookies(res)
@@ -310,51 +307,51 @@ func TestDisableMe(t *testing.T) {
 			t.Fatalf("cookie %s not cleared: %v", name, res.Header.Values("Set-Cookie"))
 		}
 	}
-	if n := f.count(`select count(*) from auth_session where user_id = $1`, user.ID); n != 0 {
+	if n := f.Count(`select count(*) from auth_session where user_id = $1`, user.ID); n != 0 {
 		t.Fatalf("%d sessions left", n)
 	}
-	if n := f.count(`select count(*) from "user" where id = $1 and status = 'disabled' and admin_suspended_at is null`, user.ID); n != 1 {
+	if n := f.Count(`select count(*) from "user" where id = $1 and status = 'disabled' and admin_suspended_at is null`, user.ID); n != 1 {
 		t.Fatal("account not self-disabled")
 	}
 
 	// The only admin cannot lock everyone out.
-	admin, adminClient := f.user(testutil.UserOptions{Role: "admin"})
+	admin, adminClient := f.NewUser(testutil.UserOptions{Role: "admin"})
 	res = spectest.Check(t, adminClient.Do("POST", "/api/v1/me/disable", nil).Expect(t, 400), "disableMe")
 	if res.ErrorCode() != "last_admin_sign_in" {
 		t.Fatalf("code %q", res.ErrorCode())
 	}
-	if n := f.count(`select count(*) from "user" where id = $1 and status = 'active'`, admin.ID); n != 1 {
+	if n := f.Count(`select count(*) from "user" where id = $1 and status = 'active'`, admin.ID); n != 1 {
 		t.Fatal("admin was disabled")
 	}
 
-	spectest.Check(t, f.anon.Do("POST", "/api/v1/me/disable", nil).Expect(t, 401), "disableMe")
-	_, disabled := f.user(testutil.UserOptions{Status: "disabled"})
+	spectest.Check(t, f.Client.Do("POST", "/api/v1/me/disable", nil).Expect(t, 401), "disableMe")
+	_, disabled := f.NewUser(testutil.UserOptions{Status: "disabled"})
 	spectest.Check(t, disabled.Do("POST", "/api/v1/me/disable", nil).Expect(t, 403), "disableMe")
 }
 
 func TestReactivateMe(t *testing.T) {
 	f := newFixture(t, nil)
-	user, client := f.user(testutil.UserOptions{Status: "disabled"})
+	user, client := f.NewUser(testutil.UserOptions{Status: "disabled"})
 	spectest.Check(t, client.Do("POST", "/api/v1/me/reactivate", nil).Expect(t, 204), "reactivateMe")
-	if n := f.count(`select count(*) from "user" where id = $1 and status = 'active' and disabled_at is null`, user.ID); n != 1 {
+	if n := f.Count(`select count(*) from "user" where id = $1 and status = 'active' and disabled_at is null`, user.ID); n != 1 {
 		t.Fatal("not reactivated")
 	}
 	// Already active: a no-op that still answers 204.
 	spectest.Check(t, client.Do("POST", "/api/v1/me/reactivate", nil).Expect(t, 204), "reactivateMe")
 
-	suspended, suspendedClient := f.user(testutil.UserOptions{Status: "disabled"})
-	f.exec(`update "user" set admin_suspended_at = now() where id = $1`, suspended.ID)
+	suspended, suspendedClient := f.NewUser(testutil.UserOptions{Status: "disabled"})
+	f.Exec(`update "user" set admin_suspended_at = now() where id = $1`, suspended.ID)
 	res := spectest.Check(t, suspendedClient.Do("POST", "/api/v1/me/reactivate", nil).Expect(t, 403), "reactivateMe")
 	if res.ErrorCode() != "account_banned" {
 		t.Fatalf("code %q", res.ErrorCode())
 	}
-	spectest.Check(t, f.anon.Do("POST", "/api/v1/me/reactivate", nil).Expect(t, 401), "reactivateMe")
+	spectest.Check(t, f.Client.Do("POST", "/api/v1/me/reactivate", nil).Expect(t, 401), "reactivateMe")
 }
 
 func TestDeleteMyClips(t *testing.T) {
 	f := newFixture(t, nil)
-	user, client := f.user(testutil.UserOptions{})
-	other, _ := f.user(testutil.UserOptions{})
+	user, client := f.NewUser(testutil.UserOptions{})
+	other, _ := f.NewUser(testutil.UserOptions{})
 	base := time.Now().Add(-time.Hour)
 	var ids []string
 	for i := range 3 {
@@ -366,7 +363,7 @@ func TestDeleteMyClips(t *testing.T) {
 	if got := strings.TrimSpace(string(res.Body)); got != `{"deleted":2,"hasMore":true}` {
 		t.Fatalf("first batch: %s", got)
 	}
-	if calls := f.clips.calls(); len(calls) != 2 || calls[0] != ids[0] || calls[1] != ids[1] {
+	if _, calls := f.media.Snapshot(); len(calls) != 2 || calls[0] != ids[0] || calls[1] != ids[1] {
 		t.Fatalf("deleted %v, want oldest first %v", calls, ids[:2])
 	}
 	res = spectest.Check(t, client.Do("DELETE", "/api/v1/me/clips", nil).Expect(t, 200), "deleteMyClips")
@@ -377,14 +374,14 @@ func TestDeleteMyClips(t *testing.T) {
 	if got := strings.TrimSpace(string(res.Body)); got != `{"deleted":0,"hasMore":false}` {
 		t.Fatalf("empty batch: %s", got)
 	}
-	if n := f.count(`select count(*) from clip where author_id = $1`, other.ID); n != 1 {
+	if n := f.Count(`select count(*) from clip where author_id = $1`, other.ID); n != 1 {
 		t.Fatal("another user's clip was deleted")
 	}
 
 	for _, limit := range []string{"0", "101", "x"} {
 		spectest.Check(t, client.Do("DELETE", "/api/v1/me/clips?limit="+limit, nil).Expect(t, 400), "deleteMyClips")
 	}
-	spectest.Check(t, f.anon.Do("DELETE", "/api/v1/me/clips", nil).Expect(t, 401), "deleteMyClips")
-	_, disabled := f.user(testutil.UserOptions{Status: "disabled"})
+	spectest.Check(t, f.Client.Do("DELETE", "/api/v1/me/clips", nil).Expect(t, 401), "deleteMyClips")
+	_, disabled := f.NewUser(testutil.UserOptions{Status: "disabled"})
 	spectest.Check(t, disabled.Do("DELETE", "/api/v1/me/clips", nil).Expect(t, 403), "deleteMyClips")
 }

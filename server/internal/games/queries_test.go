@@ -5,31 +5,30 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/zekurio/alloy/server/internal/db"
 	"github.com/zekurio/alloy/server/internal/httpx"
+	"github.com/zekurio/alloy/server/internal/media/mediatest"
+	"github.com/zekurio/alloy/server/internal/storage"
 	"github.com/zekurio/alloy/server/internal/testutil"
 )
 
 func insertGame(t *testing.T, pool *pgxpool.Pool, name, slug string, steamgriddbID *int32) string {
 	t.Helper()
-	var id string
-	err := pool.QueryRow(context.Background(),
+	return testutil.Value[string](t, pool,
 		`insert into game (steamgriddb_id, source, name, slug) values ($1, $2, $3, $4) returning id`,
 		steamgriddbID, map[bool]string{true: SourceSteamGridDB, false: SourceCustom}[steamgriddbID != nil], name, slug,
-	).Scan(&id)
-	if err != nil {
-		t.Fatalf("insert game %s: %v", name, err)
-	}
-	return id
+	)
 }
 
 type clipSpec struct {
@@ -57,16 +56,11 @@ func insertClip(t *testing.T, pool *pgxpool.Pool, spec clipSpec) string {
 	if !spec.published.IsZero() {
 		published = &spec.published
 	}
-	var id string
-	err := pool.QueryRow(context.Background(),
+	return testutil.Value[string](t, pool,
 		`insert into clip (author_id, title, game_id, game, media_kind, status, privacy, published_at)
 		 values ($1, 'clip', nullif($2, '')::uuid, nullif($3, ''), $4, $5, $6, $7) returning id`,
 		spec.author, spec.game, spec.snapshot, spec.kind, spec.status, spec.privacy, published,
-	).Scan(&id)
-	if err != nil {
-		t.Fatalf("insert clip: %v", err)
-	}
-	return id
+	)
 }
 
 func clips(t *testing.T, pool *pgxpool.Pool, n int, spec clipSpec) {
@@ -76,54 +70,60 @@ func clips(t *testing.T, pool *pgxpool.Pool, n int, spec clipSpec) {
 	}
 }
 
-func int32p(v int32) *int32 { return &v }
-
 func TestLookupByName(t *testing.T) {
 	env := newTestEnv(t)
 	ctx := context.Background()
 	viewer := testutil.CreateUser(t, env.pool, testutil.UserOptions{Username: "viewer"})
 	other := testutil.CreateUser(t, env.pool, testutil.UserOptions{Username: "other"})
 
-	hollow := insertGame(t, env.pool, "Hollow Knight", "hollow-knight", int32p(1))
+	hollow := insertGame(t, env.pool, "Hollow Knight", "hollow-knight", new(int32(1)))
 	clips(t, env.pool, 1, clipSpec{author: other.ID, game: hollow})
 	// Matched only through the name stored on one of its clips.
 	snap := insertGame(t, env.pool, "Silksong (Team Cherry)", "silksong", nil)
 	insertClip(t, env.pool, clipSpec{author: other.ID, game: snap, snapshot: "Hollow Knight: Silksong"})
-	doom := insertGame(t, env.pool, "DOOM Eternal®", "doom-eternal", int32p(3))
-	// Two games named "Portal": the viewer's own clip decides.
-	portalA := insertGame(t, env.pool, "Portal", "portal", int32p(10))
-	portalB := insertGame(t, env.pool, "Portal", "portal-variant", int32p(11))
+	doom := insertGame(t, env.pool, "DOOM Eternal®", "doom-eternal", new(int32(3)))
+	// Both B and C have a clip by the viewer. B wins on total clips.
+	portalA := insertGame(t, env.pool, "Portal", "portal", new(int32(10)))
+	portalB := insertGame(t, env.pool, "Portal", "portal-variant", new(int32(11)))
+	portalC := insertGame(t, env.pool, "Portal", "portal-variant-2", nil)
 	clips(t, env.pool, 5, clipSpec{author: other.ID, game: portalA})
 	insertClip(t, env.pool, clipSpec{author: viewer.ID, game: portalB})
-	// Two games named "Tetris": the more clipped wins without history.
+	insertClip(t, env.pool, clipSpec{author: other.ID, game: portalB})
+	insertClip(t, env.pool, clipSpec{author: viewer.ID, game: portalC})
+	// A more popular normalized match cannot displace an exact one.
+	tetrisC := insertGame(t, env.pool, "Tetris®", "tetris-special", nil)
+	clips(t, env.pool, 5, clipSpec{author: other.ID, game: tetrisC})
 	tetrisA := insertGame(t, env.pool, "Tetris", "tetris", nil)
 	tetrisB := insertGame(t, env.pool, "Tetris", "tetris-variant", nil)
 	clips(t, env.pool, 3, clipSpec{author: other.ID, game: tetrisA})
 	clips(t, env.pool, 1, clipSpec{author: other.ID, game: tetrisB})
 	// Two games named "Pong" with equal standing: ambiguous.
-	insertGame(t, env.pool, "Pong", "pong", nil)
-	insertGame(t, env.pool, "Pong", "pong-variant", nil)
-	// A viewed clip outweighs raw counts: 10 per viewed clip.
+	pongA := insertGame(t, env.pool, "Pong", "pong", new(int32(40)))
+	pongB := insertGame(t, env.pool, "Pong", "pong-variant", new(int32(41)))
+	env.fake.Data("/search/autocomplete/Pong", `[{"id":40,"name":"Pong"},{"id":41,"name":"Pong"}]`)
+	// Personal history wins even when its total score (11) is lower.
 	braidA := insertGame(t, env.pool, "Braid", "braid", nil)
 	braidB := insertGame(t, env.pool, "Braid", "braid-variant", nil)
-	clips(t, env.pool, 4, clipSpec{author: other.ID, game: braidA})
+	clips(t, env.pool, 14, clipSpec{author: other.ID, game: braidA})
 	viewed := insertClip(t, env.pool, clipSpec{author: other.ID, game: braidB})
-	mustExec(t, env.pool, `insert into clip_view (clip_id, viewer_key, user_id) values ($1, 'k', $2)`, viewed, viewer.ID)
-	// Normalized-only local candidate that SteamGridDB lists twice by exact
-	// name: the indexed game breaks the tie.
-	quake := insertGame(t, env.pool, "Quake®", "quake", int32p(51))
+	testutil.Exec(t, env.pool, `insert into clip_view (clip_id, viewer_key, user_id) values ($1, 'k', $2)`, viewed, viewer.ID)
+	// SteamGridDB lists two exact hits. Both local matches are normalized
+	// only, so the one with clips breaks the tie.
+	insertGame(t, env.pool, "Quake™", "quake-original", new(int32(50)))
+	quake := insertGame(t, env.pool, "Quake®", "quake", new(int32(51)))
+	insertClip(t, env.pool, clipSpec{author: other.ID, game: quake})
 
-	env.fake.data("/search/autocomplete/Celeste", `[{"id":20,"name":"Celeste"},{"id":21,"name":"Celeste Classic"},{"id":20,"name":"Celeste"}]`)
+	env.fake.Data("/search/autocomplete/Celeste", `[{"id":20,"name":"Celeste"},{"id":21,"name":"Celeste Classic"},{"id":20,"name":"Celeste"}]`)
 	env.sgdbGame(20, "Celeste", nil)
-	env.fake.data("/search/autocomplete/Half%20Life%20Alyx", `[{"id":30,"name":"Half-Life: Alyx"}]`)
+	env.fake.Data("/search/autocomplete/Half%20Life%20Alyx", `[{"id":30,"name":"Half-Life: Alyx"}]`)
 	env.sgdbGame(30, "Half-Life: Alyx", nil)
-	env.fake.data("/search/autocomplete/Quake", `[{"id":50,"name":"Quake"},{"id":51,"name":"Quake"}]`)
-	env.fake.data("/search/autocomplete/Snake", `[{"id":60,"name":"Snake"},{"id":61,"name":"SNAKE"}]`)
-	env.fake.handle("/search/autocomplete/doom%20eternal", statusHandler(http.StatusInternalServerError))
-	env.fake.handle("/search/autocomplete/Outage", statusHandler(http.StatusInternalServerError))
+	env.fake.Data("/search/autocomplete/Quake", `[{"id":50,"name":"Quake"},{"id":51,"name":"Quake"}]`)
+	env.fake.Data("/search/autocomplete/Snake", `[{"id":60,"name":"Snake"},{"id":61,"name":"SNAKE"}]`)
+	env.fake.Handle("/search/autocomplete/doom%20eternal", statusHandler(http.StatusInternalServerError))
+	env.fake.Handle("/search/autocomplete/Outage", statusHandler(http.StatusInternalServerError))
 	// A unique SteamGridDB match whose ingest fails degrades to no-match.
-	env.fake.data("/search/autocomplete/Broken", `[{"id":70,"name":"Broken"}]`)
-	env.fake.handle("/games/id/70", statusHandler(http.StatusBadGateway))
+	env.fake.Data("/search/autocomplete/Broken", `[{"id":70,"name":"Broken"}]`)
+	env.fake.Handle("/games/id/70", statusHandler(http.StatusBadGateway))
 
 	names := []string{
 		" hollow knight ", "HOLLOW KNIGHT", "", "hollow knight: silksong", "Celeste", "Half Life Alyx",
@@ -178,7 +178,7 @@ func TestLookupByName(t *testing.T) {
 		}
 	}
 	// A confident local exact match never asks SteamGridDB.
-	if n := env.fake.count("/search/autocomplete/hollow%20knight"); n != 0 {
+	if n := env.fake.Count("/search/autocomplete/hollow%20knight"); n != 0 {
 		t.Errorf("indexed exact match searched SteamGridDB")
 	}
 	// The SteamGridDB matches were persisted.
@@ -192,45 +192,23 @@ func TestLookupByName(t *testing.T) {
 		t.Fatalf("signed-out results = %+v, %v", results, err)
 	}
 
+	// Tied exact matches fall through to normalized matches. Only Tetris
+	// has a unique winner there.
+	clips(t, env.pool, 2, clipSpec{author: other.ID, game: tetrisB})
+	insertClip(t, env.pool, clipSpec{author: other.ID, game: pongA})
+	insertClip(t, env.pool, clipSpec{author: other.ID, game: pongB})
+	tied, err := env.svc.LookupByName(ctx, []string{"Tetris", "Pong"}, "")
+	if err != nil || len(tied) != 2 || tied[0].Reason != ReasonIndexedNormalized || tied[0].Game == nil ||
+		tied[0].Game.ID != tetrisC || tied[1].Reason != ReasonAmbiguous {
+		t.Fatalf("tied results = %+v, %v", tied, err)
+	}
+
 	if results, err := env.svc.LookupByName(ctx, []string{" ", ""}, ""); err != nil || len(results) != 0 || results == nil {
 		t.Fatalf("blank names = %#v, %v", results, err)
 	}
 }
 
-func TestConfidentMatch(t *testing.T) {
-	c := func(id string, exact, normalized bool, personal, clips int) indexedCandidate {
-		return indexedCandidate{game: Ref{ID: id, Name: id}, exact: exact, normalized: normalized, personalScore: personal, score: personal + clips}
-	}
-	tests := []struct {
-		name       string
-		candidates []indexedCandidate
-		mode       matchMode
-		want       string
-	}{
-		{"none", nil, matchExact, ""},
-		{"single without clips", []indexedCandidate{c("a", true, true, 0, 0)}, matchExact, "a"},
-		{"mode filters", []indexedCandidate{c("a", false, true, 0, 0), c("b", true, true, 0, 0)}, matchExact, "b"},
-		{"personal beats clips", []indexedCandidate{c("a", true, true, 0, 50), c("b", true, true, 10, 0)}, matchExact, "b"},
-		{"personal tie falls back to scores", []indexedCandidate{c("a", true, true, 10, 0), c("b", true, true, 10, 5)}, matchExact, "b"},
-		{"score tie", []indexedCandidate{c("a", true, true, 0, 3), c("b", true, true, 0, 3)}, matchExact, ""},
-		{"no scores", []indexedCandidate{c("a", true, true, 0, 0), c("b", true, true, 0, 0)}, matchAny, ""},
-		{"one scored", []indexedCandidate{c("a", false, true, 0, 0), c("b", true, false, 0, 1)}, matchAny, "b"},
-		{"unique best of three", []indexedCandidate{c("a", true, true, 0, 2), c("b", true, true, 0, 9), c("c", true, true, 0, 2)}, matchExact, "b"},
-	}
-	for _, tt := range tests {
-		got := confidentMatch(tt.candidates, tt.mode)
-		gotID := ""
-		if got != nil {
-			gotID = got.game.ID
-		}
-		if gotID != tt.want {
-			t.Errorf("%s: got %q, want %q", tt.name, gotID, tt.want)
-		}
-	}
-}
-
 type listingFixture struct {
-	pool                         *pgxpool.Pool
 	alice, bob, carol, disabled  string
 	twinA, twinB, solo, img, top string
 }
@@ -245,7 +223,7 @@ type listingFixture struct {
 //	plus non-listed clips (private, unlisted, processing, disabled author)
 //	and 2 public uncategorised videos.
 func seedListings(t *testing.T, pool *pgxpool.Pool) listingFixture {
-	f := listingFixture{pool: pool}
+	var f listingFixture
 	f.alice = testutil.CreateUser(t, pool, testutil.UserOptions{Username: "alice"}).ID
 	f.bob = testutil.CreateUser(t, pool, testutil.UserOptions{Username: "bob"}).ID
 	f.carol = testutil.CreateUser(t, pool, testutil.UserOptions{Username: "carol"}).ID
@@ -257,7 +235,7 @@ func seedListings(t *testing.T, pool *pgxpool.Pool) listingFixture {
 	if f.twinB < f.twinA {
 		f.twinA, f.twinB = f.twinB, f.twinA
 	}
-	f.solo = insertGame(t, pool, "Alpha", "alpha", int32p(5))
+	f.solo = insertGame(t, pool, "Alpha", "alpha", new(int32(5)))
 	f.img = insertGame(t, pool, "Image", "image", nil)
 	insertGame(t, pool, "No Clips", "no-clips", nil)
 
@@ -316,9 +294,7 @@ func TestListGames(t *testing.T) {
 		var paged []string
 		for offset := 0; ; offset += limit {
 			page, more, err := env.svc.ListGames(ctx, MediaVideo, offset, limit)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testutil.NoError(t, err)
 			paged = append(paged, ids(page)...)
 			if !more {
 				break
@@ -418,9 +394,7 @@ func TestSearchLocal(t *testing.T) {
 	}
 	for _, tt := range tests {
 		refs, err := env.svc.SearchLocal(ctx, tt.q)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.NoError(t, err)
 		var names []string
 		for _, ref := range refs {
 			names = append(names, ref.Name)
@@ -488,7 +462,7 @@ func TestUserGames(t *testing.T) {
 		t.Fatalf("page = %+v, %v, %v", page, more, err)
 	}
 	// A disabled author lists nothing.
-	mustExec(t, env.pool, `update "user" set status = 'disabled', disabled_at = now() where id = $1`, user.ID)
+	testutil.Exec(t, env.pool, `update "user" set status = 'disabled', disabled_at = now() where id = $1`, user.ID)
 	if items, _, err = env.svc.UserGames(ctx, user.ID, true, 0, 24); err != nil || len(items) != 0 {
 		t.Fatalf("disabled = %+v, %v", items, err)
 	}
@@ -499,15 +473,15 @@ func TestListAdmin(t *testing.T) {
 	ctx := context.Background()
 	user := testutil.CreateUser(t, env.pool, testutil.UserOptions{})
 	zed := insertGame(t, env.pool, "Zed", "zed", nil) // custom
-	alpha := insertGame(t, env.pool, "Alpha", "alpha", int32p(1))
-	beta := insertGame(t, env.pool, "Beta", "beta", int32p(2))
+	alpha := insertGame(t, env.pool, "Alpha", "alpha", new(int32(1)))
+	beta := insertGame(t, env.pool, "Beta", "beta", new(int32(2)))
 	insertClip(t, env.pool, clipSpec{author: user.ID, game: beta, privacy: "private", status: "failed"})
 
 	items, err := env.svc.ListAdmin(ctx)
 	if err != nil || !slices.Equal(ids(items), []string{zed, alpha, beta}) || items[2].ClipCount != 1 {
 		t.Fatalf("ListAdmin = %+v, %v", items, err)
 	}
-	item, err := env.svc.AdminGame(ctx, env.pool, beta)
+	item, err := env.svc.AdminGame(ctx, beta)
 	if err != nil || item.ClipCount != 1 {
 		t.Fatalf("AdminGame = %+v, %v", item, err)
 	}
@@ -516,7 +490,7 @@ func TestListAdmin(t *testing.T) {
 func TestAvailableSlug(t *testing.T) {
 	pool := testutil.DB(t)
 	ctx := context.Background()
-	hades := insertGame(t, pool, "Hades", "hades", int32p(77))
+	hades := insertGame(t, pool, "Hades", "hades", new(int32(77)))
 	insertGame(t, pool, "Hades Variant", "hades-variant", nil)
 	insertGame(t, pool, "Hadeser", "hadeser", nil) // a prefix that is not "hades-"
 
@@ -527,8 +501,8 @@ func TestAvailableSlug(t *testing.T) {
 	}{
 		{"Hades", SlugExclude{}, "hades-variant-2"},
 		{"Hades", SlugExclude{GameID: hades}, "hades"},
-		{"Hades", SlugExclude{SteamGridDBID: int32p(77)}, "hades"},
-		{"Hades", SlugExclude{SteamGridDBID: int32p(78)}, "hades-variant-2"},
+		{"Hades", SlugExclude{SteamGridDBID: new(int32(77))}, "hades"},
+		{"Hades", SlugExclude{SteamGridDBID: new(int32(78))}, "hades-variant-2"},
 		{"Hadeser", SlugExclude{}, "hadeser-variant"},
 		{"Celeste", SlugExclude{}, "celeste"},
 	}
@@ -571,12 +545,12 @@ func TestAvailableSlug(t *testing.T) {
 func TestAssetDeletions(t *testing.T) {
 	gameID := "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e0f9"
 	key := "0f/1e/" + gameID + "/hero-0123456789abcdef0123456789abcdef.webp"
-	path := AssetImagePath(key, time.UnixMilli(1700000000000))
-	if path != AssetPathPrefix+key+"?v=loyw3v28" {
-		t.Fatalf("AssetImagePath = %q", path)
+	path := storage.GameAssetURL(key, time.UnixMilli(1700000000000))
+	if path != "/api/v1/assets/games/"+key+"?v=loyw3v28" {
+		t.Fatalf("GameAssetURL = %q", path)
 	}
-	if !AssetKeyPattern.MatchString(key) || AssetKeyPattern.MatchString("../"+key) {
-		t.Fatalf("AssetKeyPattern mismatch")
+	if !storage.IsGameAssetKey(key) || storage.IsGameAssetKey("../"+key) {
+		t.Fatalf("game asset key mismatch")
 	}
 	str := func(s string) *string { return &s }
 	tests := []struct {
@@ -587,23 +561,23 @@ func TestAssetDeletions(t *testing.T) {
 		want     string
 	}{
 		{"uploaded hero", RoleHero, str(path), "", key},
-		{"unversioned", RoleHero, str(AssetPathPrefix + key), "", key},
+		{"unversioned", RoleHero, str(storage.GameAssetPathPrefix + key), "", key},
 		{"retained", RoleHero, str(path), strings.ToUpper(key), ""},
 		{"nil", RoleHero, nil, "", ""},
 		{"steamgriddb url", RoleHero, str("https://cdn2.steamgriddb.com/hero/x.png"), "", ""},
 		{"legacy prefix", RoleHero, str("/api/assets/games/" + key), "", ""},
 		{"other role", RoleGrid, str(path), "", ""},
 		{"other game", RoleHero, str(strings.Replace(path, gameID, "11111111-1111-4111-8111-111111111111", 1)), "", ""},
-		{"bad version", RoleHero, str(AssetPathPrefix + "0f/1e/" + gameID + "/hero-xyz.webp"), "", ""},
+		{"bad version", RoleHero, str(storage.GameAssetPathPrefix + "0f/1e/" + gameID + "/hero-xyz.webp"), "", ""},
 		{"user asset", RoleHero, str("/api/v1/assets/users/" + key), "", ""},
 	}
 	for _, tt := range tests {
-		got := AssetDeletions(gameID, tt.role, tt.previous, tt.retained, "replaced")
+		got := assetDeletions(gameID, tt.role, tt.previous, tt.retained, "replaced")
 		switch {
 		case tt.want == "" && len(got) != 0:
 			t.Errorf("%s: got %+v, want none", tt.name, got)
 		case tt.want != "" && (len(got) != 1 || got[0].Key != tt.want || got[0].Namespace != "assets" ||
-			got[0].SourceType != "game-asset" || got[0].SourceID != gameID || got[0].Reason != "replaced"):
+			got[0].Source.Type != "game-asset" || got[0].Source.ID != gameID || got[0].Reason != "replaced"):
 			t.Errorf("%s: got %+v, want key %s", tt.name, got, tt.want)
 		}
 	}
@@ -614,17 +588,23 @@ func TestAdminMutations(t *testing.T) {
 	ctx := context.Background()
 	user := testutil.CreateUser(t, env.pool, testutil.UserOptions{})
 
-	gameID := "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e0f9"
-	heroKey := "0f/1e/" + gameID + "/hero-0123456789abcdef0123456789abcdef.webp"
-	err := db.Tx(ctx, env.pool, func(tx pgx.Tx) error {
-		return InsertCustom(ctx, tx, CustomGame{
-			ID: gameID, Name: "My Game", Slug: "my-game", UpdatedAt: env.clock.Now(),
-			Assets: []UploadedAsset{{Role: RoleHero, Key: heroKey, BlurHash: &testBlurHash}},
-		})
-	})
-	if err != nil {
-		t.Fatalf("InsertCustom: %v", err)
+	_, st, _ := mediatest.Setup(t, env.pool, nil)
+	env.svc.storage = st
+	path := filepath.Join(t.TempDir(), "art.webp")
+	testutil.NoError(t, os.WriteFile(path, []byte("processed image"), 0o600))
+	assetKey := func(url *string) string {
+		t.Helper()
+		key, _, _ := strings.Cut(strings.TrimPrefix(deref(url), storage.GameAssetPathPrefix), "?")
+		if exists, err := st.Assets.Exists(key); err != nil || !exists {
+			t.Fatalf("stored image %q missing: %v", key, err)
+		}
+		return key
 	}
+	created, err := env.svc.CreateCustom(ctx, CustomGame{
+		Name: "My Game", Assets: []PreparedAsset{{Role: RoleHero, Path: path, BlurHash: &testBlurHash}},
+	})
+	testutil.NoError(t, err)
+	gameID, heroKey := created.ID, assetKey(created.HeroURL)
 
 	// Replacing an uploaded hero by URL queues the old object; the slug is
 	// re-slugified; any edit marks the game custom.
@@ -632,47 +612,59 @@ func TestAdminMutations(t *testing.T) {
 	slug := "  Renamed!  "
 	item, err := env.svc.Update(ctx, gameID, UpdateInput{
 		Slug:        &slug,
-		HeroURL:     httpx.Optional[string]{Set: true, Value: "https://cdn2.steamgriddb.com/hero/new.png"},
+		Assets:      []ArtworkURL{{Role: RoleHero, URL: new("https://cdn2.steamgriddb.com/hero/new.png")}},
 		ReleaseDate: httpx.Optional[time.Time]{Set: true, Null: true},
 	})
 	if err != nil || item.Slug != "renamed-variant" || item.HeroURL == nil || *item.HeroURL != "https://cdn2.steamgriddb.com/hero/new.png" ||
 		item.HeroBlurHash == nil || item.Source != SourceCustom {
 		t.Fatalf("Update = %+v, %v", item, err)
 	}
-	if len(env.deletions.queued) != 1 || env.deletions.queued[0].Key != heroKey || env.deletions.wakeups != 1 {
-		t.Fatalf("queued = %+v, wakeups %d", env.deletions.queued, env.deletions.wakeups)
+	checkDeletions := func(wakeups int32, want ...string) {
+		t.Helper()
+		var keys []string
+		err := env.pool.QueryRow(ctx, `select array_agg(storage_key order by storage_key)
+			from storage_deletion where namespace = 'assets' and source_type = 'game-asset' and source_id = $1`, gameID).Scan(&keys)
+		testutil.NoError(t, err)
+		slices.Sort(want)
+		if !slices.Equal(keys, want) || env.wakeups.Load() != wakeups {
+			t.Fatalf("queued %v, wakeups %d, want %v and %d", keys, env.wakeups.Load(), want, wakeups)
+		}
 	}
+	checkDeletions(1, heroKey)
 	if _, err := env.svc.Update(ctx, "11111111-1111-4111-8111-111111111111", UpdateInput{Slug: &slug}); !isStatus(err, 404) {
 		t.Fatalf("unknown game update err = %v", err)
 	}
 
 	// Uploading over a URL queues nothing; uploading again queues the first
 	// upload but never the new key.
-	gridKey1 := "0f/1e/" + gameID + "/grid-11111111111111111111111111111111.webp"
-	gridKey2 := "0f/1e/" + gameID + "/grid-22222222222222222222222222222222.webp"
-	for i, key := range []string{gridKey1, gridKey2} {
-		var found bool
-		var queued int
-		err := db.Tx(ctx, env.pool, func(tx pgx.Tx) error {
-			var err error
-			found, queued, err = env.svc.SetUploadedAsset(ctx, tx, gameID, UploadedAsset{Role: RoleGrid, Key: key}, env.clock.Now())
-			return err
-		})
-		if err != nil || !found || queued != i {
-			t.Fatalf("SetUploadedAsset %d = %v, %d, %v", i, found, queued, err)
+	uploadGrid := func() string {
+		t.Helper()
+		updated, err := env.svc.UploadAsset(ctx, gameID, PreparedAsset{Role: RoleGrid, Path: path, BlurHash: &testBlurHash})
+		testutil.NoError(t, err)
+		if deref(updated.GridBlurHash) != testBlurHash {
+			t.Fatal("missing grid placeholder")
 		}
+		return assetKey(updated.GridURL)
 	}
-	if last := env.deletions.queued[len(env.deletions.queued)-1]; last.Key != gridKey1 {
-		t.Fatalf("queued = %+v", env.deletions.queued)
-	}
+	gridKey1 := uploadGrid()
+	checkDeletions(1, heroKey)
+	gridKey2 := uploadGrid()
+	checkDeletions(2, heroKey, gridKey1)
 
-	item, err = env.svc.RemoveAsset(ctx, gameID, RoleGrid)
-	if err != nil || item.GridURL != nil || item.GridBlurHash != nil {
+	// A failed enqueue must roll back the asset change without waking the
+	// worker. Retrying the removal must still find and retire gridKey2.
+	testutil.Exec(t, env.pool, `alter table storage_deletion add constraint fail_enqueue check (false) not valid`)
+	if err := env.svc.RemoveAsset(ctx, gameID, RoleGrid); err == nil {
+		t.Fatal("RemoveAsset succeeded despite a failed enqueue")
+	}
+	checkDeletions(2, heroKey, gridKey1)
+	testutil.Exec(t, env.pool, `alter table storage_deletion drop constraint fail_enqueue`)
+	testutil.NoError(t, env.svc.RemoveAsset(ctx, gameID, RoleGrid))
+	item, err = env.svc.AdminGame(ctx, gameID)
+	if err != nil || item == nil || item.GridURL != nil || item.GridBlurHash != nil {
 		t.Fatalf("RemoveAsset = %+v, %v", item, err)
 	}
-	if last := env.deletions.queued[len(env.deletions.queued)-1]; last.Key != gridKey2 {
-		t.Fatalf("queued after remove = %+v", env.deletions.queued)
-	}
+	checkDeletions(3, heroKey, gridKey1, gridKey2)
 
 	// A game with clips cannot be deleted.
 	clip := insertClip(t, env.pool, clipSpec{author: user.ID, game: gameID, status: "failed"})
@@ -681,7 +673,7 @@ func TestAdminMutations(t *testing.T) {
 	} else if apiErr, _ := httpx.AsError(err); apiErr.Code != "game_has_clips" {
 		t.Fatalf("code = %s", apiErr.Code)
 	}
-	mustExec(t, env.pool, `delete from clip where id = $1`, clip)
+	testutil.Exec(t, env.pool, `delete from clip where id = $1`, clip)
 	if err := env.svc.Delete(ctx, gameID); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
@@ -701,38 +693,39 @@ func isStatus(err error, status int) bool {
 }
 
 func TestKeyedMutex(t *testing.T) {
-	var k keyedMutex
-	ctx := context.Background()
-	unlock, err := k.lock(ctx, "a")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Another key is not blocked.
-	unlockB, err := k.lock(ctx, "b")
-	if err != nil {
-		t.Fatal(err)
-	}
-	unlockB()
-	// The same key waits until unlocked, or until the context ends.
-	short, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
-	defer cancel()
-	if _, err := k.lock(short, "a"); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("lock while held = %v", err)
-	}
-	acquired := make(chan struct{})
-	go func() {
-		unlock2, err := k.lock(ctx, "a")
-		if err == nil {
-			unlock2()
+	synctest.Test(t, func(t *testing.T) {
+		var locks keyedMutex
+		ctx := t.Context()
+		unlock, err := locks.lock(ctx, "a")
+		testutil.NoError(t, err)
+		// Another key is not blocked.
+		unlockB, err := locks.lock(ctx, "b")
+		testutil.NoError(t, err)
+		unlockB()
+		// The same key waits until unlocked, or until the context ends.
+		short, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+		defer cancel()
+		if _, err := locks.lock(short, "a"); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("lock while held = %v", err)
 		}
-		close(acquired)
-	}()
-	time.Sleep(10 * time.Millisecond)
-	unlock()
-	<-acquired
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	if len(k.locks) != 0 {
-		t.Fatalf("locks leaked: %d", len(k.locks))
-	}
+		acquired := false
+		go func() {
+			release, err := locks.lock(ctx, "a")
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			acquired = true
+			release()
+		}()
+		synctest.Wait()
+		if acquired {
+			t.Fatal("two holders for the same game")
+		}
+		unlock()
+		synctest.Wait()
+		if !acquired || len(locks.locks) != 0 {
+			t.Fatal("waiter did not acquire and release the lock")
+		}
+	})
 }

@@ -13,6 +13,7 @@ import { message, t } from "@/i18n"
 import { saveAccountTheme } from "@/lib/account-themes"
 import {
   MAX_THEME_VARIANTS,
+  THEME_COLOR_GROUPS,
   THEME_NAME_MAX_LENGTH,
   THEME_VARIANT_NAME_MAX_LENGTH,
 } from "@/lib/contracts"
@@ -44,34 +45,30 @@ import {
   selectThemeFamily,
 } from "@/ui/lib/theme"
 import {
-  canonicalThemeColors,
   defaultThemeBackground,
   generateThemeColors,
   normalizeThemeColor,
   withDerivedAccentFamily,
   type ThemeAppearance,
   type ThemeColorRole,
-  type ThemeColors,
 } from "@/ui/lib/theme-colors"
 import {
   customVariantLabel,
   newCustomThemeId,
   newThemeVariantId,
+  normalizeVariantName,
   type CustomThemeVariant,
 } from "@/ui/lib/theme-custom"
 import { toast } from "@/ui/lib/toast"
 import { cn } from "@/ui/lib/utils"
 
 export interface ThemeEditorSeed {
-  /** Bumped per opening so the editor remounts with fresh state. */
-  session: number
   /** The custom theme being edited; null creates a new one. */
   themeId: string | null
   name: string
   /** At least one. */
   variants: CustomThemeVariant[]
-  /** The id of the variant to open. */
-  selected: string
+  selectedIndex: number
   /** Open in the two-color mode rather than with every role. */
   guided: boolean
 }
@@ -79,13 +76,10 @@ export interface ThemeEditorSeed {
 /** Whether Inspect is picking, or its last pick found no theme color. */
 type InspectState = "off" | "picking" | "miss"
 
-/** What the two-color mode shows; the palette is generated from these. */
-interface GuidedSeed {
-  background: string
-  accent: string
+interface EditorVariant extends CustomThemeVariant {
+  /** The accent picked in guided mode, before adjusting its contrast. */
+  chosenAccent?: string
 }
-
-type GuidedSeeds = { [variantId: string]: GuidedSeed | undefined }
 
 const ROLE_LABELS = {
   background: message("Background"),
@@ -112,36 +106,12 @@ const ROLE_LABELS = {
   live: message("Live"),
 } satisfies Record<ThemeColorRole, string>
 
-const ROLE_GROUPS: readonly {
-  label: string
-  roles: readonly ThemeColorRole[]
-}[] = [
-  {
-    label: message("Surfaces"),
-    roles: ["background", "surface", "surfaceRaised", "surfaceSunken", "input"],
-  },
-  {
-    label: message("Borders"),
-    roles: ["border", "borderStrong", "borderEmphasis"],
-  },
-  {
-    label: message("Text"),
-    roles: ["text", "textMuted", "textDim", "textFaint"],
-  },
-  {
-    label: message("Accent"),
-    roles: [
-      "accent",
-      "accentForeground",
-      "accentHover",
-      "accentActive",
-      "accentDim",
-    ],
-  },
-  {
-    label: message("Status"),
-    roles: ["success", "warning", "danger", "info", "live"],
-  },
+const ROLE_GROUPS = [
+  { label: message("Surfaces"), roles: THEME_COLOR_GROUPS.surfaces },
+  { label: message("Borders"), roles: THEME_COLOR_GROUPS.borders },
+  { label: message("Text"), roles: THEME_COLOR_GROUPS.text },
+  { label: message("Accent"), roles: THEME_COLOR_GROUPS.accent },
+  { label: message("Status"), roles: THEME_COLOR_GROUPS.status },
 ]
 
 /**
@@ -160,34 +130,30 @@ export function ThemeEditor(props: {
   onClose: () => void
 }) {
   // Seeded once per opening; the caller remounts the editor for a new seed.
-  const [selectedId, setSelectedId] = createSignal(() => props.seed.selected)
+  const [selectedIndex, setSelectedIndex] = createSignal(
+    () => props.seed.selectedIndex,
+  )
   const [filter, setFilter] = createSignal("")
   const [collapsed, setCollapsed] = createSignal(false)
   const [inspect, setInspect] = createSignal<InspectState>("off")
   const [pickedRole, setPickedRole] = createSignal<ThemeColorRole | null>(null)
   const [name, setName] = createSignal(() => props.seed.name)
-  const [variants, setVariants] = createSignal(() => props.seed.variants)
-  const [seeds, setSeeds] = createSignal(() => guidedSeeds(props.seed.variants))
+  const [variants, setVariants] = createSignal<EditorVariant[]>(
+    () => props.seed.variants,
+  )
   const [advanced, setAdvanced] = createSignal(() => !props.seed.guided)
   const [saving, setSaving] = createSignal(false)
   const [attempted, setAttempted] = createSignal(false)
   let nameInput: HTMLInputElement | undefined
-  const fields = new Map<ThemeColorRole, HTMLDivElement>()
 
   // Flagged once a save was blocked, until the name is filled in.
   const nameMissing = createMemo(() => attempted() && !name().trim())
   // Removing a variant always leaves at least one.
-  const selected = createMemo(
-    () =>
-      variants().find((variant) => variant.id === selectedId()) ??
-      variants()[0]!,
-  )
+  const selected = createMemo(() => variants()[selectedIndex()]!)
   const appearance = createMemo(() => selected().appearance)
   const colors = createMemo(() => selected().colors)
   const full = createMemo(() => variants().length >= MAX_THEME_VARIANTS)
-  const guided = createMemo(
-    () => seeds()[selected().id] ?? guidedSeed(colors()),
-  )
+  const chosenAccent = () => selected().chosenAccent ?? colors().accent
   const title = () => (props.seed.themeId ? t("Edit theme") : t("Create theme"))
 
   createEffect(
@@ -210,8 +176,8 @@ export function ThemeEditor(props: {
       setFilter("")
       setPickedRole(role)
       requestAnimationFrame(() =>
-        fields
-          .get(role)
+        document
+          .querySelector(`[data-theme-field="${role}"]`)
           ?.scrollIntoView({ block: "nearest", behavior: "smooth" }),
       )
     },
@@ -232,14 +198,11 @@ export function ThemeEditor(props: {
       const saved = await saveAccountTheme({
         id: props.seed.themeId ?? newCustomThemeId(),
         name: trimmed.slice(0, THEME_NAME_MAX_LENGTH),
-        variants: variants().map((variant) => ({
-          ...variant,
-          name:
-            variant.name
-              ?.trim()
-              .slice(0, THEME_VARIANT_NAME_MAX_LENGTH)
-              .trim() || null,
-          colors: canonicalThemeColors(variant.colors),
+        variants: variants().map(({ id, name, appearance, colors }) => ({
+          id,
+          name: normalizeVariantName(name),
+          appearance,
+          colors,
         })),
         guided: !advanced(),
       })
@@ -254,25 +217,17 @@ export function ThemeEditor(props: {
     }
   }
 
-  function updateSelected(change: Partial<CustomThemeVariant>) {
-    const id = selected().id
+  function updateSelected(change: Partial<EditorVariant>) {
+    const index = selectedIndex()
     setVariants((current) =>
-      current.map((variant) =>
-        variant.id === id ? { ...variant, ...change } : variant,
-      ),
+      current.with(index, { ...current[index]!, ...change }),
     )
   }
 
-  function updateGuided(field: "background" | "accent", value: string) {
-    const id = selected().id
-    const nextSeed = { ...guided(), [field]: value }
-    setSeeds((current) => ({ ...current, [id]: nextSeed }))
+  function updateGuided(background: string, accent: string) {
     updateSelected({
-      colors: generateThemeColors(
-        appearance(),
-        nextSeed.background,
-        nextSeed.accent,
-      ),
+      colors: generateThemeColors(appearance(), background, accent),
+      chosenAccent: accent,
     })
   }
 
@@ -288,16 +243,19 @@ export function ThemeEditor(props: {
   function toggleAdvanced(next: boolean) {
     setAdvanced(next)
     // Guided fields pick up from wherever the hand edits left the palettes.
-    if (!next) setSeeds(guidedSeeds(variants()))
+    if (!next) {
+      setVariants((current) =>
+        current.map((variant) => ({
+          ...variant,
+          chosenAccent: variant.colors.accent,
+        })),
+      )
+    }
   }
 
   function insertVariant(variant: CustomThemeVariant, index: number) {
     setVariants((current) => current.toSpliced(index, 0, variant))
-    setSeeds((current) => ({
-      ...current,
-      [variant.id]: guidedSeed(variant.colors),
-    }))
-    setSelectedId(variant.id)
+    setSelectedIndex(index)
   }
 
   /**
@@ -331,8 +289,9 @@ export function ThemeEditor(props: {
     const copiedName = source.name?.trim()
     insertVariant(
       {
-        ...source,
         id: newThemeVariantId(current),
+        appearance: source.appearance,
+        colors: source.colors,
         name: copiedName
           ? t("{theme} copy", { theme: copiedName }).slice(
               0,
@@ -340,18 +299,16 @@ export function ThemeEditor(props: {
             )
           : null,
       },
-      current.indexOf(source) + 1,
+      selectedIndex() + 1,
     )
   }
 
   function removeVariant() {
     const current = variants()
     if (current.length < 2) return
-    const source = selected()
-    const index = current.indexOf(source)
-    const remaining = current.filter((variant) => variant !== source)
-    setVariants(remaining)
-    setSelectedId(remaining[Math.min(index, remaining.length - 1)]?.id ?? "")
+    const index = selectedIndex()
+    setVariants(current.toSpliced(index, 1))
+    setSelectedIndex(Math.min(index, current.length - 2))
   }
 
   const groups = createMemo(() => {
@@ -458,16 +415,16 @@ export function ThemeEditor(props: {
                 class="flex min-w-0 flex-wrap items-center gap-1"
               >
                 <For each={variants()} keyed={(variant) => variant.id}>
-                  {(variant) => (
+                  {(variant, index) => (
                     <button
                       type="button"
                       aria-pressed={
-                        variant().id === selected().id ? "true" : "false"
+                        index() === selectedIndex() ? "true" : "false"
                       }
-                      onClick={() => setSelectedId(variant().id)}
+                      onClick={() => setSelectedIndex(index())}
                       class={cn(
                         "focus-visible:ring-ring flex h-7 max-w-full min-w-0 items-center gap-1.5 rounded-md border px-2 text-xs font-medium outline-none focus-visible:ring-2",
-                        variant().id === selected().id
+                        index() === selectedIndex()
                           ? "border-accent-border bg-accent-soft text-foreground"
                           : "border-border text-foreground-dim hover:border-border-strong hover:text-foreground",
                       )}
@@ -559,18 +516,18 @@ export function ThemeEditor(props: {
                       {t("Pick two colors; Alloy derives the rest.")}
                     </p>
                     <ColorField
-                      id="theme-guided-background"
-                      label={t("Background")}
-                      value={guided().background}
-                      highlighted={false}
-                      onChange={(value) => updateGuided("background", value)}
+                      colorRole="background"
+                      guided
+                      value={colors().background}
+                      onChange={(value) => updateGuided(value, chosenAccent())}
                     />
                     <ColorField
-                      id="theme-guided-accent"
-                      label={t("Accent")}
-                      value={guided().accent}
-                      highlighted={false}
-                      onChange={(value) => updateGuided("accent", value)}
+                      colorRole="accent"
+                      guided
+                      value={chosenAccent()}
+                      onChange={(value) =>
+                        updateGuided(colors().background, value)
+                      }
                     />
                   </div>
                 }
@@ -584,11 +541,9 @@ export function ThemeEditor(props: {
                       <For each={group().roles}>
                         {(role) => (
                           <ColorField
-                            id={`theme-color-${role}`}
-                            label={t(ROLE_LABELS[role])}
+                            colorRole={role}
                             value={colors()[role]}
                             highlighted={pickedRole() === role}
-                            fieldRef={(element) => fields.set(role, element)}
                             onChange={(value) => updateRole(role, value)}
                           />
                         )}
@@ -673,47 +628,39 @@ function showPopover(element: HTMLElement) {
 }
 
 function ColorField(props: {
-  id: string
-  label: string
+  colorRole: ThemeColorRole
   value: string
-  highlighted: boolean
-  fieldRef?: (element: HTMLDivElement) => void
+  guided?: boolean
+  highlighted?: boolean
   onChange: (value: string) => void
 }) {
+  const id = () =>
+    `theme-${props.guided ? "guided" : "color"}-${props.colorRole}`
+  const label = () => t(ROLE_LABELS[props.colorRole])
   return (
     <div
-      ref={(element) => props.fieldRef?.(element)}
+      data-theme-field={props.colorRole}
       class={cn(
         "flex items-center gap-3 rounded-md px-1.5 py-1 transition-colors",
         props.highlighted && "bg-accent-soft",
       )}
     >
       <label
-        for={props.id}
+        for={id()}
         class="text-foreground-muted min-w-0 flex-1 truncate text-sm"
       >
-        {props.label}
+        {label()}
       </label>
       <div class="w-40 shrink-0">
         <HexColorInput
-          id={props.id}
+          id={id()}
           value={props.value}
-          label={props.label}
+          label={label()}
           class="h-8 text-xs sm:h-8"
           commit={normalizeThemeColor}
           onChange={(color) => props.onChange(color.toLowerCase())}
         />
       </div>
     </div>
-  )
-}
-
-function guidedSeed(colors: ThemeColors): GuidedSeed {
-  return { background: colors.background, accent: colors.accent }
-}
-
-function guidedSeeds(variants: readonly CustomThemeVariant[]): GuidedSeeds {
-  return Object.fromEntries(
-    variants.map((variant) => [variant.id, guidedSeed(variant.colors)]),
   )
 }

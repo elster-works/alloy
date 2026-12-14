@@ -63,9 +63,6 @@ type Error struct {
 	// Status is the HTTP status of the response the failure came from, or 0
 	// when there was no usable response (network failure, timeout).
 	Status int
-	// Unavailable marks failures that mean "the classifier cannot be used
-	// right now" (503) rather than "it answered something unusable" (502).
-	Unavailable bool
 	// Detail is the service's own explanation of an error response, the
 	// `detail` string of its JSON body, cleaned and cut to length; "" when
 	// it gave none. Unlike Message these are the service's words.
@@ -85,7 +82,7 @@ func (e *Error) Unwrap() error { return e.cause }
 // HTTPError is the API error a handler returns for this failure:
 // 503 upstream_unavailable or 502 upstream_error.
 func (e *Error) HTTPError() *httpx.Error {
-	if e.Unavailable {
+	if e.Status == 0 || e.Status >= 500 {
 		return httpx.NewError(http.StatusServiceUnavailable, "upstream_unavailable", e.Message).WithCause(e.cause)
 	}
 	return httpx.NewError(http.StatusBadGateway, "upstream_error", e.Message).WithCause(e.cause)
@@ -94,18 +91,14 @@ func (e *Error) HTTPError() *httpx.Error {
 // HTTPError maps err to its API error when it is an alloy-ml failure and
 // returns it unchanged otherwise.
 func HTTPError(err error) error {
-	var upstream *Error
-	if errors.As(err, &upstream) {
+	if upstream, ok := errors.AsType[*Error](err); ok {
 		return upstream.HTTPError()
 	}
 	return err
 }
 
-// newError classifies a failure. No response and a 5xx are outages from the
-// caller's point of view; anything else the service answered is an upstream
-// error.
 func newError(status int, cause error, message string) *Error {
-	return &Error{Message: message, Status: status, Unavailable: status == 0 || status >= 500, cause: cause}
+	return &Error{Message: message, Status: status, cause: cause}
 }
 
 // Frame is one image of the clip to classify.
@@ -195,7 +188,6 @@ func (c *Client) Predict(ctx context.Context, baseURL, model string, frames []Fr
 	// when a kept-alive connection turns out to be closed.
 	req.GetBody = func() (io.ReadCloser, error) { return body.reader(), nil }
 	req.Header.Set("Content-Type", body.contentType)
-	req.Header.Set("Accept", "application/json")
 
 	status, data, err := c.exchange(req, maxResponseBytes)
 	if err != nil {
@@ -215,12 +207,10 @@ func (c *Client) Predict(ctx context.Context, baseURL, model string, frames []Fr
 // exchange sends req and returns the status and body of a 2xx answer no
 // larger than limit. Every failure is an *Error.
 func (c *Client) exchange(req *http.Request, limit int) (int, []byte, error) {
+	req.Header.Set("Accept", "application/json")
 	res, err := c.http.Do(req)
 	if err != nil {
-		if isTimeout(err) {
-			return 0, nil, newError(0, err, msgTimedOut)
-		}
-		return 0, nil, newError(0, err, msgUnavailable)
+		return 0, nil, transportError(err)
 	}
 	defer res.Body.Close()
 
@@ -237,11 +227,8 @@ func (c *Client) exchange(req *http.Request, limit int) (int, []byte, error) {
 
 	data, err := io.ReadAll(io.LimitReader(res.Body, int64(limit)+1))
 	switch {
-	case err != nil && isTimeout(err):
-		// A stalled body is a timeout like a stalled connect.
-		return 0, nil, newError(0, err, msgTimedOut)
 	case err != nil:
-		return 0, nil, newError(0, err, msgUnavailable)
+		return 0, nil, transportError(err)
 	case len(data) > limit:
 		return 0, nil, newError(res.StatusCode, errors.New("response exceeds the size limit"), msgUnexpected)
 	}
@@ -263,8 +250,7 @@ func errorDetail(body []byte) string {
 
 // decodeError tells a body that is not JSON from JSON of the wrong shape.
 func decodeError(status int, err error) *Error {
-	var typeErr *json.UnmarshalTypeError
-	if errors.As(err, &typeErr) {
+	if _, ok := errors.AsType[*json.UnmarshalTypeError](err); ok {
 		return newError(status, err, msgUnexpected)
 	}
 	return newError(status, err, msgInvalidJSON)
@@ -456,7 +442,6 @@ func (c *Client) PrepareModel(ctx context.Context, baseURL, model string) (*Mode
 		return nil, newError(0, err, msgUnavailable)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
 
 	status, data, err := c.exchange(req, maxStatusBytes)
 	if err != nil {
@@ -557,10 +542,11 @@ func clean(text string, max int) string {
 	return string([]rune(text)[:max-1]) + "…"
 }
 
-func isTimeout(err error) bool {
-	if errors.Is(err, context.DeadlineExceeded) {
-		return true
+// A stalled body is a timeout just like a stalled connection.
+func transportError(err error) *Error {
+	netErr, ok := errors.AsType[net.Error](err)
+	if errors.Is(err, context.DeadlineExceeded) || ok && netErr.Timeout() {
+		return newError(0, err, msgTimedOut)
 	}
-	var netErr net.Error
-	return errors.As(err, &netErr) && netErr.Timeout()
+	return newError(0, err, msgUnavailable)
 }

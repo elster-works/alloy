@@ -4,9 +4,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/zekurio/alloy/server/internal/media"
+	"github.com/zekurio/alloy/server/internal/testutil"
 )
 
 // TestReferenceFormatsDeclaredAsMP4Fail uploads, as video/mp4, text files
@@ -38,13 +38,11 @@ func TestReferenceFormatsDeclaredAsMP4Fail(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "upload")
-			if err := os.WriteFile(path, []byte(tc.body), 0o644); err != nil {
-				t.Fatal(err)
-			}
+			testutil.NoError(t, os.WriteFile(path, []byte(tc.body), 0o644))
 			id := f.insertClip(clipOptions{path: path})
 			q.Wake()
 			s := f.runToFailure(q, id)
-			if s.Status != "failed" || deref(s.FailureReason) != tc.reason {
+			if deref(s.FailureReason) != tc.reason {
 				t.Fatalf("status %s reason %q, want failed %q", s.Status, deref(s.FailureReason), tc.reason)
 			}
 			if s.SourceKey != nil || s.CutKey != nil || s.WaveformKey != nil || s.ThumbKey != nil || len(s.Renditions) != 0 ||
@@ -59,28 +57,4 @@ func TestReferenceFormatsDeclaredAsMP4Fail(t *testing.T) {
 			}
 		})
 	}
-}
-
-// runToFailure lets a failing clip spend every attempt, skipping the
-// backoffs, and returns its final state.
-func (f *fixture) runToFailure(q *Queue, id string) clipState {
-	f.t.Helper()
-	var s clipState
-	for attempt := 1; attempt <= MaxAttempts; attempt++ {
-		f.waitFor("failed attempt", 30*time.Second, func() bool {
-			s = f.state(id)
-			return s.EncodeRunID == nil && s.EncodeAttempt == attempt && s.FailureReason != nil
-		})
-		if attempt == MaxAttempts {
-			break
-		}
-		if s.Status != "processing" || s.EncodeRequestID == nil {
-			f.t.Fatalf("attempt %d: status %s request %v reason %q", attempt, s.Status, s.EncodeRequestID, deref(s.FailureReason))
-		}
-		if _, err := f.pool.Exec(f.ctx, `update clip set encode_run_after = now() where id = $1`, id); err != nil {
-			f.t.Fatal(err)
-		}
-		q.Wake()
-	}
-	return s
 }

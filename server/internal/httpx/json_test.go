@@ -44,14 +44,18 @@ func FuzzAppendJSONString(f *testing.F) {
 }
 
 func TestAppendJSONTime(t *testing.T) {
-	for _, tm := range []time.Time{
-		{}, time.Date(2026, 1, 31, 12, 0, 0, 123456789, time.UTC),
-		time.Date(1999, 12, 31, 23, 59, 59, 999999999, time.FixedZone("x", -7*3600)),
-		time.Date(12345, 1, 1, 0, 0, 0, 0, time.UTC),
+	for _, tc := range []struct {
+		at   time.Time
+		want string
+	}{
+		{time.Time{}, "0001-01-01T00:00:00.000Z"},
+		{time.Date(2026, 1, 31, 12, 0, 0, 123456789, time.FixedZone("x", 3600)), "2026-01-31T11:00:00.123Z"},
+		{time.Date(1999, 12, 31, 23, 59, 59, 999999999, time.FixedZone("x", -7*3600)), "2000-01-01T06:59:59.999Z"},
+		{time.Date(12345, 1, 1, 0, 0, 0, 0, time.UTC), "12345-01-01T00:00:00.000Z"},
 	} {
-		want := stdJSON(t, Time(tm))
-		if got := append(AppendJSONTime(nil, Time(tm)), '\n'); !bytes.Equal(got, want) {
-			t.Errorf("AppendJSONTime(%v) = %s, want %s", tm, got, want)
+		got := AppendJSONTime(nil, Time(tc.at))
+		if string(got) != `"`+tc.want+`"` || !bytes.Equal(append(got, '\n'), stdJSON(t, Time(tc.at))) {
+			t.Errorf("AppendJSONTime(%v) = %s, want %q and standard JSON agreement", tc.at, got, tc.want)
 		}
 	}
 }

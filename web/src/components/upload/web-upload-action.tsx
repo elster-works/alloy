@@ -1,6 +1,6 @@
 import { createSignal, onSettled } from "solid-js"
 
-import type { ClipPrivacy, GameRef, UserSummary } from "@/api/schema.gen"
+import type { ClipPrivacy } from "@/api/schema.gen"
 import {
   exportScreenshot,
   type ScreenshotEdit,
@@ -8,20 +8,19 @@ import {
 import { loadLibraryEditorPage } from "@/components/routes/library/load-library-editor-page"
 import { t } from "@/i18n"
 import { absoluteClipHref } from "@/lib/app-paths"
-import { nullableClipDescription, parseTagString } from "@/lib/clip-fields"
+import type { ClipMetadata } from "@/lib/clip-fields"
 import { copyTextToClipboard } from "@/lib/clipboard"
+import { normalizeTags } from "@/lib/contracts"
 import { errorMessage } from "@/lib/error-message"
 import { createObjectUrl, revokeObjectUrl } from "@/lib/object-url"
 
-import { throwIfAborted } from "./clip-upload"
 import {
   prepareSelectedClipFile,
-  type PublishClipInput,
   type PublishPayload,
   type SelectedFile,
 } from "./new-clip-helpers"
 import { fetchUploadLimits } from "./new-clip-media"
-import type { PublishClipFn } from "./upload-flow-context"
+import { publishClip } from "./upload-queue-store"
 
 /**
  * The pick-and-publish flow behind every Upload button. Every field is a
@@ -43,14 +42,9 @@ export interface WebUploadAction {
   retryLinkCopy: () => Promise<void>
 }
 
-export interface WebUploadMetadata {
+export interface WebUploadMetadata extends ClipMetadata {
   screenshotEdit?: ScreenshotEdit
-  title: string
-  description: string
-  tags: string
-  game: GameRef | null
   privacy: ClipPrivacy
-  mentions: UserSummary[]
   /** Kept source range, in the picked file's timeline. */
   trim: { startMs: number; endMs: number }
   /** False when the range still covers the whole clip; skips the local cut. */
@@ -59,97 +53,46 @@ export interface WebUploadMetadata {
 
 interface WebUploadState {
   picking: boolean
-  selection: { file: SelectedFile; previewUrl: string | null } | null
+  selected: SelectedFile | null
+  previewUrl: string | null
   publishing: boolean
-  /**
-   * The pick's or the publish's failure. A pick only starts with nothing
-   * selected and a publish only with a selection, so one slot covers both.
-   */
   error: string | null
-  /** An unlisted clip's link, kept after the copy failed so it can retry. */
+  /** Keep an unlisted link after a failed copy so retry never uploads twice. */
   linkToCopy: string | null
 }
 
-type PublishOutcome = { error?: string; linkToCopy?: string }
-
-type WebUploadEvent =
-  | { type: "pick" }
-  | { type: "picked"; file: SelectedFile; previewUrl: string | null }
-  | { type: "pickFailed"; error: string }
-  | { type: "publish" }
-  | ({ type: "published" } & PublishOutcome)
-  | { type: "clear" }
-
-const initialWebUploadState: WebUploadState = {
+const initialState: WebUploadState = {
   picking: false,
-  selection: null,
+  selected: null,
+  previewUrl: null,
   publishing: false,
   error: null,
   linkToCopy: null,
 }
 
-function webUploadReducer(
-  state: WebUploadState,
-  event: WebUploadEvent,
-): WebUploadState {
-  switch (event.type) {
-    case "pick":
-      return { ...state, picking: true, error: null }
-    case "picked":
-      return {
-        ...state,
-        picking: false,
-        selection: { file: event.file, previewUrl: event.previewUrl },
-      }
-    case "pickFailed":
-      return { ...state, picking: false, error: event.error }
-    case "publish":
-      return { ...state, publishing: true, error: null }
-    case "published":
-      return {
-        ...state,
-        publishing: false,
-        error: event.error ?? state.error,
-        linkToCopy: event.linkToCopy ?? state.linkToCopy,
-      }
-    case "clear":
-      return { ...state, selection: null, error: null, linkToCopy: null }
-  }
-}
-
-export function useWebUploadAction(
-  publishClip: PublishClipFn,
-): WebUploadAction {
-  // The reducer's state in a plain variable, so guards see the last
-  // dispatch at once; the signal mirrors it for rendering.
-  let state = initialWebUploadState
+export function useWebUploadAction(): WebUploadAction {
+  // Guards need to see a pick or a publish before the next render.
+  let state = initialState
   const [current, setCurrent] = createSignal(state, { ownedWrite: true })
-  const dispatch = (event: WebUploadEvent) => {
-    state = webUploadReducer(state, event)
+  const update = (change: Partial<WebUploadState>) => {
+    state = { ...state, ...change }
     setCurrent(state)
   }
 
-  // Owns the live object URL. Written only where the URL is created or
-  // revoked.
-  let previewUrl: string | null = null
   let disposed = false
-  const revokePreviewUrl = () => {
-    revokeObjectUrl(previewUrl, "upload preview URL")
-    previewUrl = null
-  }
   onSettled(() => () => {
     disposed = true
-    revokePreviewUrl()
+    revokeObjectUrl(state.previewUrl, "upload preview URL")
   })
 
   const clear = () => {
-    revokePreviewUrl()
-    dispatch({ type: "clear" })
+    revokeObjectUrl(state.previewUrl, "upload preview URL")
+    update({ selected: null, previewUrl: null, error: null, linkToCopy: null })
   }
 
   const select = async (file: File | null) => {
-    if (!file || state.picking || state.publishing || state.selection) return
-    dispatch({ type: "pick" })
+    if (!file || state.picking || state.publishing || state.selected) return
+    update({ picking: true, error: null })
     // Fetch the editor while the picked file is still being probed.
     const editorReady = loadLibraryEditorPage().catch(() => {})
     try {
@@ -159,70 +102,58 @@ export function useWebUploadAction(
       await editorReady
       // Unmounted while preparing: nothing would ever revoke a new URL.
       if (disposed) return
-      revokePreviewUrl()
-      const url = createObjectUrl(prepared.file, "upload preview URL")
-      previewUrl = url
-      dispatch({ type: "picked", file: prepared, previewUrl: url })
+      update({
+        picking: false,
+        selected: prepared,
+        previewUrl: createObjectUrl(prepared.file, "upload preview URL"),
+      })
     } catch (cause) {
-      dispatch({
-        type: "pickFailed",
+      update({
+        picking: false,
         error: errorMessage(cause, t("Could not prepare clip.")),
       })
     }
   }
 
-  const discard = () => {
-    if (state.publishing) return
-    clear()
-  }
-
-  const publish = async (metadata: WebUploadMetadata) => {
-    const selected = state.selection?.file
-    if (!selected || state.publishing || state.linkToCopy) return
-    dispatch({ type: "publish" })
-    let outcome: PublishOutcome = {}
+  const publish = async (metadata: WebUploadMetadata | null) => {
+    const { selected, linkToCopy } = state
+    if (!selected || state.publishing) return
+    if (metadata ? linkToCopy : !linkToCopy) return
+    update({ publishing: true, error: null })
     try {
-      const result = await publishClip(
-        createDeferredWebUpload(selected, metadata),
-      )
-      if (!result.clipId) return
-      if (metadata.privacy === "unlisted") {
-        const link = absoluteClipHref(
-          metadata.game?.slug ?? null,
-          result.clipId,
-          window.location.origin,
-        )
-        if (!(await copyUploadedClipLink(link))) {
-          outcome = {
-            linkToCopy: link,
-            error: t("Upload started, but the clip link couldn't be copied."),
-          }
-          return
+      let link = linkToCopy
+      if (metadata) {
+        const clipId = publishClip({
+          title: metadata.title,
+          sizeBytes: selected.sizeBytes,
+          prepare: (signal) =>
+            prepareWebUploadPayload(selected, metadata, signal),
+        })
+        if (metadata.privacy === "unlisted") {
+          link = absoluteClipHref(
+            metadata.game?.slug ?? null,
+            clipId,
+            window.location.origin,
+          )
         }
       }
-      clear()
-    } catch (cause) {
-      outcome = { error: errorMessage(cause, t("Could not start upload.")) }
-    } finally {
-      dispatch({ type: "published", ...outcome })
-    }
-  }
-
-  const retryLinkCopy = async () => {
-    const link = state.linkToCopy
-    if (!link || state.publishing) return
-    dispatch({ type: "publish" })
-    let outcome: PublishOutcome = {}
-    try {
-      if (!(await copyUploadedClipLink(link))) {
-        outcome = {
+      if (
+        link &&
+        !(await copyTextToClipboard(link, {
+          action: "copy uploaded clip link",
+        }))
+      ) {
+        update({
+          linkToCopy: link,
           error: t("Upload started, but the clip link couldn't be copied."),
-        }
+        })
         return
       }
       clear()
+    } catch (cause) {
+      update({ error: errorMessage(cause, t("Could not start upload.")) })
     } finally {
-      dispatch({ type: "published", ...outcome })
+      update({ publishing: false })
     }
   }
 
@@ -241,36 +172,18 @@ export function useWebUploadAction(
       return current().linkToCopy !== null
     },
     get selected() {
-      return current().selection?.file ?? null
+      return current().selected
     },
     get previewUrl() {
-      return current().selection?.previewUrl ?? null
+      return current().previewUrl
     },
     select,
-    discard,
+    discard: () => {
+      if (!state.publishing) clear()
+    },
     publish,
-    retryLinkCopy,
+    retryLinkCopy: () => publish(null),
   }
-}
-
-function createDeferredWebUpload(
-  selected: SelectedFile,
-  metadata: WebUploadMetadata,
-): PublishClipInput {
-  // Poster capture is slow, so the queue prepares it after the editor closes.
-  // The original file uploads untouched; the server applies the trim at ingest.
-  return {
-    kind: "deferred",
-    title: metadata.title,
-    sizeBytes: selected.sizeBytes,
-    thumbUrl: null,
-    thumbBlurHash: null,
-    prepare: (signal) => prepareWebUploadPayload(selected, metadata, signal),
-  }
-}
-
-async function copyUploadedClipLink(link: string) {
-  return copyTextToClipboard(link, { action: "copy uploaded clip link" })
 }
 
 async function prepareWebUploadPayload(
@@ -278,24 +191,22 @@ async function prepareWebUploadPayload(
   metadata: WebUploadMetadata,
   signal: AbortSignal,
 ): Promise<PublishPayload> {
-  throwIfAborted(signal, "Upload aborted")
-  if (selected.contentType.startsWith("image/")) {
-    if (metadata.screenshotEdit) {
-      const uploadLimits = await fetchUploadLimits()
-      selected = await prepareSelectedClipFile(
-        await exportScreenshot(
-          selected.file,
-          metadata.screenshotEdit,
-          uploadLimits,
-        ),
-      )
-    }
+  if (selected.contentType.startsWith("image/") && metadata.screenshotEdit) {
+    const limits = await fetchUploadLimits()
+    signal.throwIfAborted()
+    const edited = await exportScreenshot(
+      selected.file,
+      metadata.screenshotEdit,
+      limits,
+    )
+    signal.throwIfAborted()
+    selected = await prepareSelectedClipFile(edited)
   }
   return {
     file: selected.file,
     contentType: selected.contentType,
     title: metadata.title,
-    description: nullableClipDescription(metadata.description),
+    description: metadata.description || null,
     gameId: metadata.game?.id ?? null,
     privacy: metadata.privacy,
     width: selected.width,
@@ -303,7 +214,7 @@ async function prepareWebUploadPayload(
     durationMs: selected.durationMs,
     sizeBytes: selected.sizeBytes,
     mentionedUserIds: metadata.mentions.map((mention) => mention.id),
-    tags: parseTagString(metadata.tags),
+    tags: normalizeTags(metadata.tags),
     trimStartMs: metadata.trimmed ? metadata.trim.startMs : undefined,
     trimEndMs: metadata.trimmed ? metadata.trim.endMs : undefined,
   }

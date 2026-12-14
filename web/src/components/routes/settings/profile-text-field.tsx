@@ -1,6 +1,7 @@
-import type { JSX } from "@solidjs/web"
 import { Show } from "solid-js"
 
+import type { Form } from "@/lib/form"
+import type { ProfileIdentity } from "@/lib/profile-identity"
 import {
   Field,
   FieldDescription,
@@ -9,68 +10,48 @@ import {
 } from "@/ui/components/field"
 import { Input } from "@/ui/components/input"
 
-/**
- * What the text field needs from its form field. `errors` are the errors to
- * show: undefined until the field was touched or a submit was tried, so a
- * fresh form doesn't open full of complaints.
- */
-type ProfileFieldController = {
-  name: string
-  value: string
-  errors: string[] | undefined
-  handleBlur: () => void
-  handleChange: (value: string) => void
-}
-
 export function ProfileTextField(props: {
   autoComplete: string
-  description?: JSX.Element
+  description?: string
   /** The value is set elsewhere, such as by the sign-in provider. */
   disabled?: boolean
-  field: ProfileFieldController
-  isSubmitting: boolean
+  form: Form<ProfileIdentity>
+  name: keyof ProfileIdentity
   label: string
-  onChangeValue?: (value: string) => string
   placeholder?: string
   required?: boolean
 }) {
-  const invalid = () => (props.field.errors?.length ?? 0) > 0
-  const hintId = () =>
-    props.description ? `${props.field.name}-hint` : undefined
+  const errors = () => props.form.shownErrors(props.name)
+  const invalid = () => (errors()?.length ?? 0) > 0
+  const hintId = () => (props.description ? `${props.name}-hint` : undefined)
 
   return (
     <Field>
-      <FieldLabel for={props.field.name} required={props.required ?? false}>
+      <FieldLabel for={props.name} required={props.required ?? false}>
         {props.label}
       </FieldLabel>
       <Input
-        id={props.field.name}
+        id={props.name}
         type="text"
         autocomplete={props.autoComplete}
         data-1p-ignore="true"
         autocapitalize="none"
         autocorrect="off"
         spellcheck={false}
-        value={props.field.value}
+        value={props.form.values[props.name]}
         placeholder={props.placeholder}
-        onBlur={() => props.field.handleBlur()}
-        onInput={(e) => {
-          const raw = e.currentTarget.value
-          props.field.handleChange(props.onChangeValue?.(raw) ?? raw)
-        }}
-        disabled={(props.disabled ?? false) || props.isSubmitting}
+        onBlur={() => props.form.blur(props.name)}
+        onInput={(e) => props.form.setValue(props.name, e.currentTarget.value)}
+        disabled={props.disabled || props.form.isSubmitting()}
         aria-invalid={invalid() ? "true" : undefined}
-        aria-describedby={invalid() ? `${props.field.name}-error` : hintId()}
+        aria-describedby={invalid() ? `${props.name}-error` : hintId()}
       />
       <Show when={props.description}>
         <FieldDescription id={hintId()} class="text-foreground-dim text-xs">
           {props.description}
         </FieldDescription>
       </Show>
-      <FieldError
-        id={`${props.field.name}-error`}
-        errors={props.field.errors}
-      />
+      <FieldError id={`${props.name}-error`} errors={errors()} />
     </Field>
   )
 }

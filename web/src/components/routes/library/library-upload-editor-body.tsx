@@ -26,7 +26,7 @@ import type {
 } from "@/components/upload/web-upload-action"
 import { VideoPlayer } from "@/components/video/video-player"
 import { t } from "@/i18n"
-import { CLIP_DESCRIPTION_MAX, formatTags } from "@/lib/clip-fields"
+import { CLIP_DESCRIPTION_MAX } from "@/lib/clip-fields"
 import { useMediaWaveform } from "@/lib/media-waveform"
 import { Button } from "@/ui/components/button"
 import { Callout } from "@/ui/components/callout"
@@ -45,8 +45,6 @@ import {
   Link2Icon,
   UploadIcon,
 } from "@/ui/icons"
-
-import { clipMetadataEditorFields } from "./library-editor-metadata"
 
 type UploadEditorBodyProps = {
   uploadAction: WebUploadAction
@@ -105,12 +103,8 @@ export function UploadEditorBody(props: UploadEditorBodyProps) {
     const image = isImage()
     const trim = playback.trim()
     const metadataInput: WebUploadMetadata = {
-      title: metadata.normalizedTitle(),
-      description: metadata.normalizedDescription(),
-      tags: formatTags(metadata.tags()),
-      game: metadata.game(),
+      ...metadata.normalized(),
       privacy,
-      mentions: metadata.mentions(),
       trim: { startMs: trim.startMs, endMs: trim.endMs },
       trimmed: !image && playback.trimmed(),
       screenshotEdit: image ? screenshotEdit() : undefined,
@@ -162,13 +156,11 @@ export function UploadEditorBody(props: UploadEditorBodyProps) {
           class="min-w-0 gap-5 self-stretch overflow-visible p-4 lg:min-h-0 lg:overflow-y-auto"
         >
           <ClipMetadataEditor
-            {...clipMetadataEditorFields(metadata)}
+            draft={metadata}
             disabled={
               props.uploadAction.publishing ||
               props.uploadAction.awaitingLinkCopy
             }
-            titleInvalid={metadata.titleInvalid()}
-            gameInvalid={false}
             gameIdentification={gameIdentification()}
           />
           <Show when={metadata.descriptionInvalid()}>

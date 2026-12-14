@@ -12,6 +12,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import Future
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -32,12 +33,8 @@ from alloy_ml.names import REPOSITORY_FOLDER, ModelRef
 logger = logging.getLogger("alloy_ml.store")
 
 TASK_NAME = "game-classification"
-REQUIRED_MODEL_FILES: tuple[str, ...] = (
-    "model.onnx",
-    "model_config.json",
-    "labels.json",
-)
-OPTIONAL_MODEL_FILES: tuple[str, ...] = ("model.onnx.data",)
+REQUIRED_MODEL_FILES = ("model.onnx", "model_config.json", "labels.json")
+OPTIONAL_MODEL_FILES = ("model.onnx.data",)
 
 # How long a failed download keeps the next one from starting.
 RETRY_HOLD_S = 60.0
@@ -158,7 +155,6 @@ class ModelStore:
 
     async def _download(self, ref: ModelRef, cancelled: threading.Event) -> None:
         assert ref.repo_id is not None
-        loop = asyncio.get_running_loop()
         target = self.model_dir(ref)
         staging: Path | None = None
         lock = None
@@ -179,19 +175,11 @@ class ModelStore:
                     await asyncio.sleep(0.1)
             if _is_complete(target):
                 return
-            staging = Path(tempfile.mkdtemp(prefix=f"{STAGING_PREFIX}{key}-", dir=staging_parent))
+            staging = Path(
+                tempfile.mkdtemp(prefix=f"{STAGING_PREFIX}{key}-", dir=staging_parent)
+            )
 
-            # A thread of our own, and a daemon: the interpreter does not wait
-            # for it at exit, so a shutdown is not held up by a large file.
-            fetched: asyncio.Future[Path] = loop.create_future()
-            threading.Thread(
-                target=_fetch_in_thread,
-                args=(ref, staging, cancelled, loop, fetched),
-                name="alloy-ml-download",
-                daemon=True,
-            ).start()
-            bundle = await fetched
-
+            bundle = await _fetch_in_thread(ref, staging, cancelled)
             _move_into_place(bundle, target, staging)
             self._failures.pop(ref.name, None)
             logger.info(
@@ -255,39 +243,27 @@ def _move_into_place(bundle: Path, target: Path, staging: Path) -> None:
     os.rename(bundle, target)
 
 
-def _fetch_in_thread(
-    ref: ModelRef,
-    staging: Path,
-    cancelled: threading.Event,
-    loop: asyncio.AbstractEventLoop,
-    fetched: asyncio.Future[Path],
-) -> None:
-    bundle: Path | None = None
-    error: Exception | None = None
-    try:
-        bundle = _fetch_bundle(ref, staging, cancelled)
-    except Exception as exc:
-        error = exc
+async def _fetch_in_thread(
+    ref: ModelRef, staging: Path, cancelled: threading.Event
+) -> Path:
+    loop = asyncio.get_running_loop()
+    fetched: Future[Path] = Future()
 
-    def settle() -> None:
-        if fetched.done():
+    def run() -> None:
+        if not fetched.set_running_or_notify_cancel():
             return
-        if bundle is not None:
-            fetched.set_result(bundle)
-        else:
-            assert error is not None
-            fetched.set_exception(error)
+        try:
+            fetched.set_result(_fetch_bundle(ref, staging, cancelled))
+        except Exception as exc:  # noqa: BLE001 - Forward every worker error to the waiting task.
+            fetched.set_exception(exc)
+        finally:
+            # The task may have cleaned up before this thread finished writing.
+            if cancelled.is_set() or loop.is_closed():
+                shutil.rmtree(staging, ignore_errors=True)
 
-    try:
-        if not cancelled.is_set():
-            loop.call_soon_threadsafe(settle)
-            return
-    except RuntimeError:
-        # The event loop is closed: the service has stopped.
-        pass
-    # Nobody waits for the result. The task removed the staging directory when
-    # it was cancelled; remove what this thread wrote to it after that.
-    shutil.rmtree(staging, ignore_errors=True)
+    # A slow file must not hold up the event loop or interpreter on shutdown.
+    threading.Thread(target=run, name="alloy-ml-download", daemon=True).start()
+    return await asyncio.wrap_future(fetched)
 
 
 def _fetch_bundle(ref: ModelRef, staging: Path, cancelled: threading.Event) -> Path:

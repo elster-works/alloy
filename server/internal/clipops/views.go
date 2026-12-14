@@ -30,8 +30,9 @@ type Viewer struct {
 	// Key is the opaque, namespaced dedupe key ("user:<id>" or
 	// "anon:<uuid>"); signed-in and anonymous keys never collide.
 	Key string
-	// UserID is the session's user, nil when anonymous.
-	UserID *string
+	// User is the session's account (including disabled accounts), nil
+	// when anonymous.
+	User *auth.User
 	// CookieToSet is a freshly minted anonymous id to store in the viewer
 	// cookie, or "".
 	CookieToSet string
@@ -42,10 +43,9 @@ type Viewer struct {
 // lowercase UUID, else a fresh anonymous id. The id is a bare random UUID,
 // not signed: a client that drops the cookie gets a fresh one anyway, so one
 // that writes its own gains nothing.
-func ResolveViewer(session *auth.SessionData, cookie string) Viewer {
-	if session != nil {
-		id := session.User.ID
-		return Viewer{Key: "user:" + id, UserID: &id}
+func ResolveViewer(user *auth.User, cookie string) Viewer {
+	if user != nil {
+		return Viewer{Key: "user:" + user.ID, User: user}
 	}
 	if httpx.IsUUID(cookie) && !strings.ContainsAny(cookie, "ABCDEF") {
 		return Viewer{Key: "anon:" + cookie}
@@ -78,18 +78,21 @@ with target as (
 )
 select exists (select 1 from target)`
 
-// RecordView counts one view of a ready clip that active (the session's
-// account when active, else nil) may see. Repeats by the same viewer
+// RecordView counts a view of a ready clip the viewer may see.
+// Disabled accounts have anonymous access. Repeats by the same viewer
 // succeed without counting. A clip the viewer may not engage with is a 404.
-func (s *Service) RecordView(ctx context.Context, clipID string, viewer Viewer, active *auth.User) error {
-	var activeID *string
+func (s *Service) RecordView(ctx context.Context, clipID string, viewer Viewer) error {
+	var userID, activeID *string
 	isAdmin := false
-	if active != nil && active.Active() {
-		activeID = &active.ID
-		isAdmin = active.IsAdmin()
+	if user := viewer.User; user != nil {
+		userID = &user.ID
+		if user.Active() {
+			activeID = userID
+			isAdmin = user.IsAdmin()
+		}
 	}
 	var found bool
-	err := s.pool.QueryRow(ctx, recordViewSQL, clipID, viewer.Key, activeID, isAdmin, viewer.UserID).Scan(&found)
+	err := s.Pool.QueryRow(ctx, recordViewSQL, clipID, viewer.Key, activeID, isAdmin, userID).Scan(&found)
 	if err != nil {
 		return fmt.Errorf("record view of %s: %w", clipID, err)
 	}

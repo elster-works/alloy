@@ -15,9 +15,7 @@ import {
 import {
   CUSTOM_THEMES_STORAGE_KEY,
   customThemeFamily,
-  readCustomThemes,
-  refreshCustomThemes,
-  writeCustomThemes,
+  customThemeStorage,
   type CustomTheme,
 } from "@/ui/lib/theme-custom"
 import {
@@ -31,10 +29,8 @@ import {
 } from "@/ui/lib/theme-presets"
 import {
   DEFAULT_THEME_PREFERENCES,
-  readThemePreferences,
-  refreshThemePreferences,
+  themeStorage,
   THEME_STORAGE_KEY,
-  writeThemePreferences,
   type ThemePreferences,
 } from "@/ui/lib/theme-storage"
 
@@ -120,20 +116,14 @@ export function applySyncedThemePreferences(
   synced: SyncedThemePreferences,
 ): void {
   if (!preferences.sync) return
-  const current = syncedThemePreferences(preferences)
+  const { mode, light, dark } = synced
   if (
-    current.mode === synced.mode &&
-    current.light === synced.light &&
-    current.dark === synced.dark
-  ) {
+    preferences.mode === mode &&
+    preferences.light === light &&
+    preferences.dark === dark
+  )
     return
-  }
-  preferences = writeThemePreferences({
-    ...preferences,
-    mode: synced.mode,
-    light: synced.light,
-    dark: synced.dark,
-  })
+  preferences = themeStorage.write({ ...preferences, mode, light, dark })
   refresh()
 }
 
@@ -149,16 +139,16 @@ export function setThemeSync(enabled: boolean): void {
 export function initTheme(): void {
   if (initialized) return
   initialized = true
-  preferences = readThemePreferences()
-  customThemes = readCustomThemes()
+  preferences = themeStorage.read()
+  customThemes = customThemeStorage.read()
   serverAccents = readServerAccentsCache()
-  systemAppearance = readSystemAppearance()
-  refresh()
-
-  window.matchMedia(DARK_QUERY).addEventListener("change", () => {
-    systemAppearance = readSystemAppearance()
+  const system = window.matchMedia(DARK_QUERY)
+  function applySystemAppearance() {
+    systemAppearance = system.matches ? "dark" : "light"
     refresh()
-  })
+  }
+  applySystemAppearance()
+  system.addEventListener("change", applySystemAppearance)
   window.addEventListener("storage", (event) => {
     // A null key means the whole store was cleared, preferences included.
     if (
@@ -168,8 +158,8 @@ export function initTheme(): void {
     ) {
       return
     }
-    preferences = refreshThemePreferences()
-    customThemes = refreshCustomThemes()
+    preferences = themeStorage.refresh()
+    customThemes = customThemeStorage.refresh()
     refresh()
   })
 }
@@ -203,8 +193,12 @@ export function selectThemeFamily(id: string): void {
 }
 
 export function setServerThemeAccents(accents: ThemeAccents): void {
-  const next = normalizeAccents(accents)
-  if (sameAccents(next, serverAccents)) return
+  const next = {
+    light: accents.light ? normalizeThemeColor(accents.light) : null,
+    dark: accents.dark ? normalizeThemeColor(accents.dark) : null,
+  }
+  if (next.light === serverAccents.light && next.dark === serverAccents.dark)
+    return
   serverAccents = next
   writeStorage(
     SERVER_ACCENTS_CACHE_KEY,
@@ -219,7 +213,7 @@ export function setServerThemeAccents(accents: ThemeAccents): void {
  */
 export function setCustomThemes(themes: readonly CustomTheme[]): void {
   if (JSON.stringify(themes) === JSON.stringify(customThemes)) return
-  customThemes = writeCustomThemes(themes)
+  customThemes = customThemeStorage.write(themes)
   refresh()
 }
 
@@ -229,18 +223,13 @@ export function setCustomThemes(themes: readonly CustomTheme[]): void {
  * for it, or back to Alloy.
  */
 export function saveCustomTheme(theme: CustomTheme): void {
-  const exists = customThemes.some((candidate) => candidate.id === theme.id)
-  customThemes = writeCustomThemes(
-    exists
-      ? customThemes.map((candidate) =>
-          candidate.id === theme.id ? theme : candidate,
-        )
-      : [...customThemes, theme],
+  const index = customThemes.findIndex((entry) => entry.id === theme.id)
+  customThemes = customThemeStorage.write(
+    index < 0 ? [...customThemes, theme] : customThemes.with(index, theme),
   )
 
   const family = customThemeFamily(theme)
   const next = { ...preferences }
-  let moved = false
   for (const appearance of THEME_APPEARANCES) {
     const chosen = next[appearance]
     if (
@@ -252,16 +241,16 @@ export function saveCustomTheme(theme: CustomTheme): void {
     next[appearance] =
       themeFamilyDefault(family, appearance)?.id ??
       DEFAULT_THEME_VARIANT_IDS[appearance]
-    moved = true
   }
-  if (moved) savePreferences(next)
-  else refresh()
+  if (next.light === preferences.light && next.dark === preferences.dark)
+    refresh()
+  else savePreferences(next)
 }
 
 /** Removes a custom theme; appearances that used it fall back to Alloy. */
 export function deleteCustomTheme(id: string): void {
   const family = state.themes.find((candidate) => candidate.id === id)
-  customThemes = writeCustomThemes(
+  customThemes = customThemeStorage.write(
     customThemes.filter((candidate) => candidate.id !== id),
   )
   const next = { ...preferences }
@@ -311,7 +300,7 @@ function serverAccentFor(
 }
 
 function savePreferences(next: ThemePreferences): void {
-  preferences = writeThemePreferences(next)
+  preferences = themeStorage.write(next)
   refresh()
   if (!preferences.sync) return
   const synced = syncedThemePreferences(preferences)
@@ -322,9 +311,7 @@ function withVariant(
   current: ThemePreferences,
   variant: ThemeVariant,
 ): ThemePreferences {
-  return variant.appearance === "light"
-    ? { ...current, light: variant.id }
-    : { ...current, dark: variant.id }
+  return { ...current, [variant.appearance]: variant.id }
 }
 
 function refresh(): void {
@@ -366,7 +353,7 @@ function apply(): void {
   if (bundledDefaults) {
     // globals.css already has exactly these colors.
     document.getElementById(THEME_STYLE_ID)?.remove()
-    writeCssCache(null)
+    writeStorage(THEME_CSS_CACHE_KEY, null)
     return
   }
 
@@ -383,7 +370,7 @@ function apply(): void {
   style.id = THEME_STYLE_ID
   if (style.textContent !== css) style.textContent = css
   if (!style.isConnected) document.head.append(style)
-  if (!preview) writeCssCache(css)
+  if (!preview) writeStorage(THEME_CSS_CACHE_KEY, css)
 }
 
 /**
@@ -395,30 +382,13 @@ function themeCss(dark: ThemeColors, light: ThemeColors): string {
   return `:root:root,\n.dark.dark {\n${themeColorDeclarations(dark)}\n}\n\n:root:root.light {\n${themeColorDeclarations(light)}\n}\n`
 }
 
-function writeCssCache(css: string | null): void {
-  writeStorage(THEME_CSS_CACHE_KEY, css)
-}
-
 function readServerAccentsCache(): ThemeAccents {
   try {
-    const cached = parseThemeAccents(
-      JSON.parse(localStorage.getItem(SERVER_ACCENTS_CACHE_KEY) ?? "null"),
-    )
-    return cached ?? NO_THEME_ACCENTS
+    const cached = localStorage.getItem(SERVER_ACCENTS_CACHE_KEY)
+    return parseThemeAccents(JSON.parse(cached ?? "null")) ?? NO_THEME_ACCENTS
   } catch {
     return NO_THEME_ACCENTS
   }
-}
-
-function normalizeAccents(accents: ThemeAccents): ThemeAccents {
-  return {
-    light: accents.light ? normalizeThemeColor(accents.light) : null,
-    dark: accents.dark ? normalizeThemeColor(accents.dark) : null,
-  }
-}
-
-function sameAccents(first: ThemeAccents, second: ThemeAccents): boolean {
-  return first.light === second.light && first.dark === second.dark
 }
 
 function writeStorage(key: string, value: string | null): void {
@@ -444,8 +414,4 @@ function findVariant(
     if (variant) return variant
   }
   return undefined
-}
-
-function readSystemAppearance(): ThemeAppearance {
-  return window.matchMedia(DARK_QUERY).matches ? "dark" : "light"
 }

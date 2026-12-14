@@ -180,14 +180,24 @@ func (s *Sessions) Get(r *http.Request) (*SessionData, error) {
 	return data, err
 }
 
-// ActiveUser returns the signed-in user, or nil when signed out or the
-// account is not active.
-func (s *Sessions) ActiveUser(r *http.Request) (*User, error) {
+// User returns the session's account, including disabled accounts, or nil
+// when signed out. Use ActiveUser unless the access policy needs both.
+func (s *Sessions) User(r *http.Request) (*User, error) {
 	data, err := s.Get(r)
-	if err != nil || data == nil || !data.User.Active() {
+	if err != nil || data == nil {
 		return nil, err
 	}
 	return &data.User, nil
+}
+
+// ActiveUser returns the signed-in user, or nil when signed out or the
+// account is not active.
+func (s *Sessions) ActiveUser(r *http.Request) (*User, error) {
+	user, err := s.User(r)
+	if user != nil && !user.Active() {
+		return nil, nil
+	}
+	return user, err
 }
 
 // ViewerID returns the active signed-in user's id, or "" for an anonymous
@@ -231,7 +241,7 @@ func (s *Sessions) touch(ctx context.Context, r *http.Request, session *Session,
 		return nil
 	}
 	expiresAt := now.Add(sessionIdleTTL)
-	ipAddress := nullable(s.ips.ClientIP(r))
+	ipAddress := db.NullIfEmpty(s.ips.ClientIP(r))
 	_, err := s.pool.Exec(ctx,
 		`update auth_session
 		 set last_seen_at = $2, expires_at = $3, ip_address = $4, updated_at = $2
@@ -243,13 +253,6 @@ func (s *Sessions) touch(ctx context.Context, r *http.Request, session *Session,
 	}
 	session.LastSeenAt, session.ExpiresAt, session.IPAddress, session.UpdatedAt = now, expiresAt, ipAddress, now
 	return nil
-}
-
-func nullable(s string) *string {
-	if s == "" {
-		return nil
-	}
-	return &s
 }
 
 // Create signs userID in from this request and returns the new session's
@@ -310,7 +313,7 @@ func (s *Sessions) create(ctx context.Context, r *http.Request, userID string, g
 			 values ($1, $2, $3, $4, $5, $6, $7, $8)
 			 returning `+sessionColumns,
 			HashToken(token), userID, now.Add(sessionIdleTTL),
-			nullable(s.ips.ClientIP(r)), nullable(userAgent), now, kind, nullable(device),
+			db.NullIfEmpty(s.ips.ClientIP(r)), db.NullIfEmpty(userAgent), now, kind, db.NullIfEmpty(device),
 		).Scan(sessionScanTargets(&data.Session)...)
 	})
 	if err != nil {
@@ -354,21 +357,13 @@ func DeleteAllForUser(ctx context.Context, q db.Querier, userID string) error {
 // ListForUser returns a user's live sessions: the current one first, then
 // most recently used.
 func (s *Sessions) ListForUser(ctx context.Context, userID, currentID string) ([]Session, error) {
-	rows, err := s.pool.Query(ctx,
+	return db.Collect(ctx, s.pool, db.Scan(sessionScanTargets),
 		`select `+sessionColumns+`
 		 from auth_session s
 		 where s.user_id = $1 and s.expires_at > $2
 		 order by (s.id = $3) desc, s.last_seen_at desc, s.created_at desc`,
 		userID, s.now(), currentID,
 	)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Session, error) {
-		var session Session
-		err := row.Scan(sessionScanTargets(&session)...)
-		return session, err
-	})
 }
 
 // DeleteOthers ends every other session of the user and returns how many
