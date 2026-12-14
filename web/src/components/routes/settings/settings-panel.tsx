@@ -3,7 +3,6 @@ import { children, For, Show } from "solid-js"
 
 import { useRegisterSettingsSection } from "@/components/routes/settings/settings-sections-context"
 import { t } from "@/i18n"
-import { InfoTooltip } from "@/ui/components/info-tooltip"
 import {
   Select,
   SelectContent,
@@ -14,13 +13,8 @@ import {
 import { SettingRow } from "@/ui/components/setting-row"
 import { Switch } from "@/ui/components/switch"
 
-/**
- * Stacks the subsections of a panel. Sections are separated by whitespace and
- * heading weight alone: the only rules in a panel are the hairlines between
- * adjacent rows, so every visible divider has the same spacing around it.
- */
 export function SettingsSections(props: { children: JSX.Element }) {
-  return <div class="flex flex-col gap-10">{props.children}</div>
+  return <div class="flex flex-col gap-7 md:gap-9">{props.children}</div>
 }
 
 /**
@@ -36,7 +30,7 @@ export function SettingsSubsection(props: {
    * it, for a panel whose only section would repeat the panel's heading.
    */
   titleHidden?: boolean
-  /** Technical nuance shown in a tooltip beside the heading. */
+  /** Guidance visible alongside the controls it explains. */
   hint?: JSX.Element
   /** Optional button for the section, e.g. the one that adds to its list. */
   action?: JSX.Element
@@ -48,26 +42,26 @@ export function SettingsSubsection(props: {
     <section
       id={`settings-section-${props.id}`}
       ref={register}
-      class="flex scroll-mt-6 flex-col gap-4 sm:scroll-mt-8"
+      class="flex flex-col gap-3.5"
     >
       <Show
         when={!props.titleHidden || props.action}
         fallback={<h3 class="sr-only">{props.title}</h3>}
       >
         <SettingsIntro action={props.action}>
-          <div class="flex items-center gap-1.5">
-            <h3
-              class={[
-                "text-foreground text-lg font-semibold tracking-[var(--tracking-tight)]",
-                { "sr-only": props.titleHidden ?? false },
-              ]}
-            >
-              {props.title}
-            </h3>
-            <Show when={props.hint && !props.titleHidden}>
-              {(hint) => <InfoTooltip>{hint()}</InfoTooltip>}
-            </Show>
-          </div>
+          <h3
+            class={[
+              "text-foreground text-md font-semibold tracking-[var(--tracking-tight)] md:text-lg",
+              { "sr-only": props.titleHidden ?? false },
+            ]}
+          >
+            {props.title}
+          </h3>
+          <Show when={props.hint && !props.titleHidden}>
+            <p class="text-foreground-dim max-w-prose text-sm leading-5 text-pretty">
+              {props.hint}
+            </p>
+          </Show>
         </SettingsIntro>
       </Show>
       {props.children}
@@ -75,14 +69,7 @@ export function SettingsSubsection(props: {
   )
 }
 
-/**
- * Copy with the button that acts on what it describes, such as a section's
- * heading and description and its create button. In a narrow panel the button
- * takes the full row under the copy, so its label never fights the text for
- * width; once the panel has room it moves beside the copy, centered on all of
- * it. Section actions use the secondary button style; primary is reserved for
- * submitting a dialog or the save bar.
- */
+/** Keep short actions beside their heading and wrap longer ones as a unit. */
 export function SettingsIntro(props: {
   children?: JSX.Element
   action?: JSX.Element
@@ -92,17 +79,17 @@ export function SettingsIntro(props: {
   const copy = children(() => props.children)
   const action = children(() => props.action)
   return (
-    <div class="text-foreground-muted @container">
-      <div class="flex flex-col gap-3 @xl:flex-row @xl:items-center @xl:justify-between @xl:gap-6">
-        <Show when={copy()}>
-          <div class="flex min-w-0 flex-col gap-1 text-sm">{copy()}</div>
-        </Show>
-        <Show when={action()}>
-          <div class="shrink-0 [&>button]:w-full @xl:[&>button]:w-auto">
-            {action()}
-          </div>
-        </Show>
-      </div>
+    <div class="text-foreground-muted flex flex-wrap items-center justify-between gap-3">
+      <Show when={copy()}>
+        <div class="flex min-w-0 flex-1 basis-52 flex-col gap-1 text-sm">
+          {copy()}
+        </div>
+      </Show>
+      <Show when={action()}>
+        <div class="max-w-full max-sm:has-[>button]:w-full max-sm:[&>button]:w-full">
+          {action()}
+        </div>
+      </Show>
     </div>
   )
 }
@@ -162,7 +149,7 @@ export function ChoiceRow<T extends string | number>(props: {
         <SelectTrigger
           id={props.id}
           size="sm"
-          class={props.triggerClass ?? "w-full @lg:w-48"}
+          class={props.triggerClass ?? "w-full @lg:w-56"}
         >
           <SelectValue>{props.getOptionLabel(props.value)}</SelectValue>
         </SelectTrigger>

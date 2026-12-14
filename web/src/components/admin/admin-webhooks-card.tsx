@@ -12,7 +12,7 @@ import {
 } from "solid-js"
 
 import { api } from "@/api/client"
-import { ListEmpty } from "@/components/feedback/empty-state"
+import { SettingsEmpty } from "@/components/routes/settings/settings-empty"
 import { SettingsIntro } from "@/components/routes/settings/settings-panel"
 import { t } from "@/i18n"
 import { formatRelativeTime } from "@/lib/date-format"
@@ -24,7 +24,7 @@ import { FeedbackButton } from "@/ui/components/feedback-button"
 import { List, ListItemButton } from "@/ui/components/list"
 import { LoadingState } from "@/ui/components/loading-state"
 import { Switch } from "@/ui/components/switch"
-import { SendIcon, Trash2Icon } from "@/ui/icons"
+import { WebhookIcon, SendIcon, Trash2Icon } from "@/ui/icons"
 import { toast } from "@/ui/lib/toast"
 import { cn } from "@/ui/lib/utils"
 
@@ -42,17 +42,29 @@ export function AdminWebhooksCard() {
   return (
     <Loading fallback={<LoadingState variant="panel" />}>
       <div class="flex flex-col gap-4">
-        <SettingsIntro action={<CreateWebhookDialog />}>
-          <p>
-            {t("Announces public clips once per webhook. Authors can opt out.")}
-          </p>
-        </SettingsIntro>
-
         <Errored fallback={adminLoadError(t("Couldn't load webhooks"))}>
           <Show
             when={webhooks().length > 0}
-            fallback={<ListEmpty title={t("No webhooks yet")} />}
+            fallback={
+              <SettingsEmpty
+                icon={WebhookIcon}
+                title={t("No webhooks yet")}
+                description={t(
+                  "Announces public clips once per webhook. Authors can opt out.",
+                )}
+              >
+                <CreateWebhookDialog />
+              </SettingsEmpty>
+            }
           >
+            <SettingsIntro action={<CreateWebhookDialog />}>
+              <p>
+                {t(
+                  "Announces public clips once per webhook. Authors can opt out.",
+                )}
+              </p>
+            </SettingsIntro>
+
             <List>
               <For each={webhooks()} keyed={(webhook) => webhook.id}>
                 {(webhook) => <AdminWebhookListRow webhook={webhook()} />}

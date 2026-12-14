@@ -30,8 +30,9 @@ function DownloadClipsRow() {
 
   return (
     <SettingRow
+      stack
       title={t("Download clips")}
-      hint={t("Zip archive of your original files.")}
+      description={t("Zip archive of your original files.")}
     >
       <FeedbackButton
         type="button"

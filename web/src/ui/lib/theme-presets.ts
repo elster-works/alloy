@@ -60,7 +60,7 @@ export const BUILTIN_THEMES: readonly ThemeFamily[] = [
   builtinTheme("gruvbox", "Gruvbox", ["gruvbox-light", "gruvbox-dark"]),
 ]
 
-/** Alloy's own variants, the ones the server's accent tints. */
+/** The two default Alloy variants. */
 export function isAlloyThemeVariant(id: string): boolean {
   return (
     id === DEFAULT_THEME_VARIANT_IDS.light ||

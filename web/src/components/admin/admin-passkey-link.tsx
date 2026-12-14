@@ -46,10 +46,10 @@ export function PasskeyLinkDialog(props: {
             <Button
               {...triggerProps}
               variant="secondary"
-              size="icon"
               aria-label={t("Invite someone")}
             >
               <UserPlusIcon />
+              {t("Invite someone")}
             </Button>
           )}
         />

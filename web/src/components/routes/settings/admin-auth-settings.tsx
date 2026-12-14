@@ -61,7 +61,7 @@ export function AuthSettingsContent(props: { config: AdminConfig }) {
             <SettingRows>
               <For each={AUTH_TOGGLES}>
                 {(item) => (
-                  <SettingRow title={item.label} hint={item.hint}>
+                  <SettingRow title={item.label} description={item.hint}>
                     <Switch
                       checked={props.config[item.key]}
                       onCheckedChange={(enabled, details) => {

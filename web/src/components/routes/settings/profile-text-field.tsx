@@ -27,10 +27,15 @@ export function ProfileTextField(props: {
 
   return (
     <Field>
-      <FieldLabel for={props.name} required={props.required ?? false}>
+      <FieldLabel
+        class="text-base font-medium"
+        for={props.name}
+        required={props.required ?? false}
+      >
         {props.label}
       </FieldLabel>
       <Input
+        class="sm:h-10 sm:text-base"
         id={props.name}
         type="text"
         autocomplete={props.autoComplete}
@@ -47,7 +52,10 @@ export function ProfileTextField(props: {
         aria-describedby={invalid() ? `${props.name}-error` : hintId()}
       />
       <Show when={props.description}>
-        <FieldDescription id={hintId()} class="text-foreground-dim text-xs">
+        <FieldDescription
+          id={hintId()}
+          class="text-foreground-dim text-sm leading-5 [overflow-wrap:anywhere]"
+        >
           {props.description}
         </FieldDescription>
       </Show>

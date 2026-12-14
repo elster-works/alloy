@@ -6032,17 +6032,12 @@ paths:
     patch:
       operationId: updateAdminAppearanceConfig
       tags: [admin]
-      summary: Change the login backdrop and theme accents
+      summary: Change the login backdrop
       description: |
         Partial update, laid over the current values (nested objects merge
         key by key). Send a `defaults.appearance` value to reset a field.
 
         - `loginSplash.blurPx`: 0 to 48; `loginSplash.darkenOpacity`: 0 to 1.
-        - `accentColors.light` / `.dark`: `#rrggbb` (case-insensitive,
-          surrounding whitespace trimmed, stored lowercase), or `null` for
-          Alloy's own accent. Note that `null` is itself a saved value when
-          the environment sets an accent; to return to the environment's
-          accent, send the `defaults` value.
 
         An empty body is accepted and changes nothing.
       security:
@@ -6954,7 +6949,6 @@ components:
         - requireAuthToBrowse
         - oidc
         - loginSplash
-        - accentColors
       properties:
         setupRequired:
           type: boolean
@@ -6975,9 +6969,6 @@ components:
         loginSplash:
           description: How the login page treats its backdrop.
           $ref: "#/components/schemas/LoginSplashConfig"
-        accentColors:
-          description: Accents for the Alloy theme per appearance; null keeps Alloy's own.
-          $ref: "#/components/schemas/AccentColors"
 
     PublicOidcConfig:
       type: object
@@ -9719,11 +9710,10 @@ components:
 
     AppearanceConfig:
       type: object
-      description: "Server-wide appearance: the login backdrop treatment and the Alloy theme accents."
-      required: [loginSplash, accentColors]
+      description: "Server-wide appearance: the login backdrop treatment."
+      required: [loginSplash]
       properties:
         loginSplash: { $ref: "#/components/schemas/LoginSplashConfig" }
-        accentColors: { $ref: "#/components/schemas/AccentColors" }
 
     LoginSplashConfig:
       type: object
@@ -9743,20 +9733,6 @@ components:
           minimum: 0
           maximum: 1
           description: Opacity of the darkening overlay. Built-in default 0.8 (`ALLOY_LOGIN_SPLASH_DARKEN_OPACITY`).
-
-    AccentColors:
-      type: object
-      description: Accent per appearance for the Alloy theme; null keeps Alloy's own lavender.
-      required: [light, dark]
-      properties:
-        light:
-          type: [string, "null"]
-          pattern: "^#[0-9a-f]{6}$"
-          description: Lowercase `#rrggbb`. Built-in default null (`ALLOY_ACCENT_COLOR_LIGHT`).
-        dark:
-          type: [string, "null"]
-          pattern: "^#[0-9a-f]{6}$"
-          description: Lowercase `#rrggbb`. Built-in default null (`ALLOY_ACCENT_COLOR_DARK`).
 
     VideoCodec:
       type: string
@@ -9958,17 +9934,6 @@ components:
             enabled: { type: boolean }
             blurPx: { type: number, minimum: 0, maximum: 48 }
             darkenOpacity: { type: number, minimum: 0, maximum: 1 }
-        accentColors:
-          type: object
-          properties:
-            light:
-              type: [string, "null"]
-              pattern: '^\s*#[0-9a-fA-F]{6}\s*$'
-              description: "`#rrggbb`, any case, trimmed and stored lowercase; null for Alloy's accent."
-            dark:
-              type: [string, "null"]
-              pattern: '^\s*#[0-9a-fA-F]{6}\s*$'
-              description: "`#rrggbb`, any case, trimmed and stored lowercase; null for Alloy's accent."
 
     UpdateAdminTranscodingConfigRequest:
       type: object

@@ -2,7 +2,6 @@ package config
 
 import (
 	"context"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -350,8 +349,7 @@ func (s *Store) savedSecretAfter(change httpx.Optional[string]) string {
 
 // AppearanceRequest is the updateAdminAppearanceConfig body.
 type AppearanceRequest struct {
-	LoginSplash  httpx.Optional[LoginSplashPatch]  `json:"loginSplash"`
-	AccentColors httpx.Optional[AccentColorsPatch] `json:"accentColors"`
+	LoginSplash httpx.Optional[LoginSplashPatch] `json:"loginSplash"`
 }
 
 // LoginSplashPatch is the loginSplash part of AppearanceRequest.
@@ -361,24 +359,13 @@ type LoginSplashPatch struct {
 	DarkenOpacity httpx.Optional[float64] `json:"darkenOpacity"`
 }
 
-// AccentColorsPatch is the accentColors part of AppearanceRequest. A color
-// is #rrggbb in any case with surrounding whitespace, stored lowercase; null
-// selects Alloy's own accent (itself a saved value when the environment sets
-// an accent).
-type AccentColorsPatch struct {
-	Light httpx.Optional[string] `json:"light"`
-	Dark  httpx.Optional[string] `json:"dark"`
-}
-
-var accentPattern = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
-
 // UpdateAppearance lays the body over the current appearance (nested objects
 // merge key by key) and saves the result. An empty body changes nothing.
 func (s *Store) UpdateAppearance(ctx context.Context, req AppearanceRequest) (AdminConfig, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	var is issues
-	next := s.current().values.Appearance.Clone()
+	next := s.current().values.Appearance
 	if req.LoginSplash.Null {
 		is.add("loginSplash", "Must not be null")
 	} else if req.LoginSplash.Set {
@@ -387,33 +374,10 @@ func (s *Store) UpdateAppearance(ctx context.Context, req AppearanceRequest) (Ad
 		take(&is, "loginSplash.blurPx", patch.BlurPx, &next.LoginSplash.BlurPx)
 		take(&is, "loginSplash.darkenOpacity", patch.DarkenOpacity, &next.LoginSplash.DarkenOpacity)
 	}
-	if req.AccentColors.Null {
-		is.add("accentColors", "Must not be null")
-	} else if req.AccentColors.Set {
-		patch := req.AccentColors.Value
-		applyAccent(&is, "accentColors.light", patch.Light, &next.AccentColors.Light)
-		applyAccent(&is, "accentColors.dark", patch.Dark, &next.AccentColors.Dark)
-	}
 	if err := checkRequest(&next, is); err != nil {
 		return AdminConfig{}, err
 	}
 	return s.commit(ctx, SectionAppearance, next, nil, nil)
-}
-
-func applyAccent(is *issues, path string, field httpx.Optional[string], dst **string) {
-	switch {
-	case !field.Set:
-	case field.Null:
-		*dst = nil
-	default:
-		value := strings.TrimSpace(field.Value)
-		if !accentPattern.MatchString(value) {
-			is.add(path, "Expected a #rrggbb color")
-			return
-		}
-		value = strings.ToLower(value)
-		*dst = &value
-	}
 }
 
 // TranscodingRequest is the updateAdminTranscodingConfig body.

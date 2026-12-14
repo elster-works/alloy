@@ -1,14 +1,10 @@
 import type {
-  AccentColors as ThemeAccents,
   ThemeMode,
   ThemePreferences as SyncedThemePreferences,
 } from "@/api/schema.gen"
-import { NO_THEME_ACCENTS, parseThemeAccents } from "@/lib/contracts"
 import {
-  normalizeThemeColor,
   THEME_APPEARANCES,
   themeColorDeclarations,
-  withThemeAccent,
   type ThemeAppearance,
   type ThemeColors,
 } from "@/ui/lib/theme-colors"
@@ -22,7 +18,6 @@ import {
   BUILTIN_THEMES,
   DEFAULT_THEME_VARIANT_IDS,
   DEFAULT_THEME_VARIANTS,
-  isAlloyThemeVariant,
   themeFamilyDefault,
   type ThemeFamily,
   type ThemeVariant,
@@ -35,7 +30,7 @@ import {
 } from "@/ui/lib/theme-storage"
 
 /**
- * The live theme: stored preferences and custom themes, the server's accents,
+ * The live theme: stored preferences and custom themes,
  * and the OS appearance, resolved into one `<style>` element. Components read
  * it through {@link getThemeState} and {@link subscribeTheme}; account sync
  * listens to {@link subscribeThemeEdits}, answers with
@@ -48,8 +43,6 @@ export interface ThemeState {
   /** Bundled themes first, then the user's own. */
   themes: readonly ThemeFamily[]
   customThemes: readonly CustomTheme[]
-  /** Accents the server's admins chose for the Alloy theme. */
-  serverAccents: ThemeAccents
   /** The appearance the page shows now. */
   appearance: ThemeAppearance
   light: ThemeVariant
@@ -62,17 +55,10 @@ const THEME_STYLE_ID = "alloy-theme"
  * web/index.html injects so the first frame already has the theme.
  */
 const THEME_CSS_CACHE_KEY = "alloy.theme-css"
-/**
- * The server's accents as of its last config. The config arrives after the
- * first theme pass, which would otherwise paint (and cache) Alloy's lavender
- * in the meantime.
- */
-const SERVER_ACCENTS_CACHE_KEY = "alloy.server-accents"
 const DARK_QUERY = "(prefers-color-scheme: dark)"
 
 let preferences: ThemePreferences = DEFAULT_THEME_PREFERENCES
 let customThemes: readonly CustomTheme[] = []
-let serverAccents: ThemeAccents = NO_THEME_ACCENTS
 let systemAppearance: ThemeAppearance = "dark"
 let preview: { appearance: ThemeAppearance; colors: ThemeColors } | null = null
 let initialized = false
@@ -141,7 +127,6 @@ export function initTheme(): void {
   initialized = true
   preferences = themeStorage.read()
   customThemes = customThemeStorage.read()
-  serverAccents = readServerAccentsCache()
   const system = window.matchMedia(DARK_QUERY)
   function applySystemAppearance() {
     systemAppearance = system.matches ? "dark" : "light"
@@ -190,21 +175,6 @@ export function selectThemeFamily(id: string): void {
     if (variant) next = withVariant(next, variant)
   }
   savePreferences(next)
-}
-
-export function setServerThemeAccents(accents: ThemeAccents): void {
-  const next = {
-    light: accents.light ? normalizeThemeColor(accents.light) : null,
-    dark: accents.dark ? normalizeThemeColor(accents.dark) : null,
-  }
-  if (next.light === serverAccents.light && next.dark === serverAccents.dark)
-    return
-  serverAccents = next
-  writeStorage(
-    SERVER_ACCENTS_CACHE_KEY,
-    next.light || next.dark ? JSON.stringify(next) : null,
-  )
-  refresh()
 }
 
 /**
@@ -280,25 +250,6 @@ export function endThemePreview(): void {
   apply()
 }
 
-/** The colors a variant paints with, the server's accent included. */
-export function themeVariantColors(
-  theme: ThemeState,
-  variant: ThemeVariant,
-): ThemeColors {
-  const accent = serverAccentFor(theme, variant)
-  return accent ? withThemeAccent(variant.colors, accent) : variant.colors
-}
-
-/** The server's accent tints Alloy's own variants and nothing else. */
-function serverAccentFor(
-  theme: ThemeState,
-  variant: ThemeVariant,
-): string | null {
-  return isAlloyThemeVariant(variant.id)
-    ? theme.serverAccents[variant.appearance]
-    : null
-}
-
 function savePreferences(next: ThemePreferences): void {
   preferences = themeStorage.write(next)
   refresh()
@@ -329,7 +280,6 @@ function buildState(): ThemeState {
     preferences,
     themes,
     customThemes,
-    serverAccents,
     appearance:
       preferences.mode === "system" ? systemAppearance : preferences.mode,
     light: resolve("light"),
@@ -346,9 +296,7 @@ function apply(): void {
   const bundledDefaults =
     !preview &&
     THEME_APPEARANCES.every(
-      (target) =>
-        state[target].id === DEFAULT_THEME_VARIANT_IDS[target] &&
-        !serverAccentFor(state, state[target]),
+      (target) => state[target].id === DEFAULT_THEME_VARIANT_IDS[target],
     )
   if (bundledDefaults) {
     // globals.css already has exactly these colors.
@@ -358,9 +306,7 @@ function apply(): void {
   }
 
   const colors = (target: ThemeAppearance) =>
-    preview?.appearance === target
-      ? preview.colors
-      : themeVariantColors(state, state[target])
+    preview?.appearance === target ? preview.colors : state[target].colors
   const css = themeCss(colors("dark"), colors("light"))
   const existing = document.getElementById(THEME_STYLE_ID)
   const style =
@@ -380,15 +326,6 @@ function apply(): void {
  */
 function themeCss(dark: ThemeColors, light: ThemeColors): string {
   return `:root:root,\n.dark.dark {\n${themeColorDeclarations(dark)}\n}\n\n:root:root.light {\n${themeColorDeclarations(light)}\n}\n`
-}
-
-function readServerAccentsCache(): ThemeAccents {
-  try {
-    const cached = localStorage.getItem(SERVER_ACCENTS_CACHE_KEY)
-    return parseThemeAccents(JSON.parse(cached ?? "null")) ?? NO_THEME_ACCENTS
-  } catch {
-    return NO_THEME_ACCENTS
-  }
 }
 
 function writeStorage(key: string, value: string | null): void {

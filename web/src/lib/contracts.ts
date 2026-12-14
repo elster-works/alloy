@@ -1,12 +1,9 @@
 // Constants, limits and small validators the server's contract implies but
 // the OpenAPI types cannot carry.
 
-import type { AccentColors, UserThemeColors } from "@/api/schema.gen"
+import type { UserThemeColors } from "@/api/schema.gen"
 
-export type {
-  AccentColors as ThemeAccents,
-  MediaFilter,
-} from "@/api/schema.gen"
+export type { MediaFilter } from "@/api/schema.gen"
 
 // --- JSON values -----------------------------------------------------------
 
@@ -204,11 +201,6 @@ export const THEME_COLOR_GROUPS = {
 export const THEME_COLOR_ROLES = Object.values(THEME_COLOR_GROUPS).flat()
 export type ThemeColorRole = (typeof THEME_COLOR_ROLES)[number]
 
-export const NO_THEME_ACCENTS: Readonly<AccentColors> = Object.freeze({
-  light: null,
-  dark: null,
-})
-
 export const THEME_NAME_MAX_LENGTH = 48
 export const THEME_VARIANT_NAME_MAX_LENGTH = 32
 export const MAX_USER_THEMES = 50
@@ -218,19 +210,6 @@ export const MAX_THEME_VARIANTS = 8
 export const HEX_COLOR_RE = /^#[0-9a-f]{6}$/
 export const USER_THEME_ID_RE = /^custom-[0-9a-f]{8,32}$/
 export const USER_THEME_VARIANT_ID_RE = /^[a-z0-9]{1,16}$/
-
-function isNullableHexColor(value: unknown): value is string | null {
-  return (
-    value === null || (typeof value === "string" && HEX_COLOR_RE.test(value))
-  )
-}
-
-export function parseThemeAccents(value: unknown): AccentColors | null {
-  if (!isObjectRecord(value)) return null
-  const { light, dark } = value
-  if (!isNullableHexColor(light) || !isNullableHexColor(dark)) return null
-  return { light, dark }
-}
 
 // --- Upload limits ---------------------------------------------------------
 

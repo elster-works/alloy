@@ -122,7 +122,7 @@ export function defaultThemeBackground(appearance: ThemeAppearance): string {
   return DEFAULT_ANCHORS[appearance].background
 }
 
-export function defaultThemeAccent(appearance: ThemeAppearance): string {
+function defaultThemeAccent(appearance: ThemeAppearance): string {
   return DEFAULT_ANCHORS[appearance].accent
 }
 
@@ -233,24 +233,6 @@ export function generateThemeColors(
     background: colorHex(backgroundColor),
     accent: colorHex(fitAccent(accent, backgroundColor)),
   })
-}
-
-/**
- * Replaces a theme's accent with `seed`, adjusted for contrast against that
- * theme's background. Used for the server's accents on the Alloy theme, which
- * an admin picks without seeing every background they land on.
- */
-export function withThemeAccent(
-  colors: ThemeColors,
-  seed: string,
-): ThemeColors {
-  const background = colorOr(colors.background, "#000000")
-  const accent = fitAccent(seed, background)
-  return {
-    ...colors,
-    accent: colorHex(accent),
-    ...deriveAccentFamily(accent, background),
-  }
 }
 
 /** Recomputes the accent family after the accent itself was edited. */

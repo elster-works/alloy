@@ -13,6 +13,30 @@ export function SettingsSectionNav(props: {
   const sections = useSettingsSections()
   const [activeId, setActiveId] = createSignal<string | null>(null)
 
+  // Several headings can share the last scroll position. Remember which
+  // one was requested until the reader scrolls away from the bottom.
+  let bottomTarget: string | null = null
+
+  // Only move the panel viewport. scrollIntoView also scrolls the modal
+  // itself, displacing the pinned header and the entire sidebar.
+  function jumpTo(id: string, section: HTMLElement) {
+    const viewport = props.scroller
+    if (!viewport) return
+    const offset =
+      section.getBoundingClientRect().top - viewport.getBoundingClientRect().top
+    const inset = Number.parseFloat(getComputedStyle(viewport).paddingTop)
+    const top = viewport.scrollTop + offset - inset
+    const maxTop = viewport.scrollHeight - viewport.clientHeight
+    bottomTarget = top >= maxTop - 1 ? id : null
+    if (bottomTarget && viewport.scrollTop >= maxTop - 1) setActiveId(id)
+    viewport.scrollTo({
+      top,
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? "instant"
+        : "smooth",
+    })
+  }
+
   createEffect(
     () => ({ element: props.scroller, list: sections() }),
     ({ element, list }) => {
@@ -23,21 +47,20 @@ export function SettingsSectionNav(props: {
 
       let frame = 0
       const update = () => {
-        // Jump links pay off once at least a quarter of the panel overflows.
-        if (element.scrollHeight <= element.clientHeight * 1.25) {
+        // Skip links when every section is already visible.
+        if (element.scrollHeight <= element.clientHeight + 8) {
           setActiveId(null)
           return
         }
-        // The last heading to pass the top quarter of the viewport is the
-        // section being read. The final section is often too short to ever
-        // reach that line, so hitting the bottom of the scroller selects it
-        // outright.
         const line =
-          element.getBoundingClientRect().top + element.clientHeight / 4
+          element.getBoundingClientRect().top +
+          Number.parseFloat(getComputedStyle(element).paddingTop) +
+          2
         const atBottom =
           element.scrollTop + element.clientHeight >= element.scrollHeight - 2
         const found = atBottom
-          ? list[list.length - 1]
+          ? (list.find((section) => section.id === bottomTarget) ??
+            list[list.length - 1])
           : list.findLast(
               (section) => section.element.getBoundingClientRect().top <= line,
             )
@@ -52,7 +75,12 @@ export function SettingsSectionNav(props: {
         })
       }
 
+      const clearTarget = () => {
+        if (element.scrollTop + element.clientHeight < element.scrollHeight - 2)
+          bottomTarget = null
+      }
       update()
+      element.addEventListener("scrollend", clearTarget)
       element.addEventListener("scroll", schedule, { passive: true })
       // Async content growing an earlier section shifts every later heading
       // without a scroll event, so resizes feed the same recompute.
@@ -60,6 +88,7 @@ export function SettingsSectionNav(props: {
       observer.observe(element)
       for (const section of list) observer.observe(section.element)
       return () => {
+        element.removeEventListener("scrollend", clearTarget)
         element.removeEventListener("scroll", schedule)
         observer.disconnect()
         if (frame) cancelAnimationFrame(frame)
@@ -69,22 +98,21 @@ export function SettingsSectionNav(props: {
 
   return (
     <Show when={activeId() !== null}>
-      <div class="mt-1 ml-[1.375rem] flex flex-col">
+      <div
+        data-settings-jumps
+        class="border-border-strong my-1 ml-5 flex flex-col gap-0.5 border-l pl-2"
+      >
         <For each={sections()}>
           {(section) => (
             <button
               type="button"
-              onClick={() =>
-                section.element.scrollIntoView({
-                  behavior: "smooth",
-                  block: "start",
-                })
-              }
+              onClick={() => jumpTo(section.id, section.element)}
+              aria-current={section.id === activeId() ? "location" : undefined}
               class={[
-                "truncate border-l-2 py-2 pl-3 text-left text-sm transition-colors",
+                "focus-visible:ring-ring relative rounded-md px-3 py-1.5 text-left text-sm leading-5 transition-colors focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset",
                 section.id === activeId()
-                  ? "border-accent text-foreground"
-                  : "border-border text-foreground-dim hover:border-foreground-muted hover:text-foreground",
+                  ? "bg-accent-soft text-foreground before:bg-accent font-medium before:absolute before:inset-y-1 before:-left-2.5 before:w-0.75 before:rounded-full"
+                  : "text-foreground-dim hover:bg-surface-raised hover:text-foreground",
               ]}
             >
               {section.label}

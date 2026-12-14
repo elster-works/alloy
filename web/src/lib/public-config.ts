@@ -2,14 +2,13 @@ import { createSignal, flush } from "solid-js"
 
 import { api } from "@/api/client"
 import type { PublicAuthConfig } from "@/api/schema.gen"
-import { setServerThemeAccents } from "@/ui/lib/theme"
 
 import { clientLogger } from "./client-log"
 
 /**
  * The instance's public sign-in configuration (`PublicAuthConfig`): whether
  * setup is pending, which sign-up and sign-in methods are open, the browse
- * gate, the login splash and the instance accent colours.
+ * gate and the login splash.
  *
  * Loaded once before the first render (`main.tsx` awaits `loadPublicConfig`),
  * so every reader can treat it as present. The server inlines it into the
@@ -56,9 +55,6 @@ function applyPublicConfig(value: PublicAuthConfig): void {
   // Boot renders right after the load resolves; make the value readable now
   // rather than after the next microtask.
   flush()
-  // The server's theme accents ship with this config, so every load (boot,
-  // and the reload after an admin edits them) keeps the page's accent current.
-  setServerThemeAccents(value.accentColors)
 }
 
 interface BootConfigHolder {
@@ -97,7 +93,6 @@ async function fetchPublicConfig(): Promise<PublicAuthConfig> {
         requireAuthToBrowse: false,
         oidc: null,
         loginSplash: { enabled: false, blurPx: 0, darkenOpacity: 0 },
-        accentColors: { light: null, dark: null },
       }
     }
     throw cause

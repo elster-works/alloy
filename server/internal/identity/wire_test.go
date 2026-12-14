@@ -51,7 +51,7 @@ func TestWireShapes(t *testing.T) {
 
 	config, _ := json.Marshal(f.svc.PublicAuthConfig())
 	want := `{"setupRequired":false,"openRegistrations":false,"passkeyEnabled":true,"requireAuthToBrowse":true,` +
-		`"oidc":null,"loginSplash":{"enabled":false,"blurPx":24,"darkenOpacity":0.8},"accentColors":{"light":null,"dark":null}}`
+		`"oidc":null,"loginSplash":{"enabled":false,"blurPx":24,"darkenOpacity":0.8}}`
 	if string(config) != want {
 		t.Errorf("public config\n got %s\nwant %s", config, want)
 	}

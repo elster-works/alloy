@@ -35,6 +35,7 @@ import {
   TooltipTrigger,
 } from "@/ui/components/tooltip"
 import {
+  CheckIcon,
   CopyIcon,
   DownloadIcon,
   MoonIcon,
@@ -50,7 +51,6 @@ import {
   selectThemeVariant,
   setThemeMode,
   setThemeSync,
-  themeVariantColors,
   type ThemeState,
 } from "@/ui/lib/theme"
 import {
@@ -115,7 +115,10 @@ export function ThemeSettings() {
           "Pick a theme for both modes, or one of its swatches for just light or dark.",
         )}
         action={
-          <div ref={(element) => (anchor = element)} class="flex gap-2">
+          <div
+            ref={(element) => (anchor = element)}
+            class="flex flex-wrap gap-2 [&>button]:grow"
+          >
             <Button
               type="button"
               variant="secondary"
@@ -135,7 +138,7 @@ export function ThemeSettings() {
           </div>
         }
       >
-        <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        <div class="grid gap-3 @md/panel:grid-cols-2 @3xl/panel:grid-cols-3">
           <For each={theme().themes} keyed={(family) => family.id}>
             {(family) => (
               <ThemeCard
@@ -203,12 +206,8 @@ function ColorSchemeSection(props: { theme: ThemeState }) {
  */
 function ColorSchemePicker(props: { theme: ThemeState }) {
   const buttons: (HTMLButtonElement | undefined)[] = []
-  const light = createMemo(() =>
-    themeVariantColors(props.theme, props.theme.light),
-  )
-  const dark = createMemo(() =>
-    themeVariantColors(props.theme, props.theme.dark),
-  )
+  const light = createMemo(() => props.theme.light.colors)
+  const dark = createMemo(() => props.theme.dark.colors)
 
   function moveFocus(event: KeyboardEvent, index: number) {
     const step =
@@ -270,7 +269,21 @@ function ColorSchemePicker(props: { theme: ThemeState }) {
                   </span>
                 </Show>
               </span>
-              <span class="truncate">{colorSchemeLabel(mode)}</span>
+              <span class="flex items-center justify-center gap-1.5">
+                <span
+                  class={cn(
+                    "grid size-3.5 shrink-0 place-items-center rounded-full border",
+                    selected()
+                      ? "border-accent bg-accent text-accent-foreground"
+                      : "border-border-strong",
+                  )}
+                >
+                  <Show when={selected()}>
+                    <CheckIcon class="size-2.5" stroke-width={3} />
+                  </Show>
+                </span>
+                {colorSchemeLabel(mode)}
+              </span>
             </button>
           )
         }}
@@ -290,7 +303,7 @@ function AppMiniature(props: { colors: ThemeColors }) {
   return (
     <span
       aria-hidden="true"
-      class="relative block aspect-[16/10] overflow-hidden rounded-lg border"
+      class="relative block aspect-[2/1] overflow-hidden rounded-lg border"
       style={{
         background: props.colors.background,
         "border-color": props.colors.border,
@@ -395,12 +408,12 @@ function ThemeCard(props: {
         onClick={() => selectThemeFamily(props.family.id)}
         class="focus-visible:ring-ring absolute inset-0 rounded-[inherit] outline-none focus-visible:ring-2 focus-visible:ring-inset"
       />
-      <div class="bg-border border-border pointer-events-none relative flex h-16 gap-px border-b">
+      <div class="bg-border border-border pointer-events-none relative flex h-20 gap-px border-b">
         <For each={props.family.variants} keyed={(variant) => variant.id}>
           {(variant) => (
             <ThemeSwatch
               label={swatchLabel(props.family, variant())}
-              colors={themeVariantColors(props.theme, variant())}
+              colors={variant().colors}
               slot={
                 props.theme[variant().appearance].id === variant().id
                   ? variant().appearance
@@ -414,7 +427,7 @@ function ThemeCard(props: {
       </div>
       <div class="pointer-events-none relative flex items-center gap-2 px-3 py-2.5">
         <div class="min-w-0 flex-1">
-          <p class="truncate text-sm font-medium">{props.family.label}</p>
+          <p class="truncate text-base font-medium">{props.family.label}</p>
           <p class="text-foreground-dim flex min-w-0 items-center gap-2.5 text-xs">
             <Show
               when={used().length > 0}
@@ -657,9 +670,7 @@ function createSeed(theme: ThemeState): ThemeEditorSeed {
       id: appearance,
       name: null,
       appearance,
-      colors: canonicalThemeColors(
-        themeVariantColors(theme, theme[appearance]),
-      ),
+      colors: canonicalThemeColors(theme[appearance].colors),
     })),
     selectedIndex: THEME_APPEARANCES.indexOf(theme.appearance),
     guided: true,
@@ -686,24 +697,21 @@ function familySeed(
         t("{theme} copy", { theme: family.label }),
         theme.customThemes.map((entry) => entry.name),
       ),
-    variants: family.custom?.variants ?? copiedVariants(theme, family),
+    variants: family.custom?.variants ?? copiedVariants(family),
     selectedIndex: shown >= 0 ? shown : Math.max(0, sameAppearance),
     guided: family.custom?.guided ?? false,
   }
 }
 
 /** A bundled theme's variants as custom ones, colored as they show. */
-function copiedVariants(
-  theme: ThemeState,
-  family: ThemeFamily,
-): CustomThemeVariant[] {
+function copiedVariants(family: ThemeFamily): CustomThemeVariant[] {
   const copied: CustomThemeVariant[] = []
   for (const variant of family.variants) {
     copied.push({
       id: newThemeVariantId(copied),
       name: copiedVariantName(family, variant),
       appearance: variant.appearance,
-      colors: canonicalThemeColors(themeVariantColors(theme, variant)),
+      colors: canonicalThemeColors(variant.colors),
     })
   }
   return copied

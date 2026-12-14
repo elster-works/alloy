@@ -188,8 +188,8 @@ export const ACCOUNT_MESSAGES = {
   "Sign up": "Registrieren",
   "Sign-in": "Anmeldung",
   "Sign-in methods": "Anmeldemethoden",
-  "Sign-in methods, sessions, and disabling or deleting your account.":
-    "Anmeldemethoden, Sitzungen und das Deaktivieren oder Löschen deines Kontos.",
+  "Manage your preferences, sign-in methods, and sessions.":
+    "Verwalte deine Einstellungen, Anmeldemethoden und Sitzungen.",
   "Sign-up page preview": "Vorschau der Registrierungsseite",
   "Sign-ups are disabled": "Registrierungen sind deaktiviert",
   "Signed in as {username}. Link the {provider} account {account} to sign in with it next time.":
@@ -267,8 +267,8 @@ export const ACCOUNT_MESSAGES = {
     "Du wurdest eingeladen. Wähle einen Nutzernamen und erstelle einen Passkey, mit dem du dich anmeldest.",
   "You've blocked @{handle}. Do you want to show their profile anyway?":
     "Du hast @{handle} blockiert. Möchtest du das Profil trotzdem anzeigen?",
-  "Your avatar, banner, display name, and username.":
-    "Dein Profilbild, Banner, Anzeigename und Nutzername.",
+  "Choose how you appear on your profile and clips.":
+    "So erscheinst du auf deinem Profil und in deinen Clips.",
   "Your browser will prompt you to use Touch ID, Face ID, Windows Hello, or a security key.":
     "Dein Browser fordert dich auf, Touch ID, Face ID, Windows Hello oder einen Sicherheitsschlüssel zu verwenden.",
   "Your current recovery key stops working as soon as the new one is made.":

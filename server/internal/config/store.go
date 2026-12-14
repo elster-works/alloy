@@ -234,7 +234,7 @@ func (s *Store) OIDCUsable() bool {
 }
 
 // Appearance returns a copy of the appearance settings.
-func (s *Store) Appearance() Appearance { return s.current().values.Appearance.Clone() }
+func (s *Store) Appearance() Appearance { return s.current().values.Appearance }
 
 // Transcoding returns a copy of the encoding settings.
 func (s *Store) Transcoding() Transcoding { return s.current().values.Transcoding.Clone() }

@@ -166,8 +166,7 @@ Steps, in order:
         "passkeyEnabled": true,
         "requireAuthToBrowse": false,
         "oidc": { "displayName": "…", "allowSignUp": true },
-        "loginSplash": { "enabled": true, "blurPx": 0, "darkenOpacity": 0 },
-        "accentColors": { "light": "#rrggbb", "dark": null }
+        "loginSplash": { "enabled": true, "blurPx": 0, "darkenOpacity": 0 }
       }
       ```
 

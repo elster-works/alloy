@@ -47,10 +47,17 @@ export function GameDialog(props: { game?: AdminGameRow }) {
             {...triggerProps}
             type="button"
             variant={props.game ? "ghost" : "secondary"}
-            size="icon"
+            size={props.game ? "icon" : "default"}
             aria-label={props.game ? t("Edit game") : t("Add game")}
           >
-            {props.game ? <PencilIcon class="size-3.5" /> : <PlusIcon />}
+            {props.game ? (
+              <PencilIcon class="size-3.5" />
+            ) : (
+              <>
+                <PlusIcon />
+                {t("Add game")}
+              </>
+            )}
           </Button>
         )}
       />

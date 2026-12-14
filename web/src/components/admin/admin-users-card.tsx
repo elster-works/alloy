@@ -1,20 +1,16 @@
 import { createSignal, Errored, For, latest, Loading, Show } from "solid-js"
 
-import { ListEmpty } from "@/components/feedback/empty-state"
 import { ListFooter } from "@/components/feedback/list-footer"
+import { SettingsEmpty } from "@/components/routes/settings/settings-empty"
 import { t, tp } from "@/i18n"
 import { publicConfig } from "@/lib/public-config"
 import { useDebouncedValue } from "@/lib/use-debounced-value"
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupButton,
-  InputGroupInput,
-} from "@/ui/components/input-group"
+import { Button } from "@/ui/components/button"
 import { LoadingState } from "@/ui/components/loading-state"
 import { Spinner } from "@/ui/components/spinner"
-import { SearchIcon, XIcon } from "@/ui/icons"
+import { SearchXIcon, UsersIcon } from "@/ui/icons"
 
+import { AdminCollectionToolbar } from "./admin-collection-toolbar"
 import { adminLoadError } from "./admin-load-error"
 import { InviteDialog } from "./admin-passkey-link"
 import { useAdminUsers } from "./admin-user-hooks"
@@ -34,44 +30,21 @@ export function AdminUsersCard(props: { currentUserId: string }) {
   return (
     // Search and revalidation keep the controls mounted after the first load.
     <Loading fallback={<LoadingState variant="panel" />}>
-      <div class="flex flex-col gap-3">
-        <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <span class="text-foreground-muted text-sm tabular-nums">
+      <div class="flex flex-col gap-4">
+        <AdminCollectionToolbar
+          count={
             <Errored fallback={null}>
               {adminUsers.total()} {tp(adminUsers.total(), "user", "users")}
             </Errored>
-          </span>
-          <div class="flex w-full items-center gap-2 sm:w-auto">
-            <InputGroup class="w-full sm:max-w-xs">
-              <InputGroupAddon>
-                <SearchIcon />
-              </InputGroupAddon>
-              <InputGroupInput
-                value={search()}
-                onInput={(event) => setSearch(event.currentTarget.value)}
-                placeholder={t("Search users")}
-                aria-label={t("Search users")}
-              />
-              <Show when={search()}>
-                <InputGroupAddon align="inline-end">
-                  <InputGroupButton
-                    size="icon-xs"
-                    variant="ghost"
-                    aria-label={t("Clear search")}
-                    onClick={() => setSearch("")}
-                  >
-                    <XIcon />
-                  </InputGroupButton>
-                </InputGroupAddon>
-              </Show>
-            </InputGroup>
-            {/* An invite makes a passkey account. With passkeys off, people
-                join by signing in with the provider. */}
-            <Show when={publicConfig().passkeyEnabled}>
-              <InviteDialog />
-            </Show>
-          </div>
-        </div>
+          }
+          label={t("Search users")}
+          search={search()}
+          onSearch={setSearch}
+        >
+          <Show when={publicConfig().passkeyEnabled}>
+            <InviteDialog />
+          </Show>
+        </AdminCollectionToolbar>
         <Errored fallback={adminLoadError(t("Failed to load users"))}>
           <Show
             when={!searching()}
@@ -84,14 +57,21 @@ export function AdminUsersCard(props: { currentUserId: string }) {
             <Show
               when={adminUsers.list.items().length > 0}
               fallback={
-                <ListEmpty
+                <SettingsEmpty
+                  icon={normalizedSearch() ? SearchXIcon : UsersIcon}
                   title={
                     normalizedSearch() ? t("No users found") : t("No users yet")
                   }
-                />
+                >
+                  <Show when={normalizedSearch()}>
+                    <Button variant="secondary" onClick={() => setSearch("")}>
+                      {t("Clear search")}
+                    </Button>
+                  </Show>
+                </SettingsEmpty>
               }
             >
-              <div class="grid grid-cols-[repeat(auto-fill,minmax(min(100%,360px),1fr))] gap-3">
+              <div class="border-border bg-surface divide-border flex flex-col divide-y overflow-hidden rounded-xl border">
                 <For each={adminUsers.list.items()} keyed={(user) => user.id}>
                   {(user) => (
                     <UserCard

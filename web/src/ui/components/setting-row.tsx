@@ -21,16 +21,18 @@ export function useSettingRowLabelId(): Accessor<string | undefined> {
   return () => labelId?.() ?? undefined
 }
 
-/**
- * Stack of {@link SettingRow}s. The hairline dividers and the collapsed padding
- * at the group's edges come from `:first-child`/`:last-child`, so this must hold
- * rows and nothing else: a stray sibling takes the edge treatment itself and
- * leaves the row beside it with a divider that separates nothing. Content that
- * belongs to a single row (a warning, a validation message) goes in that row's
- * `footer` instead of next to it.
- */
+/** Keep row-specific notices in the row footer, inside its divider. */
 export function SettingRows(props: { children: JSX.Element; class?: string }) {
-  return <div class={cn("flex flex-col", props.class)}>{props.children}</div>
+  return (
+    <div
+      class={cn(
+        "border-border bg-surface divide-border flex flex-col divide-y rounded-lg border px-3.5 empty:hidden sm:px-5",
+        props.class,
+      )}
+    >
+      {props.children}
+    </div>
+  )
 }
 
 /**
@@ -65,14 +67,14 @@ export function SettingRow(props: {
   return (
     <div
       class={cn(
-        "not-last:border-border flex flex-col gap-3 py-4 not-last:border-b first:pt-0 last:pb-0",
+        "flex flex-col gap-3 py-3.5",
         props.stack && "@container",
         props.class,
       )}
     >
       <div
         class={cn(
-          "flex justify-between gap-4",
+          "flex min-h-8 justify-between gap-3 sm:gap-5",
           (props.align ?? "center") === "center"
             ? "items-center"
             : "items-start",
@@ -81,17 +83,13 @@ export function SettingRow(props: {
         )}
       >
         <div class="min-w-0">
-          <div class="flex items-center gap-1.5">
+          <div class="flex items-center gap-1.5 text-base font-medium [overflow-wrap:anywhere]">
             <Show
               when={props.htmlFor}
-              fallback={
-                <div id={titleId} class="text-sm font-medium">
-                  {props.title}
-                </div>
-              }
+              fallback={<div id={titleId}>{props.title}</div>}
             >
               {(htmlFor) => (
-                <label id={titleId} for={htmlFor()} class="text-sm font-medium">
+                <label id={titleId} for={htmlFor()}>
                   {props.title}
                 </label>
               )}
@@ -101,10 +99,17 @@ export function SettingRow(props: {
             </Show>
           </div>
           <Show when={props.description}>
-            <p class="text-foreground-dim mt-1 text-xs">{props.description}</p>
+            <p class="text-foreground-dim mt-1 text-sm leading-5">
+              {props.description}
+            </p>
           </Show>
         </div>
-        <div class="shrink-0">
+        <div
+          class={cn(
+            "min-w-0 shrink-0",
+            props.stack && "@max-lg:[&>button]:w-full",
+          )}
+        >
           <SettingRowLabelContext
             value={() => (props.htmlFor ? null : titleId)}
           >

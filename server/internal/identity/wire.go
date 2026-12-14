@@ -205,13 +205,12 @@ type PublicOIDCConfig struct {
 
 // PublicAuthConfig is the PublicAuthConfig schema.
 type PublicAuthConfig struct {
-	SetupRequired       bool                `json:"setupRequired"`
-	OpenRegistrations   bool                `json:"openRegistrations"`
-	PasskeyEnabled      bool                `json:"passkeyEnabled"`
-	RequireAuthToBrowse bool                `json:"requireAuthToBrowse"`
-	OIDC                *PublicOIDCConfig   `json:"oidc"`
-	LoginSplash         config.LoginSplash  `json:"loginSplash"`
-	AccentColors        config.AccentColors `json:"accentColors"`
+	SetupRequired       bool               `json:"setupRequired"`
+	OpenRegistrations   bool               `json:"openRegistrations"`
+	PasskeyEnabled      bool               `json:"passkeyEnabled"`
+	RequireAuthToBrowse bool               `json:"requireAuthToBrowse"`
+	OIDC                *PublicOIDCConfig  `json:"oidc"`
+	LoginSplash         config.LoginSplash `json:"loginSplash"`
 }
 
 // PublicAuthConfig is the single source of the public sign-in
@@ -225,7 +224,6 @@ func (s *Service) PublicAuthConfig() PublicAuthConfig {
 		PasskeyEnabled:      s.settings.PasskeyEnabled(),
 		RequireAuthToBrowse: s.settings.RequireAuthToBrowse(),
 		LoginSplash:         appearance.LoginSplash,
-		AccentColors:        appearance.AccentColors,
 	}
 	if s.settings.OIDCUsable() {
 		oidc := s.settings.OIDC()

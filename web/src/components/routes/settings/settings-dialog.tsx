@@ -44,6 +44,7 @@ import {
 import {
   InputGroup,
   InputGroupAddon,
+  InputGroupButton,
   InputGroupInput,
 } from "@/ui/components/input-group"
 import { List, ListItemButton } from "@/ui/components/list"
@@ -51,7 +52,13 @@ import { LoadingState } from "@/ui/components/loading-state"
 import { ScrollArea } from "@/ui/components/scroll-area"
 import { useBeforeUnload } from "@/ui/hooks/use-event-listener"
 import { useIsMobile } from "@/ui/hooks/use-mobile"
-import { ArrowLeftIcon, SearchIcon, XIcon } from "@/ui/icons"
+import {
+  ArrowLeftIcon,
+  ChevronDownIcon,
+  SearchIcon,
+  SearchXIcon,
+  XIcon,
+} from "@/ui/icons"
 import { cn } from "@/ui/lib/utils"
 
 // The phone close/back button of full-screen sheets.
@@ -139,7 +146,7 @@ function SettingsDialogRoot(props: SettingsDialogProps) {
         variant="secondary"
         disableZoom
         class={cn(
-          "flex h-[min(780px,92vh)] w-[calc(100vw-2rem)] max-w-5xl gap-0 overflow-hidden bg-background p-0",
+          "flex h-[min(900px,calc(100dvh-3rem))] w-[calc(100vw-2rem)] max-w-[76rem] rounded-xl gap-0 overflow-clip bg-background p-0",
           "settings-sheet max-md:top-0 max-md:left-0 max-md:h-dvh max-md:max-h-none max-md:w-screen max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-none max-md:border-0",
         )}
       >
@@ -184,9 +191,12 @@ function SettingsDialogContent(
   const isMobile = useIsMobile()
   // A phone has room for the menu or a section, never both, so without a
   // section it shows the menu. Wider layouts always pair the sidebar with one.
+  // Keep old General bookmarks pointing at the preferences now in Account.
+  const requested = () =>
+    props.section === "general" ? "account" : props.section
   const active = createMemo(
     () =>
-      props.categories.find((category) => category.id === props.section) ??
+      props.categories.find((category) => category.id === requested()) ??
       (isMobile() ? null : (props.categories[0] ?? null)),
   )
 
@@ -279,66 +289,58 @@ function SettingsOverview(props: {
           </DialogClose>
         }
       />
-      <div class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+      <div class="shrink-0 p-4 pb-2">
         <SettingsSearchField
           value={search.query()}
           onChange={search.setQuery}
         />
+      </div>
+      <div class="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto overscroll-contain px-4 pt-2 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+        <Show when={search.profile()}>
+          {(item) => (
+            <List>
+              <ListItemButton
+                class="min-h-16"
+                onClick={() => props.onOpenSection("profile")}
+              >
+                <SettingsProfile hint={item().hint} />
+              </ListItemButton>
+            </List>
+          )}
+        </Show>
         <For each={search.groups()}>
-          {(group) => {
-            const profile = () =>
-              group.items.find((item) => item.category.id === "profile")
-            const rest = () =>
-              group.items.filter((item) => item.category.id !== "profile")
-            return (
-              <section class="flex flex-col gap-4">
-                <Show when={group.id !== "account"}>
-                  <h3 class="text-foreground-faint -mb-2 px-1 pt-1 text-sm font-medium">
-                    {group.label}
-                  </h3>
-                </Show>
-                <Show when={profile()}>
+          {(group) => (
+            <section class="flex shrink-0 flex-col gap-2">
+              <h3 class="text-foreground-dim px-1 text-sm font-semibold">
+                {group.label}
+              </h3>
+              <List>
+                <For each={group.items}>
                   {(item) => (
-                    <List>
-                      <SettingsOverviewProfileRow
-                        hint={item().hint}
-                        onOpen={() => props.onOpenSection(item().category.id)}
-                      />
-                    </List>
-                  )}
-                </Show>
-                <Show when={rest().length > 0}>
-                  <List>
-                    <For each={rest()}>
-                      {(item) => (
-                        <ListItemButton
-                          class="min-h-12 py-2"
-                          onClick={() => props.onOpenSection(item.category.id)}
-                        >
-                          <item.category.icon class="text-foreground-muted size-4.5 shrink-0" />
-                          <span class="flex min-w-0 flex-1 flex-col">
-                            <span class="text-md truncate font-medium">
-                              {item.category.label}
-                            </span>
-                            <Show when={item.hint}>
-                              <span class="text-foreground-dim truncate text-sm">
-                                {item.hint}
-                              </span>
-                            </Show>
+                    <ListItemButton
+                      class="min-h-12 py-2"
+                      onClick={() => props.onOpenSection(item.category.id)}
+                    >
+                      <item.category.icon class="text-foreground-muted size-4.5 shrink-0" />
+                      <span class="flex min-w-0 flex-1 flex-col">
+                        <span class="text-md truncate font-medium">
+                          {item.category.label}
+                        </span>
+                        <Show when={item.hint}>
+                          <span class="text-foreground-dim truncate text-sm">
+                            {item.hint}
                           </span>
-                        </ListItemButton>
-                      )}
-                    </For>
-                  </List>
-                </Show>
-              </section>
-            )
-          }}
+                        </Show>
+                      </span>
+                    </ListItemButton>
+                  )}
+                </For>
+              </List>
+            </section>
+          )}
         </For>
-        <Show when={search.groups().length === 0}>
-          <p class="text-foreground-faint px-1 text-sm">
-            {t("No settings found.")}
-          </p>
+        <Show when={search.empty()}>
+          <EmptySearch />
         </Show>
         <SettingsBuildInfo class="px-1" />
       </div>
@@ -346,29 +348,33 @@ function SettingsOverview(props: {
   )
 }
 
-/** The profile section's row on the overview, shown as the account it edits. */
-function SettingsOverviewProfileRow(props: {
-  hint: string | null
-  onOpen: () => void
-}) {
+function SettingsProfile(props: { hint: string | null }) {
   const chip = createMemo(() => userChipData(currentUser()))
 
   return (
-    <ListItemButton class="min-h-16" onClick={() => props.onOpen()}>
+    <>
       <TintedAvatar
         size="lg"
         class="!size-10 shrink-0"
         avatar={chip().avatar}
       />
-      <span class="flex min-w-0 flex-1 flex-col">
-        <span class="text-md truncate font-semibold">{chip().name}</span>
+      <span class="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span class="text-foreground text-md truncate font-semibold">
+          {chip().name}
+        </span>
         <span class="text-foreground-dim truncate text-sm">
           {props.hint ?? t("Edit profile")}
         </span>
       </span>
-    </ListItemButton>
+    </>
   )
 }
+
+const navButtonClass = cn(
+  "flex min-h-9 shrink-0 items-center gap-3 rounded-lg px-3 py-2 text-left text-base font-medium transition-colors",
+  "text-foreground-muted hover:bg-surface-raised hover:text-foreground focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
+  "aria-[current=page]:bg-input aria-[current=page]:text-foreground aria-[current=page]:font-semibold aria-[current=page]:[&>svg:first-child]:text-accent",
+)
 
 function SettingsSectionView(props: {
   isMobile: boolean
@@ -387,6 +393,21 @@ function SettingsSectionView(props: {
   }
   const search = useSettingsSearch(() => props.categories)
   const title = () => props.active.title ?? props.active.label
+  let menu: HTMLDivElement | undefined
+  // On a direct link or after clearing a search, reveal the selected item
+  // without moving the panel, the dialog or the page behind it.
+  createEffect(
+    () => [props.active.id, search.query()] as const,
+    () => {
+      const current = menu?.querySelector('[aria-current="page"]')
+      if (!current || !menu) return
+      const item = current.getBoundingClientRect()
+      const bounds = menu.getBoundingClientRect()
+      if (item.top < bounds.top || item.bottom > bounds.bottom) {
+        menu.scrollTop += item.top - bounds.top - menu.clientHeight / 3
+      }
+    },
+  )
   // Sections share one scroller; a new one starts at its top rather than
   // wherever the last one was left.
   createEffect(
@@ -401,52 +422,53 @@ function SettingsSectionView(props: {
     <SettingsSectionsProvider>
       {/* The build line sits under the scrolling menu, so a long menu can't
           push it out of view. */}
-      <div class="border-border bg-surface hidden w-64 shrink-0 flex-col border-r md:flex">
-        <ScrollArea
-          render={(navProps) => <nav {...navProps} />}
-          class="min-h-0 flex-1"
-          viewportClass="flex flex-col gap-1 p-5"
-        >
-          {/* Level with the content pane's 57px header band, without its
-            rule: the menu reads as one column under its own title. */}
-          <div class="text-foreground -mx-5 -mt-5 mb-1 flex h-[57px] shrink-0 items-center px-7 text-lg leading-7 font-semibold tracking-[-0.01em]">
-            {t("Settings")}
-          </div>
+      <div class="border-border bg-surface hidden min-h-0 w-60 shrink-0 flex-col border-r md:flex lg:w-72">
+        <div class="flex shrink-0 items-center px-4 py-6">
           <SettingsSearchField
             value={search.query()}
             onChange={search.setQuery}
-            class="mb-1"
-            iconClassName="size-3.5"
           />
+        </div>
+        <ScrollArea
+          render={(navProps) => (
+            <nav aria-label={t("Settings")} {...navProps} />
+          )}
+          class="min-h-0 flex-1"
+          viewportRef={(element) => (menu = element)}
+          viewportClass="flex flex-col gap-5 overscroll-contain px-3 pt-1 pb-4"
+        >
+          <Show when={search.profile()}>
+            {(item) => (
+              <button
+                type="button"
+                aria-current={
+                  props.active.id === "profile" ? "page" : undefined
+                }
+                onClick={() => navigateTo("profile")}
+                class={cn(navButtonClass, "py-2.5")}
+              >
+                <SettingsProfile hint={item().hint} />
+              </button>
+            )}
+          </Show>
           <For each={search.groups()}>
             {(group) => (
-              <div class="flex flex-col gap-0.5">
-                {/* Both groups get a heading; the first one's "Settings" label
-                    would only repeat the sidebar title. */}
-                <div
-                  class={cn(
-                    "text-foreground-muted px-2.5 pb-1.5 text-2xs font-semibold tracking-[0.02em]",
-                    group.id === "account" ? "pt-2" : "pt-6",
-                  )}
-                >
-                  {group.id === "account" ? t("Personal") : group.label}
-                </div>
+              <div class="flex shrink-0 flex-col gap-0.5">
+                <h3 class="text-foreground-dim px-3 pb-1.5 text-xs font-semibold">
+                  {group.label}
+                </h3>
                 <For each={group.items}>
                   {(item) => {
                     const isActive = () => item.category.id === props.active.id
                     return (
-                      <div class="flex flex-col">
+                      <div class="group/category flex flex-col">
                         <button
                           type="button"
                           onClick={() => navigateTo(item.category.id)}
-                          class={cn(
-                            "flex items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm transition-colors",
-                            isActive()
-                              ? "bg-surface-raised text-foreground [&>svg]:text-accent"
-                              : "text-foreground-dim hover:text-foreground hover:bg-surface-raised/60",
-                          )}
+                          aria-current={isActive() ? "page" : undefined}
+                          class={navButtonClass}
                         >
-                          <item.category.icon class="size-4 shrink-0" />
+                          <item.category.icon class="size-4.5 shrink-0" />
                           <span class="flex min-w-0 flex-col">
                             <span class="truncate">{item.category.label}</span>
                             <Show when={item.hint}>
@@ -455,6 +477,7 @@ function SettingsSectionView(props: {
                               </span>
                             </Show>
                           </span>
+                          <ChevronDownIcon class="ml-auto hidden size-4 shrink-0 group-has-[[data-settings-jumps]]/category:block" />
                         </button>
                         {/* Searching filters the list down to what matched;
                             the subsections of one tab would only bury that. */}
@@ -468,34 +491,32 @@ function SettingsSectionView(props: {
               </div>
             )}
           </For>
-          <Show when={search.groups().length === 0}>
-            <p class="text-foreground-faint px-2.5 pt-3 text-sm">
-              {t("No settings found.")}
-            </p>
+          <Show when={search.empty()}>
+            <EmptySearch />
           </Show>
         </ScrollArea>
-        <SettingsBuildInfo class="border-border shrink-0 border-t px-7 py-3" />
+        <SettingsBuildInfo class="text-foreground-faint shrink-0 px-6 py-4" />
       </div>
 
       {/* On a phone a section replaces the menu, so it pushes in over it. */}
-      <div class="max-md:animate-in max-md:fade-in-0 max-md:slide-in-from-right-4 animation-duration-200 flex min-w-0 flex-1 flex-col motion-reduce:animate-none">
-        {/* Discord-style title bar: the section name stays pinned while the
-            panel below it scrolls, and turns into the save banner while
-            edits are unsaved. A phone gets the way back to the menu in it;
-            wider layouts have the sidebar for that and get the close button
-            instead. */}
+      <div class="max-md:animate-in max-md:fade-in-0 max-md:slide-in-from-right-4 animation-duration-200 flex min-h-0 min-w-0 flex-1 flex-col overflow-clip motion-reduce:animate-none">
         <Show
           when={props.isMobile}
           fallback={
-            <header class="border-border bg-background flex shrink-0 items-center justify-between gap-4 border-b px-10 py-3">
-              <h2 class="text-foreground truncate text-xl leading-7 font-semibold tracking-[-0.015em]">
-                {title()}
-              </h2>
+            <header class="border-border bg-background flex min-h-20 shrink-0 items-center justify-between gap-4 border-b px-6 py-4 lg:px-10">
+              <div class="min-w-0">
+                <h2 class="text-foreground text-xl leading-7 font-semibold tracking-[-0.02em]">
+                  {title()}
+                </h2>
+                <p class="text-foreground-dim mt-1 text-sm leading-5">
+                  {props.active.description}
+                </p>
+              </div>
               {/* The clip viewer's quiet round close button, so every sheet
                   closes the same way. */}
               <DialogClose
                 aria-label={t("Close settings")}
-                class="text-foreground-dim hover:bg-surface-raised hover:text-foreground focus-visible:ring-ring grid size-8 shrink-0 place-items-center rounded-full transition-colors focus-visible:ring-2 focus-visible:outline-none"
+                class="text-foreground-dim bg-surface hover:bg-surface-raised hover:text-foreground focus-visible:ring-ring grid size-9 shrink-0 place-items-center rounded-full transition-colors focus-visible:ring-2 focus-visible:outline-none"
               >
                 <XIcon class="size-4.5" />
               </DialogClose>
@@ -523,13 +544,13 @@ function SettingsSectionView(props: {
         <ScrollArea
           class="flex-1"
           viewportRef={setScroller}
-          viewportClass="px-5 py-6 md:px-10 md:py-8 max-md:pb-[max(1.5rem,env(safe-area-inset-bottom))]"
+          viewportClass="overscroll-contain px-4 py-5 md:px-6 md:py-7 lg:px-10 lg:py-8 max-md:pb-[max(1.5rem,env(safe-area-inset-bottom))]"
         >
           {/* Keyed so each section fades in rather than snapping over the
               last one. */}
           <Show when={props.active} keyed>
             {(category) => (
-              <div class="animate-in fade-in-0 animation-duration-[var(--duration-base)] motion-reduce:animate-none">
+              <div class="animate-in fade-in-0 animation-duration-[var(--duration-base)] @container/panel motion-reduce:animate-none">
                 <Errored fallback={panelErrorFallback}>
                   <Loading fallback={<LoadingState variant="panel" />}>
                     <category.Panel />
@@ -560,28 +581,47 @@ function panelErrorFallback(error: () => unknown) {
 /** The settings search query and what it matches, grouped as the nav groups. */
 function useSettingsSearch(categories: Accessor<SettingsCategory[]>) {
   const [query, setQuery] = createSignal("")
+  const matches = createMemo(() =>
+    searchSettingsCategories(categories(), query()),
+  )
+  const profile = () =>
+    matches().find((match) => match.category.id === "profile")
   const groups = createMemo(() => {
-    const matches = searchSettingsCategories(categories(), query())
     return SETTINGS_GROUPS.map((group) => ({
       ...group,
-      items: matches.filter((match) => match.category.group === group.id),
+      items: matches().filter(
+        (match) =>
+          match.category.group === group.id && match.category.id !== "profile",
+      ),
     })).filter((group) => group.items.length > 0)
   })
-  return { query, setQuery, groups }
+  return { query, setQuery, profile, groups, empty: () => !matches().length }
+}
+
+function EmptySearch() {
+  return (
+    <div
+      role="status"
+      class="text-foreground-dim flex flex-col items-center gap-3 px-3 py-8 text-center text-sm"
+    >
+      <SearchXIcon class="size-6" />
+      {t("No settings found.")}
+    </div>
+  )
 }
 
 function SettingsSearchField(props: {
   value: string
   onChange: (value: string) => void
-  class?: string
-  iconClassName?: string
 }) {
+  let input: HTMLInputElement | undefined
   return (
-    <InputGroup class={props.class}>
+    <InputGroup class="sm:h-9">
       <InputGroupAddon>
-        <SearchIcon class={props.iconClassName} />
+        <SearchIcon class="size-4" />
       </InputGroupAddon>
       <InputGroupInput
+        ref={(element) => (input = element)}
         type="search"
         value={props.value}
         onInput={(event) => props.onChange(event.currentTarget.value)}
@@ -589,6 +629,20 @@ function SettingsSearchField(props: {
         aria-label={t("Search settings")}
         class="[&::-webkit-search-cancel-button]:appearance-none"
       />
+      <Show when={props.value}>
+        <InputGroupAddon align="inline-end">
+          <InputGroupButton
+            size="icon-sm"
+            aria-label={t("Clear search")}
+            onClick={() => {
+              input?.focus()
+              props.onChange("")
+            }}
+          >
+            <XIcon class="size-4" />
+          </InputGroupButton>
+        </InputGroupAddon>
+      </Show>
     </InputGroup>
   )
 }

@@ -40,7 +40,6 @@ function toPublicAuthConfig(
         }
       : null,
     loginSplash,
-    accentColors: config.appearance.accentColors,
   }
 }
 
@@ -68,7 +67,7 @@ function BackdropTreatmentControls(props: {
   onDarkenOpacityChange: (value: number) => void
 }) {
   return (
-    <div class="grid gap-4 sm:grid-cols-2">
+    <div class="bg-surface border-border grid gap-6 rounded-xl border p-5 @xl/panel:grid-cols-2">
       <div class="flex min-w-0 flex-col gap-2">
         <div class="flex items-center justify-between gap-3 text-sm font-medium">
           <span>{t("Blur")}</span>
@@ -125,7 +124,7 @@ function ModeToggle(props: {
   signUpDisabled?: boolean
 }) {
   return (
-    <div class="border-border inline-flex rounded-md border p-0.5">
+    <div class="border-border bg-surface absolute top-8 right-4 inline-flex rounded-lg border p-0.5 shadow-sm @md/preview:right-10">
       <button
         type="button"
         aria-pressed={props.mode === "login" ? "true" : "false"}
@@ -194,25 +193,24 @@ export function LoginAppearancePreview(props: {
 
   return (
     <div class="flex flex-col gap-4">
-      <div class="flex items-center justify-between gap-3">
-        <div class="text-foreground-dim text-xs">
-          {previewMode() === "login"
+      <div
+        role="group"
+        aria-label={
+          previewMode() === "login"
             ? t("Login page preview")
-            : t("Sign-up page preview")}
+            : t("Sign-up page preview")
+        }
+        class="border-border bg-background @container/preview relative h-[480px] overflow-hidden rounded-lg border select-none"
+      >
+        {/* Keep the real auth forms inert while the preview switch stays usable. */}
+        <div inert class="pointer-events-none h-full w-full">
+          <AuthPreviewContent mode={previewMode()} config={authConfig()} />
         </div>
         <ModeToggle
           mode={previewMode()}
           onChange={setMode}
           signUpDisabled={!canSignUp(authConfig())}
         />
-      </div>
-
-      {/* Non-interactive: the preview renders the real auth buttons, but clicks
-          must not start an actual sign-in flow. */}
-      <div class="border-border bg-background h-[480px] overflow-hidden rounded-lg border select-none">
-        <div class="pointer-events-none h-full w-full">
-          <AuthPreviewContent mode={previewMode()} config={authConfig()} />
-        </div>
       </div>
 
       <BackdropTreatmentControls

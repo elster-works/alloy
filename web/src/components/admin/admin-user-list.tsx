@@ -8,7 +8,6 @@ import { useDialogAction } from "@/lib/use-action-feedback"
 import { displayName, userAvatar } from "@/lib/user-display"
 import { Badge } from "@/ui/components/badge"
 import { Button } from "@/ui/components/button"
-import { Card } from "@/ui/components/card"
 import { ConfirmActionDialog } from "@/ui/components/confirm-action-dialog"
 import { ConfirmDeleteDialog } from "@/ui/components/confirm-delete-dialog"
 import {
@@ -56,8 +55,8 @@ export function UserCard(props: {
   }
 
   return (
-    <Card class="flex-row items-center gap-4 p-4">
-      <div class="bg-surface-sunken size-16 shrink-0 overflow-hidden rounded-md">
+    <div class="flex items-center gap-3 px-4 py-4">
+      <div class="bg-surface-sunken size-11 shrink-0 overflow-hidden rounded-full">
         <Show
           when={avatar().src}
           fallback={
@@ -80,39 +79,46 @@ export function UserCard(props: {
           )}
         </Show>
       </div>
-      <div class="min-w-0 flex-1">
-        <div class="flex items-center gap-2">
-          <span class="truncate text-base font-semibold" title={name()}>
-            {name()}
-          </span>
-          <Show when={props.user.status === "disabled"}>
-            <Badge variant="danger" class="shrink-0">
-              {isBanned() ? t("Banned") : t("Disabled")}
-            </Badge>
+      <div class="grid min-w-0 flex-1 items-center gap-1 @xl/panel:grid-cols-2 @xl/panel:gap-x-5">
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <span class="truncate text-base font-semibold" title={name()}>
+              {name()}
+            </span>
+            <Show when={props.user.role === "admin"}>
+              <Badge variant="accent">{t("Admin")}</Badge>
+            </Show>
+            <Show when={props.user.status === "disabled"}>
+              <Badge variant="danger" class="shrink-0">
+                {isBanned() ? t("Banned") : t("Disabled")}
+              </Badge>
+            </Show>
+          </div>
+          <div
+            class="text-foreground-muted truncate text-sm"
+            title={props.user.username}
+          >
+            {props.user.username}
+          </div>
+        </div>
+        <div class="min-w-0">
+          <div class="text-foreground-dim mt-1 flex items-center justify-between gap-2 text-xs tabular-nums">
+            <span class="shrink-0">
+              {props.user.clipCount} {tp(props.user.clipCount, "clip", "clips")}
+            </span>
+            <span class={cn("truncate transition-colors", meter().text)}>
+              {meter().label}
+            </span>
+          </div>
+          <Show when={props.user.storageQuotaBytes !== null}>
+            <Progress
+              class="mt-1.5"
+              value={meter().pct}
+              indicatorClassName={meter().indicator}
+              aria-label={t("Storage")}
+            />
           </Show>
         </div>
-        <div
-          class="text-foreground-muted truncate text-sm"
-          title={props.user.username}
-        >
-          {props.user.username}
-        </div>
-        <div class="text-foreground-faint mt-1 flex items-center justify-between gap-2 text-xs tabular-nums">
-          <span class="shrink-0">
-            {props.user.clipCount} {tp(props.user.clipCount, "clip", "clips")}
-          </span>
-          <span class={cn("truncate transition-colors", meter().text)}>
-            {meter().label}
-          </span>
-        </div>
-        <Show when={props.user.storageQuotaBytes !== null}>
-          <Progress
-            class="mt-1.5"
-            value={meter().pct}
-            indicatorClassName={meter().indicator}
-            aria-label={t("Storage")}
-          />
-        </Show>
       </div>
       <div class="shrink-0">
         <DropdownMenu>
@@ -214,6 +220,6 @@ export function UserCard(props: {
           onConfirm={props.onDelete}
         />
       </div>
-    </Card>
+    </div>
   )
 }

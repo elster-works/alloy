@@ -115,14 +115,13 @@ export function TranscodingLadder(props: {
           variant="secondary"
           onClick={addTier}
           disabled={props.values.tiers.length >= 6}
-          class="flex-1 @xl:flex-none"
         >
           <PlusIcon />
           {t("Add tier")}
         </Button>
       }
     >
-      <div class="border-border @container overflow-hidden rounded-lg border">
+      <div class="border-border bg-surface @container overflow-hidden rounded-xl border">
         <LadderHeader />
         <div class="divide-border divide-y">
           <For each={props.values.tiers} keyed={(tier) => tier.id}>
@@ -138,7 +137,7 @@ export function TranscodingLadder(props: {
                     LADDER_TABLE_CLASS,
                   )}
                 >
-                  <span class="bg-muted text-foreground-muted @[49rem]:text-2xs col-start-1 row-start-1 w-fit self-center rounded px-1.5 py-0.5 font-mono text-xs">
+                  <span class="bg-accent-soft text-accent col-start-1 row-start-1 w-fit self-center rounded px-1.5 py-0.5 font-mono text-xs font-medium">
                     {Number.isFinite(tier().height)
                       ? tierNames()[index()]
                       : "–"}
@@ -194,6 +193,9 @@ export function TranscodingLadder(props: {
           </For>
         </div>
       </div>
+      <p class="text-foreground-dim text-sm leading-5">
+        {t("Existing clips re-encode in the background.")}
+      </p>
       <Show when={props.validation.formMessage}>
         {(message) => (
           <Callout tone="destructive" class="text-xs">
@@ -210,7 +212,7 @@ function LadderHeader() {
   return (
     <div
       class={cn(
-        "bg-muted text-foreground-muted hidden gap-3 px-3 py-2 text-xs font-medium @[49rem]:grid",
+        "bg-surface-raised text-foreground-muted hidden gap-3 px-3 py-3 text-xs font-medium @[49rem]:grid",
         LADDER_TABLE_CLASS,
       )}
     >
@@ -276,7 +278,7 @@ function LadderCodecField(props: {
           id={id}
           size="sm"
           aria-invalid={props.error ? "true" : undefined}
-          class="w-full @[49rem]:w-fit"
+          class="w-full"
         >
           <SelectValue>
             {codecLabel(props.value, props.defaultCodec)}

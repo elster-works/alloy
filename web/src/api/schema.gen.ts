@@ -79,7 +79,6 @@ export type PublicAuthConfig = {
   requireAuthToBrowse: boolean
   oidc: PublicOidcConfig | null
   loginSplash: LoginSplashConfig
-  accentColors: AccentColors
 }
 
 /**
@@ -1320,11 +1319,10 @@ export type StorageConfig = {
 }
 
 /**
- * Server-wide appearance: the login backdrop treatment and the Alloy theme accents.
+ * Server-wide appearance: the login backdrop treatment.
  */
 export type AppearanceConfig = {
   loginSplash: LoginSplashConfig
-  accentColors: AccentColors
 }
 
 /**
@@ -1334,14 +1332,6 @@ export type LoginSplashConfig = {
   enabled: boolean
   blurPx: number
   darkenOpacity: number
-}
-
-/**
- * Accent per appearance for the Alloy theme; null keeps Alloy's own lavender.
- */
-export type AccentColors = {
-  light: string | null
-  dark: string | null
 }
 
 export type VideoCodec = "h264" | "hevc" | "av1"
@@ -1458,10 +1448,6 @@ export type UpdateAdminAppearanceConfigRequest = {
     enabled?: boolean
     blurPx?: number
     darkenOpacity?: number
-  }
-  accentColors?: {
-    light?: string | null
-    dark?: string | null
   }
 }
 
@@ -2276,7 +2262,7 @@ export interface Operations {
     body: ReplaceAdminOidcConfigRequest
     response: AdminConfig
   }
-  /** Change the login backdrop and theme accents — `PATCH /admin/config/appearance` */
+  /** Change the login backdrop — `PATCH /admin/config/appearance` */
   updateAdminAppearanceConfig: {
     body: UpdateAdminAppearanceConfigRequest
     response: AdminConfig

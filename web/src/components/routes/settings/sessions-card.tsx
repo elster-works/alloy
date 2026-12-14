@@ -18,6 +18,8 @@ import { ConfirmDeleteDialog } from "@/ui/components/confirm-delete-dialog"
 import { List, ListItem } from "@/ui/components/list"
 import { GlobeIcon, LogOutIcon, MonitorIcon, SmartphoneIcon } from "@/ui/icons"
 
+import { SettingsEmpty } from "./settings-empty"
+
 // The server moves a session's last-seen time at most hourly, so anything
 // more recent than that only says "within the last hour".
 const LAST_SEEN_PRECISION_MS = 60 * 60 * 1000
@@ -91,10 +93,12 @@ function SessionsList() {
           </For>
         </List>
       </Show>
-      <Show when={!hasOtherSessions()}>
-        <p class="text-foreground-dim text-xs">
-          {t("You're not signed in anywhere else.")}
-        </p>
+      <Show when={sessions().length === 0}>
+        <SettingsEmpty
+          compact
+          icon={MonitorIcon}
+          title={t("You're not signed in anywhere else.")}
+        />
       </Show>
       <ConfirmDeleteDialog
         open={open()}

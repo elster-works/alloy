@@ -30,7 +30,7 @@ type ProfileMedia = ReturnType<typeof useProfileMedia>
 // A clickable region in the live profile preview. When the element already
 // has an image, clicking opens the change/remove menu; otherwise it opens the
 // file picker directly. `children` is the rendered element, `overlay` the
-// hover affordance.
+// visible edit control.
 export function EditZone(zone: {
   media: ProfileMedia
   kind: MediaKind
@@ -41,15 +41,15 @@ export function EditZone(zone: {
 }) {
   // Position the change/remove menu at the click, even on a wide banner.
   const [open, setOpen] = createSignal(false)
-  let point = { x: 0, y: 0 }
+  const [point, setPoint] = createSignal<{ x: number; y: number }>()
   const anchor = {
     getBoundingClientRect: () =>
-      DOMRect.fromRect({ ...point, width: 1, height: 1 }),
+      DOMRect.fromRect({ ...point(), width: 1, height: 1 }),
   }
   const upload = () => zone.media.openFilePicker(zone.kind)
   const surface = () =>
     cn(
-      "group focus-visible:outline-accent focus-visible:outline-2 focus-visible:outline-offset-2",
+      "group focus-visible:outline-accent focus-visible:outline-2 focus-visible:-outline-offset-2",
       zone.class,
     )
   return (
@@ -71,15 +71,16 @@ export function EditZone(zone: {
         <DropdownMenuTrigger
           disabled={zone.media.uploading()}
           class={surface()}
+          onKeyDown={() => setPoint(undefined)}
           onPointerDown={(event) => {
-            if (!open()) point = { x: event.clientX, y: event.clientY }
+            if (!open()) setPoint({ x: event.clientX, y: event.clientY })
           }}
         >
           {zone.children}
           {zone.overlay}
         </DropdownMenuTrigger>
         <DropdownMenuContent
-          anchor={anchor}
+          anchor={point() ? anchor : undefined}
           class="text-foreground w-max min-w-44"
         >
           <DropdownMenuItem onSelect={upload}>

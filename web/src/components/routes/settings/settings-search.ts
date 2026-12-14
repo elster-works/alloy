@@ -21,7 +21,7 @@ const CATEGORIES = [
   {
     id: "profile",
     label: message("Profile"),
-    description: message("Your avatar, banner, display name, and username."),
+    description: message("Choose how you appear on your profile and clips."),
     keywords: [
       message("Identity"),
       message("Username"),
@@ -35,9 +35,22 @@ const CATEGORIES = [
     id: "account",
     label: message("Account"),
     description: message(
-      "Sign-in methods, sessions, and disabling or deleting your account.",
+      "Manage your preferences, sign-in methods, and sessions.",
     ),
     keywords: [
+      message("Language"),
+      message("Preferences"),
+      message("Clip announcements"),
+      [message("Language"), "locale"],
+      [message("Preferences"), "settings"],
+      [
+        message("Clip announcements"),
+        "announcements",
+        "announce clips",
+        "webhooks",
+        "discord",
+      ],
+      [message("General"), "general"],
       message("Passkeys"),
       message("Recovery key"),
       message("Linked accounts"),
@@ -64,7 +77,7 @@ const CATEGORIES = [
     id: "appearance",
     label: message("Appearance"),
     title: message("Appearance"),
-    description: message("Color scheme, themes, and custom themes."),
+    description: message("Choose a color scheme or create your own theme."),
     keywords: [
       message("Color scheme"),
       message("System"),
@@ -77,7 +90,8 @@ const CATEGORIES = [
       [message("Color scheme"), "color mode", "dark mode", "light mode"],
       [message("Sync across devices"), "other devices"],
       [message("Themes"), "palette"],
-      [message("Create theme"), "accent color", "custom theme"],
+      [message("Create theme"), "custom theme"],
+      [message("Accent color"), "accent color", "theme color"],
       [message("Add theme"), "import"],
       "catppuccin",
       "frappe",
@@ -90,26 +104,6 @@ const CATEGORIES = [
       "rose pine",
       "moon",
       "gruvbox",
-    ],
-  },
-  {
-    id: "general",
-    label: message("General"),
-    title: message("General"),
-    description: message("Language and announcement settings."),
-    keywords: [
-      message("Language"),
-      message("Preferences"),
-      message("Clip announcements"),
-      [message("Language"), "locale"],
-      [message("Preferences"), "settings"],
-      [
-        message("Clip announcements"),
-        "announcements",
-        "announce clips",
-        "webhooks",
-        "discord",
-      ],
     ],
   },
   {
@@ -138,17 +132,14 @@ const CATEGORIES = [
     id: "admin/branding",
     label: message("Branding"),
     title: message("Branding"),
-    description: message("The server's accent color and login backdrop."),
+    description: message("Customize the sign-in page backdrop."),
     keywords: [
-      message("Accent color"),
-      message("Light mode accent"),
-      message("Dark mode accent"),
       message("Login"),
       message("Login backdrop"),
       message("Show the backdrop"),
       message("Blur"),
+      message("Fade"),
       [message("Branding"), "appearance"],
-      [message("Accent color"), "theme color", "server accent"],
       [
         message("Login backdrop"),
         "login page",
@@ -165,11 +156,12 @@ const CATEGORIES = [
     label: message("Authentication"),
     title: message("Authentication"),
     description: message(
-      "Registration, passkeys, browsing access, and single sign-on.",
+      "Control who can register, sign in, and browse clips.",
     ),
     keywords: [
       message("Passkeys"),
       message("Registration"),
+      "browsing access",
       message("Open registrations"),
       message("Require sign-in to browse"),
       message("Single sign-on"),
@@ -184,7 +176,7 @@ const CATEGORIES = [
     id: "admin/upload-limits",
     label: message("Upload limits"),
     description: message(
-      "Screenshot size and resolution, profile images, game artwork, storage quotas, and upload links.",
+      "Set image limits, storage quotas, and upload link lifetimes.",
     ),
     keywords: [
       message("Screenshots"),
@@ -196,6 +188,7 @@ const CATEGORIES = [
       message("Default storage quota (GiB)"),
       message("Upload link lifetime (minutes)"),
       "image limits",
+      "resolution",
       "file size",
       "megapixels",
       [message("Default storage quota (GiB)"), "quota"],
@@ -206,7 +199,7 @@ const CATEGORIES = [
     label: message("Transcoding"),
     title: message("Transcoding"),
     description: message(
-      "Video codec, hardware acceleration, quality, audio, and the rendition ladder for new uploads.",
+      "Choose how Alloy encodes video and audio for playback.",
     ),
     keywords: [
       message("Quality"),
@@ -235,7 +228,7 @@ const CATEGORIES = [
     label: message("Game suggestions"),
     title: message("Game suggestions"),
     description: message(
-      "The classifier that suggests the game of a new upload, and its model.",
+      "Choose the classifier and model used to identify games in clips.",
     ),
     keywords: [
       message("Classifier"),
@@ -250,7 +243,7 @@ const CATEGORIES = [
   {
     id: "admin/users",
     label: message("Users"),
-    description: message("Edit user accounts, roles, and moderation state."),
+    description: message("Manage roles, storage quotas, and account access."),
     keywords: [
       message("Users"),
       message("Role"),
@@ -279,12 +272,13 @@ const CATEGORIES = [
     id: "admin/webhooks",
     label: message("Webhooks"),
     description: message(
-      "Announce published clips to Discord or your own endpoint.",
+      "Send new clips to Discord, Fluxer, or another service.",
     ),
     keywords: [
       message("Clip announcements"),
       message("Signing secret"),
       "discord",
+      "fluxer",
       [message("Clip announcements"), "announcements", "announce clips"],
       [message("Webhooks"), "integrations"],
       [message("Signing secret"), "hmac"],
@@ -322,6 +316,7 @@ export function settingsSearchCategories(locale: Locale = getRuntimeLocale()) {
       labelSearch: normalizeSearch(
         `${label} ${title ?? ""} ${spec.label} ${titleKey}`,
       ),
+      description,
       descriptionSearch: normalizeSearch(`${description} ${spec.description}`),
       keywords: spec.keywords.map((keyword) => indexKeyword(locale, keyword)),
     }

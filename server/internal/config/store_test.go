@@ -184,31 +184,23 @@ func TestPutResetsOmittedFields(t *testing.T) {
 
 func TestPatchKeepsOmittedFields(t *testing.T) {
 	f := newFixture(t)
-	s := f.load(map[string]string{"ALLOY_ACCENT_COLOR_LIGHT": "#111111"})
+	f.setRow("appearance", `{"accentColors":{"dark":"#abcdef"},"loginSplash":{"blurPx":10}}`)
+	s := f.load(nil)
+	if got := f.row("appearance"); got != `{"loginSplash":{"blurPx":10}}` {
+		t.Fatalf("appearance after loading legacy overrides = %s", got)
+	}
 	ctx := context.Background()
 
-	if _, err := s.UpdateAppearance(ctx, decode[AppearanceRequest](t, `{"loginSplash":{"blurPx":10},"accentColors":{"dark":" #ABCDEF "}}`)); err != nil {
-		t.Fatal(err)
-	}
 	cfg, err := s.UpdateAppearance(ctx, decode[AppearanceRequest](t, `{"loginSplash":{"enabled":true}}`))
 	testutil.NoError(t, err)
 	want := Appearance{
-		LoginSplash:  LoginSplash{Enabled: true, BlurPx: 10, DarkenOpacity: 0.8},
-		AccentColors: AccentColors{Light: new("#111111"), Dark: new("#abcdef")},
+		LoginSplash: LoginSplash{Enabled: true, BlurPx: 10, DarkenOpacity: 0.8},
 	}
 	if !reflect.DeepEqual(cfg.Appearance, want) {
 		t.Fatalf("appearance = %+v", cfg.Appearance)
 	}
-	if got := f.row("appearance"); got != `{"accentColors":{"dark":"#abcdef"},"loginSplash":{"blurPx":10,"enabled":true}}` {
+	if got := f.row("appearance"); got != `{"loginSplash":{"blurPx":10,"enabled":true}}` {
 		t.Fatalf("row = %s", got)
-	}
-
-	// null is itself a saved value when the environment sets an accent.
-	if _, err := s.UpdateAppearance(ctx, decode[AppearanceRequest](t, `{"accentColors":{"light":null}}`)); err != nil {
-		t.Fatal(err)
-	}
-	if s.Appearance().AccentColors.Light != nil || !strings.Contains(f.row("appearance"), `"light":null`) {
-		t.Fatalf("light = %v, row = %s", s.Appearance().AccentColors.Light, f.row("appearance"))
 	}
 
 	// An empty body changes nothing.
@@ -792,7 +784,7 @@ func TestSubscribe(t *testing.T) {
 func TestGettersReturnCopies(t *testing.T) {
 	f := newFixture(t)
 	s := f.load(map[string]string{
-		"ALLOY_ACCENT_COLOR_LIGHT": "#111111", "ALLOY_DEFAULT_STORAGE_QUOTA_BYTES": "10", "ALLOY_ML_URL": "http://ml.internal:3003",
+		"ALLOY_DEFAULT_STORAGE_QUOTA_BYTES": "10", "ALLOY_ML_URL": "http://ml.internal:3003",
 	})
 
 	tc := s.Transcoding()
@@ -801,8 +793,6 @@ func TestGettersReturnCopies(t *testing.T) {
 	oidc := s.OIDC()
 	oidc.Scopes[0] = "mutated"
 	oidc.AuthParams["x"] = "y"
-	ap := s.Appearance()
-	*ap.AccentColors.Light = "#000000"
 	lim := s.Limits()
 	*lim.DefaultStorageQuotaBytes = 99
 	gi := s.GameIdentification()
@@ -815,7 +805,7 @@ func TestGettersReturnCopies(t *testing.T) {
 
 	if s.Transcoding().Tiers[0].Height != 1080 || !s.Transcoding().Tiers[0].IsOG() || s.Transcoding().Tiers[1].Height != 720 ||
 		s.OIDC().Scopes[0] != "openid" || len(s.OIDC().AuthParams) != 0 || s.Defaults().OIDC.Scopes[0] != "openid" ||
-		*s.Appearance().AccentColors.Light != "#111111" || *s.Limits().DefaultStorageQuotaBytes != 10 ||
+		*s.Limits().DefaultStorageQuotaBytes != 10 ||
 		*s.GameIdentification().URL != "http://ml.internal:3003" || *s.Defaults().GameIdentification.URL != "http://ml.internal:3003" {
 		t.Fatal("a getter leaked shared state")
 	}
@@ -855,9 +845,10 @@ func TestAdminConfigJSON(t *testing.T) {
 		!reflect.DeepEqual(tiers[1], map[string]any{"height": float64(720), "maxFps": float64(60), "maxrateKbps": float64(5000)}) {
 		t.Errorf("tiers = %v", tiers)
 	}
-	accents := got["appearance"].(map[string]any)["accentColors"].(map[string]any)
-	if v, ok := accents["light"]; !ok || v != nil {
-		t.Errorf("accents = %v", accents)
+	for _, section := range []map[string]any{got, defaults} {
+		if appearance := section["appearance"].(map[string]any); len(appearance) != 1 || appearance["loginSplash"] == nil {
+			t.Errorf("appearance = %v", appearance)
+		}
 	}
 	if v, ok := got["limits"].(map[string]any)["defaultStorageQuotaBytes"]; !ok || v != nil {
 		t.Errorf("limits = %v", got["limits"])
@@ -880,8 +871,8 @@ func TestValidationIssues(t *testing.T) {
 	if paths := issuePaths(t, err); !reflect.DeepEqual(paths, []string{"bannerMaxBytes", "screenshotMaxPixels", "avatarMaxBytes"}) {
 		t.Fatalf("issues = %v", paths)
 	}
-	_, err = s.UpdateAppearance(ctx, decode[AppearanceRequest](t, `{"loginSplash":{"blurPx":49},"accentColors":{"light":"blue"}}`))
-	if paths := issuePaths(t, err); !reflect.DeepEqual(paths, []string{"accentColors.light", "loginSplash.blurPx"}) {
+	_, err = s.UpdateAppearance(ctx, decode[AppearanceRequest](t, `{"loginSplash":{"blurPx":49,"darkenOpacity":2}}`))
+	if paths := issuePaths(t, err); !reflect.DeepEqual(paths, []string{"loginSplash.blurPx", "loginSplash.darkenOpacity"}) {
 		t.Fatalf("issues = %v", paths)
 	}
 	_, err = s.UpdateTranscoding(ctx, decode[TranscodingRequest](t, `{"videoCodec":"vp9","tiers":[]}`), nil)

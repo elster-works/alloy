@@ -260,7 +260,7 @@ test("the desktop supplies the sidebar and settings inside the web shell", async
 
   await page.goto("/settings/desktop")
   await expect(panel).toBeAttached()
-  await page.getByRole("button", { name: "Profile", exact: true }).click()
+  await page.getByRole("button", { name: /Edit profile/ }).click()
   await expect(panel).toHaveCount(0)
   await page.getByRole("button", { name: "Desktop", exact: true }).click()
   await expect(panel).toBeAttached()

@@ -7,12 +7,11 @@ export const ADMIN_MESSAGES = {
   Admin: "Admin",
   Administration: "Administration",
   Advanced: "Erweitert",
-  "Alloy default": "Alloy-Standard",
   "alloy-ml {version}": "alloy-ml {version}",
   "Also read claims from the user info endpoint.":
     "Liest Claims auch vom User-Info-Endpunkt.",
-  "Announce published clips to Discord or your own endpoint.":
-    "Kündige veröffentlichte Clips auf Discord oder deinem eigenen Endpunkt an.",
+  "Send new clips to Discord, Fluxer, or another service.":
+    "Sende neue Clips an Discord, Fluxer oder einen anderen Dienst.",
   "Announces public clips once per webhook. Authors can opt out.":
     "Kündigt öffentliche Clips einmal pro Webhook an. Autoren können das abwählen.",
   "Apple VideoToolbox": "Apple VideoToolbox",
@@ -20,8 +19,6 @@ export const ADMIN_MESSAGES = {
     "Gilt für neue Konten und künftige Upload-Links.",
   "Applies to new uploads, edits, and queued screenshots.":
     "Gilt für neue Uploads, Bearbeitungen und wartende Screenshots.",
-  "Applies to the Alloy theme for everyone on this server.":
-    "Gilt für das Alloy-Theme für alle auf diesem Server.",
   Audio: "Audio",
   "Audio bitrate": "Audio-Bitrate",
   Authentication: "Authentifizierung",
@@ -108,8 +105,8 @@ export const ADMIN_MESSAGES = {
   "Downloading {model}…": "{model} wird heruntergeladen…",
   "Edit game": "Spiel bearbeiten",
   "Edit user": "Nutzer bearbeiten",
-  "Edit user accounts, roles, and moderation state.":
-    "Bearbeite Nutzerkonten, Rollen und Moderationsstatus.",
+  "Manage roles, storage quotas, and account access.":
+    "Verwalte Rollen, Speicherkontingente und Kontozugriff.",
   "Edit webhook": "Webhook bearbeiten",
   Encoding: "Wird kodiert",
   "Encoding {tier} ({index}/{count})": "{tier} wird codiert ({index}/{count})",
@@ -230,8 +227,8 @@ export const ADMIN_MESSAGES = {
   "Register this redirect URI with the provider.":
     "Registriere diese Redirect-URI beim Anbieter.",
   Registration: "Registrierung",
-  "Registration, passkeys, browsing access, and single sign-on.":
-    "Registrierung, Passkeys, Browsing-Zugriff und Single Sign-on.",
+  "Control who can register, sign in, and browse clips.":
+    "Lege fest, wer sich registrieren, anmelden und Clips ansehen kann.",
   "Release date": "Erscheinungsdatum",
   Released: "Veröffentlicht",
   Remove: "Entfernen",
@@ -246,8 +243,8 @@ export const ADMIN_MESSAGES = {
   Scopes: "Scopes",
   "Screenshot resolution (megapixels)": "Screenshot-Auflösung (Megapixel)",
   "Screenshot size (MiB)": "Screenshot-Größe (MiB)",
-  "Screenshot size and resolution, profile images, game artwork, storage quotas, and upload links.":
-    "Screenshot-Größe und -Auflösung, Profilbilder, Spielgrafiken, Speicherkontingente und Upload-Links.",
+  "Set image limits, storage quotas, and upload link lifetimes.":
+    "Lege Bildgrößen, Speicherlimits und die Gültigkeit von Upload-Links fest.",
   "Search games": "Spiele suchen",
   "Send test": "Test senden",
   "Sends clip frames to alloy-ml to suggest the game on upload.":
@@ -286,22 +283,21 @@ export const ADMIN_MESSAGES = {
   "Storage quota (GiB)": "Speicherkontingent (GiB)",
   "Storage quota in GiB for new accounts.":
     "Speicherkontingent in GiB für neue Konten.",
-  "Suggested accents": "Vorgeschlagene Akzente",
   "Sync usernames from the provider on sign-in and lock local edits.":
     "Übernimmt Nutzernamen beim Anmelden vom Anbieter und sperrt lokale Änderungen.",
   "Tag people": "Nutzer markieren",
   "Tagged in clip": "Im Clip getaggt",
   "Test delivered": "Test zugestellt",
-  "The classifier that suggests the game of a new upload, and its model.":
-    "Der Klassifikator, der das Spiel eines neuen Uploads vorschlägt, und sein Modell.",
+  "Choose the classifier and model used to identify games in clips.":
+    "Wähle den Klassifikator und das Modell für die Spielerkennung.",
   "The first account becomes the admin. Enter the setup token from the server log, or the value of ALLOY_SETUP_TOKEN if you set one.":
     "Das erste Konto wird Admin. Gib den Setup-Token aus dem Server-Log ein oder den Wert von ALLOY_SETUP_TOKEN, falls du einen gesetzt hast.",
   "The game and its artwork will be removed. This can't be undone.":
     "Das Spiel und seine Bilder werden gelöscht. Das kann nicht rückgängig gemacht werden.",
   "The selected {backend} encoder isn't available for {codec} on this server.":
     "Der ausgewählte {backend}-Encoder ist für {codec} auf diesem Server nicht verfügbar.",
-  "The server's accent color and login backdrop.":
-    "Akzentfarbe und Login-Hintergrund des Servers.",
+  "Customize the sign-in page backdrop.":
+    "Passe den Hintergrund der Anmeldeseite an.",
   "The {backend} encoder for {codec} failed its test on this server. Pick another backend or check the GPU drivers.":
     "Der {backend}-Encoder für {codec} hat seinen Test auf diesem Server nicht bestanden. Wähle ein anderes Backend oder prüfe die GPU-Treiber.",
   "This ffmpeg build has no {backend} encoder for {codec}. Pick another backend or install jellyfin-ffmpeg.":
@@ -351,8 +347,8 @@ export const ADMIN_MESSAGES = {
   "Verify that you run this server":
     "Bestätige, dass du diesen Server betreibst",
   "Video codec": "Videocodec",
-  "Video codec, hardware acceleration, quality, audio, and the rendition ladder for new uploads.":
-    "Videocodec, Hardware-Beschleunigung, Qualität, Audio und die Qualitätsstufen-Leiter für neue Uploads.",
+  "Choose how Alloy encodes video and audio for playback.":
+    "Lege fest, wie Alloy Video und Audio für die Wiedergabe kodiert.",
   "View on Hugging Face": "Auf Hugging Face ansehen",
   Webhooks: "Webhooks",
   "Your endpoint receives a signed JSON payload.":

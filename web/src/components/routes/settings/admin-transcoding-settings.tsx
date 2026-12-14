@@ -146,7 +146,6 @@ export function TranscodingSettingsContent(props: { config: AdminConfig }) {
                 title={t("Hardware acceleration")}
                 hint={t("Decoding and scaling always run on the CPU.")}
                 id="transcoding-hwaccel"
-                triggerClass="w-full @lg:w-56"
                 value={values().hardwareAcceleration}
                 options={HARDWARE_ACCELERATIONS}
                 getOptionLabel={(accel) => HARDWARE_ACCELERATION_LABELS[accel]}
@@ -208,10 +207,6 @@ export function TranscodingSettingsContent(props: { config: AdminConfig }) {
             validation={validation()}
             setTiers={(update) => setTiers(values().tiers, update)}
           />
-
-          <p class="text-foreground-dim text-xs">
-            {t("Existing clips re-encode in the background.")}
-          </p>
         </SettingsSections>
       </SectionContent>
     </Section>
