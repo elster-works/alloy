@@ -18,7 +18,7 @@ export function DeleteSettingRow(props: {
 }) {
   const [open, setOpen] = createSignal(false)
   return (
-    <SettingRow title={props.label} description={props.description}>
+    <SettingRow stack title={props.label} description={props.description}>
       <ConfirmDeleteDialog
         renderTrigger={(triggerProps) => (
           <Button

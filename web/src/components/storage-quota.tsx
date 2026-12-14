@@ -5,8 +5,8 @@ import type { StorageUsage } from "@/api/schema.gen"
 import { t } from "@/i18n"
 import { formatBytes } from "@/lib/storage-format"
 import { getStorageUsage } from "@/lib/user-queries"
-import { InfoTooltip } from "@/ui/components/info-tooltip"
 import { Progress } from "@/ui/components/progress"
+import { DatabaseIcon } from "@/ui/icons"
 import { cn } from "@/ui/lib/utils"
 
 function quotaColors(ratio: number) {
@@ -64,24 +64,20 @@ function StorageQuotaView(props: QuotaProps & { usage: StorageUsage | null }) {
       <div
         class={cn(
           "flex items-center justify-between",
-          props.compact ? "gap-2" : "gap-4",
+          props.compact ? "gap-2" : "flex-wrap gap-3",
         )}
       >
         <Show
           when={props.compact}
           fallback={
             <>
-              <div class="flex min-w-0 items-center gap-1.5">
-                <div class="text-sm font-medium">{t("Storage")}</div>
-                <InfoTooltip>
-                  {t(
-                    "Source clips count toward your quota. Encoded copies do not.",
-                  )}
-                </InfoTooltip>
+              <div class="flex items-center gap-2 text-base font-medium">
+                <DatabaseIcon class="text-accent size-5" />
+                {t("Storage")}
               </div>
               <div
                 class={cn(
-                  "shrink-0 text-right text-sm tabular-nums transition-colors",
+                  "text-right text-lg font-semibold tabular-nums transition-colors",
                   meter().text,
                 )}
               >
@@ -103,11 +99,19 @@ function StorageQuotaView(props: QuotaProps & { usage: StorageUsage | null }) {
           </span>
         </Show>
       </div>
-      <Progress
-        value={meter().pct}
-        indicatorClassName={meter().indicator}
-        aria-label={t("Storage")}
-      />
+      <Show when={props.compact || props.usage?.quotaBytes != null}>
+        <Progress
+          class={props.compact ? undefined : "[&>div]:h-2"}
+          value={meter().pct}
+          indicatorClassName={meter().indicator}
+          aria-label={t("Storage")}
+        />
+      </Show>
+      <Show when={!props.compact}>
+        <p class="text-foreground-dim text-sm leading-5">
+          {t("Source clips count toward your quota. Encoded copies do not.")}
+        </p>
+      </Show>
     </div>
   )
 }

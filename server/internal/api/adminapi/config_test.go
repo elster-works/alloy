@@ -155,11 +155,9 @@ func TestUpdateAdminAppearanceConfig(t *testing.T) {
 	path := "/api/v1/admin/config/appearance"
 
 	cfg := adminConfig(t, f.admin.Do(http.MethodPatch, path, spectest.Request(t, op, map[string]any{
-		"loginSplash":  map[string]any{"blurPx": 12},
-		"accentColors": map[string]any{"light": " #ABCDEF "},
+		"loginSplash": map[string]any{"blurPx": 12},
 	})), op)
-	if cfg.Appearance.LoginSplash.BlurPx != 12 || cfg.Appearance.AccentColors.Light == nil ||
-		*cfg.Appearance.AccentColors.Light != "#abcdef" {
+	if cfg.Appearance.LoginSplash.BlurPx != 12 {
 		t.Errorf("appearance %+v", cfg.Appearance)
 	}
 	adminConfig(t, f.admin.Do(http.MethodPatch, path, map[string]any{}), op)

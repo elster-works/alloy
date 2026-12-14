@@ -77,7 +77,7 @@ function useSaveBarState(compact: boolean) {
         <div
           class={cn(
             "flex min-w-0 items-center gap-3",
-            !compact && "min-h-14 px-10 py-3",
+            !compact && "min-h-14 px-6 lg:px-10 py-3",
             flashing() && "animate-attention-shake",
           )}
         >
@@ -191,7 +191,7 @@ export function SettingsSaveFooter() {
         <Show when={detail()}>
           <p
             role="alert"
-            class="border-destructive/30 bg-danger-soft text-destructive border-b px-10 py-2.5 text-sm leading-snug"
+            class="border-destructive/30 bg-danger-soft text-destructive border-b px-6 py-2.5 text-sm leading-snug lg:px-10"
           >
             {detail()}
           </p>

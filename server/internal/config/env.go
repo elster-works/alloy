@@ -54,8 +54,6 @@ var envSettings = []envSetting{
 	{"ALLOY_OIDC_QUOTA_CLAIM", SectionOIDC, "quotaClaim", text(func(v *Values) *string { return &v.OIDC.QuotaClaim })},
 	{"ALLOY_OIDC_ROLE_CLAIM", SectionOIDC, "roleClaim", text(func(v *Values) *string { return &v.OIDC.RoleClaim })},
 
-	{"ALLOY_ACCENT_COLOR_LIGHT", SectionAppearance, "accentColors.light", hexColor(func(v *Values) **string { return &v.Appearance.AccentColors.Light })},
-	{"ALLOY_ACCENT_COLOR_DARK", SectionAppearance, "accentColors.dark", hexColor(func(v *Values) **string { return &v.Appearance.AccentColors.Dark })},
 	{"ALLOY_LOGIN_SPLASH_ENABLED", SectionAppearance, "loginSplash.enabled", boolean(func(v *Values) *bool { return &v.Appearance.LoginSplash.Enabled })},
 	{"ALLOY_LOGIN_SPLASH_BLUR_PX", SectionAppearance, "loginSplash.blurPx", decimal(func(v *Values) *float64 { return &v.Appearance.LoginSplash.BlurPx })},
 	{"ALLOY_LOGIN_SPLASH_DARKEN_OPACITY", SectionAppearance, "loginSplash.darkenOpacity", decimal(func(v *Values) *float64 { return &v.Appearance.LoginSplash.DarkenOpacity })},
@@ -138,19 +136,6 @@ func decimal(field func(*Values) *float64) func(*Values, string) error {
 			return errors.New("Expected a number")
 		}
 		*field(v) = value
-		return nil
-	}
-}
-
-// hexColor accepts a color with or without the leading # in any case and
-// stores it lowercase; the section rules then check the #rrggbb shape.
-func hexColor(field func(*Values) **string) func(*Values, string) error {
-	return func(v *Values, raw string) error {
-		value := strings.ToLower(raw)
-		if !strings.HasPrefix(value, "#") {
-			value = "#" + value
-		}
-		*field(v) = &value
 		return nil
 	}
 }

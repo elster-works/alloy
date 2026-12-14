@@ -1,6 +1,11 @@
 import type { TranslationCatalog } from "../catalog"
 
 export const SETTINGS_MESSAGES = {
+  "Add a game to organize clips and choose its artwork.":
+    "Füge ein Spiel hinzu, um Clips zuzuordnen und Bilder auszuwählen.",
+  "Profile preview": "Profilvorschau",
+  "Avatar and banner changes are saved immediately.":
+    "Änderungen an Avatar und Banner werden sofort gespeichert.",
   '"{value}" isn\'t a color.': "„{value}“ ist keine Farbe.",
   "A theme can have at most {max} variants.":
     "Ein Theme kann höchstens {max} Varianten haben.",
@@ -34,8 +39,8 @@ export const SETTINGS_MESSAGES = {
   "Close settings": "Einstellungen schließen",
   Collapse: "Einklappen",
   "Color scheme": "Farbschema",
-  "Color scheme, themes, and custom themes.":
-    "Farbschema, Themes und eigene Themes.",
+  "Choose a color scheme or create your own theme.":
+    "Wähle ein Farbschema oder erstelle dein eigenes Theme.",
   Colors: "Farben",
   "Colors you leave out are derived from the background and accent.":
     "Fehlende Farben werden aus Hintergrund und Akzent abgeleitet.",
@@ -48,7 +53,6 @@ export const SETTINGS_MESSAGES = {
   "Create theme": "Theme erstellen",
   Danger: "Gefahr",
   Dark: "Dunkel",
-  "Dark mode accent": "Akzent im dunklen Modus",
   "Dark variant": "Dunkle Variante",
   "Delete theme": "Theme löschen",
   "Delete theme?": "Theme löschen?",
@@ -80,10 +84,7 @@ export const SETTINGS_MESSAGES = {
   Input: "Eingabe",
   Inspect: "Untersuchen",
   Language: "Sprache",
-  "Language and announcement settings.":
-    "Sprach- und Ankündigungseinstellungen.",
   Light: "Hell",
-  "Light mode accent": "Akzent im hellen Modus",
   "Light variant": "Helle Variante",
   Live: "Live",
   "Muted text": "Gedämpfter Text",

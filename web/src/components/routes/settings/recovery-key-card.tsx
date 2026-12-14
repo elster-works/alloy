@@ -27,6 +27,8 @@ import { FieldError } from "@/ui/components/field"
 import { List, ListItem } from "@/ui/components/list"
 import { KeySquareIcon, RefreshCwIcon } from "@/ui/icons"
 
+import { SettingsEmpty } from "./settings-empty"
+
 const getMyRecoveryKey = query(() => api.getMyRecoveryKey(), "myRecoveryKey")
 
 function RecoveryKeySubsection(props: {
@@ -122,7 +124,11 @@ function RecoveryKeyStatus() {
       <Show
         when={createdAt()}
         fallback={
-          <p class="text-foreground-dim text-xs">{t("No recovery key yet.")}</p>
+          <SettingsEmpty
+            compact
+            icon={KeySquareIcon}
+            title={t("No recovery key yet.")}
+          />
         }
       >
         {(date) => (

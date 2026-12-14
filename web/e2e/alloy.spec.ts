@@ -23,6 +23,29 @@ test.beforeEach(async ({ context, baseURL }) => {
   ])
 })
 
+test("jump between transcoding sections without scrolling the settings shell", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1042, height: 640 })
+  await page.emulateMedia({ reducedMotion: "reduce" })
+  await page.goto("/settings/admin/transcoding")
+  const menu = page.getByRole("navigation", { name: "Settings" })
+  const close = page.getByRole("button", { name: "Close settings" })
+  const search = page.getByRole("searchbox", { name: "Search settings" })
+  await expect(close).toBeInViewport({ ratio: 1 })
+  const header = await close.boundingBox()
+  for (const name of ["Rendition ladder", "Audio", "Codec & encoding"]) {
+    const link = menu.getByRole("button", { name, exact: true })
+    await link.click()
+    await expect(link).toHaveAttribute("aria-current", "location")
+    await expect(
+      page.getByRole("heading", { name, exact: true }),
+    ).toBeInViewport({ ratio: 1 })
+    await expect(search).toBeInViewport({ ratio: 1 })
+    expect(await close.boundingBox()).toEqual(header)
+  }
+})
+
 test("keep a sign-in provider draft across immediate registration changes", async ({
   page,
 }) => {

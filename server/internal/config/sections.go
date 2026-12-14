@@ -108,24 +108,9 @@ type LoginSplash struct {
 	DarkenOpacity float64 `json:"darkenOpacity"`
 }
 
-// AccentColors holds a lowercase #rrggbb accent per appearance; nil keeps
-// Alloy's own and encodes as null.
-type AccentColors struct {
-	Light *string `json:"light"`
-	Dark  *string `json:"dark"`
-}
-
 // Appearance is the server-wide appearance.
 type Appearance struct {
-	LoginSplash  LoginSplash  `json:"loginSplash"`
-	AccentColors AccentColors `json:"accentColors"`
-}
-
-// Clone returns a deep copy.
-func (a Appearance) Clone() Appearance {
-	a.AccentColors.Light = clonePtr(a.AccentColors.Light)
-	a.AccentColors.Dark = clonePtr(a.AccentColors.Dark)
-	return a
+	LoginSplash LoginSplash `json:"loginSplash"`
 }
 
 // Video codecs and hardware accelerations the encoder supports.
@@ -290,7 +275,7 @@ func (values *Values) setSection(resolved sectionValue) {
 	case *OIDC:
 		values.OIDC = v.Clone()
 	case *Appearance:
-		values.Appearance = v.Clone()
+		values.Appearance = *v
 	case *Transcoding:
 		values.Transcoding = v.Clone()
 	case *UploadLimits:
@@ -305,7 +290,6 @@ func (values *Values) setSection(resolved sectionValue) {
 // Clone returns a deep copy.
 func (v Values) Clone() Values {
 	v.OIDC = v.OIDC.Clone()
-	v.Appearance = v.Appearance.Clone()
 	v.Transcoding = v.Transcoding.Clone()
 	v.Limits = v.Limits.Clone()
 	v.GameIdentification = v.GameIdentification.Clone()

@@ -92,20 +92,10 @@ func (o *OIDC) normalizeAndValidate(is *issues) {
 		"Provide an issuer URL, or an authorization URL and token URL plus a user info URL unless fetching user info is off.")
 }
 
-var hexColorPattern = regexp.MustCompile(`^#[0-9a-f]{6}$`)
-
 func (a *Appearance) normalizeAndValidate(is *issues) {
 	s := a.LoginSplash
 	is.check(s.BlurPx >= 0 && s.BlurPx <= 48, "loginSplash.blurPx", "Must be between 0 and 48")
 	is.check(s.DarkenOpacity >= 0 && s.DarkenOpacity <= 1, "loginSplash.darkenOpacity", "Must be between 0 and 1")
-	for _, accent := range []struct {
-		path  string
-		value *string
-	}{{"accentColors.light", a.AccentColors.Light}, {"accentColors.dark", a.AccentColors.Dark}} {
-		if accent.value != nil {
-			is.check(hexColorPattern.MatchString(*accent.value), accent.path, "Expected a lowercase #rrggbb color")
-		}
-	}
 }
 
 func isCodec(codec string) bool {

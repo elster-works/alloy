@@ -164,14 +164,14 @@ export function OidcSettings(props: { config: AdminConfig }) {
           <ToggleRow title={t("Enabled")} {...toggle("enabled")} />
           <ToggleRow
             title={t("Create accounts")}
-            hint={t(
+            description={t(
               "Create an account on first sign-in. When off, only linked accounts can sign in.",
             )}
             {...toggle("allowSignUp")}
           />
           <ToggleRow
             title={t("Manage usernames")}
-            hint={t(
+            description={t(
               "Sync usernames from the provider on sign-in and lock local edits.",
             )}
             {...toggle("manageUsernames")}

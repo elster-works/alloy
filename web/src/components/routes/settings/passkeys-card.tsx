@@ -31,11 +31,14 @@ import { Field, FieldLabel } from "@/ui/components/field"
 import { List, ListItem } from "@/ui/components/list"
 import {
   CircleAlertIcon,
+  KeyRoundIcon,
   PencilIcon,
   PlusIcon,
   SaveIcon,
   Trash2Icon,
 } from "@/ui/icons"
+
+import { SettingsEmpty } from "./settings-empty"
 
 /**
  * Applies a successful passkey write to the shown list. The owner refetches
@@ -59,7 +62,11 @@ export function PasskeysCard(props: {
       <Show
         when={props.passkeys.length > 0}
         fallback={
-          <p class="text-foreground-dim text-xs">{t("No passkeys yet.")}</p>
+          <SettingsEmpty
+            compact
+            icon={KeyRoundIcon}
+            title={t("No passkeys yet.")}
+          />
         }
       >
         <List>

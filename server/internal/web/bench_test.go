@@ -65,9 +65,8 @@ func realisticWeb(b *testing.B) *Web {
 		PublicAuthConfig: func() identity.PublicAuthConfig {
 			return identity.PublicAuthConfig{
 				OpenRegistrations: true, PasskeyEnabled: true,
-				OIDC:         &identity.PublicOIDCConfig{DisplayName: "Authentik", AllowSignUp: true},
-				LoginSplash:  config.LoginSplash{Enabled: true, BlurPx: 8, DarkenOpacity: 0.4},
-				AccentColors: config.AccentColors{Light: new("#654abb")},
+				OIDC:        &identity.PublicOIDCConfig{DisplayName: "Authentik", AllowSignUp: true},
+				LoginSplash: config.LoginSplash{Enabled: true, BlurPx: 8, DarkenOpacity: 0.4},
 			}
 		},
 		Sessions: &fakeSessions{},

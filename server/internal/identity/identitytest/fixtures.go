@@ -66,7 +66,7 @@ func (s *Settings) OIDCUsable() bool {
 }
 func (s *Settings) OIDC() config.OIDC             { return s.current().OIDC.Clone() }
 func (s *Settings) OIDCClientSecret() string      { return s.current().Secret }
-func (s *Settings) Appearance() config.Appearance { return s.current().Appearance.Clone() }
+func (s *Settings) Appearance() config.Appearance { return s.current().Appearance }
 func (s *Settings) Limits() config.Limits {
 	return config.Limits{DefaultStorageQuotaBytes: s.current().DefaultQuota, UploadTTLSec: 900}
 }

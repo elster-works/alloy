@@ -42,6 +42,7 @@ export function DangerZoneCard() {
   return (
     <SettingRows>
       <SettingRow
+        stack
         title={disabled() ? t("Reactivate account") : t("Disable account")}
         description={
           disabled()

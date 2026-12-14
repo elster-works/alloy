@@ -190,9 +190,6 @@ export function GameIdentificationSettingsContent(props: {
           <SettingsSubsection
             id="classifier"
             title={t("Classifier")}
-            hint={t(
-              "Sends clip frames to alloy-ml to suggest the game on upload.",
-            )}
             action={
               <SettingsServiceStatus
                 badge={classifierBadge(classifier.status())}
@@ -208,6 +205,9 @@ export function GameIdentificationSettingsContent(props: {
             <SettingRows>
               <ToggleRow
                 title={t("Enabled")}
+                description={t(
+                  "Sends clip frames to alloy-ml to suggest the game on upload.",
+                )}
                 checked={draft().enabled}
                 onCheckedChange={(enabled) => setValue("enabled", enabled)}
               />
@@ -335,7 +335,7 @@ function FieldRow(props: {
   return (
     <SettingRow
       title={props.title}
-      hint={props.hint}
+      description={props.hint}
       htmlFor={props.id}
       align={props.error ? "start" : "center"}
       stack
@@ -413,9 +413,13 @@ function ClassifierStatusAlert(props: {
         {(status) => (
           <>
             <Show when={status().state === "downloading"}>
-              <Callout tone="info" role="status" class="text-xs">
-                <Loader2Icon class="text-info animate-spin" />
-                <span class="animate-text-shimmer font-medium">
+              <Callout
+                tone="info"
+                role="status"
+                class="items-center gap-2.5 text-sm leading-5 [&>svg]:mt-0"
+              >
+                <Loader2Icon class="text-info motion-safe:animate-spin" />
+                <span class="min-w-0 font-medium [overflow-wrap:anywhere]">
                   {t("Downloading {model}…", { model: status().model })}
                 </span>
               </Callout>
@@ -460,10 +464,12 @@ function readyDetail(status: GameIdentificationStatus): string {
 function StatusText(props: { title: JSX.Element; message?: string | null }) {
   return (
     <div class="flex min-w-0 flex-col gap-0.5">
-      <p class="text-foreground font-medium break-words">{props.title}</p>
+      <p class="text-foreground font-medium [overflow-wrap:anywhere]">
+        {props.title}
+      </p>
       <Show when={props.message}>
         {(message) => (
-          <p class="text-foreground-muted text-2xs font-mono break-words">
+          <p class="text-foreground-muted font-mono text-xs [overflow-wrap:anywhere]">
             {message()}
           </p>
         )}

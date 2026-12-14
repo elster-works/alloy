@@ -42,7 +42,6 @@ import {
   MonitorIcon,
   PaintbrushIcon,
   PaletteIcon,
-  Settings2Icon,
   ShieldUserIcon,
   SparklesIcon,
   UserIcon,
@@ -64,7 +63,7 @@ export interface SettingsCategory extends SettingsSearchCategory {
 }
 
 export const SETTINGS_GROUPS: { id: SettingsGroup; label: string }[] = [
-  { id: "account", label: t("Settings") },
+  { id: "account", label: t("Personal") },
   { id: "admin", label: t("Administration") },
 ]
 
@@ -106,6 +105,7 @@ function ProfilePanel() {
 function AccountPanel() {
   return (
     <SettingsSections>
+      <AccountPreferences />
       <SecuritySettings />
       <SessionsCard />
       <SettingsSubsection id="danger-zone" title={t("Danger zone")}>
@@ -119,7 +119,7 @@ function StoragePanel() {
   return (
     <SettingsSections>
       <SettingsSubsection id="storage" title={t("Storage")} titleHidden>
-        <StorageQuota class="py-0" />
+        <StorageQuota class="border-border bg-surface rounded-xl border p-5" />
       </SettingsSubsection>
       <SettingsSubsection id="clips" title={t("Clips")}>
         <ClipDataCard />
@@ -136,7 +136,7 @@ function AppearancePanel() {
   )
 }
 
-function GeneralPanel() {
+function AccountPreferences() {
   const [locale, setLocale] = createSignal<Locale>(getClientLocale())
 
   function changeLocale(nextLocale: Locale) {
@@ -147,23 +147,21 @@ function GeneralPanel() {
   }
 
   return (
-    <SettingsSections>
-      <SettingsSubsection id="preferences" title={t("Preferences")}>
-        <SettingRows>
-          <ChoiceRow
-            title={t("Language")}
-            id="locale"
-            triggerClass="w-40"
-            stack={false}
-            value={locale()}
-            options={SUPPORTED_LOCALES}
-            getOptionLabel={(option) => LOCALE_LABELS[option]}
-            onChange={changeLocale}
-          />
-          <ClipAnnouncementRow />
-        </SettingRows>
-      </SettingsSubsection>
-    </SettingsSections>
+    <SettingsSubsection id="preferences" title={t("Preferences")}>
+      <SettingRows>
+        <ChoiceRow
+          title={t("Language")}
+          id="locale"
+          triggerClass="w-40"
+          stack={false}
+          value={locale()}
+          options={SUPPORTED_LOCALES}
+          getOptionLabel={(option) => LOCALE_LABELS[option]}
+          onChange={changeLocale}
+        />
+        <ClipAnnouncementRow />
+      </SettingRows>
+    </SettingsSubsection>
   )
 }
 
@@ -171,7 +169,6 @@ const CATEGORY_PANELS = {
   profile: { icon: UserIcon, Panel: ProfilePanel },
   account: { icon: ShieldUserIcon, Panel: AccountPanel },
   appearance: { icon: PaletteIcon, Panel: AppearancePanel },
-  general: { icon: Settings2Icon, Panel: GeneralPanel },
   storage: { icon: DatabaseIcon, Panel: StoragePanel },
   desktop: {
     icon: MonitorIcon,

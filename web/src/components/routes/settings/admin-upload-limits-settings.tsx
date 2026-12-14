@@ -97,7 +97,7 @@ export function UploadLimitsSettingsContent(props: { config: AdminConfig }) {
             return (
               <SettingRow
                 title={t(field.label)}
-                hint={field.hint ? t(field.hint) : undefined}
+                description={field.hint ? t(field.hint) : undefined}
                 htmlFor={key}
               >
                 <Input
@@ -110,7 +110,7 @@ export function UploadLimitsSettingsContent(props: { config: AdminConfig }) {
                   value={values()[key]}
                   disabled={saving()}
                   aria-invalid={invalid() ? "true" : undefined}
-                  class="w-32"
+                  class="w-24 text-right tabular-nums sm:w-36"
                   onInput={(event) => setValue(key, event.currentTarget.value)}
                 />
               </SettingRow>
@@ -209,7 +209,7 @@ function StorageLimitsSettings(props: { config: AdminConfig }) {
       <SettingRows>
         <SettingRow
           title={t("Default storage quota (GiB)")}
-          hint={t(
+          description={t(
             "Starting quota for new accounts. Leave empty for unlimited.",
           )}
           htmlFor="default-storage-quota"
@@ -223,13 +223,13 @@ function StorageLimitsSettings(props: { config: AdminConfig }) {
             value={values().quotaGib}
             placeholder={t("Unlimited")}
             disabled={saving()}
-            class="w-32"
+            class="w-24 text-right tabular-nums sm:w-36"
             onInput={(event) => setValue("quotaGib", event.currentTarget.value)}
           />
         </SettingRow>
         <SettingRow
           title={t("Upload link lifetime (minutes)")}
-          hint={t("Time before a clip upload link expires.")}
+          description={t("Time before a clip upload link expires.")}
           htmlFor="upload-ttl"
         >
           <Input
@@ -242,7 +242,7 @@ function StorageLimitsSettings(props: { config: AdminConfig }) {
             value={values().uploadTtlMinutes}
             disabled={saving()}
             aria-invalid={valid() ? undefined : "true"}
-            class="w-32"
+            class="w-24 text-right tabular-nums sm:w-36"
             onInput={(event) =>
               setValue("uploadTtlMinutes", event.currentTarget.value)
             }

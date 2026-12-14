@@ -10,20 +10,16 @@ import {
 } from "solid-js"
 
 import { api } from "@/api/client"
-import { ListEmpty } from "@/components/feedback/empty-state"
+import { SettingsEmpty } from "@/components/routes/settings/settings-empty"
 import { t } from "@/i18n"
 import { Button } from "@/ui/components/button"
 import { Card } from "@/ui/components/card"
 import { ConfirmDeleteDialog } from "@/ui/components/confirm-delete-dialog"
 import { GameIcon } from "@/ui/components/game-icon"
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupInput,
-} from "@/ui/components/input-group"
 import { LoadingState } from "@/ui/components/loading-state"
-import { SearchIcon, Trash2Icon } from "@/ui/icons"
+import { Gamepad2Icon, SearchXIcon, Trash2Icon } from "@/ui/icons"
 
+import { AdminCollectionToolbar } from "./admin-collection-toolbar"
 import {
   forgetCreatedAdminGames,
   getAdminGames,
@@ -60,37 +56,41 @@ export function AdminGamesCard() {
 
   return (
     <Loading fallback={<LoadingState variant="panel" />}>
-      <div class="flex flex-col gap-3">
-        <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <span class="text-foreground-muted text-sm tabular-nums">
-            <Errored fallback={null}>{summary()}</Errored>
-          </span>
-          <div class="flex w-full items-center gap-2 sm:w-auto">
-            <InputGroup class="w-full sm:max-w-xs">
-              <InputGroupAddon align="inline-start">
-                <SearchIcon class="text-foreground-muted size-4" />
-              </InputGroupAddon>
-              <InputGroupInput
-                value={search()}
-                onInput={(event) => setSearch(event.currentTarget.value)}
-                placeholder={t("Search games")}
-                aria-label={t("Search games")}
-              />
-            </InputGroup>
-            <GameDialog />
-          </div>
-        </div>
-
+      <div class="flex flex-col gap-4">
         <Errored fallback={adminLoadError(t("Couldn't load games"))}>
           <Show
             when={games().length > 0}
-            fallback={<ListEmpty title={t("No games yet")} />}
+            fallback={
+              <SettingsEmpty
+                icon={Gamepad2Icon}
+                title={t("No games yet")}
+                description={t(
+                  "Add a game to organize clips and choose its artwork.",
+                )}
+              >
+                <GameDialog />
+              </SettingsEmpty>
+            }
           >
+            <AdminCollectionToolbar
+              count={summary()}
+              label={t("Search games")}
+              search={search()}
+              onSearch={setSearch}
+            >
+              <GameDialog />
+            </AdminCollectionToolbar>
             <Show
               when={filteredGames().length > 0}
-              fallback={<ListEmpty title={t("No games found")} />}
+              fallback={
+                <SettingsEmpty icon={SearchXIcon} title={t("No games found")}>
+                  <Button variant="secondary" onClick={() => setSearch("")}>
+                    {t("Clear search")}
+                  </Button>
+                </SettingsEmpty>
+              }
             >
-              <div class="grid grid-cols-[repeat(auto-fill,minmax(min(100%,360px),1fr))] gap-3">
+              <div class="border-border bg-surface divide-border flex flex-col divide-y overflow-hidden rounded-xl border">
                 <For each={filteredGames()} keyed={(game) => game.id}>
                   {(game) => <AdminGameCard game={game()} />}
                 </For>
@@ -105,8 +105,8 @@ export function AdminGamesCard() {
 
 function AdminGameCard(props: { game: AdminGameRow }) {
   return (
-    <Card class="flex-row items-center gap-4 p-4">
-      <div class="flex h-16 w-20 shrink-0 items-center justify-center">
+    <div class="flex items-center gap-3 px-4 py-3">
+      <div class="bg-surface-raised flex size-12 shrink-0 items-center justify-center rounded-lg p-1">
         <GameIcon
           src={props.game.logoUrl ?? props.game.iconUrl}
           name={props.game.name}
@@ -129,7 +129,7 @@ function AdminGameCard(props: { game: AdminGameRow }) {
         </div>
       </div>
       <GameActions game={props.game} />
-    </Card>
+    </div>
   )
 }
 
