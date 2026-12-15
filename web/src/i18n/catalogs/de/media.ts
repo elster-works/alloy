@@ -206,6 +206,7 @@ export const MEDIA_MESSAGES = {
   "Rotated image dimensions are too large":
     "Die Abmessungen des gedrehten Bildes sind zu groß",
   Rotation: "Drehung",
+  "Save as draft": "Als Entwurf speichern",
   "Save trim": "Zuschnitt speichern",
   Screenshot: "Screenshot",
   "Screenshot exceeds {limit}": "Der Screenshot ist größer als {limit}",

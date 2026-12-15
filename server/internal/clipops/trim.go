@@ -114,7 +114,7 @@ func (s *Service) Trim(ctx context.Context, viewer *auth.User, clipID string, re
 		// also excludes a first-ingest run that is already ready but still
 		// encoding its ladder, whose commit would clobber this trim.
 		tag, err := tx.Exec(ctx, `
-			update clip set trim_start_ms = $4, trim_end_ms = $5, status = 'processing',
+			update clip set trim_start_ms = $4, trim_end_ms = $5, status = 'processing', defer_renditions = false,
 				thumb_key = case when $6 then null else thumb_key end,
 				thumb_blur_hash = case when $6 then null else thumb_blur_hash end,
 				thumb_time_ms = case when $6 then null else thumb_time_ms end,

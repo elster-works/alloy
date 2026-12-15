@@ -8250,6 +8250,14 @@ components:
             row before the server answers. Lowercased by the server. If a
             clip with this id already exists (anyone's), the call fails with
             `409 clip_id_conflict`. Omitted: the server generates the id.
+        deferRenditions:
+          type: boolean
+          description: |
+            Set to true for an untrimmed private video to prepare the original,
+            poster and audio waveform now and encode quality tiers on the first
+            trim or change to public or unlisted. Other media and visibility
+            settings reject true. Omit for normal processing.
+            Uploads with the upload_draft scope always defer eligible videos.
         dedupKey:
           type: string
           minLength: 1

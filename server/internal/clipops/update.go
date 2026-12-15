@@ -32,6 +32,7 @@ func (s *Service) Update(ctx context.Context, viewer *auth.User, clipID string, 
 
 	// Stamp the first publication under the update's row lock: a processing
 	// clip can become ready after loadMutable. Re-publishing keeps its place.
+	var queued bool
 	claimed, err := db.TxValue(ctx, s.Pool, func(tx pgx.Tx) (int, error) {
 		tag, err := tx.Exec(ctx, `
 			update clip set updated_at = now(),
@@ -49,6 +50,24 @@ func (s *Service) Update(ctx context.Context, viewer *auth.User, clipID string, 
 		}
 		if tag.RowsAffected() == 0 {
 			return 0, httpx.NotFound()
+		}
+		if u.Privacy != nil && *u.Privacy != clips.PrivacyPrivate {
+			// Consume the deferral once under the metadata update's lock.
+			// Finalize will queue pending uploads. A running ingest needs a
+			// new request ID so its source-only commit cannot settle this work.
+			var needsRequest bool
+			err := tx.QueryRow(ctx, `update clip set defer_renditions = false
+				where id = $1 and defer_renditions
+				returning status = 'ready' or encode_run_id is not null`, clipID).Scan(&needsRequest)
+			if err != nil && !db.IsNoRows(err) {
+				return 0, fmt.Errorf("release deferred renditions: %w", err)
+			}
+			if needsRequest {
+				queued, err = clips.RequestMedia(ctx, tx, clipID, clips.MediaOptions{})
+				if err != nil {
+					return 0, err
+				}
+			}
 		}
 		if req.MentionedUserIDs.Set {
 			if _, err := tx.Exec(ctx, `delete from clip_mention where clip_id = $1`, clipID); err != nil {
@@ -70,6 +89,9 @@ func (s *Service) Update(ctx context.Context, viewer *auth.User, clipID string, 
 	})
 	if err != nil {
 		return nil, err
+	}
+	if queued {
+		s.Media.Wake()
 	}
 	s.Webhooks.WakeClaimedClipPublishedDeliveries(claimed)
 	return s.updatedClip(ctx, row.AuthorID, clipID)

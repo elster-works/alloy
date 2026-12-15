@@ -20,6 +20,17 @@ func (c *Claim) isImage() bool {
 	return c.Row.SourceContentType != nil && strings.HasPrefix(*c.Row.SourceContentType, "image/")
 }
 
+const sourceOnlyFingerprint = "source-only"
+
+// Source-only drafts have no settings-dependent outputs. Their fingerprint
+// stays current across ladder changes but never matches a full encode.
+func (c *Claim) fingerprint(settings media.Settings, facts media.FingerprintFacts) string {
+	if c.DeferRenditions {
+		return sourceOnlyFingerprint
+	}
+	return media.EncodeFingerprint(settings, facts)
+}
+
 // actionFor decides between a full run, a thumbnail backfill, nothing
 // (the committed media already matches the settings) and quarantine (the
 // same encode already failed in this or a later retry generation).
@@ -27,7 +38,7 @@ func actionFor(c *Claim, snap *snapshot) action {
 	if c.isImage() || c.Force || c.Status != "ready" || c.Facts == nil {
 		return actionFull
 	}
-	expected := media.EncodeFingerprint(snap.settings, *c.Facts)
+	expected := c.fingerprint(snap.settings, *c.Facts)
 	failedGeneration := 0
 	if c.EncodeFailedGeneration != nil {
 		failedGeneration = *c.EncodeFailedGeneration

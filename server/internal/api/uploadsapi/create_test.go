@@ -171,6 +171,35 @@ func TestCreateClip(t *testing.T) {
 	})
 }
 
+func TestWebDraft(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	_, c := f.NewUser(testutil.UserOptions{})
+	body := videoBody(10)
+	body["privacy"] = "private"
+	body["deferRenditions"] = true
+	id := createOK(t, c, body)
+	if !testutil.Value[bool](t, f.Pool, `select defer_renditions and privacy = 'private' from clip where id = $1`, id) {
+		t.Fatal("web draft was not staged privately")
+	}
+
+	for _, invalid := range []createBody{
+		{"privacy": "public"},
+		{"privacy": "unlisted"},
+		{"contentType": "image/png"},
+		{"trimStartMs": 100, "trimEndMs": 1500},
+		{"deferRenditions": nil},
+	} {
+		request := videoBody(10)
+		request["privacy"] = "private"
+		request["deferRenditions"] = true
+		for field, value := range invalid {
+			request[field] = value
+		}
+		spectest.Check(t, create(t, c, request).Expect(t, http.StatusBadRequest), "createClip")
+	}
+}
+
 func TestCreateClipQuota(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -269,6 +298,9 @@ func TestCreateClipDedupAndResume(t *testing.T) {
 
 	var first createResp
 	spectest.Check(t, create(t, c, body).Expect(t, http.StatusCreated), "createClip").JSON(t, &first)
+	if testutil.Value[bool](t, f.Pool, `select defer_renditions from clip where id = $1`, first.ClipID) {
+		t.Fatal("private web upload deferred renditions")
+	}
 	if first.Status != "pending" || first.Ticket == nil || len(first.Ticket.UploadedParts) != 0 {
 		t.Fatalf("unexpected fresh create: %+v", first)
 	}
@@ -388,6 +420,20 @@ func TestUploadDraftDeviceToken(t *testing.T) {
 	}).Expect(t, http.StatusCreated), "createClip").JSON(t, &created)
 	if got := testutil.Value[string](t, f.Pool, `select privacy from clip where id = $1`, created.ClipID); got != "private" {
 		t.Fatalf("privacy = %q, want private", got)
+	}
+
+	if !testutil.Value[bool](t, f.Pool, `select defer_renditions from clip where id = $1`, created.ClipID) {
+		t.Fatal("device draft did not defer renditions")
+	}
+
+	for _, body := range []createBody{
+		{"contentType": "video/mp4", "sizeBytes": 10, "title": "Cut", "trimStartMs": 100, "trimEndMs": 1500},
+		{"contentType": "image/png", "sizeBytes": 10, "title": "Screenshot"},
+	} {
+		id := createOK(t, &device, body)
+		if testutil.Value[bool](t, f.Pool, `select defer_renditions from clip where id = $1`, id) {
+			t.Fatalf("unexpected deferral for %v", body)
+		}
 	}
 
 	device.Do("PUT", "/api/v1/clips/"+created.ClipID+"/upload/parts/1", bytes.NewReader(bytes.Repeat([]byte{1}, 10)), "Content-Type", "application/octet-stream").Expect(t, http.StatusNoContent)
