@@ -469,3 +469,20 @@ func TestDownloadClip(t *testing.T) {
 	expect(t, gated.Client.Get("/api/v1/clips/"+g.ID+"/media/download"), 401, "downloadClip")
 	expect(t, gated.asOther.Get("/api/v1/clips/"+g.ID+"/media/download"), 200, "downloadClip")
 }
+
+func TestPendingPreviewAccess(t *testing.T) {
+	f := newFixture(t, false)
+	c := f.clip(clipRow{Status: clips.StatusPending, Privacy: clips.PrivacyPrivate, NoSource: true})
+	f.Exec(`insert into upload_ticket(owner_id,target_id,storage_key,content_type,expected_bytes,expires_at,preview_jpeg)
+        values ($1,$2,'test-key','video/mp4',123,now()+interval '1 hour',$3)`, f.author.ID, c.ID, []byte("preview"))
+	path := "/api/v1/clips/" + c.ID + "/media/thumbnail?w=320"
+	expectNotFound(t, f.Client.Get(path), "getClipThumbnail", "Not found")
+	expectNotFound(t, f.asOther.Get(path), "getClipThumbnail", "Not found")
+	res := expect(t, f.asAuthor.Get(path), 200, "getClipThumbnail")
+	if string(res.Body) != "preview" {
+		t.Fatal("wrong preview")
+	}
+	header(t, res, "Cache-Control", "private, no-cache, must-revalidate")
+	header(t, res, "Content-Type", "image/jpeg")
+	expect(t, f.asAuthor.Get(path, "If-None-Match", res.Header.Get("ETag")), 304, "getClipThumbnail")
+}
