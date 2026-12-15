@@ -2,8 +2,7 @@ import type { JSX } from "@solidjs/web"
 import { Show } from "solid-js"
 
 import { t } from "@/i18n"
-import { hasDesktopSlot } from "@/lib/desktop"
-import { currentSession, currentUser } from "@/lib/session"
+import { currentSession } from "@/lib/session"
 import {
   AppSidebar,
   AppSidebarGroup,
@@ -65,13 +64,6 @@ export function HomeSidebar() {
         </AppSidebarNav>
       </Show>
       <AppSidebarGroup class="mt-auto">
-        <Show
-          when={
-            hasDesktopSlot("recording") && currentUser()?.status === "active"
-          }
-        >
-          <div data-alloy-slot="recording" class="min-w-0" />
-        </Show>
         <SidebarUserMenu />
       </AppSidebarGroup>
     </AppSidebar>

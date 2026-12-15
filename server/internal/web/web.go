@@ -150,36 +150,31 @@ func publicPage(path string) bool {
 
 func (h *Web) serveShell(w http.ResponseWriter, r *http.Request) error {
 	path := r.URL.Path
-	// The gate and the device-only media policy share a session lookup.
-	// Requests without a cookie still need no database round trip.
-	session, err := h.sessions.Get(r)
-	if err != nil {
-		return err
-	}
-	active := session != nil && session.User.Active()
 	authConfig := h.publicAuthConfig()
-	gated := !active && authConfig.RequireAuthToBrowse && !publicPage(path)
+	gated := !publicPage(path) && authConfig.RequireAuthToBrowse
 	var head []byte
 	if gated || r.Method != http.MethodHead {
 		head = h.clipHead(r.Context(), path)
 	}
 	if gated && len(head) == 0 {
-		w.Header().Set("Location", "/login")
-		w.WriteHeader(http.StatusFound)
-		return nil
+		session, err := h.sessions.Get(r)
+		if err != nil {
+			return err
+		}
+		if session == nil || !session.User.Active() {
+			w.Header().Set("Location", "/login")
+			w.WriteHeader(http.StatusFound)
+			return nil
+		}
 	}
 
 	nonce := newNonce()
 	header := w.Header()
 	suffix := cspSuffix
 	header["Cache-Control"] = noCache
-	switch {
-	case path == "/device/authorize":
+	if path == "/device/authorize" {
 		suffix = consentCSPSuffix
 		header.Set("X-Frame-Options", "DENY")
-		header.Set("Cache-Control", "private, no-store")
-	case active && session.Session.ClientKind == "device":
-		suffix = deviceCSPSuffix
 		header.Set("Cache-Control", "private, no-store")
 	}
 	header.Set("Content-Security-Policy", cspPrefix+nonce+suffix)
@@ -242,13 +237,6 @@ var cspPrefix, cspSuffix = func() (string, string) {
 var consentCSPSuffix = strings.NewReplacer(
 	"frame-ancestors 'self'", "frame-ancestors 'none'",
 	"form-action 'self'", "form-action 'self' http://127.0.0.1:*/callback",
-).Replace(cspSuffix)
-
-// The native host authorizes local image and video previews on a random
-// port. Page scripts can still only fetch from the server's own origin.
-var deviceCSPSuffix = strings.NewReplacer(
-	"img-src 'self'", "img-src 'self' http://127.0.0.1:*/thumbnail/ http://127.0.0.1:*/media/",
-	"media-src 'self'", "media-src 'self' http://127.0.0.1:*/media/",
 ).Replace(cspSuffix)
 
 // writeNotFound is the plain-text 404 for paths outside /api.

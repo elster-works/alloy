@@ -10,14 +10,6 @@ administration through a single Go server and the web app it serves.
 
 Alloy is early and under active development. Expect sharp edges.
 
-## Desktop app
-
-The [desktop recording client](https://github.com/zekurio/alloy-desktop) is a
-work in progress. It loads your server's web app, adds recording controls and
-local captures to the Library, and authenticates through browser approval
-(revocable under **Settings → Account → Sessions**). You can also upload clips
-and screenshots directly in a browser without it.
-
 ## Server
 
 > [!NOTE]

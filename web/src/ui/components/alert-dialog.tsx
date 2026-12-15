@@ -29,7 +29,7 @@ function AlertDialogContent(
       <AlertDialogContentPrimitive
         {...styledProps(
           props,
-          "fixed top-1/2 left-1/2 z-50 grid w-full -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl border border-border/80 bg-popover p-4 text-popover-foreground shadow-[0_24px_80px_-16px_rgba(0,0,0,0.8)] outline-none max-w-xs sm:max-w-sm",
+          "fixed top-1/2 left-1/2 z-50 grid w-full -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl border border-border dark:border-border/80 bg-popover p-4 text-popover-foreground shadow-lg dark:shadow-[0_24px_80px_-16px_rgba(0,0,0,0.8)] outline-none max-w-xs sm:max-w-sm",
           "transition-[opacity,scale] data-starting-style:scale-95 data-starting-style:opacity-0 data-ending-style:scale-95 data-ending-style:opacity-0",
           DIALOG_MOTION_CLASS_NAME,
         )}

@@ -681,31 +681,22 @@ func TestCompileShell(t *testing.T) {
 
 func TestDeviceContentPolicies(t *testing.T) {
 	f := newFixture(t)
-	for _, tc := range []struct {
-		path, kind, status string
-		consent, media     bool
-	}{
-		{"/device/authorize", "web", "active", true, false},
-		{"/device/authorize", "device", "active", true, false},
-		{"/login", "web", "active", false, false},
-		{"/library", "web", "active", false, false},
-		{"/library", "device", "disabled", false, false},
-		{"/", "device", "active", false, true},
-	} {
-		f.sessions.data = &auth.SessionData{User: auth.User{Status: tc.status}, Session: auth.Session{ClientKind: tc.kind}}
-		r := f.do(t, "GET", tc.path)
-		csp := r.header.Get("Content-Security-Policy")
-		if strings.Contains(csp, "http://127.0.0.1:*/callback") != tc.consent ||
-			strings.Contains(csp, "frame-ancestors 'none'") != tc.consent ||
-			strings.Contains(csp, "img-src 'self' http://127.0.0.1:*/thumbnail/ http://127.0.0.1:*/media/") != tc.media ||
-			strings.Contains(csp, "media-src 'self' http://127.0.0.1:*/media/") != tc.media ||
-			strings.Contains(csp, "http://127.0.0.1:*/export/") ||
-			!strings.Contains(csp, "connect-src 'self';") ||
-			!strings.Contains(csp, "script-src 'self' 'nonce-") {
-			t.Errorf("%+v: %s", tc, csp)
-		}
-		if (tc.consent || tc.media) && r.header.Get("Cache-Control") != "private, no-store" {
-			t.Errorf("device response is cacheable: %+v", tc)
-		}
+	f.sessions.data = &auth.SessionData{User: auth.User{Status: "active"}, Session: auth.Session{ClientKind: "device"}}
+	r := f.do(t, "GET", "/library")
+	nonce := nonceAttr.FindStringSubmatch(r.body)
+	if len(nonce) != 2 || r.header.Get("Content-Security-Policy") != httpx.CSPWithNonce(nonce[1]) {
+		t.Errorf("device session should use the default page policy: %s", r.header.Get("Content-Security-Policy"))
+	}
+
+	r = f.do(t, "GET", "/device/authorize")
+	csp := r.header.Get("Content-Security-Policy")
+	if !strings.Contains(csp, "form-action 'self' http://127.0.0.1:*/callback") ||
+		!strings.Contains(csp, "frame-ancestors 'none'") ||
+		!strings.Contains(csp, "connect-src 'self';") ||
+		!strings.Contains(csp, "script-src 'self' 'nonce-") {
+		t.Errorf("unexpected consent policy: %s", csp)
+	}
+	if r.header.Get("Cache-Control") != "private, no-store" || r.header.Get("X-Frame-Options") != "DENY" {
+		t.Errorf("unexpected consent headers: %v", r.header)
 	}
 }

@@ -5,11 +5,10 @@ import {
   useSearchParams,
 } from "@solidjs/router"
 import type { JSX } from "@solidjs/web"
-import { createMemo, onSettled } from "solid-js"
+import { createMemo } from "solid-js"
 
 import { parseAppSearch } from "@/lib/app-search"
 import { useOpenClipDialog } from "@/lib/clip-navigation"
-import { hasDesktopSlot } from "@/lib/desktop"
 import { useRouteSearch } from "@/lib/route-search"
 import { currentSession } from "@/lib/session"
 import {
@@ -111,20 +110,6 @@ export default function AppLayout(props: { children?: JSX.Element }) {
 
   const navigateSettings = (page: string) =>
     showSettingsPage(page, { replace: true })
-
-  // The tray and the sidebar can request navigation. The event carries no
-  // data and never calls into the native client.
-  onSettled(() => {
-    if (!hasDesktopSlot("settings")) return
-    const open = (event: Event) => {
-      if (currentSession()?.user.status !== "active") return
-      event.preventDefault()
-      if (settings() !== "desktop")
-        showSettingsPage("desktop", { replace: settings() !== null })
-    }
-    window.addEventListener("alloy:open-settings", open)
-    return () => window.removeEventListener("alloy:open-settings", open)
-  })
 
   // The phone overview opens a section as its own history entry, marked so
   // the way back can pop it. The same entry is what lets the browser's back

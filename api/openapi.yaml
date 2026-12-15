@@ -32,9 +32,9 @@ paths:
       tags: [auth]
       summary: Read the current session
       description: |
-        Returns the session the `alloy_session` cookie belongs to, with its user,
-        or JSON `null` when there is no cookie or the token matches no unexpired
-        session. Never answers 401.
+        Returns the session for the cookie or bearer token, with its user,
+        or JSON `null` when no valid session exists. Never answers 401.
+        Bearer requests do not renew or clear cookies.
 
         The session is returned whatever the account's status: a session whose
         user has `status: disabled` is still returned, and clients use
@@ -54,6 +54,7 @@ paths:
       security:
         - {}
         - sessionCookie: []
+        - bearerAuth: []
       responses:
         "200":
           description: The session, or `null` when signed out.
@@ -180,9 +181,8 @@ paths:
         used codes return 400.
         Rechecks account and authorizing session before creating an
         independently revocable device session. No Set-Cookie is sent.
-        The client installs the token as a host-only HttpOnly `alloy_session`
-        cookie at / with SameSite=Lax, Secure on HTTPS and the supplied
-        expiry. The token must never be given to the renderer.
+        Send the token as Authorization: Bearer <token> to this server's API.
+        Keep it out of browser JavaScript.
       security: []
       x-rate-limit: 30 per minute per IP (shared auth bucket)
       requestBody:
@@ -2244,7 +2244,7 @@ paths:
         Returns the signed-in user's own clips in any status and visibility,
         with server-side filtering by `media`, `privacy`, `status`, `game`
         (slug or `uncategorised`), substring `q` (title, description or game),
-        and `updatedSince` (for incremental desktop sync).
+        and `updatedSince` (for incremental sync).
       security:
         - sessionCookie: []
         - bearerAuth: []
@@ -3631,7 +3631,7 @@ paths:
       description: |
         Returns the same clip queue snapshot that `streamClipQueueEvents`
         delivers as its initial `snapshot` event, without opening a long-lived
-        SSE stream. Intended for desktop/CLI clients and one-shot checks.
+        SSE stream. Intended for native clients and one-shot checks.
       security:
         - sessionCookie: []
         - bearerAuth: []
@@ -6677,7 +6677,7 @@ components:
     bearerAuth:
       type: http
       scheme: bearer
-      description: "Session token passed in `Authorization: Bearer <token>` for native, CLI, or desktop clients."
+      description: "Session token passed in `Authorization: Bearer <token>` for native and CLI clients."
 
   parameters:
     UserThemeId:
@@ -7792,10 +7792,9 @@ components:
 
     DeviceSession:
       type: object
-      required: [sessionToken, cookieExpiresAt]
+      required: [sessionToken]
       properties:
         sessionToken: { type: string, pattern: "^[A-Za-z0-9_-]{43}$" }
-        cookieExpiresAt: { type: string, format: date-time }
 
     AuthSessionSummary:
       type: object

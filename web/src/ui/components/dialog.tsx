@@ -93,7 +93,7 @@ function DialogContent(props: DialogContentProps) {
           data-variant={variant()}
           class={cn(
             "group/dialog-content fixed z-50 overflow-hidden rounded-lg border border-border bg-surface text-foreground shadow-lg",
-            "data-[variant=secondary]:rounded-xl data-[variant=secondary]:border-border/80 data-[variant=secondary]:shadow-[0_28px_90px_-38px_rgba(0,0,0,0.82)]",
+            "data-[variant=secondary]:rounded-xl dark:data-[variant=secondary]:border-border/80 dark:data-[variant=secondary]:shadow-[0_28px_90px_-38px_rgba(0,0,0,0.82)]",
             DIALOG_MOTION_CLASS_NAME,
             "outline-none",
             "top-1/2 left-1/2 w-full max-w-[440px] -translate-x-1/2 -translate-y-1/2",
