@@ -33,8 +33,9 @@ type ProbeStream struct {
 	Profile        string
 	Level          *int
 	// AvgFrameRate is a fraction like "30/1"; "0/0" when unknown.
-	AvgFrameRate string
-	PixFmt       string
+	AvgFrameRate  string
+	PixFmt        string
+	ColorTransfer string
 }
 
 // ProbeOutput is ffprobe's stream and format information.
@@ -58,7 +59,7 @@ func (t *Tools) Probe(ctx context.Context, path string) (*ProbeOutput, error) {
 // probeInput runs ffprobe on the given input options.
 func (t *Tools) probeInput(ctx context.Context, input []string) (*ProbeOutput, error) {
 	out := &limitedBuffer{limit: probeOutputLimit}
-	const fields = "format=duration:stream=index,codec_type,codec_name,codec_tag_string,width,height,profile,level,avg_frame_rate,pix_fmt"
+	const fields = "format=duration:stream=index,codec_type,codec_name,codec_tag_string,width,height,profile,level,avg_frame_rate,pix_fmt,color_transfer"
 	args := append([]string{"-v", "quiet", "-print_format", "json", "-show_entries", fields}, input...)
 	err := Run(ctx, Process{
 		Name:    "ffprobe",
@@ -111,6 +112,7 @@ func parseProbeJSON(data []byte) (*ProbeOutput, bool) {
 		}
 		stream.AvgFrameRate, _ = fields["avg_frame_rate"].(string)
 		stream.PixFmt, _ = fields["pix_fmt"].(string)
+		stream.ColorTransfer, _ = fields["color_transfer"].(string)
 		out.Streams = append(out.Streams, stream)
 	}
 	return out, true

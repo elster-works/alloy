@@ -68,6 +68,15 @@ func (t *Tools) ExtractPoster(ctx context.Context, videoPath, workDir string, op
 		return nil, err
 	}
 	defer release()
+	probe, err := t.probeInput(ctx, videoInput(videoPath))
+	if err != nil {
+		if Kind(err) == FailureExit && ctx.Err() == nil {
+			t.logger().Warn("poster probe failed", "path", videoPath, "reason", err.Error())
+			return nil, nil
+		}
+		return nil, err
+	}
+	filter := posterFilter(probe)
 	var blank *posterFrame
 	var failure error
 	defer func() {
@@ -77,7 +86,7 @@ func (t *Tools) ExtractPoster(ctx context.Context, videoPath, workDir string, op
 	}()
 candidates:
 	for i, seekMs := range posterCandidateTimes(opts) {
-		frame, err := t.grabPosterFrame(ctx, videoPath, workDir, i, seekMs)
+		frame, err := t.grabPosterFrame(ctx, videoPath, workDir, filter, i, seekMs)
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
@@ -163,11 +172,30 @@ type posterFrame struct {
 func (f *posterFrame) keep() *Poster { return &Poster{JPEGPath: f.jpegPath, BlurHash: f.blurHash} }
 func (f *posterFrame) remove()       { _ = os.Remove(f.jpegPath) }
 
+// posterFilter converts HDR to SDR before splitting off the blank and
+// BlurHash samples. Match [0:v] by inspecting only the first video stream.
+func posterFilter(probe *ProbeOutput) string {
+	scale := fmt.Sprintf("scale='min(%d,iw)':-2", posterMaxWidth)
+	for _, stream := range probe.Streams {
+		if stream.CodecType != "video" {
+			continue
+		}
+		switch stream.ColorTransfer {
+		case "smpte2084", "arib-std-b67": // PQ and HLG
+			// Tone map in linear RGB, then encode sRGB with JPEG's full-range YCbCr matrix.
+			return scale + ",zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709," +
+				"tonemap=mobius:desat=2,zscale=t=iec61966-2-1:m=470bg:r=full,format=yuvj420p"
+		}
+		break
+	}
+	return scale
+}
+
 // grabPosterFrame runs one ffmpeg that seeks, decodes a single frame, and
 // writes the poster JPEG plus the two small samples the blank check and the
 // BlurHash need. It returns nil when ffmpeg exits cleanly without a frame,
 // as it does for a seek past the last frame.
-func (t *Tools) grabPosterFrame(ctx context.Context, videoPath, workDir string, index int, seekMs int64) (*posterFrame, error) {
+func (t *Tools) grabPosterFrame(ctx context.Context, videoPath, workDir, filter string, index int, seekMs int64) (*posterFrame, error) {
 	base := filepath.Join(workDir, fmt.Sprintf("poster-%d", index))
 	jpegPath, uniformPath, blurPath := base+".jpg", base+".uniform.pam", base+".blur.pam"
 	cleanupSamples := func() {
@@ -176,8 +204,8 @@ func (t *Tools) grabPosterFrame(ctx context.Context, videoPath, workDir string, 
 	}
 	defer cleanupSamples()
 
-	graph := fmt.Sprintf("[0:v]scale='min(%d,iw)':-2,split=3[poster][u][b];[u]%s,format=rgb24[uniform];[b]%s[blur]",
-		posterMaxWidth, insideFilter(uniformSampleSize, uniformSampleSize), blurHashSampleChain())
+	graph := fmt.Sprintf("[0:v]%s,split=3[poster][u][b];[u]%s,format=rgb24[uniform];[b]%s[blur]",
+		filter, insideFilter(uniformSampleSize, uniformSampleSize), blurHashSampleChain())
 	jpeg := ImageTransform{Format: FormatJPEG, Quality: posterJPEGQuality}
 	args := []string{
 		// -ss before -i uses the fast keyframe seek, which is reliable even
