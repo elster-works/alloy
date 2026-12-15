@@ -144,8 +144,7 @@ export function EditorVolumeControl(props: {
 
 /**
  * The preview player on the editor stage. The desktop and touch layouts share
- * its source and playback wiring and differ only in chrome, click handling
- * and time updates.
+ * its source and playback wiring and differ only in chrome and time updates.
  */
 export function ClipEditorVideo(props: {
   row: ClipRow
@@ -153,9 +152,8 @@ export function ClipEditorVideo(props: {
   playback: TrimPlayback
   /** Runs once the player paints its first frame. */
   onFrameReady?: () => void
-  controls?: boolean
+  controls: boolean
   chromeSize?: "default" | "compact"
-  onVideoClick?: () => void
   onTimeUpdate?: (seconds: number) => void
 }) {
   return (
@@ -176,8 +174,11 @@ export function ClipEditorVideo(props: {
           onFrameReady={props.onFrameReady}
           onEnded={props.playback.handleEnded}
           controls={props.controls}
+          enableHorizontalSeekShortcuts={props.controls}
           chromeSize={props.chromeSize}
-          onVideoClick={props.onVideoClick}
+          onVideoClick={
+            props.controls ? undefined : () => props.playback.togglePlayback()
+          }
           onTimeUpdate={props.onTimeUpdate}
         />
       )}
@@ -205,8 +206,7 @@ export function ClipEditorStage(props: {
             row={props.row}
             media={props.media}
             playback={props.playback}
-            controls={false}
-            onVideoClick={() => props.playback.togglePlayback()}
+            controls={props.processing}
             onTimeUpdate={() => props.playback.handleTimeUpdate()}
           />
         </Show>
@@ -229,10 +229,7 @@ export function ClipEditorStage(props: {
           />
         }
       >
-        <ClipProcessingNotice
-          row={props.row}
-          playerVolume={props.media.playbackSrc() ? playerVolume : undefined}
-        />
+        <ClipProcessingNotice row={props.row} />
       </Show>
     </section>
   )
@@ -354,10 +351,7 @@ export function SetPosterButton(props: {
  * bar the library cards and the watch overlay use, so the running job reads
  * identically on every clip surface.
  */
-export function ClipProcessingNotice(props: {
-  row: ClipRow
-  playerVolume?: EditorPlayerVolume
-}) {
+export function ClipProcessingNotice(props: { row: ClipRow }) {
   const stage = createMemo(() => encodeProgress(props.row))
   return (
     <Card class="flex-row items-center gap-3 p-3">
@@ -372,9 +366,6 @@ export function ClipProcessingNotice(props: {
           class="mt-1.5"
         />
       </div>
-      <Show when={props.playerVolume}>
-        {(volume) => <EditorVolumeControl playerVolume={volume()} />}
-      </Show>
     </Card>
   )
 }

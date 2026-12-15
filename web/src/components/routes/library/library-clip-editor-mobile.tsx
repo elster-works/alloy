@@ -322,9 +322,6 @@ function MobileClipVideo(props: {
       playback={props.playback}
       controls={!props.trimming}
       chromeSize={props.trimming ? undefined : "compact"}
-      onVideoClick={
-        props.trimming ? () => props.playback.togglePlayback() : undefined
-      }
       onTimeUpdate={(seconds) => {
         props.playback.handleTimeUpdate()
         if (!props.trimming) props.playback.setCurrentMs(seconds * 1000)

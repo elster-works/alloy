@@ -161,7 +161,7 @@ export function useLibraryEditorShortcuts(options: {
   togglePlayback: () => void
 }) {
   useEventListener(window, "keydown", (event) => {
-    if (isEditableTarget(event)) return
+    if (event.defaultPrevented || isEditableTarget(event)) return
     if (event.key === " ") {
       event.preventDefault()
       options.togglePlayback()
