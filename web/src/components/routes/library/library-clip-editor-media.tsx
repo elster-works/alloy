@@ -23,7 +23,7 @@ import { t } from "@/i18n"
 import { type ClipRow, setClipPoster } from "@/lib/clip-queries"
 import { clipRenditionFileUrl, clipThumbnail } from "@/lib/clip-urls"
 import { canPlaySource } from "@/lib/media-capability"
-import { useMediaWaveform } from "@/lib/media-waveform"
+import { clipHasNoAudioTrack, useMediaWaveform } from "@/lib/media-waveform"
 import { useActionFeedback } from "@/lib/use-action-feedback"
 import { Card } from "@/ui/components/card"
 import { FeedbackButton } from "@/ui/components/feedback-button"
@@ -90,6 +90,7 @@ export function useClipEditorMedia(
       return src ? `clip:${row().id}:${src}` : null
     },
     () => durationHintMs() ?? 0,
+    () => !processing() && clipHasNoAudioTrack(row()),
   )
   const serverPoster = () => clipThumbnail(row())
   // While the server still owes us a thumbnail, the upload queue may hold a

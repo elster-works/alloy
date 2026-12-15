@@ -1,7 +1,9 @@
 import { createEffect, createSignal, onSettled, Show } from "solid-js"
 
-import { t } from "@/i18n"
-import type { MediaWaveformStatus } from "@/lib/media-waveform"
+import {
+  waveformStatusLabel,
+  type MediaWaveformStatus,
+} from "@/lib/media-waveform"
 import { cn } from "@/ui/lib/utils"
 
 import { useElementSize } from "./use-element-size"
@@ -171,10 +173,12 @@ function clampMs(value: number, durationMs: number): number {
 
 export function WaveformStatus(props: { status: MediaWaveformStatus }) {
   return (
-    <Show when={props.status !== "ready"}>
-      <span class="text-foreground-faint pointer-events-none absolute inset-0 flex items-center justify-center text-[10px] font-medium tracking-wide uppercase">
-        {props.status === "loading" ? t("Loading…") : t("Unavailable")}
-      </span>
+    <Show when={waveformStatusLabel(props.status)}>
+      {(label) => (
+        <span class="text-foreground-faint pointer-events-none absolute inset-0 flex items-center justify-center text-[10px] font-medium tracking-wide uppercase">
+          {label()}
+        </span>
+      )}
     </Show>
   )
 }
