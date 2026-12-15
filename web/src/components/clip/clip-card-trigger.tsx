@@ -25,6 +25,8 @@ interface ClipCardTriggerProps {
    * profile, the game on a game page.
    */
   hide?: ClipCardHiddenField
+  /** Above-the-fold card: fetch eagerly at high priority. */
+  priority?: boolean
   onOpen?: (row: ClipRow) => void
 }
 
@@ -87,7 +89,9 @@ export function ClipCardTrigger(props: ClipCardTriggerProps) {
       postedAt={card().postedAt}
       duration={clipCardDuration(props.row)}
       thumbnail={card().thumbnail}
+      thumbnailBlur={card().thumbnailBlur}
       thumbnailSrcSet={card().thumbnailSrcSet}
+      priority={props.priority}
       thumbnailBlurHash={card().thumbnailBlurHash}
       fallbackSeed={card().fallbackSeed}
       streamUrl={card().streamUrl}

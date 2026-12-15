@@ -142,8 +142,8 @@ func (a *API) getClipThumbnail(w http.ResponseWriter, r *http.Request, id string
 	}
 }
 
-// downloadClip sends the published bytes as an attachment. If-None-Match is
-// not evaluated and there is no Range support: a download is always whole.
+// downloadClip sends the published bytes as a resumable attachment, supporting
+// Range, If-Range and If-None-Match identically to getClipSource.
 func (a *API) downloadClip(w http.ResponseWriter, r *http.Request, id string) error {
 	m, err := a.access(r, id, clips.PolicyOwnerAsset)
 	if err != nil {
@@ -153,21 +153,13 @@ func (a *API) downloadClip(w http.ResponseWriter, r *http.Request, id string) er
 	if !ok {
 		return httpx.NotFound("Unknown download")
 	}
-	obj, err := openMedia(r, a.Storage.Clips, asset.Key)
-	if missingObject(err) {
-		return httpx.NotFound("Download unavailable")
-	}
-	if err != nil {
-		return err
-	}
-	defer closeMedia(obj)
-
-	header := w.Header()
-	header["Content-Disposition"] = headerValue(clips.ContentDisposition(m.DownloadFilename()))
-	header["Cache-Control"] = headerValue(m.CacheControl())
-	// The playback URL's version, so a client can tell whether its download
-	// still matches the published media.
-	header["Etag"] = headerValue(asset.ETag("src"))
-	sendWhole(w, r, obj, asset.ContentType)
-	return nil
+	w.Header()["Content-Disposition"] = headerValue(clips.ContentDisposition(m.DownloadFilename()))
+	return serveRanged(w, r, rangedFile{
+		store:        a.Storage.Clips,
+		key:          asset.Key,
+		contentType:  asset.ContentType,
+		etag:         asset.ETag("src"),
+		cacheControl: m.CacheControl(),
+		unavailable:  "Download unavailable",
+	})
 }

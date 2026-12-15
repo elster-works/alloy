@@ -7,6 +7,7 @@ import {
   CarouselPrevious,
   CarouselViewport,
 } from "@ui-sdk/solid/carousel"
+import { onCleanup } from "solid-js"
 
 import { t } from "@/i18n"
 import { ChevronLeftIcon, ChevronRightIcon } from "@/ui/icons"
@@ -46,24 +47,32 @@ function edgeFadeClass(canScrollPrev: boolean, canScrollNext: boolean) {
 
 // The SDK makes slides less than half in view inert. Even a sliver of
 // a filter at the faded edge must stay tappable and in the tab order.
-function keepInteractive(slide: HTMLDivElement) {
-  const strip = () => {
-    if (slide.hasAttribute("inert")) slide.removeAttribute("inert")
-    if (slide.hasAttribute("aria-hidden")) slide.removeAttribute("aria-hidden")
+// Observe the carousel container once instead of leaking one MutationObserver
+// per chip item.
+function keepSlidesInteractive(container: HTMLDivElement) {
+  const strip = (el: Element) => {
+    if (el.hasAttribute("inert")) el.removeAttribute("inert")
+    if (el.hasAttribute("aria-hidden")) el.removeAttribute("aria-hidden")
   }
-  strip()
-  new MutationObserver(strip).observe(slide, {
+  for (const child of container.children) strip(child)
+  const observer = new MutationObserver((records) => {
+    for (const record of records) {
+      if (record.target instanceof Element && record.target !== container) {
+        strip(record.target)
+      }
+    }
+  })
+  observer.observe(container, {
+    subtree: true,
     attributes: true,
     attributeFilter: ["inert", "aria-hidden"],
   })
+  onCleanup(() => observer.disconnect())
 }
 
 export function FilterCarouselItem(props: { children: JSX.Element }) {
   return (
-    <CarouselItem
-      class="relative isolate min-w-0 shrink-0 grow-0 basis-auto [transform:translateZ(0)] pl-2 [contain:paint] [backface-visibility:hidden]"
-      ref={keepInteractive}
-    >
+    <CarouselItem class="relative min-w-0 shrink-0 grow-0 basis-auto pl-2">
       {props.children}
     </CarouselItem>
   )
@@ -80,11 +89,11 @@ export function FilterCarousel(props: {
         <>
           <CarouselViewport
             class={cn(
-              "[transform:translateZ(0)] [contain:paint] [backface-visibility:hidden] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+              "[contain:paint] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
               edgeFadeClass(state.canPrevious, state.canNext),
             )}
           >
-            <CarouselContent class="-ml-2 flex [transform:translateZ(0)] [backface-visibility:hidden]">
+            <CarouselContent ref={keepSlidesInteractive} class="-ml-2 flex">
               {props.children}
             </CarouselContent>
           </CarouselViewport>

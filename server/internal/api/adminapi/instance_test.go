@@ -44,8 +44,13 @@ func TestGetInstance(t *testing.T) {
 	f := newFixture(t)
 
 	res := spectest.Check(t, f.Client.Get("/api/v1/instance").Expect(t, http.StatusOK), "getInstance")
-	if got := res.Header.Get("Cache-Control"); got != "private, no-store" {
+	if got := res.Header.Get("Cache-Control"); got != "public, max-age=60, stale-while-revalidate=300" {
 		t.Errorf("Cache-Control %q", got)
+	}
+	if etag := res.Header.Get("ETag"); etag == "" {
+		t.Error("missing ETag")
+	} else {
+		f.Client.Get("/api/v1/instance", "If-None-Match", etag).Expect(t, http.StatusNotModified)
 	}
 	if vary := res.Header.Values("Vary"); len(vary) != 0 {
 		t.Errorf("Vary %q, want none", vary)

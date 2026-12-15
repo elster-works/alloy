@@ -388,6 +388,8 @@ func (s *Service) syncOAuthUsername(ctx context.Context, userID string, profile 
 	})
 	if err != nil {
 		s.log.Warn("username sync failed", "user", userID, "err", err)
+	} else {
+		s.InvalidateUserSessions(userID)
 	}
 }
 
@@ -426,6 +428,9 @@ func (s *Service) syncOAuthUserRole(ctx context.Context, userID string, profile 
 	})
 	if skipped != nil {
 		s.log.Warn("skipped OAuth role demotion", "user", userID, "err", skipped)
+	}
+	if err == nil {
+		s.InvalidateUserSessions(userID)
 	}
 	return err
 }

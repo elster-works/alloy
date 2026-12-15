@@ -1,5 +1,5 @@
 import type { JSX } from "@solidjs/web"
-import { Show } from "solid-js"
+import { createMemo, Show } from "solid-js"
 
 import { t } from "@/i18n"
 import { formatMediaDurationMs } from "@/lib/media-time"
@@ -23,10 +23,24 @@ export function VideoScrubber(props: {
   let draggingId: number | null = null
 
   const variant = () => props.variant ?? "default"
-  const progress = () =>
-    props.duration > 0 ? (props.currentTime / props.duration) * 100 : 0
-  const buffered = () =>
-    props.duration > 0 ? (props.bufferedEnd / props.duration) * 100 : 0
+  const progressRatio = () =>
+    props.duration > 0
+      ? Math.min(1, Math.max(0, props.currentTime / props.duration))
+      : 0
+  const bufferedRatio = () =>
+    props.duration > 0
+      ? Math.min(1, Math.max(0, props.bufferedEnd / props.duration))
+      : 0
+  // Quantise ARIA announcements to whole seconds so t() and attribute writes
+  // run at 1 Hz instead of every animation frame (60-144 Hz).
+  const currentSec = createMemo(() => Math.round(props.currentTime))
+  const durationSec = createMemo(() => Math.max(0, Math.round(props.duration)))
+  const valueText = createMemo(() =>
+    t("{current} of {duration}", {
+      current: formatMediaDurationMs(currentSec() * 1000),
+      duration: formatMediaDurationMs(durationSec() * 1000),
+    }),
+  )
 
   // Shared geometry for the three stacked bar layers (track → buffer →
   // progress). The edge variant hugs the bottom as a thin 2px rail.
@@ -80,12 +94,9 @@ export function VideoScrubber(props: {
       role="slider"
       aria-label={t("Seek")}
       aria-valuemin={0}
-      aria-valuemax={Math.max(0, Math.round(props.duration))}
-      aria-valuenow={Math.round(props.currentTime)}
-      aria-valuetext={t("{current} of {duration}", {
-        current: formatMediaDurationMs(props.currentTime * 1000),
-        duration: formatMediaDurationMs(props.duration * 1000),
-      })}
+      aria-valuemax={durationSec()}
+      aria-valuenow={currentSec()}
+      aria-valuetext={valueText()}
       tabindex={0}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
@@ -112,39 +123,43 @@ export function VideoScrubber(props: {
         )}
       />
       {/* Layer 2 — buffered range. Kept dim so the played bar clearly reads
-          as the brightest of the three layers. */}
+          as the brightest of the three layers. Uses scaleX for compositor-only updates. */}
       <div
         aria-hidden="true"
         class={cn(
-          "absolute left-0 rounded-full",
+          "absolute left-0 w-full origin-left rounded-full",
           barLayerClass(),
           variant() === "edge" ? "bg-white/25" : "bg-white/30",
         )}
-        style={{ width: `${buffered()}%` }}
+        style={{ transform: `scaleX(${bufferedRatio()})` }}
       />
       {/* Layer 3 — played progress. An accent glow lifts it off the buffered
           range even when the underlying frame is bright. */}
       <div
         aria-hidden="true"
         class={cn(
-          "absolute left-0 rounded-full bg-accent",
+          "absolute left-0 w-full origin-left rounded-full bg-accent",
           barLayerClass(),
           variant() !== "edge" && "shadow-[0_0_8px_var(--accent-glow)]",
         )}
-        style={{ width: `${progress()}%` }}
+        style={{ transform: `scaleX(${progressRatio()})` }}
       />
       <Show when={variant() !== "edge"}>
         <div
           aria-hidden="true"
-          class={cn(
-            "absolute top-1/2 size-[10px] -translate-x-1/2 -translate-y-1/2 rounded-full",
-            "bg-accent",
-            variant() === "translucent"
-              ? "opacity-100"
-              : "opacity-0 transition-opacity duration-[var(--duration-fast)] ease-[var(--ease-out)] group-hover/scrub:opacity-100 group-focus-visible/scrub:opacity-100",
-          )}
-          style={{ left: `${progress()}%` }}
-        />
+          class="pointer-events-none absolute inset-0"
+          style={{ transform: `translate3d(${progressRatio() * 100}%, 0, 0)` }}
+        >
+          <div
+            class={cn(
+              "absolute top-1/2 left-0 size-[10px] -translate-x-1/2 -translate-y-1/2 rounded-full",
+              "bg-accent",
+              variant() === "translucent"
+                ? "opacity-100"
+                : "opacity-0 transition-opacity duration-[var(--duration-fast)] ease-[var(--ease-out)] group-hover/scrub:opacity-100 group-focus-visible/scrub:opacity-100",
+            )}
+          />
+        </div>
       </Show>
     </div>
   )

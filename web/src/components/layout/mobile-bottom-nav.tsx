@@ -1,7 +1,6 @@
 import type { JSX } from "@solidjs/web"
-import { Show } from "solid-js"
+import { lazy, Loading, Show } from "solid-js"
 
-import { GlobalUploadControl } from "@/components/upload/global-upload-control"
 import { t } from "@/i18n"
 import {
   ClapperboardIcon,
@@ -12,6 +11,12 @@ import {
 import { cn } from "@/ui/lib/utils"
 
 import { useNavFlags } from "./use-nav-flags"
+
+const GlobalUploadControl = lazy(() =>
+  import("@/components/upload/global-upload-control").then((m) => ({
+    default: m.GlobalUploadControl,
+  })),
+)
 
 /**
  * Mobile primary navigation. Hidden on md+, where the sidebar rail takes over.
@@ -49,7 +54,9 @@ export function MobileBottomNav(props: { session: boolean }) {
           icon={<ImageIcon />}
         />
         <Show when={props.session}>
-          <GlobalUploadControl variant="mobile" />
+          <Loading fallback={null}>
+            <GlobalUploadControl variant="mobile" />
+          </Loading>
         </Show>
         <BottomNavLink
           href="/games"

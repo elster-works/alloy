@@ -22,11 +22,12 @@ export function ClipCardList(props: ClipCardListProps) {
     <ClipListProvider rows={props.rows} more={props.more}>
       <ClipGrid>
         <For each={props.rows} keyed={(row) => row.id}>
-          {(row) => (
+          {(row, index) => (
             <ClipCardTrigger
               row={row()}
               showVisibilityStatus={props.isOwnedByViewer(row())}
               hide={props.hide}
+              priority={index() < 4}
             />
           )}
         </For>

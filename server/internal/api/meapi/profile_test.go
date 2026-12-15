@@ -3,6 +3,7 @@ package meapi_test
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,61 @@ import (
 	"github.com/zekurio/alloy/server/internal/spectest"
 	"github.com/zekurio/alloy/server/internal/testutil"
 )
+
+func TestGetMe(t *testing.T) {
+	f := newFixture(t, nil)
+	user, client := f.NewUser(testutil.UserOptions{Username: "alice", DisplayName: "Alice"})
+
+	res := spectest.Check(t, client.Get("/api/v1/me").Expect(t, 200), "getMe")
+	got := testutil.ReadJSON[identity.AuthUser](t, res)
+	if got.ID != user.ID || got.Username != "alice" || got.DisplayName == nil || *got.DisplayName != "Alice" {
+		t.Fatalf("unexpected me: %+v", got)
+	}
+
+	// Null clears displayName consistently with other nullable PATCH fields.
+	res = spectest.Check(t, client.Do("PATCH", "/api/v1/me", map[string]any{"displayName": nil}).Expect(t, 200), "updateMe")
+	res.JSON(t, &got)
+	if got.DisplayName != nil {
+		t.Fatalf("null displayName did not clear: %v", *got.DisplayName)
+	}
+
+	spectest.Check(t, f.Client.Get("/api/v1/me").Expect(t, 401), "getMe")
+	_, disabled := f.NewUser(testutil.UserOptions{Status: "disabled"})
+	spectest.Check(t, disabled.Get("/api/v1/me").Expect(t, 403), "getMe")
+}
+
+func TestListMyClips(t *testing.T) {
+	f := newFixture(t, nil)
+	alice, aliceClient := f.NewUser(testutil.UserOptions{Username: "alice"})
+	bob, _ := f.NewUser(testutil.UserOptions{Username: "bob"})
+	_, disabledClient := f.NewUser(testutil.UserOptions{Status: "disabled"})
+
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	vid := f.insertClip(alice.ID, "Clutch ace", "clips/v1/source.mp4", "video/mp4", 100, now)
+	f.Exec(`update clip set privacy = 'private' where id = $1`, vid)
+	img := f.insertClip(alice.ID, "Victory shot", "clips/i1/source.png", "image/png", 50, now.Add(-time.Minute))
+	f.Exec(`update clip set media_kind = 'image' where id = $1`, img)
+	f.insertClip(bob.ID, "Bob clip", "clips/b1/source.mp4", "video/mp4", 100, now)
+
+	res := spectest.Check(t, aliceClient.Get("/api/v1/me/clips?privacy=private&q=clutch").Expect(t, 200), "listMyClips")
+	if ids := testutil.ItemIDs(t, res); len(ids) != 1 || ids[0] != vid {
+		t.Fatalf("filtered private items = %v, want [%s]", ids, vid)
+	}
+
+	res = spectest.Check(t, aliceClient.Get("/api/v1/me/clips?media=image").Expect(t, 200), "listMyClips")
+	if ids := testutil.ItemIDs(t, res); len(ids) != 1 || ids[0] != img {
+		t.Fatalf("image items = %v, want [%s]", ids, img)
+	}
+
+	future := url.QueryEscape(time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
+	res = spectest.Check(t, aliceClient.Get("/api/v1/me/clips?updatedSince="+future).Expect(t, 200), "listMyClips")
+	if ids := testutil.ItemIDs(t, res); len(ids) != 0 {
+		t.Fatalf("future updatedSince returned %v", ids)
+	}
+
+	spectest.Check(t, f.Client.Get("/api/v1/me/clips").Expect(t, 401), "listMyClips")
+	spectest.Check(t, disabledClient.Get("/api/v1/me/clips").Expect(t, 403), "listMyClips")
+}
 
 func TestUpdateMe(t *testing.T) {
 	f := newFixture(t, nil)

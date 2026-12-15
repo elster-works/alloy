@@ -128,6 +128,11 @@ func TestDeviceSignIn(t *testing.T) {
 	if got := strings.TrimSpace(string(device.Get(sessionPath).Expect(t, 200).Body)); got != "null" {
 		t.Fatal("revoked device session was still valid")
 	}
+
+	// IPv6 loopback callbacks are accepted alongside 127.0.0.1.
+	ipv6Params := deviceRequest(auth.RandomToken(32))
+	ipv6Params.Set("redirect_uri", "http://[::1]:49153/callback")
+	f.call(browser, "startDeviceSignIn", "GET", deviceAuthorize+"?"+ipv6Params.Encode(), nil).Expect(t, 302)
 }
 
 func TestDeviceDecline(t *testing.T) {

@@ -22,11 +22,16 @@ import {
   requireSignedIn,
   requireSignUpOpen,
 } from "@/lib/auth-guards"
-import { getClip } from "@/lib/clip-queries"
+import { getClip, getProfileMediaPage } from "@/lib/clip-queries"
 import { requireDeviceSignIn } from "@/lib/device-authorize"
 import { getGamesList } from "@/lib/game-queries"
+import { parseProfileClipSearch } from "@/lib/profile-all-search"
 import { settingsHistory } from "@/lib/settings-location"
-import { getUserProfile, getUserProfileViewer } from "@/lib/user-queries"
+import {
+  getProfileGamesPage,
+  getUserProfile,
+  getUserProfileViewer,
+} from "@/lib/user-queries"
 
 /**
  * The route table: every URL of the app, one module per route under
@@ -165,12 +170,34 @@ const routes = defineRoutes([
             component: page(
               () => import("./routes/(app)/_app.u.$username.all"),
             ),
+            preload: ({ params, location }) => {
+              const username = params.username
+              if (!username) return
+              const search = parseProfileClipSearch(
+                Object.fromEntries(new URLSearchParams(location.search)),
+              )
+              void getProfileMediaPage(
+                username,
+                {
+                  tab: "all",
+                  media: search.media ?? "all",
+                  sort: search.sort ?? "recent",
+                  game: search.game,
+                },
+                null,
+              )
+              void getProfileGamesPage(username, null)
+            },
           },
           {
             path: "/games",
             component: page(
               () => import("./routes/(app)/_app.u.$username.games"),
             ),
+            preload: ({ params }) => {
+              if (params.username)
+                void getProfileGamesPage(params.username, null)
+            },
           },
           {
             path: "/screenshots",

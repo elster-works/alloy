@@ -21,7 +21,10 @@ const MaxEventStreamsPerUser = 16
 // stall timeout for a client that stopped reading.
 const eventStreamRetryAfterSec = 30
 
-var heartbeatEvent = []byte("event: heartbeat\ndata: \n\n")
+var (
+	sseRetryLine   = []byte("retry: 3000\n")
+	heartbeatEvent = []byte("event: heartbeat\ndata: \n\n")
+)
 
 // streamClipQueueEvents is the Server-Sent Events stream of the caller's
 // upload queue: a snapshot, then the hub's events as they happen, with a
@@ -83,6 +86,9 @@ func (a *API) streamClipQueueEvents(w http.ResponseWriter, r *http.Request) erro
 		<-watcherDone
 	}()
 
+	if err := stream.WriteFlush(sseRetryLine); err != nil {
+		return nil
+	}
 	if err := stream.event("snapshot", snapshot); err != nil {
 		return nil
 	}

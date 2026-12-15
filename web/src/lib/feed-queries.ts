@@ -14,7 +14,7 @@ import { queryPrefix } from "./query-keys"
 /** Which clips a feed lists. */
 export type FeedFilter = { media?: MediaFilter } & (
   | { kind: "all" }
-  | { kind: "game"; gameId: string; authorId?: string }
+  | { kind: "game"; gameId?: string; gameSlug?: string; authorId?: string }
 )
 
 const DEFAULT_FEED_LIMIT = 20
@@ -27,7 +27,7 @@ const MORE_CLIPS_LIMIT = 12
 export function feedFilterId(filter: FeedFilter): string {
   const parts: string[] = [filter.kind]
   if (filter.kind === "game") {
-    parts.push(filter.gameId)
+    parts.push(filter.gameSlug ?? filter.gameId ?? "")
     if (filter.authorId) parts.push(filter.authorId)
   }
   parts.push(filter.media ?? "video")
@@ -50,6 +50,7 @@ export const getFeedPage = query(
         media: filter.media ?? "video",
         sort,
         gameId: filter.kind === "game" ? filter.gameId : undefined,
+        gameSlug: filter.kind === "game" ? filter.gameSlug : undefined,
         authorId: filter.kind === "game" ? filter.authorId : undefined,
         limit: DEFAULT_FEED_LIMIT,
         cursor: cursor ?? undefined,

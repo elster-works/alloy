@@ -144,6 +144,30 @@ func TestSecureCookies(t *testing.T) {
 	checkSecure(t, res, auth.SessionCookie, auth.OAuthPendingLinkCookie)
 }
 
+func TestBearerAuth(t *testing.T) {
+	f := newFixture(t)
+	user := f.user(testutil.UserOptions{})
+	cookie := testutil.SessionCookie(t, f.Pool, user.ID)
+
+	bearer := *f.Client
+	bearer.Header = http.Header{"Authorization": {"Bearer " + cookie.Value}}
+	res := f.call(&bearer, "getSession", "GET", "/api/v1/auth/session", nil).Expect(t, 200)
+	if s := testutil.ReadJSON[identitytest.Session](t, res); s.User.ID != user.ID {
+		t.Fatalf("bearer session user %q, want %q", s.User.ID, user.ID)
+	}
+	if len(res.Cookies()) != 0 {
+		t.Fatalf("bearer auth should not emit cookies: %v", res.Cookies())
+	}
+
+	// Invalid bearer token resolves to anonymous (null) without clearing cookies.
+	badBearer := *f.Client
+	badBearer.Header = http.Header{"Authorization": {"Bearer invalid-token"}}
+	res = f.call(&badBearer, "getSession", "GET", "/api/v1/auth/session", nil).Expect(t, 200)
+	if string(res.Body) != "null\n" || len(res.Cookies()) != 0 {
+		t.Fatalf("invalid bearer response: %q cookies=%v", res.Body, res.Cookies())
+	}
+}
+
 func checkSecure(t *testing.T, res *testutil.Response, names ...string) {
 	t.Helper()
 	for _, name := range names {

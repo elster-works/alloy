@@ -102,6 +102,7 @@ type Rendition struct {
 // QueueClip is the QueueClip schema: a clip as the upload queue shows it.
 type QueueClip struct {
 	ID              string     `json:"id"`
+	MediaKind       string     `json:"mediaKind"`
 	Title           string     `json:"title"`
 	Status          string     `json:"status"`
 	EncodeActive    bool       `json:"encodeActive"`
@@ -114,6 +115,8 @@ type QueueClip struct {
 	HasThumb        bool       `json:"hasThumb"`
 	ThumbVersion    *string    `json:"thumbVersion"`
 	ThumbBlurHash   *string    `json:"thumbBlurHash"`
+	SourceVersion   *string    `json:"sourceVersion"`
+	RenditionCount  int32      `json:"renditionCount"`
 	CreatedAt       httpx.Time `json:"createdAt"`
 	UpdatedAt       httpx.Time `json:"updatedAt"`
 	GameID          *string    `json:"gameId"`

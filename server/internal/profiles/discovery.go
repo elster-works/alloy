@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -27,9 +29,10 @@ type FeedOptions struct {
 	Filter string // FeedFilterAll or FeedFilterGame
 	Media  string
 	Sort   string // "recent" or "top"
-	// GameID is required with FeedFilterGame; games.UncategorisedID selects
-	// clips without a game.
-	GameID string
+	// GameID or GameSlug is required with FeedFilterGame; games.UncategorisedID
+	// (or games.UncategorisedSlug) selects clips without a game.
+	GameID   string
+	GameSlug string
 	// AuthorID narrows to one author, with FeedFilterGame only.
 	AuthorID      string
 	ExcludeClipID string
@@ -46,10 +49,19 @@ func (s *Service) Feed(ctx context.Context, opts FeedOptions) (httpx.Page[clips.
 		w.And("c.id <> " + w.Arg(opts.ExcludeClipID) + "::uuid")
 	}
 	if opts.Filter == FeedFilterGame {
-		if opts.GameID == games.UncategorisedID {
-			w.And("c.game_id is null")
-		} else {
-			w.And("c.game_id = " + w.Arg(opts.GameID) + "::uuid")
+		switch {
+		case opts.GameID != "":
+			if opts.GameID == games.UncategorisedID {
+				w.And("c.game_id is null")
+			} else {
+				w.And("c.game_id = " + w.Arg(opts.GameID) + "::uuid")
+			}
+		case opts.GameSlug != "":
+			if games.IsUncategorised(opts.GameSlug) {
+				w.And("c.game_id is null")
+			} else {
+				w.And("g.slug = " + w.Arg(opts.GameSlug))
+			}
 		}
 		if opts.AuthorID != "" {
 			w.And("c.author_id = " + w.Arg(opts.AuthorID) + "::uuid")
@@ -77,38 +89,44 @@ type FeedChip struct {
 // posted in still gets a chip. Signed out (viewerID ""), the view history
 // is not read at all. One statement.
 func (s *Service) FeedChips(ctx context.Context, media, viewerID string, limit int) ([]FeedChip, error) {
-	var w clips.Where
-	clips.PublicListing(&w, media)
-	w.And("c.game_id is not null")
-	// Counting per game_id before joining game keeps the hashed rows narrow.
-	// Signed in, one pass over the viewer's history (through its user_id
-	// index) is hash-joined, instead of a probe per listed clip.
-	with, interaction, viewedJoin := "", "0", ""
-	if viewerID != "" {
-		with = `with viewed as (
-			select distinct v.clip_id from clip_view v where v.user_id = ` + w.Arg(viewerID) + `::uuid
-		)
-		`
-		interaction = "count(vw.clip_id)::int"
-		viewedJoin = "left join viewed vw on vw.clip_id = c.id"
-	}
-	query := with + `select g.id, g.steamgriddb_id, g.slug, g.name, g.icon_url, g.logo_url,
-			k.interaction, k.clip_count
-		from (
-			select c.game_id, ` + interaction + ` as interaction, count(*)::int as clip_count
-			from clip c
-			join "user" u on u.id = c.author_id
-			` + viewedJoin + `
-			where ` + w.SQL() + `
-			group by c.game_id
-		) k
+	// Count per game_id using CountedClipConditions so Postgres can use an
+	// Index-Only Scan on clip_listed_game_idx instead of joining "user" and
+	// clip_view across every listed clip row.
+	listed := games.CountedClipConditions(media)
+	countsCTE := `select c.game_id, count(*)::int as clip_count
+		from clip c
+		where c.game_id is not null and ` + listed + `
+		group by c.game_id`
+	args := []any{limit}
+	query := `select g.id, g.steamgriddb_id, g.slug, g.name, g.icon_url, g.logo_url,
+			0 as interaction, k.clip_count
+		from (` + countsCTE + `) k
 		join game g on g.id = k.game_id
-		order by k.interaction desc, k.clip_count desc, g.name, g.id
-		limit ` + w.Arg(limit)
+		order by k.clip_count desc, g.name, g.id
+		limit $1`
+	if viewerID != "" {
+		args = append(args, viewerID)
+		query = `with counts as (` + countsCTE + `),
+			interactions as (
+				select c.game_id, count(distinct v.clip_id)::int as interaction
+				from clip_view v
+				join clip c on c.id = v.clip_id
+				where v.user_id = $2::uuid
+				  and c.game_id is not null and ` + listed + `
+				group by c.game_id
+			)
+			select g.id, g.steamgriddb_id, g.slug, g.name, g.icon_url, g.logo_url,
+				coalesce(i.interaction, 0)::int as interaction, k.clip_count
+			from counts k
+			join game g on g.id = k.game_id
+			left join interactions i on i.game_id = k.game_id
+			order by interaction desc, k.clip_count desc, g.name, g.id
+			limit $1`
+	}
 	chips, err := db.Collect(ctx, s.pool, db.Scan(func(c *FeedChip) []any {
 		return []any{&c.ID, &c.SteamGridDBID, &c.Slug, &c.Name, &c.IconURL, &c.LogoURL, &c.Interaction, &c.ClipCount}
 	}),
-		query, w.Args()...)
+		query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list feed chips: %w", err)
 	}
@@ -121,13 +139,16 @@ const tagSuggestionLimit = 8
 // starting with the canonicalised prefix and used by publicly listed video
 // clips, most used first, then alphabetically. A prefix with nothing usable
 // left answers nothing without a query.
-func (s *Service) TagSuggestions(ctx context.Context, rawPrefix string) ([]string, error) {
+func (s *Service) TagSuggestions(ctx context.Context, rawPrefix, media string) ([]string, error) {
 	prefix := clips.SanitizeTag(rawPrefix)
 	if prefix == "" {
 		return []string{}, nil
 	}
+	if media == "" {
+		media = clips.MediaVideo
+	}
 	var w clips.Where
-	clips.PublicListing(&w, clips.MediaVideo)
+	clips.PublicListing(&w, media)
 	// "_" survives canonicalising and is a LIKE wildcard, so it is escaped.
 	// (clip_id, tag) is the key of clip_tag, so count(*) counts clips.
 	w.And(`t.tag like ` + w.Arg(games.EscapeLike(prefix)+"%") + ` escape '\'`)
@@ -146,12 +167,15 @@ func (s *Service) TagSuggestions(ctx context.Context, rawPrefix string) ([]strin
 	return tags, nil
 }
 
-// TagClips lists the publicly listed video clips carrying the canonical
+// TagClips lists the publicly listed clips carrying the canonical
 // tag, keyset paged like the feed. gameID ("" for all) narrows to one game;
 // the uncategorised placeholder is not special here and matches nothing.
-func (s *Service) TagClips(ctx context.Context, tag, gameID string, sort clips.Sort, rawCursor string, limit int) (httpx.Page[clips.Clip], error) {
+func (s *Service) TagClips(ctx context.Context, tag, gameID, media string, sort clips.Sort, rawCursor string, limit int) (httpx.Page[clips.Clip], error) {
+	if media == "" {
+		media = clips.MediaVideo
+	}
 	var w clips.Where
-	clips.PublicListing(&w, clips.MediaVideo)
+	clips.PublicListing(&w, media)
 	clips.HasTag(&w, tag)
 	if gameID != "" {
 		w.And("c.game_id = " + w.Arg(gameID) + "::uuid")
@@ -165,13 +189,16 @@ type TagGames struct {
 	Items     []games.ListItem `json:"items"`
 }
 
-// TagGames counts the publicly listed video clips carrying the canonical
+// TagGames counts the publicly listed clips carrying the canonical
 // tag, uncategorised included, and breaks them down by game (no
 // uncategorised entry), by count desc, name asc. One statement: the total
 // is a window sum over the per-game groups.
-func (s *Service) TagGames(ctx context.Context, tag string) (*TagGames, error) {
+func (s *Service) TagGames(ctx context.Context, tag, media string) (*TagGames, error) {
+	if media == "" {
+		media = clips.MediaVideo
+	}
 	var w clips.Where
-	clips.PublicListing(&w, clips.MediaVideo)
+	clips.PublicListing(&w, media)
 	w.And("t.tag = " + w.Arg(tag))
 	out := &TagGames{Items: []games.ListItem{}}
 	var ref games.RefRow
@@ -214,51 +241,75 @@ type SearchResults struct {
 	Users []UserListItem   `json:"users"`
 }
 
+// SearchOptions controls media kind and which groups Search queries.
+type SearchOptions struct {
+	Query     string
+	Media     string // clips.MediaVideo (default), MediaImage, or MediaAll
+	Limit     int
+	WantClips bool
+	WantGames bool
+	WantUsers bool
+}
+
 // Search is the global search box: clips, games and users matching q
 // (trimmed, non-empty) as a case-insensitive substring, at most limit of
-// each. The lookups run concurrently on the pool: the clip, user and local
-// game statements, and SteamGridDB autocomplete followed by one statement
-// loading its hits with visible clips. A SteamGridDB failure only drops its
-// part. Results do not depend on the viewer.
-func (s *Service) Search(ctx context.Context, q string, limit int) (*SearchResults, error) {
-	pattern := "%" + games.EscapeLike(q) + "%"
+// each. Omitted groups return empty slices without querying them.
+func (s *Service) Search(ctx context.Context, opts SearchOptions) (*SearchResults, error) {
+	if opts.Media == "" {
+		opts.Media = clips.MediaVideo
+	}
+	pattern := "%" + games.EscapeLike(opts.Query) + "%"
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 
+	out := SearchResults{
+		Clips: []clips.Clip{},
+		Games: []games.ListItem{},
+		Users: []UserListItem{},
+	}
 	var (
 		wg                   sync.WaitGroup
-		out                  SearchResults
 		upstreamGames, local []games.ListItem
 	)
-	wg.Go(func() {
-		var err error
-		if out.Clips, err = s.searchClips(ctx, pattern, limit); err != nil {
-			cancel(err)
+	if opts.WantClips {
+		wg.Go(func() {
+			var err error
+			if out.Clips, err = s.searchClips(ctx, pattern, opts.Media, opts.Limit); err != nil {
+				cancel(err)
+			}
+		})
+	}
+	if opts.WantUsers {
+		wg.Go(func() {
+			var err error
+			if out.Users, err = s.searchUsers(ctx, pattern, opts.Limit); err != nil {
+				cancel(err)
+			}
+		})
+	}
+	if opts.WantGames {
+		wg.Go(func() {
+			var err error
+			if local, err = s.searchLocalGames(ctx, pattern, opts.Media, opts.Limit); err != nil {
+				cancel(err)
+			}
+		})
+		if opts.Media == clips.MediaVideo {
+			wg.Go(func() {
+				var err error
+				if upstreamGames, err = s.searchSteamGridDBGames(ctx, opts.Query, opts.Limit); err != nil {
+					cancel(err)
+				}
+			})
 		}
-	})
-	wg.Go(func() {
-		var err error
-		if out.Users, err = s.searchUsers(ctx, pattern, limit); err != nil {
-			cancel(err)
-		}
-	})
-	wg.Go(func() {
-		var err error
-		if local, err = s.searchLocalGames(ctx, pattern, limit); err != nil {
-			cancel(err)
-		}
-	})
-	wg.Go(func() {
-		var err error
-		if upstreamGames, err = s.searchSteamGridDBGames(ctx, q, limit); err != nil {
-			cancel(err)
-		}
-	})
+	}
 	wg.Wait()
 	if err := context.Cause(ctx); err != nil {
 		return nil, err
 	}
-	out.Games = mergeGames(upstreamGames, local, limit)
+	if opts.WantGames {
+		out.Games = mergeGames(upstreamGames, local, opts.Limit)
+	}
 	return &out, nil
 }
 
@@ -281,9 +332,10 @@ func (s *Service) Search(ctx context.Context, q string, limit int) (*SearchResul
 // predicate can walk the newest-first index when it matches most rows or
 // probe its trigram index when it matches few. That choice depends on the
 // pattern, so the statements run with searchPlans.
-func (s *Service) searchClips(ctx context.Context, pattern string, limit int) ([]clips.Clip, error) {
+func (s *Service) searchClips(ctx context.Context, pattern, media string, limit int) ([]clips.Clip, error) {
+	tiers := buildClipSearchTiers(media)
 	ids := make([]string, 0, limit)
-	for _, tier := range clipSearchTiers {
+	for _, tier := range tiers {
 		if len(ids) >= limit {
 			break
 		}
@@ -303,7 +355,7 @@ func (s *Service) searchClips(ctx context.Context, pattern string, limit int) ([
 		return []clips.Clip{}, nil
 	}
 	var w clips.Where
-	clips.PublicListing(&w, clips.MediaVideo)
+	clips.PublicListing(&w, media)
 	return s.clips.ListByIDs(ctx, ids, &w)
 }
 
@@ -316,51 +368,67 @@ func (s *Service) searchClips(ctx context.Context, pattern string, limit int) ([
 // statements costs well under a millisecond.
 const searchPlans = pgx.QueryExecModeCacheDescribe
 
-// clipSearchTiers are the ranks of searchClips, each selecting the ids of
-// the newest publicly listed video clips in that rank. $1 is the pattern,
-// $2 how many ids the page still needs. A user's username and a game's name
-// are each matched once per user or game rather than once per clip.
-var clipSearchTiers = [4]string{
-	// 0: title.
-	`select c.id from clip c join "user" u on u.id = c.author_id
-	 where ` + visibleVideoClips + ` and c.title ilike $1
-	 order by c.published_at desc, c.id limit $2`,
-	// 1: author username, title not matching.
-	`select c.id from clip c join "user" u on u.id = c.author_id
-	 where ` + visibleVideoClips + ` and u.username ilike $1 and c.title not ilike $1
-	 order by c.published_at desc, c.id limit $2`,
-	// 2: game name or snapshot, neither title nor username matching. The two
-	// halves are unioned on their own first pages; the newest of the union
-	// are the newest of either. Games are few, so the name half starts from
-	// the matching games and reads each one's newest clips, which stays
-	// cheap whether a name matches nothing or everything.
-	`select x.id from (
-		(select n.id, n.published_at
-		 from game g
-		 cross join lateral (
-			select c.id, c.published_at from clip c join "user" u on u.id = c.author_id
-			where c.game_id = g.id and ` + visibleVideoClips + `
-			  and c.title not ilike $1 and u.username not ilike $1
-			order by c.published_at desc, c.id limit $2
-		 ) n
-		 where g.name ilike $1
-		 order by n.published_at desc, n.id limit $2)
-		union
-		(select c.id, c.published_at from clip c join "user" u on u.id = c.author_id
-		 where ` + visibleVideoClips + ` and c.game ilike $1
-		   and c.title not ilike $1 and u.username not ilike $1
-		 order by c.published_at desc, c.id limit $2)
-	 ) x
-	 order by x.published_at desc, x.id limit $2`,
-	// 3: description, nothing earlier matching. A clip without a game or a
-	// snapshot has nothing there to match.
-	`select c.id from clip c join "user" u on u.id = c.author_id
-	 left join game g on g.id = c.game_id
-	 where ` + visibleVideoClips + ` and c.description ilike $1
-	   and c.title not ilike $1 and u.username not ilike $1
-	   and (g.name ilike $1) is not true and (c.game ilike $1) is not true
-	 order by c.published_at desc, c.id limit $2`,
+func buildClipSearchTiers(media string) [4]string {
+	switch media {
+	case clips.MediaImage:
+		return clipSearchTiersImage
+	case clips.MediaAll:
+		return clipSearchTiersAll
+	default:
+		return clipSearchTiersVideo
+	}
 }
+
+func makeClipSearchTiers(visible string) [4]string {
+	return [4]string{
+		// 0: title.
+		`select c.id from clip c join "user" u on u.id = c.author_id
+		 where ` + visible + ` and c.title ilike $1
+		 order by c.published_at desc, c.id limit $2`,
+		// 1: author username, title not matching.
+		`select c.id from clip c join "user" u on u.id = c.author_id
+		 where ` + visible + ` and u.username ilike $1 and c.title not ilike $1
+		 order by c.published_at desc, c.id limit $2`,
+		// 2: game name or snapshot, neither title nor username matching.
+		`select x.id from (
+			(select n.id, n.published_at
+			 from game g
+			 cross join lateral (
+				select c.id, c.published_at from clip c join "user" u on u.id = c.author_id
+				where c.game_id = g.id and ` + visible + `
+				  and c.title not ilike $1 and u.username not ilike $1
+				order by c.published_at desc, c.id limit $2
+			 ) n
+			 where g.name ilike $1
+			 order by n.published_at desc, n.id limit $2)
+			union
+			(select c.id, c.published_at from clip c join "user" u on u.id = c.author_id
+			 where ` + visible + ` and c.game ilike $1
+			   and c.title not ilike $1 and u.username not ilike $1
+			 order by c.published_at desc, c.id limit $2)
+		 ) x
+		 order by x.published_at desc, x.id limit $2`,
+		// 3: description, nothing earlier matching.
+		`select c.id from clip c join "user" u on u.id = c.author_id
+		 left join game g on g.id = c.game_id
+		 where ` + visible + ` and c.description ilike $1
+		   and c.title not ilike $1 and u.username not ilike $1
+		   and (g.name ilike $1) is not true and (c.game ilike $1) is not true
+		 order by c.published_at desc, c.id limit $2`,
+	}
+}
+
+func visibleClipsSQL(media string) string {
+	var w clips.Where
+	clips.PublicListing(&w, media)
+	return w.SQL()
+}
+
+var (
+	clipSearchTiersVideo = makeClipSearchTiers(visibleClipsSQL(clips.MediaVideo))
+	clipSearchTiersImage = makeClipSearchTiers(visibleClipsSQL(clips.MediaImage))
+	clipSearchTiersAll   = makeClipSearchTiers(visibleClipsSQL(clips.MediaAll))
+)
 
 // searchUsers matches enabled users by username, most ready public clips
 // first. Blocks are not applied and the viewer is not excluded.
@@ -368,43 +436,31 @@ func (s *Service) searchUsers(ctx context.Context, pattern string, limit int) ([
 	out, err := db.Collect(ctx, s.pool, db.Scan(func(u *UserListItem) []any {
 		return append(u.ScanTargets(), &u.CreatedAt, &u.ClipCount)
 	}),
-		`select `+users.SummaryColumns+`, u.created_at,
-			(select count(*)::int from clip c
-			 where c.author_id = u.id and c.status = 'ready' and c.privacy = 'public') as clip_count
-		 from "user" u
-		 where u.username ilike $1 and u.disabled_at is null
-		 order by clip_count desc, u.username
-		 limit $2`, searchPlans, pattern, limit)
+		`with matched as materialized (
+			select u.id, u.username, u.display_name, u.image, u.created_at
+			from "user" u
+			where u.username ilike $1 and u.disabled_at is null
+		 ), counts as (
+			select c.author_id, count(*)::int as clip_count
+			from clip c
+			where c.status = 'ready' and c.privacy = 'public'
+			  and c.author_id in (select id from matched)
+			group by c.author_id
+		 )
+		 select m.id, m.username, m.display_name, m.image, m.created_at,
+			coalesce(k.clip_count, 0)::int as clip_count
+		 from matched m
+		 left join counts k on k.author_id = m.id
+		 order by clip_count desc, m.username
+		 limit $2`, pattern, limit)
 	if err != nil {
 		return nil, fmt.Errorf("search users: %w", err)
 	}
 	return out, nil
 }
 
-// visibleVideoClips is the publicly listed video clip condition over clip c
-// and "user" u.
-var visibleVideoClips = func() string {
-	var w clips.Where
-	clips.PublicListing(&w, clips.MediaVideo)
-	return w.SQL()
-}()
-
-// searchLocalGames matches games by name, slug or any visible clip's
-// game-name snapshot. Counting happens after the match, so a game found
-// only through snapshots counts the clips whose snapshot matched: a game
-// whose name or slug matches counts all its visible clips, any other game
-// the visible clips whose snapshot matches.
-//
-// The statement computes those two cases apart, because the OR across game
-// and clip columns would read every clip. Matching games are counted one
-// by one through clip_listed_game_idx. The snapshots are matched once per
-// distinct (game, snapshot) pair rather than once per clip: a recursive
-// skip scan over the same index visits each pair once, and only pairs that
-// match and belong to a game not already counted are then counted. Usually
-// a clip's snapshot is its game's name, so that second part finds nothing
-// and costs one index probe per pair.
-func (s *Service) searchLocalGames(ctx context.Context, pattern string, limit int) ([]games.ListItem, error) {
-	listedVideoClips := games.CountedClipConditions(games.MediaVideo)
+func (s *Service) searchLocalGames(ctx context.Context, pattern, media string, limit int) ([]games.ListItem, error) {
+	listedClips := games.CountedClipConditions(media)
 	items, err := db.Collect(ctx, s.pool, games.ScanListItem,
 		`with recursive matched as materialized (
 			select g.id from game g where g.name ilike $1 or g.slug ilike $1
@@ -422,41 +478,50 @@ func (s *Service) searchLocalGames(ctx context.Context, pattern string, limit in
 				order by c.game_id, c.game limit 1
 			) n
 		 ), counts(game_id, clip_count) as (
-			select m.id, k.n
-			from matched m
-			cross join lateral (
-				select count(*)::int as n from clip c
-				where c.game_id = m.id and `+listedVideoClips+`
-			) k
-			where k.n > 0
+			select c.game_id, count(*)::int
+			from clip c
+			where c.game_id in (select id from matched) and `+listedClips+`
+			group by c.game_id
 			union all
 			select c.game_id, count(*)::int
 			from pairs p
 			join clip c on c.game_id = p.game_id and c.game = p.game
 			where p.game ilike $1 and p.game_id not in (select id from matched)
-			  and `+listedVideoClips+`
+			  and `+listedClips+`
 			group by c.game_id
 		 )
 		 select `+games.RefColumns+`, k.clip_count
 		 from counts k
 		 join game g on g.id = k.game_id
 		 order by k.clip_count desc, g.name, g.id
-		 limit $2`, searchPlans, pattern, limit)
+		 limit $2`, pattern, limit)
 	if err != nil {
 		return nil, fmt.Errorf("search local games: %w", err)
 	}
 	return items, nil
 }
 
+// steamGridDBSearchBudget caps how long global search will wait on SteamGridDB
+// autocomplete before falling back to local Postgres matches.
+const steamGridDBSearchBudget = 350 * time.Millisecond
+
 // searchSteamGridDBGames keeps SteamGridDB's ranked hits in order. Only a
-// database error fails the search.
+// database error fails the search. Single-character queries skip upstream
+// autocomplete to avoid wasting external calls on broad prefixes.
 func (s *Service) searchSteamGridDBGames(ctx context.Context, q string, limit int) ([]games.ListItem, error) {
-	results, err := s.games.SearchSteamGridDB(ctx, q)
+	if utf8.RuneCountInString(q) < 2 {
+		return nil, nil
+	}
+	upstreamCtx, cancel := context.WithTimeout(ctx, steamGridDBSearchBudget)
+	defer cancel()
+	results, err := s.games.SearchSteamGridDB(upstreamCtx, q)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, nil
 		}
-		s.log.Warn("SteamGridDB game search failed", "err", err)
+		if upstreamCtx.Err() == nil {
+			s.log.Warn("SteamGridDB game search failed", "err", err)
+		}
 		return nil, nil
 	}
 	if len(results) == 0 {

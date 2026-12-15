@@ -293,6 +293,7 @@ function ClipViewerDialogBody(props: ClipViewerBodyProps & { row: ClipRow }) {
   return (
     <DialogViewportContent
       initialFocus={() => initialFocus ?? null}
+      overlayClass="backdrop-blur-none bg-background/90 supports-[backdrop-filter]:bg-background/90"
       style={cssVariables({
         "--clip-modal-margin-x": "24px",
         "--clip-modal-margin-y": "40px",
@@ -326,7 +327,7 @@ function ClipViewerDialogBody(props: ClipViewerBodyProps & { row: ClipRow }) {
                 {/* A blurred wash of the clip's own still fills the bands a
                     taller dialog leaves around the video, instead of flat
                     black. */}
-                <Show when={clipThumbnail(props.row)}>
+                <Show when={clipThumbnail(props.row, 320)}>
                   {(src) => (
                     <img
                       src={src()}

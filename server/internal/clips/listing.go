@@ -3,6 +3,7 @@ package clips
 import (
 	"context"
 	"fmt"
+	"math/rand/v2"
 	"slices"
 	"strings"
 	"time"
@@ -45,7 +46,9 @@ type LoginBackdrop struct {
 	ThumbVersion string `json:"thumbVersion"`
 }
 
-// LoginBackdrops samples public clips and screenshots with a thumbnail.
+// LoginBackdrops samples up to 32 recent public clips and screenshots with a
+// thumbnail. Selecting from the newest 256 candidates uses the partial recent
+// index instead of scanning and sorting the entire clip table with random().
 func (s *Store) LoginBackdrops(ctx context.Context) ([]LoginBackdrop, error) {
 	var w Where
 	PublicListing(&w, MediaAll)
@@ -55,9 +58,13 @@ func (s *Store) LoginBackdrops(ctx context.Context) ([]LoginBackdrop, error) {
 	err := db.ForEach(ctx, s.q, []any{&id, &thumbKey}, func() {
 		items = append(items, LoginBackdrop{ID: id, ThumbVersion: AssetVersion(thumbKey)})
 	}, `select c.id::text, c.thumb_key from clip c join "user" u on u.id = c.author_id
-		where `+w.SQL()+` order by random() limit 32`, w.Args()...)
+		where `+w.SQL()+` order by c.published_at desc nulls last, c.id limit 256`, w.Args()...)
 	if err != nil {
 		return nil, fmt.Errorf("pick login backdrops: %w", err)
+	}
+	rand.Shuffle(len(items), func(i, j int) { items[i], items[j] = items[j], items[i] })
+	if len(items) > 32 {
+		items = items[:32]
 	}
 	return items, nil
 }

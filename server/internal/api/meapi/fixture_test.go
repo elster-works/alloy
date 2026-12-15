@@ -56,6 +56,7 @@ func newFixture(t *testing.T, envOverrides map[string]string) *fixture {
 		RateLimits: auth.NewRateLimits(sessions),
 		Identity:   f.identity,
 		Accounts:   svc,
+		Clips:      clips.NewStore(pool),
 		Log:        logx.Discard(),
 	}.Register(router)
 	f.Site = testutil.ServeSite(t, pool, sessions.Attach(router))

@@ -77,6 +77,12 @@ export function VideoPlayer(input: VideoPlayerProps) {
   const readCurrentTime = () => (video ? readClock(video).currentTime : 0)
 
   const trackPlayback = createPlayThresholdTracker()
+  const syncClock = () => {
+    if (!video) return
+    const clock = readClock(video)
+    store.set({ currentTime: clock.currentTime, duration: clock.duration })
+    props.onTimeUpdate?.(clock.currentTime)
+  }
   const syncTime = () => {
     if (!video) return
     const clock = readClock(video)
@@ -192,7 +198,7 @@ export function VideoPlayer(input: VideoPlayerProps) {
     if (video) applyPlayerVolume(video, value)
   })
 
-  useFrameLoop(() => state.playing, syncTime)
+  useFrameLoop(() => state.playing, syncClock)
 
   const {
     keyCommand,

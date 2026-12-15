@@ -227,6 +227,9 @@ func (s *Service) recoverAccount(ctx context.Context, userID, recoveryHash strin
 		}
 		return auth.DeleteAllForUser(ctx, tx, userID)
 	})
+	if err == nil {
+		s.InvalidateUserSessions(userID)
+	}
 	return key, err
 }
 

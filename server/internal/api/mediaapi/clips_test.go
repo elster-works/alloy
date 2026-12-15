@@ -430,13 +430,15 @@ func TestDownloadClip(t *testing.T) {
 		`attachment; filename="My_clip-_n_code_1_.mp4"; filename*=UTF-8''My%20clip-%20%C3%BCn%C3%AFcode%20(1).mp4`)
 	header(t, res, "Cache-Control", "public, no-cache, must-revalidate")
 	header(t, res, "ETag", etag)
-	noHeader(t, res, "Accept-Ranges")
-	noHeader(t, res, "Last-Modified")
+	header(t, res, "Accept-Ranges", "bytes")
+	if res.Header.Get("Last-Modified") == "" {
+		t.Error("download without Last-Modified")
+	}
 
-	// Neither If-None-Match nor Range applies to a download.
-	expect(t, f.Client.Get(path, "If-None-Match", etag), 200, "downloadClip")
-	if res := expect(t, f.Client.Get(path, "Range", "bytes=0-1"), 200, "downloadClip"); string(res.Body) != "the cut" {
-		t.Errorf("download honoured Range: %q", res.Body)
+	// Both If-None-Match (304) and Range (206) apply to resumable downloads.
+	expect(t, f.Client.Get(path, "If-None-Match", etag), 304, "downloadClip")
+	if res := expect(t, f.Client.Get(path, "Range", "bytes=0-1"), 206, "downloadClip"); string(res.Body) != "th" {
+		t.Errorf("download range body: %q", res.Body)
 	}
 	head := expect(t, f.Client.Do("HEAD", path, nil), 200, "downloadClip")
 	header(t, head, "Content-Length", "7")

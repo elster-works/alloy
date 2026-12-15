@@ -23,19 +23,23 @@ const queueActive = `(c.status in ('pending', 'processing')
 // flight.
 const queueVisible = `(c.queue_dismissed_at is null or ` + queueActive + `)`
 
-const queueColumns = `c.id, c.title, c.status,
+const queueColumns = `c.id, c.media_kind, c.title, c.status,
 	(c.encode_request_id is not null or c.encode_run_id is not null),
 	c.encode_progress, c.encode_stage, c.encode_tier, c.encode_tier_index, c.encode_tier_count,
-	c.failure_reason, c.thumb_key, c.thumb_blur_hash, c.created_at, c.updated_at, c.game_id, g.slug`
+	c.failure_reason, c.thumb_key, c.thumb_blur_hash, coalesce(c.cut_key, c.source_key),
+	(select count(*)::int4 from clip_rendition r where r.clip_id = c.id),
+	c.created_at, c.updated_at, c.game_id, g.slug`
 
 func decodeQueueClip(r *rowReader) QueueClip {
 	c := QueueClip{
-		ID: r.uuid(), Title: r.text(), Status: r.text(),
+		ID: r.uuid(), MediaKind: r.text(), Title: r.text(), Status: r.text(),
 		EncodeActive: r.bool(), EncodeProgress: r.int4(), EncodeStage: r.textPtr(),
 		EncodeTier: r.textPtr(), EncodeTierIndex: r.int4Ptr(), EncodeTierCount: r.int4Ptr(),
 		FailureReason: r.textPtr(),
 		ThumbVersion:  r.versionPtr(r.textBytes()), ThumbBlurHash: blurhash.Normalize(r.textPtr()),
-		CreatedAt: httpx.Time(r.timestamptz()), UpdatedAt: httpx.Time(r.timestamptz()),
+		SourceVersion:  r.versionPtr(r.textBytes()),
+		RenditionCount: r.int4(),
+		CreatedAt:      httpx.Time(r.timestamptz()), UpdatedAt: httpx.Time(r.timestamptz()),
 		GameID: r.uuidPtr(), GameSlug: r.textPtr(),
 	}
 	c.HasThumb = c.ThumbVersion != nil

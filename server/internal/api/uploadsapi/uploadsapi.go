@@ -26,7 +26,7 @@ func (a API) Register(r *httpx.Router) {
 	// Each creation reserves quota and stages a new upload until expiry.
 	byUser := httpx.NewRateLimiter(10*time.Minute, 120).Limit(auth.ViewerID)
 	// Poster grabs run ffmpeg in the request, with a separate server-wide ceiling.
-	byIP := httpx.NewRateLimiter(time.Minute, 20).Limit(a.Sessions.ClientIP)
+	posterByUser := httpx.NewRateLimiter(time.Minute, 20).Limit(auth.ViewerID)
 
 	r.Handle("createClip", "POST", "/clips", a.createClip, httpx.Use(require, byUser))
 	// Parts are raw bodies of up to one part size; the storage write bounds
@@ -34,6 +34,7 @@ func (a API) Register(r *httpx.Router) {
 	r.Handle("uploadClipPart", "PUT", "/clips/{clipId}/upload/parts/{partNumber}", httpx.WithUUID("clipId", a.uploadPart),
 		httpx.Use(require), httpx.MaxBody(storage.UploadPartSize+1))
 	r.Handle("completeClipUpload", "POST", "/clips/{clipId}/upload/complete", httpx.WithUUID("clipId", a.completeUpload), httpx.Use(require))
+	r.Handle("getClipUploadStatus", "GET", "/clips/{clipId}/upload", httpx.WithUUID("clipId", a.getUploadStatus), httpx.Use(require))
 	r.Handle("cancelClipUpload", "DELETE", "/clips/{clipId}/upload", httpx.WithUUID("clipId", a.cancelUpload), httpx.Use(require))
 	r.Handle("finalizeClip", "POST", "/clips/{clipId}/finalize", httpx.WithUUID("clipId", a.finalize), httpx.Use(require))
 	r.Handle("failClipUpload", "POST", "/clips/{clipId}/fail", httpx.WithUUID("clipId", a.fail), httpx.Use(require))
@@ -41,7 +42,7 @@ func (a API) Register(r *httpx.Router) {
 	// request time by the handler rather than by a fixed route limit.
 	r.Handle("replaceClipImage", "PUT", "/clips/{clipId}/image", httpx.WithUUID("clipId", a.replaceImage),
 		httpx.Use(require), httpx.MaxBody(0))
-	r.Handle("setClipPoster", "POST", "/clips/{clipId}/poster", httpx.WithUUID("clipId", a.setPoster), httpx.Use(require, byIP))
+	r.Handle("setClipPoster", "POST", "/clips/{clipId}/poster", httpx.WithUUID("clipId", a.setPoster), httpx.Use(require, posterByUser))
 }
 
 func (a *API) createClip(w http.ResponseWriter, r *http.Request) error {
@@ -70,6 +71,11 @@ func (a *API) uploadPart(w http.ResponseWriter, r *http.Request, clipID string) 
 
 func (a *API) completeUpload(w http.ResponseWriter, r *http.Request, clipID string) error {
 	return httpx.NoContentResult(w, a.Uploads.CompleteUpload(r.Context(), clipID, auth.ViewerID(r)))
+}
+
+func (a *API) getUploadStatus(w http.ResponseWriter, r *http.Request, clipID string) error {
+	status, err := a.Uploads.GetUploadStatus(r.Context(), clipID, auth.ViewerID(r))
+	return httpx.OKResult(w, status, err)
 }
 
 func (a *API) cancelUpload(w http.ResponseWriter, r *http.Request, clipID string) error {

@@ -1,4 +1,5 @@
 import { useNavigate } from "@solidjs/router"
+import { Dynamic } from "@solidjs/web"
 import {
   createEffect,
   createMemo,
@@ -14,7 +15,7 @@ import { t } from "@/i18n"
 import { gameHref, userProfileHref } from "@/lib/app-paths"
 import { useOpenClipDialog } from "@/lib/clip-navigation"
 import { errorMessage } from "@/lib/error-message"
-import { getSearchResults } from "@/lib/search-api"
+import { fetchSearchResults } from "@/lib/search-api"
 import { FilmIcon, GamepadIcon, SearchIcon, UserIcon } from "@/ui/icons"
 import { cn } from "@/ui/lib/utils"
 
@@ -45,22 +46,22 @@ function useHeaderSearch() {
 
   createEffect(query, (q) => {
     if (!q) return
-    let current = true
-    getSearchResults(q).then(
+    const controller = new AbortController()
+    fetchSearchResults(q, controller.signal).then(
       (results) => {
-        if (!current) return
+        if (controller.signal.aborted) return
         setData(results)
         setError(null)
         setSettled(q)
       },
       (cause: unknown) => {
-        if (!current) return
+        if (controller.signal.aborted) return
         setError(cause)
         setSettled(q)
       },
     )
     return () => {
-      current = false
+      controller.abort()
     }
   })
 
@@ -84,16 +85,19 @@ function searchOptions(data: SearchResults | null, listboxId: string) {
   const groups = data
     ? [
         {
+          key: "games",
           label: () => t("Games"),
           icon: GamepadIcon,
           items: data.games.map((row) => option({ kind: "game", row })),
         },
         {
+          key: "users",
           label: () => t("Users"),
           icon: UserIcon,
           items: data.users.map((row) => option({ kind: "user", row })),
         },
         {
+          key: "clips",
           label: () => t("Clips"),
           icon: FilmIcon,
           items: data.clips.map((row) => option({ kind: "clip", row })),
@@ -192,21 +196,21 @@ export function HeaderSearch() {
               aria-label={t("Search results")}
               class="flex max-h-[70vh] flex-col overflow-y-auto pt-0.5 font-sans"
             >
-              <For each={options().groups}>
+              <For each={options().groups} keyed={(group) => group.key}>
                 {(group) => (
                   <SearchResultGroup
-                    label={group.label()}
-                    icon={<group.icon />}
+                    label={group().label()}
+                    icon={<Dynamic component={group().icon} />}
                   >
-                    <For each={group.items}>
+                    <For each={group().items} keyed={(item) => item.id}>
                       {(item) => (
                         <li role="presentation">
                           <SearchResultItem
-                            result={item}
-                            id={item.id}
-                            active={active.activeIndex() === item.index}
-                            onHover={() => active.highlight(item.index)}
-                            onSelect={() => commit(item)}
+                            result={item()}
+                            id={item().id}
+                            active={active.activeIndex() === item().index}
+                            onHover={() => active.highlight(item().index)}
+                            onSelect={() => commit(item())}
                           />
                         </li>
                       )}

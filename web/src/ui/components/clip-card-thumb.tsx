@@ -19,10 +19,14 @@ interface ClipCardThumbProps {
   fillBands?: boolean
   title: string
   thumbnail: string | undefined
+  /** Low-res thumbnail (`w=320`) used for blurred letterbox washes. */
+  blurThumbnail?: string | undefined
   /** `srcset` for `thumbnail`. */
   thumbnailSrcSet?: string | undefined
   /** `sizes` for `thumbnailSrcSet`. */
   thumbnailSizes?: string | undefined
+  /** Above-the-fold card: fetch eagerly at high priority instead of lazy. */
+  priority?: boolean
   thumbnailBlurHash: string | null | undefined
   fallbackSeed: string | number
   streamUrl: string | undefined
@@ -43,7 +47,6 @@ interface ClipCardThumbProps {
 
 export function ClipCardThumb(props: ClipCardThumbProps) {
   let timer: number | undefined
-  let preloadedThumbnail: string | null = null
   const [dwelled, setDwelled] = createSignal(false)
   const [previewing, setPreviewing] = createSignal(false)
   const [failedThumbnails, setFailedThumbnails] = createSignal<
@@ -58,14 +61,10 @@ export function ClipCardThumb(props: ClipCardThumbProps) {
     return src && !failedThumbnails().includes(src) ? src : undefined
   })
   const image = useImageLoaded(activeThumbnail)
+  // Trigger data prefetch on hover/focus without downloading the unresized
+  // full-resolution JPEG behind the card's responsive `srcset`.
   const intent = () => {
     props.onIntent?.()
-    const src = activeThumbnail()
-    if (!src || preloadedThumbnail === src) return
-    preloadedThumbnail = src
-    const preload = new Image()
-    preload.decoding = "async"
-    preload.src = src
   }
 
   const cancelPreview = () => {
@@ -110,7 +109,7 @@ export function ClipCardThumb(props: ClipCardThumbProps) {
         muted
         loop
         playsinline
-        preload="auto"
+        preload="metadata"
         aria-hidden="true"
         class={cn(
           CLIP_MEDIA_CLASS,
@@ -159,23 +158,26 @@ export function ClipCardThumb(props: ClipCardThumbProps) {
         CLIP_MEDIA_ROUNDED_CLASS,
       )}
     >
-      <MediaPlaceholder
-        seed={props.fallbackSeed}
-        blurHash={props.thumbnailBlurHash}
-        // Anything painted under the still tints its antialiased corner
-        // pixels, so drop the placeholder once the still has faded in.
-        class={cn(
-          "transition-opacity duration-0",
-          image.loaded() && !previewing() && "opacity-0 delay-200",
-        )}
-      />
+      <Show when={!image.loaded() || previewing()}>
+        <MediaPlaceholder
+          seed={props.fallbackSeed}
+          blurHash={props.thumbnailBlurHash}
+        />
+      </Show>
 
-      <Show when={props.fillBands && image.loaded() && activeThumbnail()}>
+      <Show
+        when={
+          props.fillBands &&
+          image.loaded() &&
+          (props.blurThumbnail ?? activeThumbnail())
+        }
+      >
         {(src) => (
           <img
             src={src()}
             alt=""
             aria-hidden="true"
+            loading="lazy"
             decoding="async"
             class="pointer-events-none absolute inset-0 size-full scale-125 object-cover opacity-50 blur-2xl"
           />
@@ -197,7 +199,8 @@ export function ClipCardThumb(props: ClipCardThumbProps) {
               // leaves a sliver of the thumbnail visible along the edges.
               image.loaded() && !previewing() ? "opacity-100" : "opacity-0",
             )}
-            loading="lazy"
+            loading={props.priority ? "eager" : "lazy"}
+            fetchpriority={props.priority ? "high" : undefined}
             decoding="async"
             onLoad={() => image.markLoaded()}
             onError={() => {

@@ -32,7 +32,9 @@ export function FeedChipBar(props: FeedChipBarProps) {
     <GameFilterRail
       games={chips().items}
       gameKey={(game) => game.id}
-      activeGame={props.filter.kind === "game" ? props.filter.gameId : null}
+      activeGame={
+        props.filter.kind === "game" ? (props.filter.gameId ?? null) : null
+      }
       // Switching the game keeps the active sort.
       href={(game) => searchHref(props.to, { sort: props.search.sort, game })}
     />

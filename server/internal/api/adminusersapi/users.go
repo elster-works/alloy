@@ -21,6 +21,7 @@ import (
 type AdminUser struct {
 	ID                string      `json:"id"`
 	Username          string      `json:"username"`
+	DisplayName       *string     `json:"displayName"`
 	Image             *string     `json:"image"`
 	Role              string      `json:"role"`
 	Status            string      `json:"status"`
@@ -36,12 +37,12 @@ type AdminUser struct {
 // count, in the order scanTargets reads them. The count is a correlated
 // subquery on clip_author_idx, so a page is one statement. Failed clips are
 // not counted.
-const adminUserColumns = `u.id, u.username, u.image, u.role, u.status, u.disabled_at,
+const adminUserColumns = `u.id, u.username, u.display_name, u.image, u.role, u.status, u.disabled_at,
 	u.admin_suspended_at, u.created_at, u.storage_quota_bytes,
 	(select count(*) from clip c where c.author_id = u.id and c.status <> 'failed')`
 
 func (u *AdminUser) scanTargets() []any {
-	return []any{&u.ID, &u.Username, &u.Image, &u.Role, &u.Status, &u.DisabledAt,
+	return []any{&u.ID, &u.Username, &u.DisplayName, &u.Image, &u.Role, &u.Status, &u.DisabledAt,
 		&u.AdminSuspendedAt, &u.CreatedAt, &u.StorageQuotaBytes, &u.ClipCount}
 }
 

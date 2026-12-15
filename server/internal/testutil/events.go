@@ -70,6 +70,8 @@ func (s *EventStream) read(ctx context.Context) error {
 			case <-ctx.Done():
 				return ctx.Err()
 			}
+		case strings.HasPrefix(line, "retry: "):
+			// Standard SSE reconnection directive; does not dispatch an event.
 		case strings.HasPrefix(line, "event: "):
 			ev.Name = strings.TrimSuffix(strings.TrimPrefix(line, "event: "), "\n")
 		case strings.HasPrefix(line, "data:"):

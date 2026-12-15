@@ -18,7 +18,7 @@ if (!root) throw new Error("Missing root element")
 const mount = root
 
 installDeploymentRecovery()
-initializeClientLocale()
+const localeReady = initializeClientLocale()
 initTheme()
 
 // A 401 while signed in re-checks the session; once the server no longer
@@ -28,9 +28,9 @@ installSessionRecheck()
 
 async function boot() {
   try {
-    // Both are needed by every route guard, so the app renders once they are
-    // in; the boot splash covers the wait.
-    await Promise.all([loadPublicConfig(), loadSession()])
+    // Locale catalog (no-op for en), public config, and session run in parallel
+    // so the boot splash covers all three without serialising them.
+    await Promise.all([localeReady, loadPublicConfig(), loadSession()])
   } catch (cause) {
     render(
       () => (

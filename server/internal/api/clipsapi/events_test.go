@@ -180,3 +180,23 @@ func TestIdleStreamMemory(t *testing.T) {
 		t.Errorf("idle stream costs %d bytes, want under 64 KiB", perStream)
 	}
 }
+
+func TestGetMyClipQueue(t *testing.T) {
+	f := newFixtureWith(t, time.Hour)
+	user, client := f.NewUser(testutil.UserOptions{})
+	_, disabledClient := f.NewUser(testutil.UserOptions{Status: "disabled"})
+	active := f.clip(clipSeed{Author: user.ID, Status: clips.StatusProcessing, Title: "encoding"})
+	f.rendition(active, "720p60", true)
+
+	res := spectest.Check(t, client.Get("/api/v1/me/clip-queue").Expect(t, 200), "getMyClipQueue")
+	var out struct {
+		Items []clips.QueueClip `json:"items"`
+	}
+	res.JSON(t, &out)
+	if len(out.Items) != 1 || out.Items[0].ID != active || out.Items[0].MediaKind != "video" || out.Items[0].RenditionCount != 1 {
+		t.Fatalf("queue snapshot = %+v", out.Items)
+	}
+
+	spectest.CheckError(t, f.NewBrowser().Get("/api/v1/me/clip-queue"), "getMyClipQueue", 401, "unauthorized")
+	spectest.CheckError(t, disabledClient.Get("/api/v1/me/clip-queue"), "getMyClipQueue", 403, "forbidden")
+}

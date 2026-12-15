@@ -9,6 +9,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/zekurio/alloy/server/internal/auth"
 	"github.com/zekurio/alloy/server/internal/clips"
@@ -74,10 +75,11 @@ func (a API) Register(r *httpx.Router) {
 	}
 	a.Logger = a.Logger.With("scope", "admin")
 
+	backdropsLimit := httpx.NewRateLimiter(time.Minute, 60).Limit(a.Sessions.ClientIP)
 	r.Mount("GET /.well-known/alloy", a.getWellKnown)
 	r.Handle("getInstance", http.MethodGet, "/instance", a.getInstance)
 	r.Handle("getPublicAuthConfig", http.MethodGet, "/instance/auth", a.getPublicAuthConfig)
-	r.Handle("listLoginBackdrops", http.MethodGet, "/instance/login-backdrops", a.listLoginBackdrops)
+	r.Handle("listLoginBackdrops", http.MethodGet, "/instance/login-backdrops", a.listLoginBackdrops, httpx.Use(backdropsLimit))
 
 	admin := httpx.Use(a.Sessions.RequireAdmin())
 	// Upload routes bound their bodies themselves, at a limit read per

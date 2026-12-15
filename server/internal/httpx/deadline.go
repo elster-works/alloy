@@ -185,13 +185,22 @@ func Copy(w http.ResponseWriter, r *http.Request, src io.Reader, n int64) (int64
 	// One LimitedReader reused for every piece: TCPConn.ReadFrom recognises
 	// it around an *os.File and sends with sendfile.
 	limited := &io.LimitedReader{R: src}
+	// Throttle netpoll timer mutations: moving the deadline at most once per
+	// quarter-stall (capped at 5s) preserves stall protection without mutating
+	// timers on every 256 KiB chunk of a fast transfer.
+	refreshEvery := min(t.WriteStall/4, 5*time.Second)
+	var lastDeadline time.Time
 	var written int64
 	for n < 0 || written < n {
 		piece := step
 		if n >= 0 {
 			piece = min(piece, n-written)
 		}
-		req.conn.SetWriteDeadline(time.Now().Add(t.WriteStall)) //nolint:errcheck
+		now := time.Now()
+		if lastDeadline.IsZero() || now.Sub(lastDeadline) >= refreshEvery {
+			req.conn.SetWriteDeadline(now.Add(t.WriteStall)) //nolint:errcheck
+			lastDeadline = now
+		}
 		limited.N = piece
 		copied, err := io.Copy(w, limited)
 		written += copied
@@ -230,9 +239,10 @@ type Stream struct {
 
 	// mu orders writes against Stop, so Stop's past deadline is never
 	// replaced by a later one while the write it is meant for is blocked.
-	mu      sync.Mutex
-	writing bool
-	stopped bool
+	mu           sync.Mutex
+	writing      bool
+	stopped      bool
+	lastDeadline time.Time
 }
 
 // NewStream wraps w for the request r.
@@ -254,7 +264,12 @@ func (s *Stream) begin() error {
 	}
 	s.writing = true
 	if s.conn != nil {
-		s.conn.SetWriteDeadline(time.Now().Add(s.stall)) //nolint:errcheck
+		now := time.Now()
+		refreshEvery := min(s.stall/4, 5*time.Second)
+		if s.lastDeadline.IsZero() || now.Sub(s.lastDeadline) >= refreshEvery {
+			s.conn.SetWriteDeadline(now.Add(s.stall)) //nolint:errcheck
+			s.lastDeadline = now
+		}
 	}
 	return nil
 }

@@ -9,7 +9,6 @@ import (
 	"mime"
 	"mime/multipart"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -43,14 +42,46 @@ func JSON(w http.ResponseWriter, status int, v any) error {
 	} else if err := b.enc.Encode(v); err != nil {
 		return err
 	}
-	header := w.Header()
-	header["Content-Type"] = jsonContentType
-	header["Content-Length"] = []string{strconv.Itoa(len(b.data))}
-	w.WriteHeader(status)
-	// The headers are out, so a failed write means the client went away and
-	// there is no other response left to send: not an error for the caller.
-	w.Write(b.data) //nolint:errcheck
+	writeBody(w, status, jsonContentType, b.data, responseAcceptsGzip(w))
 	return nil
+}
+
+// IfNoneMatch evaluates RFC 9110 §13.1.2 weak ETag matching on r.
+func IfNoneMatch(r *http.Request, etag string) bool {
+	if etag == "" {
+		return false
+	}
+	values := r.Header["If-None-Match"]
+	if len(values) == 0 {
+		return false
+	}
+	current := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(etag), "W/"))
+	for _, raw := range values {
+		for candidate := range strings.SplitSeq(raw, ",") {
+			token := strings.TrimSpace(candidate)
+			if token == "" {
+				continue
+			}
+			if token == "*" {
+				return true
+			}
+			if strings.TrimSpace(strings.TrimPrefix(token, "W/")) == current {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// OKWithETag sets ETag and answers 304 Not Modified when If-None-Match matches,
+// otherwise writes v as JSON with 200.
+func OKWithETag(w http.ResponseWriter, r *http.Request, etag string, v any) error {
+	w.Header()["Etag"] = []string{etag}
+	if IfNoneMatch(r, etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return nil
+	}
+	return OK(w, v)
 }
 
 // OK writes v with 200.

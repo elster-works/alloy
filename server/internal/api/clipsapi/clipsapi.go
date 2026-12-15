@@ -4,8 +4,11 @@
 package clipsapi
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -53,11 +56,13 @@ func (a API) Register(r *httpx.Router) {
 	}
 	a.Log = a.Log.With("scope", "clips")
 	a.viewLimit = httpx.NewRateLimiter(clipops.AnonymousViewWindow, clipops.AnonymousViewMax)
-	// Re-encoding queues real transcode work.
-	reEncode := httpx.NewRateLimiter(time.Minute, 10).Limit(a.clientIP)
-	reannounce := httpx.NewRateLimiter(time.Minute, 3).Limit(a.clientIP)
+	// Re-encoding queues real transcode work; key authenticated routes per user.
+	reEncode := httpx.NewRateLimiter(time.Minute, 10).Limit(auth.ViewerID)
+	reannounce := httpx.NewRateLimiter(time.Minute, 3).Limit(auth.ViewerID)
 	streams := httpx.NewConcurrencyLimiter(a.MaxStreams, eventStreamRetryAfterSec).Limit(auth.ViewerID)
 	require := httpx.Use(a.Sessions.Require())
+	r.Handle("batchUpdateClips", http.MethodPost, "/clips/batch-update", a.batchUpdateClips, require)
+	r.Handle("batchDeleteClips", http.MethodPost, "/clips/batch-delete", a.batchDeleteClips, require)
 	r.Handle("getClip", http.MethodGet, "/clips/{clipId}", httpx.WithUUID("clipId", a.getClip))
 	r.Handle("updateClip", http.MethodPatch, "/clips/{clipId}", httpx.WithUUID("clipId", a.updateClip), require)
 	r.Handle("deleteClip", http.MethodDelete, "/clips/{clipId}", httpx.WithUUID("clipId", a.deleteClip), require)
@@ -68,6 +73,7 @@ func (a API) Register(r *httpx.Router) {
 		httpx.Use(a.Sessions.RequireAdmin(), reannounce))
 	r.Handle("recordClipView", http.MethodPost, "/clips/{clipId}/views", httpx.WithUUID("clipId", a.recordClipView))
 	r.Handle("dismissClipFromQueue", http.MethodPost, "/clips/{clipId}/queue-dismissal", httpx.WithUUID("clipId", a.dismissClipFromQueue), require)
+	r.Handle("getMyClipQueue", http.MethodGet, "/me/clip-queue", a.getMyClipQueue, require)
 	r.Handle("streamClipQueueEvents", http.MethodGet, "/me/clip-queue/events", a.streamClipQueueEvents,
 		require, httpx.Use(streams))
 }
@@ -87,7 +93,133 @@ func (a *API) getClip(w http.ResponseWriter, r *http.Request, id string) error {
 		return err
 	}
 	c, _, err := a.Clips.Get(r.Context(), id, viewer, clips.PolicyMetadata)
-	return httpx.OKResult(w, c, err)
+	if err != nil {
+		return err
+	}
+	etag := `W/"clip-` + c.ID + `-` + strconv.FormatInt(time.Time(c.UpdatedAt).UnixMicro(), 36) + `-` + strconv.FormatInt(int64(c.ViewCount), 36) + `"`
+	return httpx.OKWithETag(w, r, etag, c)
+}
+
+const maxBatchClips = 100
+
+type batchClipFailure struct {
+	ClipID  string `json:"clipId"`
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+type batchUpdateClipsRequest struct {
+	ClipIDs []string                 `json:"clipIds"`
+	Privacy httpx.Optional[string]   `json:"privacy"`
+	GameID  httpx.Optional[string]   `json:"gameId"`
+	Tags    httpx.Optional[[]string] `json:"tags"`
+}
+
+type batchUpdateClipsResponse struct {
+	UpdatedIDs []string           `json:"updatedIds"`
+	Failed     []batchClipFailure `json:"failed"`
+}
+
+type batchDeleteClipsRequest struct {
+	ClipIDs []string `json:"clipIds"`
+}
+
+type batchDeleteClipsResponse struct {
+	DeletedIDs []string           `json:"deletedIds"`
+	Failed     []batchClipFailure `json:"failed"`
+}
+
+func validateBatchClipIDs(v *httpx.Validator, raw []string) []string {
+	if len(raw) == 0 {
+		v.Add("clipIds", "Must have at least 1 item")
+		return nil
+	}
+	if len(raw) > maxBatchClips {
+		v.Add("clipIds", "Must have at most "+strconv.Itoa(maxBatchClips)+" items")
+		return nil
+	}
+	seen := make(map[string]struct{}, len(raw))
+	ids := make([]string, 0, len(raw))
+	for i, id := range raw {
+		if !v.Check(httpx.IsUUID(id), "clipIds."+strconv.Itoa(i), "Expected a UUID") {
+			continue
+		}
+		lower := strings.ToLower(id)
+		if _, dup := seen[lower]; dup {
+			continue
+		}
+		seen[lower] = struct{}{}
+		ids = append(ids, lower)
+	}
+	return ids
+}
+
+func batchError(clipID string, err error) batchClipFailure {
+	if httpErr, ok := errors.AsType[*httpx.Error](err); ok {
+		return batchClipFailure{ClipID: clipID, Code: httpErr.Code, Message: httpErr.Message}
+	}
+	return batchClipFailure{ClipID: clipID, Code: "internal", Message: "Unexpected error"}
+}
+
+func (a *API) batchUpdateClips(w http.ResponseWriter, r *http.Request) error {
+	var body batchUpdateClipsRequest
+	if err := httpx.DecodeJSON(r, &body); err != nil {
+		return err
+	}
+	v := httpx.NewValidator("request body")
+	ids := validateBatchClipIDs(v, body.ClipIDs)
+	patch := clips.MetadataInput{
+		Privacy: body.Privacy,
+		GameID:  body.GameID,
+		Tags:    body.Tags,
+	}
+	patch.Validate(v, false)
+	if err := v.Err(); err != nil {
+		return err
+	}
+	viewer := &auth.Viewer(r).User
+	out := batchUpdateClipsResponse{
+		UpdatedIDs: make([]string, 0, len(ids)),
+		Failed:     []batchClipFailure{},
+	}
+	for _, id := range ids {
+		if _, err := a.Ops.Update(r.Context(), viewer, id, patch); err != nil {
+			out.Failed = append(out.Failed, batchError(id, err))
+			continue
+		}
+		out.UpdatedIDs = append(out.UpdatedIDs, id)
+	}
+	return httpx.OK(w, out)
+}
+
+func (a *API) batchDeleteClips(w http.ResponseWriter, r *http.Request) error {
+	var body batchDeleteClipsRequest
+	if err := httpx.DecodeJSON(r, &body); err != nil {
+		return err
+	}
+	v := httpx.NewValidator("request body")
+	ids := validateBatchClipIDs(v, body.ClipIDs)
+	if err := v.Err(); err != nil {
+		return err
+	}
+	viewer := &auth.Viewer(r).User
+	out := batchDeleteClipsResponse{
+		DeletedIDs: make([]string, 0, len(ids)),
+		Failed:     []batchClipFailure{},
+	}
+	for _, id := range ids {
+		if err := a.Ops.Delete(r.Context(), viewer, id); err != nil {
+			out.Failed = append(out.Failed, batchError(id, err))
+			continue
+		}
+		out.DeletedIDs = append(out.DeletedIDs, id)
+	}
+	return httpx.OK(w, out)
+}
+
+func (a *API) getMyClipQueue(w http.ResponseWriter, r *http.Request) error {
+	snapshot, err := clips.QueueSnapshot(r.Context(), a.Pool, auth.ViewerID(r))
+	return httpx.OKResult(w, httpx.NewItems(snapshot), err)
 }
 
 func (a *API) updateClip(w http.ResponseWriter, r *http.Request, id string) error {

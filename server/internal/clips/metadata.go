@@ -11,8 +11,12 @@ import (
 	"github.com/zekurio/alloy/server/internal/httpx"
 )
 
+// MentionsMax caps how many users may be mentioned on a single clip.
+const MentionsMax = 50
+
 // MetadataInput is shared by createClip and updateClip. On update,
-// an absent field is left alone. Only gameId accepts an explicit null.
+// an absent field is left alone. Explicit null clears nullable fields
+// (description and gameId).
 type MetadataInput struct {
 	Title            httpx.Optional[string]   `json:"title"`
 	Description      httpx.Optional[string]   `json:"description"`
@@ -63,9 +67,7 @@ func (r *MetadataInput) Validate(v *httpx.Validator, create bool) Metadata {
 		checkLength("title", title, titleMax)
 		out.Title = &title
 	}
-	if r.Description.Null {
-		v.Add("description", stringError)
-	} else if r.Description.Set {
+	if r.Description.Set && !r.Description.Null {
 		if description := strings.TrimSpace(r.Description.Value); description != "" {
 			checkLength("description", description, descriptionMax)
 			out.Description = &description
@@ -86,6 +88,8 @@ func (r *MetadataInput) Validate(v *httpx.Validator, create bool) Metadata {
 	}
 	if r.MentionedUserIDs.Null {
 		v.Add("mentionedUserIds", arrayError)
+	} else if len(r.MentionedUserIDs.Value) > MentionsMax {
+		v.Add("mentionedUserIds", fmt.Sprintf("Must have at most %d %s", MentionsMax, tagUnit))
 	}
 	if create || !r.MentionedUserIDs.Null {
 		out.MentionedUserIDs = r.MentionedUserIDs.Value

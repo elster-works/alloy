@@ -242,7 +242,7 @@ export type VerifySetupTokenRequest = {
  */
 export type UpdateMeRequest = {
   username?: string
-  displayName?: string
+  displayName?: string | null
   clipAnnouncementsEnabled?: boolean
 }
 
@@ -347,7 +347,7 @@ export type UserThemeList = {
 }
 
 /**
- * The client's literal IPv4 loopback callback with port 1024–65535 and no query, fragment or credentials.
+ * The client's literal IPv4 (`127.0.0.1`) or IPv6 (`[::1]`) loopback callback with port 1024–65535 and no query, fragment or credentials.
  */
 export type DeviceCallback = string
 
@@ -368,7 +368,7 @@ export type AuthorizeDeviceRequest = {
   code_challenge_method: "S256"
   decision: "approve" | "deny"
   userId: string
-  locale?: "en" | "de"
+  locale?: string
 }
 
 export type ExchangeDeviceCodeRequest = {
@@ -394,8 +394,8 @@ export type AuthSessionSummary = {
   current: boolean
   clientKind: "web" | "device"
   deviceName: string | null
-  browser: "Firefox" | "Chrome" | "Edge" | "Safari" | "Opera" | null
-  os: "Windows" | "macOS" | "Linux" | "Android" | "iOS" | "ChromeOS" | null
+  browser: string | null
+  os: string | null
   ipAddress: string | null
   createdAt: string
   lastSeenAt: string
@@ -552,7 +552,7 @@ export type CreateClipRequest = {
   contentType: "video/mp4" | "image/jpeg" | "image/png" | "image/webp"
   sizeBytes: number
   title: string
-  description?: string
+  description?: string | null
   gameId?: string | null
   privacy?: ClipPrivacy
   mentionedUserIds?: string[]
@@ -574,7 +574,7 @@ export type CreateClipResponse = {
  */
 export type UpdateClipRequest = {
   title?: string
-  description?: string
+  description?: string | null
   gameId?: string | null
   privacy?: ClipPrivacy
   mentionedUserIds?: string[]
@@ -674,10 +674,53 @@ export type ClipPage = {
 }
 
 /**
+ * Current state of an open resumable clip upload.
+ */
+export type ClipUploadStatus = {
+  clipId: string
+  chunkSizeBytes: number
+  sizeBytes: number
+  expiresAt: string
+  uploadedParts: number[]
+}
+
+export type BatchClipFailure = {
+  clipId: string
+  code: string
+  message: string
+}
+
+export type BatchUpdateClipsRequest = {
+  clipIds: string[]
+  privacy?: ClipPrivacy
+  gameId?: string | null
+  tags?: string[]
+}
+
+export type BatchUpdateClipsResponse = {
+  updatedIds: string[]
+  failed: BatchClipFailure[]
+}
+
+export type BatchDeleteClipsRequest = {
+  clipIds: string[]
+}
+
+export type BatchDeleteClipsResponse = {
+  deletedIds: string[]
+  failed: BatchClipFailure[]
+}
+
+export type QueueClipList = {
+  items: QueueClip[]
+}
+
+/**
  * A clip as the upload queue shows it.
  */
 export type QueueClip = {
   id: string
+  mediaKind: MediaKind
   title: string
   status: ClipStatus
   encodeActive: boolean
@@ -690,6 +733,8 @@ export type QueueClip = {
   hasThumb: boolean
   thumbVersion: string | null
   thumbBlurHash: string | null
+  sourceVersion: string | null
+  renditionCount: number
   createdAt: string
   updatedAt: string
   gameId: string | null
@@ -971,6 +1016,9 @@ export type IdentifyGameResponse = {
 export type InstanceInfo = {
   version: string
   uploadLimits: UploadLimits
+  uploadChunkSizeBytes: number
+  uploadTtlSec: number
+  allowedClipContentTypes: string[]
   gameIdentificationEnabled: boolean
 }
 
@@ -992,6 +1040,7 @@ export type UploadLimits = {
 export type AdminUser = {
   id: string
   username: string
+  displayName: string | null
   image: string | null
   role: UserRole
   status: UserStatus
@@ -1138,7 +1187,7 @@ export type CreateAdminWebhookRequest = {
 export type UpdateAdminWebhookRequest = {
   name?: string
   url?: string
-  secret?: string
+  secret?: string | null
   enabled?: boolean
 }
 
@@ -1589,6 +1638,10 @@ export interface Operations {
   listLoginBackdrops: {
     response: LoginBackdropList
   }
+  /** Read the signed-in account — `GET /me` */
+  getMe: {
+    response: AuthUser
+  }
   /** Update the signed-in account's profile fields — `PATCH /me` */
   updateMe: {
     body: UpdateMeRequest
@@ -1701,6 +1754,21 @@ export interface Operations {
   reactivateMe: {
     response: void
   }
+  /** List and filter the signed-in account's own clips — `GET /me/clips` */
+  listMyClips: {
+    query?: {
+      media?: MediaFilter
+      privacy?: ClipPrivacy
+      status?: ClipStatus
+      game?: string
+      q?: string
+      sort?: ProfileClipSort
+      updatedSince?: string
+      limit?: number
+      cursor?: string
+    }
+    response: ClipPage
+  }
   /** Delete a batch of the signed-in user's clips — `DELETE /me/clips` */
   deleteMyClips: {
     query?: {
@@ -1734,6 +1802,16 @@ export interface Operations {
   createClip: {
     body: CreateClipRequest
     response: CreateClipResponse
+  }
+  /** Update metadata on multiple clips in one request — `POST /clips/batch-update` */
+  batchUpdateClips: {
+    body: BatchUpdateClipsRequest
+    response: BatchUpdateClipsResponse
+  }
+  /** Delete multiple clips in one request — `POST /clips/batch-delete` */
+  batchDeleteClips: {
+    body: BatchDeleteClipsRequest
+    response: BatchDeleteClipsResponse
   }
   /** Get a clip — `GET /clips/{clipId}` */
   getClip: {
@@ -1772,6 +1850,13 @@ export interface Operations {
       clipId: string
     }
     response: void
+  }
+  /** Inspect an open clip upload's staged parts — `GET /clips/{clipId}/upload` */
+  getClipUploadStatus: {
+    path: {
+      clipId: string
+    }
+    response: ClipUploadStatus
   }
   /** Cancel the source upload — `DELETE /clips/{clipId}/upload` */
   cancelClipUpload: {
@@ -1848,6 +1933,10 @@ export interface Operations {
       clipId: string
     }
     response: void
+  }
+  /** Read a one-shot snapshot of the caller's upload queue — `GET /me/clip-queue` */
+  getMyClipQueue: {
+    response: QueueClipList
   }
   /** Stream the caller's upload-queue events — `GET /me/clip-queue/events` */
   streamClipQueueEvents: {
@@ -1946,6 +2035,7 @@ export interface Operations {
       media?: MediaFilter
       sort?: FeedSort
       gameId?: string
+      gameSlug?: string
       authorId?: string
       excludeClipId?: string
       limit?: number
@@ -1965,6 +2055,8 @@ export interface Operations {
   search: {
     query: {
       q: string
+      media?: MediaFilter
+      types?: string
       limit?: number
     }
     response: SearchResults
@@ -1973,6 +2065,7 @@ export interface Operations {
   listTagSuggestions: {
     query: {
       q: string
+      media?: MediaFilter
     }
     response: TagSuggestionList
   }
@@ -1983,6 +2076,7 @@ export interface Operations {
     }
     query?: {
       sort?: TagClipSort
+      media?: MediaFilter
       gameId?: string
       limit?: number
       cursor?: string
@@ -1993,6 +2087,9 @@ export interface Operations {
   listTagGames: {
     path: {
       tag: string
+    }
+    query?: {
+      media?: MediaFilter
     }
     response: TagGames
   }
@@ -2320,6 +2417,7 @@ export const OPERATIONS: Readonly<
   verifySetupToken: ["POST", "/setup/verify"],
   getPublicAuthConfig: ["GET", "/instance/auth"],
   listLoginBackdrops: ["GET", "/instance/login-backdrops"],
+  getMe: ["GET", "/me"],
   updateMe: ["PATCH", "/me"],
   deleteMe: ["DELETE", "/me"],
   updateMyThemePreferences: ["PUT", "/me/theme"],
@@ -2342,6 +2440,7 @@ export const OPERATIONS: Readonly<
   getMyStorage: ["GET", "/me/storage"],
   disableMe: ["POST", "/me/disable"],
   reactivateMe: ["POST", "/me/reactivate"],
+  listMyClips: ["GET", "/me/clips"],
   deleteMyClips: ["DELETE", "/me/clips"],
   downloadMyClipsArchive: ["GET", "/me/clips/archive"],
   putMyAvatar: ["PUT", "/me/avatar"],
@@ -2349,11 +2448,14 @@ export const OPERATIONS: Readonly<
   putMyBanner: ["PUT", "/me/banner"],
   deleteMyBanner: ["DELETE", "/me/banner"],
   createClip: ["POST", "/clips"],
+  batchUpdateClips: ["POST", "/clips/batch-update"],
+  batchDeleteClips: ["POST", "/clips/batch-delete"],
   getClip: ["GET", "/clips/{clipId}"],
   updateClip: ["PATCH", "/clips/{clipId}"],
   deleteClip: ["DELETE", "/clips/{clipId}"],
   uploadClipPart: ["PUT", "/clips/{clipId}/upload/parts/{partNumber}"],
   completeClipUpload: ["POST", "/clips/{clipId}/upload/complete"],
+  getClipUploadStatus: ["GET", "/clips/{clipId}/upload"],
   cancelClipUpload: ["DELETE", "/clips/{clipId}/upload"],
   finalizeClip: ["POST", "/clips/{clipId}/finalize"],
   failClipUpload: ["POST", "/clips/{clipId}/fail"],
@@ -2364,6 +2466,7 @@ export const OPERATIONS: Readonly<
   reannounceClip: ["POST", "/clips/{clipId}/reannounce"],
   recordClipView: ["POST", "/clips/{clipId}/views"],
   dismissClipFromQueue: ["POST", "/clips/{clipId}/queue-dismissal"],
+  getMyClipQueue: ["GET", "/me/clip-queue"],
   streamClipQueueEvents: ["GET", "/me/clip-queue/events"],
   getClipSource: ["GET", "/clips/{clipId}/media/source"],
   getClipOriginal: ["GET", "/clips/{clipId}/media/original"],

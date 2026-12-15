@@ -12,12 +12,11 @@ import { t } from "@/i18n"
 import {
   createClipList,
   getProfileMediaPage,
-  getUserClipsPage,
   type ProfileMediaParams,
 } from "@/lib/clip-queries"
 import type { MediaFilter } from "@/lib/contracts"
 import type { ProfileClipSort } from "@/lib/profile-all-search"
-import { getUserProfileViewer } from "@/lib/user-queries"
+import { getProfileGamesPage, getUserProfileViewer } from "@/lib/user-queries"
 import { LoadingState } from "@/ui/components/loading-state"
 import { PageToolbar } from "@/ui/components/page-toolbar"
 
@@ -67,12 +66,11 @@ function ProfileClipsSectionBody(props: ProfileClipsSectionProps) {
   const list = createClipList((cursor) =>
     getProfileMediaPage(props.username, mediaParams(props), cursor),
   )
-  // The newest uploads across every game, which keep the game filter's
-  // options listed while one game is selected. Only the first page is used,
-  // and a failure here must not take the list down.
-  const recentClips = createMemo(async () => {
+  // Lightweight game summary for the filter bar so options stay listed while
+  // one game is selected, without over-fetching a full clip page.
+  const profileGames = createMemo(async () => {
     try {
-      const page = await getUserClipsPage(props.username, "recent", null)
+      const page = await getProfileGamesPage(props.username, null)
       return page.items
     } catch {
       return []
@@ -83,18 +81,18 @@ function ProfileClipsSectionBody(props: ProfileClipsSectionProps) {
 
   const gameOptions = createMemo(() => {
     const map = new Map<string, GameOptionCount>()
-    // Both lists can hold the same clip; count each one once.
-    const seen = new Set<string>()
-    for (const clip of [...recentClips(), ...list.items()]) {
-      if (seen.has(clip.id)) continue
-      seen.add(clip.id)
+    for (const game of profileGames()) {
+      map.set(game.slug, {
+        slug: game.slug,
+        name: game.name,
+        iconUrl: game.iconUrl,
+        logoUrl: game.logoUrl,
+        count: game.clipCount,
+      })
+    }
+    for (const clip of list.items()) {
       const ref = clip.gameRef
-      if (!ref) continue
-      const existing = map.get(ref.slug)
-      if (existing) {
-        existing.count += 1
-        continue
-      }
+      if (!ref || map.has(ref.slug)) continue
       map.set(ref.slug, {
         slug: ref.slug,
         name: ref.name,

@@ -111,7 +111,8 @@ real `Content-Type` (`image/png`, `application/octet-stream` for clip
 parts). No multipart forms, except where one request must carry several
 files with metadata.
 
-**Auth.** Session cookie (`sessionCookie` security scheme). State-changing
+**Auth.** Session cookie (`sessionCookie`) or `Authorization: Bearer <token>`
+(`bearerAuth`, for native, CLI, and desktop clients). State-changing browser
 requests must be same-origin or come from a trusted origin (`Sec-Fetch-Site`
 / `Origin` check); there is no CSRF token. Every operation declares
 `security` in one of three forms:

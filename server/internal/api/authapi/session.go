@@ -11,7 +11,7 @@ import (
 // provider manages usernames, the one query that tells whether this user's
 // username is managed.
 func (a *API) getSession(w http.ResponseWriter, r *http.Request) error {
-	token := a.cookies.SessionToken(r)
+	token, fromCookie := a.Sessions.RequestToken(r)
 	if token == "" {
 		return httpx.OK(w, nil)
 	}
@@ -20,7 +20,9 @@ func (a *API) getSession(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if data == nil {
-		a.cookies.ClearSession(w)
+		if fromCookie {
+			a.cookies.ClearSession(w)
+		}
 		return httpx.OK(w, nil)
 	}
 	session, err := a.Identity.Session(r.Context(), data)
@@ -28,8 +30,10 @@ func (a *API) getSession(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	// Writing the same token again restarts the cookie's lifetime; the token
-	// itself never rotates.
-	a.cookies.SetSession(w, token)
+	// itself never rotates. Bearer-authenticated callers receive no cookies.
+	if fromCookie {
+		a.cookies.SetSession(w, token)
+	}
 	return httpx.OK(w, session)
 }
 

@@ -15,7 +15,15 @@ type TranslationValues = Record<string, TranslationValue>
 type PluralForm = "one" | "other"
 
 let runtimeLocale: Locale | null = null
+const loadedCatalogs = new Map<Locale, TranslationCatalog>([["en", {}]])
 const pluralRules = new Map<Locale, Intl.PluralRules>()
+
+/** Ensures a locale's message catalog is loaded into memory. */
+export async function loadLocaleCatalog(locale: Locale): Promise<void> {
+  if (loadedCatalogs.has(locale)) return
+  const messages = await LOCALES[locale].load()
+  loadedCatalogs.set(locale, messages)
+}
 
 export function normalizeLocale(
   value: string | null | undefined,
@@ -74,6 +82,7 @@ function activateLocale(locale: Locale): void {
 
 export function setClientLocale(locale: Locale): void {
   activateLocale(locale)
+  void loadLocaleCatalog(locale)
   if (!globalThis.window) return
 
   try {
@@ -85,12 +94,15 @@ export function setClientLocale(locale: Locale): void {
 
 /**
  * Resolve the locale for a fresh boot (stored choice, else navigator
- * detection) and activate it without persisting: only an explicit choice
- * from settings is ever written to storage, so OS-language changes keep
- * taking effect until the user picks otherwise.
+ * detection), load its catalog if non-English, and activate it without
+ * persisting: only an explicit choice from settings is ever written to
+ * storage, so OS-language changes keep taking effect until the user picks
+ * otherwise.
  */
-export function initializeClientLocale(): void {
-  activateLocale(getClientLocale())
+export async function initializeClientLocale(): Promise<void> {
+  const locale = getClientLocale()
+  activateLocale(locale)
+  await loadLocaleCatalog(locale)
 }
 
 export function translate(
@@ -98,7 +110,7 @@ export function translate(
   key: string,
   values?: TranslationValues,
 ): string {
-  const catalog: TranslationCatalog = LOCALES[locale].messages
+  const catalog: TranslationCatalog = loadedCatalogs.get(locale) ?? {}
   const template = Object.hasOwn(catalog, key) ? (catalog[key] ?? key) : key
   return interpolate(template, values)
 }

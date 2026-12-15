@@ -19,6 +19,42 @@ const PRECOMPRESS_MIN_BYTES = 1024
 const brotli = promisify(brotliCompress)
 const gzipAsync = promisify(gzip)
 
+const PRIMARY_FONT_ASSET = /^assets\/mona-sans-latin-standard-normal-.*\.woff2$/
+
+/**
+ * Preloads the primary Latin UI font so the browser fetches it in parallel
+ * with the stylesheet instead of waiting for CSS parsing and font discovery.
+ */
+function preloadPrimaryFont(): Plugin {
+  return {
+    name: "alloy:preload-primary-font",
+    apply: "build",
+    transformIndexHtml: {
+      order: "post",
+      handler(_html, ctx) {
+        if (!ctx.bundle) return
+        const fontFile = Object.keys(ctx.bundle).find((file) =>
+          PRIMARY_FONT_ASSET.test(file),
+        )
+        if (!fontFile) return
+        return [
+          {
+            tag: "link",
+            attrs: {
+              rel: "preload",
+              as: "font",
+              type: "font/woff2",
+              crossorigin: "",
+              href: `/${fontFile}`,
+            },
+            injectTo: "head",
+          },
+        ]
+      },
+    },
+  }
+}
+
 /**
  * Writes `.br` and `.gz` beside every compressible build file. The server
  * picks one per request from Accept-Encoding, so browsers download the
@@ -132,6 +168,52 @@ export default defineConfig(({ mode }) => ({
     // The server serves hashed files from /assets/* only (web-serving.md).
     assetsDir: "assets",
     target: "es2023",
+    rolldownOptions: {
+      treeshake: {
+        // Icon factories in src/ui/icons/index.tsx are side-effect-free.
+        manualPureFunctions: ["icon", "paths"],
+      },
+      output: {
+        // Coalesce framework, UI primitives, and shared core helpers instead of
+        // emitting dozens of <1 KiB micro-chunks that bloat modulepreload lists
+        // and hurt Brotli compression. Heavy lazy features (settings, admin,
+        // theme editor, waveform editor, video player, non-English catalogs)
+        // stay in their own route/feature chunks.
+        codeSplitting: {
+          groups: [
+            {
+              name: "vendor-solid",
+              test: /[\\/]node_modules[\\/](?:solid-js|@solidjs)[\\/]/,
+              priority: 40,
+            },
+            {
+              name: "vendor-ui",
+              test: /[\\/]node_modules[\\/](?:@ui-sdk|@floating-ui|clsx|tailwind-merge|blurhash)[\\/]/,
+              minShareCount: 8,
+              priority: 30,
+            },
+            {
+              name: "app-core",
+              test: /[\\/]web[\\/]src[\\/](?:api|i18n[\\/](?:index|locales)|lib|ui[\\/](?:hooks|icons|lib))[\\/]/,
+              minShareCount: 2,
+              priority: 20,
+            },
+            {
+              name: "ui-core",
+              test: /[\\/]web[\\/]src[\\/]ui[\\/]components[\\/](?:alert-dialog|alloy-logo|avatar|button|chip|clip-card|dialog|feedback-button|game-icon|loading-state|media-placeholder|page-toolbar|skeleton|spinner|toast)/,
+              minShareCount: 2,
+              priority: 15,
+            },
+            {
+              name: "feed-core",
+              test: /[\\/]web[\\/]src[\\/]components[\\/](?:clip[\\/]clip-card|feedback[\\/](?:empty-state|list-footer)|routes[\\/](?:load-error|home[\\/]))/,
+              minShareCount: 2,
+              priority: 12,
+            },
+          ],
+        },
+      },
+    },
   },
-  plugins: [tailwindcss(), solid(), precompressAssets()],
+  plugins: [tailwindcss(), solid(), preloadPrimaryFont(), precompressAssets()],
 }))

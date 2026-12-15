@@ -15,7 +15,6 @@ import { HomeSidebar } from "@/components/layout/home-sidebar"
 import { MobileBottomNav } from "@/components/layout/mobile-bottom-nav"
 import { loadLibraryEditorPage } from "@/components/routes/library/load-library-editor-page"
 import { appSearch } from "@/components/search/app-search"
-import { UploadFlow } from "@/components/upload/upload-flow"
 import {
   useWebUploadActionContext,
   UploadFlowProvider,
@@ -49,6 +48,12 @@ export function AppChrome(props: { uploads: boolean }) {
   )
 }
 
+const UploadFlow = lazy(() =>
+  import("@/components/upload/upload-flow").then((m) => ({
+    default: m.UploadFlow,
+  })),
+)
+
 /**
  * The shell's floating parts after the page: `UploadFlow`
  * (components/upload/upload-flow) and `MobileBottomNav`
@@ -57,7 +62,11 @@ export function AppChrome(props: { uploads: boolean }) {
 export function AppShellExtras(props: { session: boolean }) {
   return (
     <>
-      <UploadFlow />
+      <Show when={props.session}>
+        <Loading fallback={null}>
+          <UploadFlow />
+        </Loading>
+      </Show>
       <MobileBottomNav session={props.session} />
     </>
   )
