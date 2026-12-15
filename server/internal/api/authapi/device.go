@@ -47,21 +47,30 @@ func deviceCallback(raw string) bool {
 	return err == nil && n >= 1024
 }
 
+func validDeviceScope(raw string) bool {
+	return raw == "" || raw == auth.ScopeFull || raw == auth.ScopeUploadDraft
+}
+
 func deviceParameters(values url.Values) (url.Values, error) {
 	v := httpx.NewValidator("device sign-in")
 	v.Check(len(values["redirect_uri"]) == 1 && deviceCallback(values.Get("redirect_uri")), "redirect_uri", "Invalid loopback callback")
 	v.Check(len(values["state"]) == 1 && deviceState.MatchString(values.Get("state")), "state", "Invalid state")
 	v.Check(len(values["code_challenge"]) == 1 && deviceDigest.MatchString(values.Get("code_challenge")), "code_challenge", "Expected a PKCE S256 challenge")
 	v.Check(len(values["code_challenge_method"]) == 1 && values.Get("code_challenge_method") == "S256", "code_challenge_method", "Expected S256")
+	v.Check(len(values["scope"]) <= 1 && validDeviceScope(values.Get("scope")), "scope", "Must be full or upload_draft")
 	if err := v.Err(); err != nil {
 		return nil, err
 	}
-	return url.Values{
+	out := url.Values{
 		"redirect_uri":          values["redirect_uri"],
 		"state":                 values["state"],
 		"code_challenge":        values["code_challenge"],
 		"code_challenge_method": values["code_challenge_method"],
-	}, nil
+	}
+	if scope := values.Get("scope"); scope == auth.ScopeUploadDraft {
+		out["scope"] = []string{scope}
+	}
+	return out, nil
 }
 
 // Include the exact callback in the lookup key. Using the wrong port cannot
@@ -143,13 +152,17 @@ func (a *API) authorizeDevice(w http.ResponseWriter, r *http.Request) error {
 		return httpx.Forbidden()
 	}
 
+	scope := params.Get("scope")
+	if scope == "" {
+		scope = auth.ScopeFull
+	}
 	code := auth.RandomToken(32)
 	_, err = a.Challenges.Insert(r.Context(), a.Pool, webauthn.NewChallengeRow{
 		Purpose:    devicePurpose,
 		UserID:     viewer.User.ID,
 		Identifier: deviceCodeID(code, params.Get("redirect_uri")),
 		Challenge:  params.Get("code_challenge"),
-		Payload:    viewer.Session.ID,
+		Payload:    deviceChallengePayload{BrowserSessionID: viewer.Session.ID, Scope: scope},
 		TTL:        2 * time.Minute,
 	})
 	if err != nil {
@@ -163,6 +176,11 @@ func (a *API) authorizeDevice(w http.ResponseWriter, r *http.Request) error {
 	return deviceRedirect(w, params.Get("redirect_uri")+"?"+callback.Encode())
 }
 
+type deviceChallengePayload struct {
+	BrowserSessionID string `json:"browserSessionId"`
+	Scope            string `json:"scope"`
+}
+
 type exchangeDeviceCodeRequest struct {
 	Code         string `json:"code"`
 	CodeVerifier string `json:"codeVerifier"`
@@ -171,7 +189,23 @@ type exchangeDeviceCodeRequest struct {
 }
 
 type deviceSession struct {
-	SessionToken string `json:"sessionToken"`
+	SessionToken string     `json:"sessionToken"`
+	Scope        string     `json:"scope"`
+	ExpiresAt    httpx.Time `json:"expiresAt"`
+}
+
+type deviceSessionUser struct {
+	ID          string  `json:"id"`
+	Username    string  `json:"username"`
+	DisplayName *string `json:"displayName"`
+}
+
+type deviceSessionStatus struct {
+	ID         string            `json:"id"`
+	Scope      string            `json:"scope"`
+	DeviceName *string           `json:"deviceName"`
+	ExpiresAt  httpx.Time        `json:"expiresAt"`
+	User       deviceSessionUser `json:"user"`
 }
 
 func (a *API) exchangeDeviceCode(w http.ResponseWriter, r *http.Request) error {
@@ -206,11 +240,24 @@ func (a *API) exchangeDeviceCode(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	grant := auth.DeviceGrant{DeviceName: sanitizeDeviceName(body.DeviceName)}
-	if challenge.UserID == nil || json.Unmarshal(challenge.Payload, &grant.BrowserSessionID) != nil || !httpx.IsUUID(grant.BrowserSessionID) {
+	grant := auth.DeviceGrant{DeviceName: sanitizeDeviceName(body.DeviceName), Scope: auth.ScopeFull}
+	var payload deviceChallengePayload
+	if json.Unmarshal(challenge.Payload, &payload) == nil && httpx.IsUUID(payload.BrowserSessionID) {
+		grant.BrowserSessionID = payload.BrowserSessionID
+		if payload.Scope == auth.ScopeUploadDraft {
+			grant.Scope = auth.ScopeUploadDraft
+		}
+	} else {
+		// Accept legacy string-only payloads created before a rolling upgrade.
+		var sessionID string
+		if json.Unmarshal(challenge.Payload, &sessionID) == nil && httpx.IsUUID(sessionID) {
+			grant.BrowserSessionID = sessionID
+		}
+	}
+	if challenge.UserID == nil || !httpx.IsUUID(grant.BrowserSessionID) {
 		return httpx.BadRequest("Invalid or expired code.")
 	}
-	token, _, err := a.Sessions.CreateDevice(r.Context(), r, *challenge.UserID, grant)
+	token, created, err := a.Sessions.CreateDevice(r.Context(), r, *challenge.UserID, grant)
 	if errors.Is(err, auth.ErrInactiveAccount) {
 		return httpx.Forbidden()
 	}
@@ -218,7 +265,32 @@ func (a *API) exchangeDeviceCode(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
-	return httpx.OK(w, deviceSession{SessionToken: token})
+	return httpx.OK(w, deviceSession{
+		SessionToken: token,
+		Scope:        created.Session.Scope,
+		ExpiresAt:    httpx.Time(created.Session.ExpiresAt),
+	})
+}
+
+func (a *API) getDeviceSession(w http.ResponseWriter, r *http.Request) error {
+	viewer := auth.Viewer(r)
+	return httpx.OK(w, deviceSessionStatus{
+		ID:         viewer.Session.ID,
+		Scope:      viewer.Session.Scope,
+		DeviceName: viewer.Session.DeviceName,
+		ExpiresAt:  httpx.Time(viewer.Session.ExpiresAt),
+		User: deviceSessionUser{
+			ID:          viewer.User.ID,
+			Username:    viewer.User.Username,
+			DisplayName: viewer.User.DisplayName,
+		},
+	})
+}
+
+func (a *API) revokeCurrentDeviceSession(w http.ResponseWriter, r *http.Request) error {
+	viewer := auth.Viewer(r)
+	_, err := a.Sessions.DeleteForUser(r.Context(), viewer.User.ID, viewer.Session.ID)
+	return httpx.NoContentResult(w, err)
 }
 
 // A device name is an optional display label. Drop control and bidi formatting

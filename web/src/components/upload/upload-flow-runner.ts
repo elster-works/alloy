@@ -19,24 +19,16 @@ export async function deleteUploadClipBestEffort(
   }
 }
 
-export async function markUploadFailedBestEffort(
-  clipId: string,
-): Promise<void> {
-  try {
-    await api.failClipUpload({ path: { clipId } })
-  } catch (cause) {
-    clientLogger.warn(
-      `[upload] Failed to mark clip ${clipId} as failed after upload error.`,
-      cause,
-    )
-  }
-}
-
-export function reserveUpload(clientClipId: string, payload: PublishPayload) {
+export function reserveUpload(
+  clientClipId: string,
+  dedupKey: string,
+  payload: PublishPayload,
+) {
   const image = payload.contentType.startsWith("image/")
   return api.createClip({
     body: {
       clientClipId,
+      dedupKey,
       contentType: payload.contentType,
       sizeBytes: payload.sizeBytes,
       title: payload.title,

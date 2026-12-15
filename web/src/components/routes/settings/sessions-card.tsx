@@ -163,6 +163,9 @@ function SessionRow(props: {
               {t("This device")}
             </Badge>
           </Show>
+          <Show when={props.session.scope === "upload_draft"}>
+            <Badge class="shrink-0">{t("Uploads only")}</Badge>
+          </Show>
         </div>
         <p
           class="text-foreground-dim truncate text-xs"

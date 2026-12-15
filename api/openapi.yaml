@@ -122,6 +122,11 @@ paths:
           in: query
           required: true
           schema: { type: string, const: S256 }
+        - name: scope
+          in: query
+          required: false
+          description: Optional access scope requested by the device (`full` by default, or `upload_draft` for private-draft uploaders).
+          schema: { $ref: "#/components/schemas/DeviceScope" }
       responses:
         "302":
           description: The web confirmation page or first-run setup.
@@ -182,7 +187,10 @@ paths:
         Rechecks account and authorizing session before creating an
         independently revocable device session. No Set-Cookie is sent.
         Send the token as Authorization: Bearer <token> to this server's API.
-        Keep it out of browser JavaScript.
+        Keep it out of browser JavaScript. When authorized with
+        `scope=upload_draft`, the token is restricted to private-draft
+        uploads, game lookup/search/resolve, own clip reads, storage usage,
+        and device session status/revocation, and never inherits admin rights.
       security: []
       x-rate-limit: 30 per minute per IP (shared auth bucket)
       requestBody:
@@ -200,6 +208,45 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
         "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /auth/device/session:
+    get:
+      operationId: getDeviceSession
+      tags: [auth]
+      summary: Read the current device session status
+      description: |
+        Returns metadata for the active device Bearer token's session and its
+        account. Works for both `full` and `upload_draft` device tokens.
+        Answers `401` when missing, expired, or revoked, and `403` when the
+        account is disabled.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Active device session status.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeviceSessionStatus" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/Internal" }
+    delete:
+      operationId: revokeCurrentDeviceSession
+      tags: [auth]
+      summary: Revoke the current device session
+      description: |
+        Deletes the device session the Bearer token belongs to and answers
+        `204`. Works for both `full` and `upload_draft` device tokens.
+      security:
+        - bearerAuth: []
+      x-rate-limit: 30 per minute per IP (shared auth bucket; see updateMe)
+      responses:
+        "204":
+          description: Device session revoked.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/Internal" }
 
@@ -2140,9 +2187,11 @@ paths:
         counts until the upload is released. Renditions, thumbnails, avatar and
         banner do not count.
 
-        Requires an active account (`requireSession`).
+        Requires an active account (web session or Bearer token, including
+        `upload_draft`).
       security:
         - sessionCookie: []
+        - bearerAuth: []
       responses:
         "200":
           description: Storage usage.
@@ -2709,11 +2758,27 @@ paths:
         and staged storage until it expires. The call also fails with
         `409 account_deletion_in_progress` while the caller's account is
         being deleted.
+
+        When authenticated with an `upload_draft` device token, `privacy`
+        defaults to `private` and any other value fails with
+        `403 upload_scope_private_only`.
+
+        When `dedupKey` is supplied and matches an active (`pending`,
+        `processing`, or `ready`) clip of the same author with matching
+        `contentType` and `sizeBytes`, the server answers `200` with that
+        clip's `clipId`, `status`, and resumable `ticket` (listing
+        `uploadedParts`, or `null` once bytes are already completed/adopted
+        or the clip is no longer `pending`). Reusing a `dedupKey` with a
+        different `contentType` or `sizeBytes` fails with
+        `409 dedup_key_conflict`.
       security:
         - sessionCookie: []
+        - bearerAuth: []
       x-rate-limit: "120 per 10 minutes per user"
       x-error-codes:
-        "409": [clip_id_conflict, account_deletion_in_progress]
+        "403": [upload_scope_private_only]
+        "409":
+          [clip_id_conflict, dedup_key_conflict, account_deletion_in_progress]
         "413": [storage_quota_exceeded]
       requestBody:
         required: true
@@ -2722,6 +2787,12 @@ paths:
             schema:
               $ref: "#/components/schemas/CreateClipRequest"
       responses:
+        "200":
+          description: Existing clip matched `dedupKey` (or idempotent `clientClipId`); resume remaining parts if `ticket` is present, finalize if `status` is `pending` and `ticket` is `null`, or treat as already uploaded when `processing` or `ready`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreateClipResponse"
         "201":
           description: Clip created in status `pending`; upload the source with the ticket.
           content:
@@ -2831,9 +2902,12 @@ paths:
         | author's account disabled | owner or admin |
 
         The rows combine: the viewer must pass every row that applies.
+        When authenticated with an `upload_draft` device token, only clips
+        owned by the token's account are readable (no admin bypass).
       security:
         - {}
         - sessionCookie: []
+        - bearerAuth: []
       parameters:
         - $ref: "#/components/parameters/MediaIfNoneMatch"
       responses:
@@ -2850,6 +2924,10 @@ paths:
           description: "`If-None-Match` matched. No body."
         "400":
           $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "500":
@@ -2982,6 +3060,7 @@ paths:
           should not retry it.
       security:
         - sessionCookie: []
+        - bearerAuth: []
       requestBody:
         required: true
         content:
@@ -3037,6 +3116,7 @@ paths:
         - A full disk fails with `507 insufficient_storage`.
       security:
         - sessionCookie: []
+        - bearerAuth: []
       responses:
         "204":
           description: Upload joined (or was already joined).
@@ -3104,6 +3184,7 @@ paths:
         clip `failed`.
       security:
         - sessionCookie: []
+        - bearerAuth: []
       responses:
         "204":
           description: Upload cancelled.
@@ -3161,6 +3242,7 @@ paths:
         and returns the clip.
       security:
         - sessionCookie: []
+        - bearerAuth: []
       x-error-codes:
         "409": [clip_state_conflict, clip_busy]
         "413": [storage_quota_exceeded]
@@ -3213,6 +3295,7 @@ paths:
         finalize).
       security:
         - sessionCookie: []
+        - bearerAuth: []
       x-error-codes:
         "409": [clip_state_conflict]
       responses:
@@ -4729,6 +4812,7 @@ paths:
         request queue.
       security:
         - sessionCookie: []
+        - bearerAuth: []
       x-browse-gated: true
       x-rate-limit: "120 per minute per user"
       parameters:
@@ -4768,6 +4852,7 @@ paths:
         Never pages.
       security:
         - sessionCookie: []
+        - bearerAuth: []
       x-browse-gated: true
       parameters:
         - name: q
@@ -4809,6 +4894,7 @@ paths:
         `503 upstream_unavailable` as described on `searchGameCatalog`.
       security:
         - sessionCookie: []
+        - bearerAuth: []
       x-browse-gated: true
       x-rate-limit: "30 per minute per user (one bucket shared with lookupGames)"
       requestBody:
@@ -4869,6 +4955,7 @@ paths:
         Side effect: may create catalogue rows. Results depend on the viewer.
       security:
         - sessionCookie: []
+        - bearerAuth: []
       x-browse-gated: true
       x-rate-limit: "30 per minute per user (one bucket shared with resolveGame)"
       requestBody:
@@ -7772,6 +7859,16 @@ components:
           minLength: 2
           maxLength: 32
           description: Optional UI locale hint (e.g. `en`, `de`).
+        scope:
+          $ref: "#/components/schemas/DeviceScope"
+
+    DeviceScope:
+      type: string
+      enum: [full, upload_draft]
+      description: |
+        `full`: full-account session. `upload_draft`: Bearer-only device token
+        restricted to private-draft uploads, game lookup/search/resolve, own
+        clip reads, storage usage, and device session status/revocation.
 
     ExchangeDeviceCodeRequest:
       type: object
@@ -7792,9 +7889,41 @@ components:
 
     DeviceSession:
       type: object
-      required: [sessionToken]
+      required: [sessionToken, scope, expiresAt]
       properties:
         sessionToken: { type: string, pattern: "^[A-Za-z0-9_-]{43}$" }
+        scope: { $ref: "#/components/schemas/DeviceScope" }
+        expiresAt: { type: string, format: date-time }
+
+    DeviceSessionUser:
+      type: object
+      required: [id, username, displayName]
+      properties:
+        id:
+          type: string
+          format: uuid
+        username:
+          type: string
+        displayName:
+          type: [string, "null"]
+
+    DeviceSessionStatus:
+      type: object
+      required: [id, scope, deviceName, expiresAt, user]
+      properties:
+        id:
+          type: string
+          format: uuid
+        scope:
+          $ref: "#/components/schemas/DeviceScope"
+        deviceName:
+          type: [string, "null"]
+          maxLength: 64
+        expiresAt:
+          type: string
+          format: date-time
+        user:
+          $ref: "#/components/schemas/DeviceSessionUser"
 
     AuthSessionSummary:
       type: object
@@ -7808,6 +7937,7 @@ components:
           id,
           current,
           clientKind,
+          scope,
           deviceName,
           browser,
           os,
@@ -7827,6 +7957,8 @@ components:
           type: string
           enum: [web, device]
           description: How the session was issued, independent of its User-Agent.
+        scope:
+          $ref: "#/components/schemas/DeviceScope"
         deviceName:
           type: [string, "null"]
           maxLength: 64
@@ -8082,7 +8214,7 @@ components:
         `chunkSizeBytes` to `/clips/{clipId}/upload/parts/{n}`, then `POST`
         `/clips/{clipId}/upload/complete`. `DELETE /clips/{clipId}/upload`
         cancels.
-      required: [chunkSizeBytes, expiresAt]
+      required: [chunkSizeBytes, expiresAt, uploadedParts]
       properties:
         chunkSizeBytes:
           type: integer
@@ -8096,6 +8228,15 @@ components:
             When the ticket stops accepting parts and completion, as an RFC
             3339 UTC timestamp with whole-second precision. It is the
             creation time plus the admin setting `limits.uploadTtlSec`.
+        uploadedParts:
+          type: array
+          items:
+            type: integer
+            minimum: 1
+          description: |
+            Sorted 1-based part numbers already staged with their exact
+            expected size. Empty on a fresh `201` upload; populated on a
+            `200` resume so clients skip parts already on disk.
 
     CreateClipRequest:
       type: object
@@ -8109,6 +8250,20 @@ components:
             row before the server answers. Lowercased by the server. If a
             clip with this id already exists (anyone's), the call fails with
             `409 clip_id_conflict`. Omitted: the server generates the id.
+        dedupKey:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: "^[A-Za-z0-9._:/-]+$"
+          description: |
+            Per-author idempotency and deduplication key (for example
+            `sha256:<hex>` or `web:<draftId>`). When an active (`pending`,
+            `processing`, or `ready`) clip of the same author already holds
+            this key with the same `contentType` and `sizeBytes`, the server
+            answers `200` with that clip's `clipId`, `status`, and resumable
+            `ticket` (or `null` when bytes are already complete). A key
+            reused with a different `contentType` or `sizeBytes` fails with
+            `409 dedup_key_conflict`. Failed clips do not block retries.
         contentType:
           type: string
           enum: [video/mp4, image/jpeg, image/png, image/webp]
@@ -8176,13 +8331,22 @@ components:
 
     CreateClipResponse:
       type: object
-      required: [clipId, ticket]
+      required: [clipId, status, ticket]
       properties:
         clipId:
           type: string
           format: uuid
+        status:
+          type: string
+          enum: [pending, processing, ready]
         ticket:
-          $ref: "#/components/schemas/UploadTicket"
+          oneOf:
+            - $ref: "#/components/schemas/UploadTicket"
+            - type: "null"
+          description: |
+            Open upload ticket while `status` is `pending` and bytes have
+            not yet been completed; `null` once `completeClipUpload` has
+            adopted the source or the clip is already `processing`/`ready`.
 
     UpdateClipRequest:
       type: object

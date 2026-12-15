@@ -17,6 +17,18 @@ import (
 )
 
 const (
+	// ClientKindWeb is a browser session authenticated by cookie.
+	ClientKindWeb = "web"
+	// ClientKindDevice is a native client session authenticated by Bearer token.
+	ClientKindDevice = "device"
+
+	// ScopeFull grants full access to the account's API surface.
+	ScopeFull = "full"
+	// ScopeUploadDraft restricts a device Bearer token to private-draft
+	// uploads, game lookup/search/resolve, own clip reads, storage usage, and
+	// device session status/revocation.
+	ScopeUploadDraft = "upload_draft"
+
 	// Sessions never rotate: a client keeps one token until it signs out or
 	// stops using it for this long. Every copy of the cookie stays valid, so a
 	// cookie write lost to a crash, or a request made outside the browser,
@@ -76,6 +88,7 @@ type Session struct {
 	IPAddress  *string
 	UserAgent  *string
 	ClientKind string
+	Scope      string
 	DeviceName *string
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
@@ -83,12 +96,12 @@ type Session struct {
 }
 
 const sessionColumns = `s.id, s.user_id, s.expires_at, s.ip_address, s.user_agent,
-	s.created_at, s.updated_at, s.last_seen_at, s.client_kind, s.device_name`
+	s.created_at, s.updated_at, s.last_seen_at, s.client_kind, s.scope, s.device_name`
 
 func sessionScanTargets(s *Session) []any {
 	return []any{
 		&s.ID, &s.UserID, &s.ExpiresAt, &s.IPAddress, &s.UserAgent,
-		&s.CreatedAt, &s.UpdatedAt, &s.LastSeenAt, &s.ClientKind, &s.DeviceName,
+		&s.CreatedAt, &s.UpdatedAt, &s.LastSeenAt, &s.ClientKind, &s.Scope, &s.DeviceName,
 	}
 }
 
@@ -257,11 +270,16 @@ func (s *Sessions) ClientIP(r *http.Request) string { return s.ips.ClientIP(r) }
 
 type requestStateKey struct{}
 
-// requestState caches the session lookup for one request, so the browse gate
+// requestState caches session lookups for one request, so the browse gate
 // and the handler share a single query.
 type requestState struct {
-	data *SessionData
-	err  error
+	anyLoaded    bool
+	anyData      *SessionData
+	anyFromCook  bool
+	anyErr       error
+	bearerLoaded bool
+	bearerData   *SessionData
+	bearerErr    error
 }
 
 // Attach gives each request a slot that caches its session lookup. Behind
@@ -288,26 +306,90 @@ func stateSlot(ctx context.Context) *any {
 	return slot
 }
 
-// Get returns the request's session, or nil when it has none: no cookie or
-// bearer token, an unknown token, or an expired session. The account may be
-// disabled; callers that need an active one use ActiveUser or Require.
-func (s *Sessions) Get(r *http.Request) (*SessionData, error) {
-	token, _ := s.RequestToken(r)
-	if token == "" {
-		// Nothing to look up, so nothing worth caching.
-		return nil, nil
-	}
+func (s *Sessions) requestCache(r *http.Request) *requestState {
 	slot := stateSlot(r.Context())
-	if slot != nil {
-		if state, ok := (*slot).(*requestState); ok {
-			return state.data, state.err
-		}
+	if slot == nil {
+		return nil
+	}
+	if state, ok := (*slot).(*requestState); ok {
+		return state
+	}
+	state := &requestState{}
+	*slot = state
+	return state
+}
+
+func (s *Sessions) resolveRequest(r *http.Request) (*SessionData, bool, error) {
+	token, fromCookie := s.RequestToken(r)
+	if token == "" {
+		return nil, false, nil
+	}
+	cache := s.requestCache(r)
+	if cache != nil && cache.anyLoaded {
+		return cache.anyData, cache.anyFromCook, cache.anyErr
 	}
 	data, err := s.resolve(r, token)
-	if slot != nil {
-		*slot = &requestState{data: data, err: err}
+	if cache != nil {
+		cache.anyLoaded, cache.anyData, cache.anyFromCook, cache.anyErr = true, data, fromCookie, err
+	}
+	return data, fromCookie, err
+}
+
+func (s *Sessions) resolveBearer(r *http.Request) (*SessionData, error) {
+	token := BearerToken(r)
+	if token == "" {
+		return nil, nil
+	}
+	cache := s.requestCache(r)
+	if cache != nil && cache.bearerLoaded {
+		return cache.bearerData, cache.bearerErr
+	}
+	data, err := s.resolve(r, token)
+	if cache != nil {
+		cache.bearerLoaded, cache.bearerData, cache.bearerErr = true, data, err
 	}
 	return data, err
+}
+
+// Get returns the request's full-scope session (from cookie or Bearer token),
+// or nil when it has none, the token is unknown/expired, or its scope is
+// narrower than ScopeFull. The account may be disabled; callers that need an
+// active one use ActiveUser or Require.
+func (s *Sessions) Get(r *http.Request) (*SessionData, error) {
+	data, _, err := s.resolveRequest(r)
+	if err != nil || data == nil || data.Session.Scope != ScopeFull {
+		return nil, err
+	}
+	return data, nil
+}
+
+// GetDevice returns the request's Bearer device session (full or
+// upload_draft), or nil when no valid unexpired device Bearer token is present.
+func (s *Sessions) GetDevice(r *http.Request) (*SessionData, error) {
+	data, err := s.resolveBearer(r)
+	if err != nil || data == nil || data.Session.ClientKind != ClientKindDevice {
+		return nil, err
+	}
+	return data, nil
+}
+
+// GetUploadAuth returns a session permitted on upload-draft endpoints: any
+// valid Bearer token (full or upload_draft) when Authorization is present, or
+// a full-scope cookie session otherwise. An upload_draft token sent as a
+// cookie is rejected, and an invalid Authorization header never falls back to
+// cookies.
+func (s *Sessions) GetUploadAuth(r *http.Request) (*SessionData, error) {
+	if r.Header.Get("Authorization") != "" {
+		return s.resolveBearer(r)
+	}
+	data, fromCookie, err := s.resolveRequest(r)
+	if err != nil || data == nil {
+		return nil, err
+	}
+	if fromCookie && data.Session.Scope != ScopeFull {
+		return nil, nil
+	}
+	return data, nil
 }
 
 // User returns the session's account, including disabled accounts, or nil
@@ -408,6 +490,7 @@ func (s *Sessions) Create(ctx context.Context, r *http.Request, userID string) (
 type DeviceGrant struct {
 	BrowserSessionID string
 	DeviceName       string
+	Scope            string
 }
 
 func (s *Sessions) CreateDevice(ctx context.Context, r *http.Request, userID string, grant DeviceGrant) (string, *SessionData, error) {
@@ -432,13 +515,13 @@ func (s *Sessions) create(ctx context.Context, r *http.Request, userID string, g
 		if err != nil {
 			return err
 		}
-		kind, device := "web", ""
+		kind, scope, device := ClientKindWeb, ScopeFull, ""
 		if grant != nil {
 			// A sign-out or revocation since approval also invalidates the
 			// code. Hold the session until the new one has been issued.
 			var present bool
 			err = tx.QueryRow(ctx, `select true from auth_session
-				where id = $1 and user_id = $2 and expires_at > now() for share`,
+				where id = $1 and user_id = $2 and scope = 'full' and expires_at > now() for share`,
 				grant.BrowserSessionID, userID).Scan(&present)
 			if db.IsNoRows(err) {
 				return ErrInactiveAccount
@@ -446,15 +529,18 @@ func (s *Sessions) create(ctx context.Context, r *http.Request, userID string, g
 			if err != nil {
 				return err
 			}
-			kind, device = "device", grant.DeviceName
+			kind, device = ClientKindDevice, grant.DeviceName
+			if grant.Scope != "" {
+				scope = grant.Scope
+			}
 		}
 		return tx.QueryRow(ctx,
 			`insert into auth_session as s
-			   (token_hash, user_id, expires_at, ip_address, user_agent, last_seen_at, client_kind, device_name)
-			 values ($1, $2, $3, $4, $5, $6, $7, $8)
+			   (token_hash, user_id, expires_at, ip_address, user_agent, last_seen_at, client_kind, scope, device_name)
+			 values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 			 returning `+sessionColumns,
 			HashToken(token), userID, now.Add(sessionIdleTTL),
-			db.NullIfEmpty(s.ips.ClientIP(r)), db.NullIfEmpty(userAgent), now, kind, db.NullIfEmpty(device),
+			db.NullIfEmpty(s.ips.ClientIP(r)), db.NullIfEmpty(userAgent), now, kind, scope, db.NullIfEmpty(device),
 		).Scan(sessionScanTargets(&data.Session)...)
 	})
 	if err != nil {

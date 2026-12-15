@@ -71,7 +71,7 @@ func (a API) Register(r *httpx.Router) {
 	r.Handle("listMyThemes", http.MethodGet, "/me/themes", a.listThemes, httpx.Use(active))
 	r.Handle("saveMyTheme", http.MethodPut, "/me/themes/{themeId}", a.saveTheme, themeWrite)
 	r.Handle("deleteMyTheme", http.MethodDelete, "/me/themes/{themeId}", a.deleteTheme, themeWrite)
-	r.Handle("getMyStorage", http.MethodGet, "/me/storage", a.getStorage, httpx.Use(active))
+	r.Handle("getMyStorage", http.MethodGet, "/me/storage", a.getStorage, httpx.Use(a.Sessions.RequireUpload()))
 	r.Handle("disableMe", http.MethodPost, "/me/disable", a.disableMe, httpx.Use(active))
 	r.Handle("reactivateMe", http.MethodPost, "/me/reactivate", a.reactivateMe, httpx.Use(anySession))
 	r.Handle("listMyClips", http.MethodGet, "/me/clips", a.listMyClips, httpx.Use(active))

@@ -23,21 +23,22 @@ type API struct {
 // Register adds the operations to r.
 func (a API) Register(r *httpx.Router) {
 	require := a.Sessions.Require()
+	requireUpload := a.Sessions.RequireUpload()
 	// Each creation reserves quota and stages a new upload until expiry.
 	byUser := httpx.NewRateLimiter(10*time.Minute, 120).Limit(auth.ViewerID)
 	// Poster grabs run ffmpeg in the request, with a separate server-wide ceiling.
 	posterByUser := httpx.NewRateLimiter(time.Minute, 20).Limit(auth.ViewerID)
 
-	r.Handle("createClip", "POST", "/clips", a.createClip, httpx.Use(require, byUser))
+	r.Handle("createClip", "POST", "/clips", a.createClip, httpx.Use(requireUpload, byUser))
 	// Parts are raw bodies of up to one part size; the storage write bounds
 	// the read to the part's exact size, and this caps the route as a whole.
 	r.Handle("uploadClipPart", "PUT", "/clips/{clipId}/upload/parts/{partNumber}", httpx.WithUUID("clipId", a.uploadPart),
-		httpx.Use(require), httpx.MaxBody(storage.UploadPartSize+1))
-	r.Handle("completeClipUpload", "POST", "/clips/{clipId}/upload/complete", httpx.WithUUID("clipId", a.completeUpload), httpx.Use(require))
-	r.Handle("getClipUploadStatus", "GET", "/clips/{clipId}/upload", httpx.WithUUID("clipId", a.getUploadStatus), httpx.Use(require))
-	r.Handle("cancelClipUpload", "DELETE", "/clips/{clipId}/upload", httpx.WithUUID("clipId", a.cancelUpload), httpx.Use(require))
-	r.Handle("finalizeClip", "POST", "/clips/{clipId}/finalize", httpx.WithUUID("clipId", a.finalize), httpx.Use(require))
-	r.Handle("failClipUpload", "POST", "/clips/{clipId}/fail", httpx.WithUUID("clipId", a.fail), httpx.Use(require))
+		httpx.Use(requireUpload), httpx.MaxBody(storage.UploadPartSize+1))
+	r.Handle("completeClipUpload", "POST", "/clips/{clipId}/upload/complete", httpx.WithUUID("clipId", a.completeUpload), httpx.Use(requireUpload))
+	r.Handle("getClipUploadStatus", "GET", "/clips/{clipId}/upload", httpx.WithUUID("clipId", a.getUploadStatus), httpx.Use(requireUpload))
+	r.Handle("cancelClipUpload", "DELETE", "/clips/{clipId}/upload", httpx.WithUUID("clipId", a.cancelUpload), httpx.Use(requireUpload))
+	r.Handle("finalizeClip", "POST", "/clips/{clipId}/finalize", httpx.WithUUID("clipId", a.finalize), httpx.Use(requireUpload))
+	r.Handle("failClipUpload", "POST", "/clips/{clipId}/fail", httpx.WithUUID("clipId", a.fail), httpx.Use(requireUpload))
 	// The screenshot limit is an admin setting, so the body is bounded at
 	// request time by the handler rather than by a fixed route limit.
 	r.Handle("replaceClipImage", "PUT", "/clips/{clipId}/image", httpx.WithUUID("clipId", a.replaceImage),
@@ -50,9 +51,14 @@ func (a *API) createClip(w http.ResponseWriter, r *http.Request) error {
 	if err := httpx.DecodeJSON(r, &body); err != nil {
 		return err
 	}
-	result, err := a.Uploads.Initiate(r.Context(), auth.ViewerID(r), &body)
+	result, err := a.Uploads.Initiate(r.Context(), auth.ViewerID(r), &body, uploads.InitiateOptions{
+		PrivateOnly: auth.IsUploadDraft(r),
+	})
 	if err != nil {
 		return err
+	}
+	if result.Reused {
+		return httpx.OK(w, result)
 	}
 	return httpx.Created(w, result)
 }

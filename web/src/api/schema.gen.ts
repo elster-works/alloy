@@ -369,7 +369,15 @@ export type AuthorizeDeviceRequest = {
   decision: "approve" | "deny"
   userId: string
   locale?: string
+  scope?: DeviceScope
 }
+
+/**
+ * `full`: full-account session. `upload_draft`: Bearer-only device token
+ * restricted to private-draft uploads, game lookup/search/resolve, own
+ * clip reads, storage usage, and device session status/revocation.
+ */
+export type DeviceScope = "full" | "upload_draft"
 
 export type ExchangeDeviceCodeRequest = {
   redirectUri: DeviceCallback
@@ -380,6 +388,22 @@ export type ExchangeDeviceCodeRequest = {
 
 export type DeviceSession = {
   sessionToken: string
+  scope: DeviceScope
+  expiresAt: string
+}
+
+export type DeviceSessionUser = {
+  id: string
+  username: string
+  displayName: string | null
+}
+
+export type DeviceSessionStatus = {
+  id: string
+  scope: DeviceScope
+  deviceName: string | null
+  expiresAt: string
+  user: DeviceSessionUser
 }
 
 /**
@@ -392,6 +416,7 @@ export type AuthSessionSummary = {
   id: string
   current: boolean
   clientKind: "web" | "device"
+  scope: DeviceScope
   deviceName: string | null
   browser: string | null
   os: string | null
@@ -544,10 +569,12 @@ export type EncodeStage = "downloading" | "processing" | "encoding" | "finalizin
 export type UploadTicket = {
   chunkSizeBytes: number
   expiresAt: string
+  uploadedParts: number[]
 }
 
 export type CreateClipRequest = {
   clientClipId?: string
+  dedupKey?: string
   contentType: "video/mp4" | "image/jpeg" | "image/png" | "image/webp"
   sizeBytes: number
   title: string
@@ -565,7 +592,8 @@ export type CreateClipRequest = {
 
 export type CreateClipResponse = {
   clipId: string
-  ticket: UploadTicket
+  status: "pending" | "processing" | "ready"
+  ticket: UploadTicket | null
 }
 
 /**
@@ -1524,6 +1552,7 @@ export interface Operations {
       state: DeviceState
       code_challenge: DeviceChallenge
       code_challenge_method: "S256"
+      scope?: DeviceScope
     }
     response: Response
   }
@@ -1536,6 +1565,14 @@ export interface Operations {
   exchangeDeviceCode: {
     body: ExchangeDeviceCodeRequest
     response: DeviceSession
+  }
+  /** Read the current device session status — `GET /auth/device/session` */
+  getDeviceSession: {
+    response: DeviceSessionStatus
+  }
+  /** Revoke the current device session — `DELETE /auth/device/session` */
+  revokeCurrentDeviceSession: {
+    response: void
   }
   /** Reactivate a self-disabled account and sign in — `POST /auth/reactivate` */
   reactivateAccount: {
@@ -2396,6 +2433,8 @@ export const OPERATIONS: Readonly<
   startDeviceSignIn: ["GET", "/auth/device/authorize"],
   authorizeDevice: ["POST", "/auth/device/authorize"],
   exchangeDeviceCode: ["POST", "/auth/device/token"],
+  getDeviceSession: ["GET", "/auth/device/session"],
+  revokeCurrentDeviceSession: ["DELETE", "/auth/device/session"],
   reactivateAccount: ["POST", "/auth/reactivate"],
   startPasskeySignUp: ["POST", "/auth/passkey/sign-up/options"],
   finishPasskeySignUp: ["POST", "/auth/passkey/sign-up/verify"],
