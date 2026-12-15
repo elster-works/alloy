@@ -203,6 +203,8 @@ const CATEGORIES = [
       message("Hardware acceleration"),
       message("Rendition ladder"),
       [message("Rendition ladder"), "renditions"],
+      "hdr",
+      "sdr",
       "h264",
       "hevc",
       "av1",

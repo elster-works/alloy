@@ -123,6 +123,7 @@ func Settings(t config.Transcoding) media.Settings {
 			MaxrateKbps: tier.MaxrateKbps,
 			Codec:       media.Codec(tier.Codec),
 			OG:          tier.IsOG(),
+			HDR:         tier.HDR,
 		}
 	}
 	return s

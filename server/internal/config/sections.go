@@ -128,7 +128,7 @@ const (
 	DefaultVAAPIDevice = "/dev/dri/renderD128"
 )
 
-// RenditionTier is one rung of the encoding ladder. Codec and OG are
+// RenditionTier is one rung of the encoding ladder. Codec, HDR and OG are
 // optional and omitted from JSON when unset, never null: the tier JSON feeds
 // the media config signature, and a field that appeared as null would change
 // the signature and re-encode every clip. OG is a pointer because an explicit
@@ -139,6 +139,7 @@ type RenditionTier struct {
 	MaxrateKbps int    `json:"maxrateKbps"`
 	Codec       string `json:"codec,omitempty"`
 	OG          *bool  `json:"og,omitempty"`
+	HDR         bool   `json:"hdr,omitempty"`
 }
 
 // IsOG reports whether the tier powers link previews.

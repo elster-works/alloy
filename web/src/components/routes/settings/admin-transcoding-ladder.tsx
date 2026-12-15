@@ -20,6 +20,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/ui/components/select"
+import { Switch } from "@/ui/components/switch"
 import { PlusIcon, Trash2Icon, TriangleAlertIcon } from "@/ui/icons"
 import { cn } from "@/ui/lib/utils"
 
@@ -43,9 +44,9 @@ import type {
 
 // The layout follows the panel's width, not the viewport's: next to the
 // settings sidebar, a tablet-sized window leaves the panel narrower than the
-// table. All seven columns fit from 49rem up.
+// table. All eight columns fit from 52rem up.
 const LADDER_TABLE_CLASS =
-  "@[49rem]:grid-cols-[7rem_6rem_5rem_7rem_minmax(10rem,1fr)_5.5rem_2rem] @[49rem]:items-center"
+  "@[52rem]:grid-cols-[6.5rem_5.5rem_5rem_7rem_minmax(10rem,1fr)_3rem_5.5rem_2rem] @[52rem]:items-center"
 
 export function TranscodingLadder(props: {
   values: TranscodingForm
@@ -74,6 +75,7 @@ export function TranscodingLadder(props: {
         maxFps: 60,
         maxrateKbps: suggestMaxrateKbps(height),
         codec: null,
+        hdr: false,
         og: false,
       }
       return sortTiers([...tiers, tier])
@@ -107,7 +109,7 @@ export function TranscodingLadder(props: {
       id="ladder"
       title={t("Rendition ladder")}
       hint={t(
-        "Tiers above the source resolution are skipped. Link preview is used for social embeds.",
+        "Every tier includes SDR. Enable HDR to add a 10-bit version for HDR clips. AV1 tiers use AV1 for HDR. Other tiers use HEVC.",
       )}
       action={
         <Button
@@ -161,8 +163,20 @@ export function TranscodingLadder(props: {
                     class="col-span-full @xl:col-span-1"
                     onChange={(codec) => updateTier(index(), { codec })}
                   />
-                  {/* On the name's line in a card; the last two cells of a table row. */}
-                  <div class="col-span-2 col-start-2 row-start-1 flex items-center justify-end gap-2 @xl:col-span-3 @[49rem]:contents">
+                  <div class="col-span-full row-start-4 flex items-center gap-2 @xl:row-start-3 @[52rem]:col-span-1 @[52rem]:row-auto @[52rem]:justify-center">
+                    <span class="text-foreground-muted text-xs font-medium @[52rem]:hidden">
+                      HDR
+                    </span>
+                    <Switch
+                      size="sm"
+                      aria-label={t("HDR for {tier}", {
+                        tier: tierNames()[index()],
+                      })}
+                      checked={tier().hdr}
+                      onCheckedChange={(hdr) => updateTier(index(), { hdr })}
+                    />
+                  </div>
+                  <div class="col-span-2 col-start-2 row-start-1 flex items-center justify-end gap-2 @xl:col-span-3 @[52rem]:contents">
                     <LadderPreviewRadio
                       name={ogRadioName}
                       checked={index() === ogIndex()}
@@ -175,7 +189,7 @@ export function TranscodingLadder(props: {
                       onClick={() => removeTier(index())}
                       disabled={props.values.tiers.length <= 1}
                       aria-label={t("Remove tier")}
-                      class="-mr-2.5 @[49rem]:mr-0"
+                      class="-mr-2.5 @[52rem]:mr-0"
                     >
                       <Trash2Icon />
                     </Button>
@@ -212,13 +226,14 @@ function LadderHeader() {
   return (
     <div
       class={cn(
-        "bg-surface-raised text-foreground-muted hidden gap-3 px-3 py-3 text-xs font-medium @[49rem]:grid",
+        "bg-surface-raised text-foreground-muted hidden gap-3 px-3 py-3 text-xs font-medium @[52rem]:grid",
         LADDER_TABLE_CLASS,
       )}
     >
       <span>{t("Rendition")}</span>
       <For each={TIER_FIELDS}>{(field) => <span>{t(field.label)}</span>}</For>
       <span>{t("Codec")}</span>
+      <span class="text-center">HDR</span>
       <span class="text-center">{t("Link preview")}</span>
       <span class="sr-only">{t("Remove tier")}</span>
     </div>
@@ -310,7 +325,7 @@ function LadderFieldFrame(props: {
     <div class={cn("flex min-w-0 flex-col gap-1.5", props.class)}>
       <label
         for={props.id}
-        class="text-foreground-muted truncate text-xs font-medium @[49rem]:hidden"
+        class="text-foreground-muted truncate text-xs font-medium @[52rem]:hidden"
       >
         {props.label}
       </label>
@@ -326,10 +341,10 @@ function LadderPreviewRadio(props: {
 }) {
   return (
     <label
-      class="group flex cursor-pointer items-center justify-center gap-2 rounded-md py-2 @[49rem]:py-0"
+      class="group flex cursor-pointer items-center justify-center gap-2 rounded-md py-2 @[52rem]:py-0"
       title={props.checked ? t("Link preview") : t("Use as link preview")}
     >
-      <span class="text-foreground-muted text-xs font-medium @[49rem]:hidden">
+      <span class="text-foreground-muted text-xs font-medium @[52rem]:hidden">
         {t("Link preview")}
       </span>
       <input

@@ -35,6 +35,9 @@ func (c *Clip) AppendJSON(dst []byte) ([]byte, error) {
 	dst = appendText(dst, `,"privacy":`, c.Privacy)
 	dst = appendStringPtr(dst, `,"sourceContentType":`, c.SourceContentType)
 	dst = appendStringPtr(dst, `,"playbackContentType":`, c.PlaybackContentType)
+	dst = append(dst, `,"playbackHdr":`...)
+	dst = strconv.AppendBool(dst, c.PlaybackHDR)
+	dst = appendStringPtr(dst, `,"playbackCodecs":`, c.PlaybackCodecs)
 	dst = appendStringPtr(dst, `,"sourceVideoCodec":`, c.SourceVideoCodec)
 	dst = appendStringPtr(dst, `,"sourceAudioCodec":`, c.SourceAudioCodec)
 	dst = appendStringPtr(dst, `,"sourceCodecs":`, c.SourceCodecs)
@@ -82,7 +85,9 @@ func (c *Clip) AppendJSON(dst []byte) ([]byte, error) {
 }
 
 func appendRendition(dst []byte, r *Rendition) []byte {
-	dst = appendText(dst, `{"name":`, r.Name)
+	dst = append(dst, `{"hdr":`...)
+	dst = strconv.AppendBool(dst, r.HDR)
+	dst = appendText(dst, `,"name":`, r.Name)
 	dst = appendInt(dst, `,"height":`, r.Height)
 	dst = appendInt(dst, `,"width":`, r.Width)
 	dst = appendInt(dst, `,"fps":`, r.FPS)

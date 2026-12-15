@@ -172,13 +172,11 @@ func TestRepairMatchesLegacyPolicy(t *testing.T) {
 		name string
 		// sql rewrites the ready clip ($1 is its id). The thumbnail file is
 		// removed when removeThumb is set.
-		sql         string
-		args        func(f *fixture) []any
-		removeThumb bool
-		want        action
-		// probes is whether the thumbnail run must probe the media
-		// (duration columns null).
-		probes bool
+		sql           string
+		args          func(f *fixture) []any
+		removeThumb   bool
+		want          action
+		probeDuration bool
 	}{
 		{name: "thumbnail key null", want: actionThumbnail, removeThumb: true,
 			sql: `update clip set thumb_key = null, thumb_blur_hash = null where id = $1`},
@@ -191,7 +189,7 @@ func TestRepairMatchesLegacyPolicy(t *testing.T) {
 				source_audio_codec = null, source_codecs = null, cut_codecs = null where id = $1`},
 		{name: "thumbnail null, waveform null", want: actionThumbnail, removeThumb: true,
 			sql: `update clip set thumb_key = null, thumb_blur_hash = null, waveform_key = null where id = $1`},
-		{name: "thumbnail null, durations null", want: actionThumbnail, removeThumb: true, probes: true,
+		{name: "thumbnail null, durations null", want: actionThumbnail, removeThumb: true, probeDuration: true,
 			sql: `update clip set thumb_key = null, thumb_blur_hash = null, duration_ms = null,
 				source_duration_ms = null where id = $1`},
 		{name: "thumbnail null, older generation", want: actionThumbnail, removeThumb: true,
@@ -306,8 +304,12 @@ func TestRepairMatchesLegacyPolicy(t *testing.T) {
 				if encodes != 0 || waveforms != 0 || other == 0 {
 					t.Errorf("thumbnail run: encodes=%d waveforms=%d other=%d", encodes, waveforms, other)
 				}
-				if (probes > 0) != tc.probes {
-					t.Errorf("ffprobe runs = %d, want probing %v", probes, tc.probes)
+				wantProbes := 1 // poster extraction checks the transfer function once per clip
+				if tc.probeDuration {
+					wantProbes++
+				}
+				if probes != wantProbes {
+					t.Errorf("ffprobe runs = %d, want %d", probes, wantProbes)
 				}
 				if after.ThumbKey == nil || after.ThumbBlurHash == nil || !f.exists(f.storage.Thumbnails, *after.ThumbKey) {
 					t.Errorf("no new thumbnail: %v", deref(after.ThumbKey))

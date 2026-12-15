@@ -46,6 +46,23 @@ test("jump between transcoding sections without scrolling the settings shell", a
   }
 })
 
+test("save HDR independently for each rendition tier", async ({ page }) => {
+  await page.goto("/settings/admin/transcoding")
+  const top = page.getByRole("switch", { name: "HDR for 144p10" })
+  const bottom = page.getByRole("switch", { name: "HDR for 144p5" })
+  const save = page.getByRole("button", { name: "Save changes", exact: true })
+  for (const enabled of [true, false]) {
+    await top.click()
+    await expect(top).toBeChecked({ checked: enabled })
+    await expect(bottom).not.toBeChecked()
+    await save.click()
+    await expect(save).toBeHidden()
+    await page.reload()
+    await expect(top).toBeChecked({ checked: enabled })
+    await expect(bottom).not.toBeChecked()
+  }
+})
+
 test("keep a sign-in provider draft across immediate registration changes", async ({
   page,
 }) => {
@@ -521,4 +538,45 @@ test("a session refresh arriving after sign-out cannot restore the account", asy
   await (await refreshed).finished()
   await expect(page.getByRole("button", { name: /alice/ })).toHaveCount(0)
   await expect(page).toHaveURL(/\/login$/)
+})
+
+test("play SDR and switch to the HDR companion only on the enabled tier", async ({
+  page,
+  visitor,
+}) => {
+  await page.goto("/settings/admin/transcoding")
+  const ladder = page.locator("#settings-section-ladder")
+  await ladder.getByRole("switch", { name: "HDR for 144p10" }).click()
+  // Chromium supports AV1 Main 10 without a platform HEVC decoder.
+  await ladder.getByRole("combobox").first().click()
+  await page.getByRole("option", { name: "AV1", exact: true }).click()
+  const save = page.getByRole("button", { name: "Save changes", exact: true })
+  await save.click()
+  await expect(save).toBeHidden()
+
+  await selectUpload(page, "pq.mp4", "PQ test")
+  await page.getByRole("button", { name: "Post", exact: true }).click()
+  const post = visitor.getByRole("link", { name: "Open clip: PQ test" })
+  await expect(async () => {
+    await visitor.goto("/u/alice/all")
+    await expect(post).toBeVisible({ timeout: 1000 })
+  }).toPass({ timeout: 15000 })
+  await post.click()
+  const video = visitor.locator("video:visible")
+  await expect(video).toHaveAttribute("src", /\/renditions\/144p10\?/)
+  await video.hover()
+  await visitor
+    .getByRole("button", { name: "Settings", exact: true })
+    .last()
+    .click()
+  await visitor.getByText("Quality", { exact: true }).click()
+  await expect(
+    visitor.getByText("144p10fps SDR", { exact: true }),
+  ).toBeVisible()
+  await expect(visitor.getByText("144p5fps HDR", { exact: true })).toHaveCount(
+    0,
+  )
+  await visitor.getByText("144p10fps HDR", { exact: true }).click()
+  await expect(video).toHaveAttribute("src", /144p10-av1-hdr/)
+  await expect(video).toHaveJSProperty("videoWidth", 256)
 })

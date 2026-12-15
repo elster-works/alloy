@@ -62,7 +62,8 @@ function previewStreamUrl(row: Clip): string {
   const playable = row.renditions.filter((rendition) =>
     canPlaySource("video/mp4", rendition.codecs),
   )
-  const lowest = playable[playable.length - 1]
+  const lowest =
+    playable.findLast((rendition) => !rendition.hdr) ?? playable.at(-1)
   if (!lowest) {
     return clipSourceFileUrl(row.id, row.sourceVersion ?? undefined)
   }

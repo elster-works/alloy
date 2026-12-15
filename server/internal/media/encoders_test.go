@@ -39,7 +39,7 @@ func TestEncoderVideoArgsMatchLegacy(t *testing.T) {
 		{CodecHEVC, AccelVideoToolbox, 0, "-c:v hevc_videotoolbox -q:v 57 -pix_fmt yuv420p -tag:v hvc1"},
 	}
 	for _, tc := range cases {
-		got, err := encoderVideoArgs(settingsWith(tc.codec, tc.accel), "", tc.maxrate)
+		got, err := encoderVideoArgs(settingsWith(tc.codec, tc.accel), "", tc.maxrate, false)
 		if err != nil {
 			t.Errorf("%s/%s: %v", tc.codec, tc.accel, err)
 			continue
@@ -51,11 +51,11 @@ func TestEncoderVideoArgsMatchLegacy(t *testing.T) {
 			t.Errorf("%s/%s/%d:\n got %s\nwant %s", tc.codec, tc.accel, tc.maxrate, strings.Join(got, " "), tc.want)
 		}
 	}
-	if _, err := encoderVideoArgs(settingsWith(CodecAV1, AccelVideoToolbox), "", 0); err == nil {
+	if _, err := encoderVideoArgs(settingsWith(CodecAV1, AccelVideoToolbox), "", 0, false); err == nil {
 		t.Error("av1 on videotoolbox should have no encoder")
 	}
 	// A tier codec overrides the default.
-	got, _ := encoderVideoArgs(settingsWith(CodecH264, AccelNone), CodecAV1, 0)
+	got, _ := encoderVideoArgs(settingsWith(CodecH264, AccelNone), CodecAV1, 0, false)
 	if got[1] != "libsvtav1" {
 		t.Errorf("override ignored: %v", got)
 	}
@@ -63,7 +63,7 @@ func TestEncoderVideoArgsMatchLegacy(t *testing.T) {
 	s := settingsWith(CodecH264, AccelVideoToolbox)
 	for q, want := range map[int]string{51: "1", 10: "80", 0: "100"} {
 		s.Quality = q
-		got, _ := encoderVideoArgs(s, "", 0)
+		got, _ := encoderVideoArgs(s, "", 0, false)
 		if got[3] != want {
 			t.Errorf("videotoolbox quality %d -> %s, want %s", q, got[3], want)
 		}

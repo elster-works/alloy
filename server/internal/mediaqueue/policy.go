@@ -1,6 +1,7 @@
 package mediaqueue
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/zekurio/alloy/server/internal/media"
@@ -11,6 +12,7 @@ type action string
 
 const (
 	actionFull       action = "full"
+	actionProbeHDR   action = "probe-hdr"
 	actionThumbnail  action = "thumbnail"
 	actionSkip       action = "skip"
 	actionQuarantine action = "quarantine"
@@ -31,7 +33,7 @@ func (c *Claim) fingerprint(settings media.Settings, facts media.FingerprintFact
 	return media.EncodeFingerprint(settings, facts)
 }
 
-// actionFor decides between a full run, a thumbnail backfill, nothing
+// actionFor decides between a full run, an HDR probe, a thumbnail backfill, nothing
 // (the committed media already matches the settings) and quarantine (the
 // same encode already failed in this or a later retry generation).
 func actionFor(c *Claim, snap *snapshot) action {
@@ -53,6 +55,10 @@ func actionFor(c *Claim, snap *snapshot) action {
 	needsCut := c.Facts.TrimStartMs != nil && c.Facts.TrimEndMs != nil
 	if (c.Row.CutKey != nil) != needsCut {
 		return actionFull
+	}
+	if !c.DeferRenditions && c.Row.SourceHDR == nil && c.Row.SourceKey != nil &&
+		slices.ContainsFunc(snap.settings.Tiers, func(t media.Tier) bool { return t.HDR }) {
+		return actionProbeHDR
 	}
 	if c.Row.ThumbKey == nil && c.Row.ThumbFailedAt == nil && c.Row.SourceKey != nil {
 		return actionThumbnail

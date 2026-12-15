@@ -24,6 +24,7 @@ import { compareRenditions } from "@/lib/contracts"
 import { Button } from "@/ui/components/button"
 import { MediaPlaceholder } from "@/ui/components/media-placeholder"
 import { useImageLoaded } from "@/ui/hooks/use-image-loaded"
+import { useMediaQuery } from "@/ui/hooks/use-media-query"
 import { RefreshCwIcon } from "@/ui/icons"
 import { toast } from "@/ui/lib/toast"
 import { cn } from "@/ui/lib/utils"
@@ -199,15 +200,16 @@ function ClipPlayback(
   // opts that clip out of stall-based downgrades.
   const [selection, setSelection] = createSignal({
     clipId: "",
-    name: SOURCE_QUALITY_ID,
+    name: "",
     pinned: false,
   })
   const scopedSelection = createMemo(() => {
     const current = selection()
     return current.clipId === media.id
       ? current
-      : { clipId: media.id, name: SOURCE_QUALITY_ID, pinned: false }
+      : { clipId: media.id, name: "", pinned: false }
   })
+  const hdrDisplay = useMediaQuery("(dynamic-range: high)")
   const selectedQualityId = () => scopedSelection().name
   const pinQuality = (name: string) =>
     setSelection({ clipId: media.id, name, pinned: true })
@@ -227,19 +229,25 @@ function ClipPlayback(
     {
       name: SOURCE_QUALITY_ID,
       url: clipSourceFileUrl(media.id, media.sourceVersion ?? undefined),
-      codecs: media.sourceCodecs ?? "",
+      codecs: media.playbackCodecs ?? "",
+      hdr: media.playbackHdr,
       contentType: media.playbackContentType ?? "video/mp4",
     },
-    ...media.renditions.toSorted(compareRenditions).map((rendition) => ({
-      name: rendition.name,
-      url: clipRenditionFileUrl(media.id, rendition.name, rendition.version),
-      codecs: rendition.codecs,
-      contentType: "video/mp4",
-    })),
+    ...media.renditions
+      .toSorted(
+        (a, b) => compareRenditions(a, b) || Number(b.hdr) - Number(a.hdr),
+      )
+      .map((rendition) => ({
+        name: rendition.name,
+        url: clipRenditionFileUrl(media.id, rendition.name, rendition.version),
+        codecs: rendition.codecs,
+        hdr: rendition.hdr,
+        contentType: "video/mp4",
+      })),
   ])
 
   const playback = createMemo((): RenditionPlayback => ({
-    ...resolvePlayback(sources(), selectedQualityId()),
+    ...resolvePlayback(sources(), selectedQualityId(), hdrDisplay()),
     pinned: scopedSelection().pinned,
     onFallback: fallbackQuality,
   }))
@@ -247,7 +255,10 @@ function ClipPlayback(
   const qualityOptions = createMemo(() =>
     playback().playable.map((source) => {
       if (source.name === SOURCE_QUALITY_ID) {
-        return { id: source.name, label: t("Source") }
+        return {
+          id: source.name,
+          label: source.hdr ? `${t("Source")} HDR` : t("Source"),
+        }
       }
       const rendition = media.renditions.find(
         (candidate) => candidate.name === source.name,
@@ -382,7 +393,12 @@ function renditionQualityLabel(
   rendition: ClipRendition,
   renditions: readonly ClipRendition[],
 ): string {
-  const label = `${rendition.height}p${rendition.fps}fps`
+  const range = rendition.hdr
+    ? " HDR"
+    : renditions.some((r) => r.hdr)
+      ? " SDR"
+      : ""
+  const label = `${rendition.height}p${rendition.fps}fps${range}`
   if (!hasResolutionFpsTie(rendition, renditions)) return label
   const codec = renditionCodecLabel(rendition.codecs)
   return codec ? `${label} (${codec})` : label
@@ -395,6 +411,7 @@ function hasResolutionFpsTie(
   return renditions.some(
     (candidate) =>
       candidate.name !== rendition.name &&
+      candidate.hdr === rendition.hdr &&
       candidate.height === rendition.height &&
       candidate.fps === rendition.fps,
   )

@@ -159,7 +159,7 @@ func functionalProbeArgs(s Settings) ([]string, error) {
 	if s.HardwareAcceleration == AccelVAAPI {
 		maxrate = 1000
 	}
-	video, err := encoderVideoArgs(s, "", maxrate)
+	video, err := encoderVideoArgs(s, "", maxrate, false)
 	if err != nil {
 		return nil, err
 	}
@@ -168,7 +168,7 @@ func functionalProbeArgs(s Settings) ([]string, error) {
 	args = append(args,
 		"-f", "lavfi",
 		"-i", "color=black:s=256x256:r=30:d=0.1",
-		"-vf", videoFilterChain(s, []string{"scale=-2:256:flags=lanczos"}),
+		"-vf", videoFilterChain(s, []string{"scale=-2:256:flags=lanczos"}, false),
 	)
 	args = append(args, video...)
 	return append(args, "-frames:v", "1", "-f", "null", "-"), nil

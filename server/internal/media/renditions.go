@@ -3,12 +3,14 @@ package media
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 // gopSeconds is the keyframe interval target. Progressive MP4 seeks land on
@@ -36,6 +38,51 @@ type LadderStep struct {
 	Name string
 	// OG marks the rendition that powers OpenGraph/social embeds.
 	OG bool
+	// HDR preserves PQ/HLG at 10 bits. ToneMap converts HDR to SDR.
+	HDR     bool
+	ToneMap bool
+}
+
+// ExpectedLadder is the ladder an encode with these facts produces.
+func ExpectedLadder(s Settings, facts FingerprintFacts) []LadderStep {
+	var fps *float64
+	if facts.SourceFPS != 0 {
+		v := float64(facts.SourceFPS)
+		fps = &v
+	}
+	steps := EffectiveLadder(s, facts.Height, fps)
+	if !facts.SourceHDR {
+		return steps
+	}
+	for i := range steps {
+		steps[i].ToneMap = true
+	}
+
+	// Resolve the HDR ladder independently. H.264 and HEVC siblings can
+	// collapse to the same Main 10 output, even when their SDR codecs differ.
+	var tiers []Tier
+	for _, tier := range s.Tiers {
+		if !tier.HDR {
+			continue
+		}
+		if tier.Codec == "" {
+			tier.Codec = s.VideoCodec
+		}
+		if tier.Codec == CodecH264 {
+			tier.Codec = CodecHEVC
+		}
+		tiers = append(tiers, tier)
+	}
+	s.Tiers = tiers
+	for _, step := range EffectiveLadder(s, facts.Height, fps) {
+		step.HDR = true
+		step.OG = false
+		// Include fps and codec even when only one tier enables HDR. Toggling
+		// a sibling must not change this rendition's identity.
+		step.Name = fmt.Sprintf("%dp%d-%s-hdr", step.Height, step.FPS, step.Codec)
+		steps = append(steps, step)
+	}
+	return steps
 }
 
 // EffectiveLadder is the steps to encode for a source. Tiers taller than the
@@ -159,22 +206,34 @@ type Trim struct {
 	EndMs   int64
 }
 
+// Both video and stills tone map in linear RGB before applying their
+// respective BT.709 video or sRGB JPEG transfer functions.
+const toneMapFilter = "zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=mobius:desat=2"
+
 // renditionArgs builds the ffmpeg arguments for one ladder step. The source
 // is opened strictly as MOV/MP4 (videoInput). A trim cuts on the decode
 // side: -ss before -i plus an output duration. With a
 // re-encode this is frame-exact, since ffmpeg decodes from the preceding
 // keyframe and discards frames before the seek point.
 func renditionArgs(s Settings, threads int, srcPath string, step LadderStep, trim *Trim) ([]string, error) {
-	videoArgs, err := encoderVideoArgs(s, step.Codec, step.Tier.MaxrateKbps)
+	videoArgs, err := encoderVideoArgs(s, step.Codec, step.Tier.MaxrateKbps, step.HDR)
 	if err != nil {
 		return nil, err
 	}
 	gop := strconv.Itoa(int(math.Round(float64(step.FPS) * gopSeconds)))
 	filters := []string{fmt.Sprintf("scale=-2:%d:flags=lanczos", step.Height)}
+	if step.HDR {
+		// Normalize full-range captures to limited-range video before encoding.
+		filters[0] += ":out_range=tv"
+		filters = append(filters, "format=yuv420p10le")
+	}
 	if step.CapFPS {
 		filters = append(filters, fmt.Sprintf("fps=%d", step.Tier.MaxFPS))
 	}
 
+	if step.ToneMap {
+		filters = append(filters, toneMapFilter, "zscale=t=bt709:m=bt709:r=limited:dither=error_diffusion", "format=yuv420p")
+	}
 	args := encoderGlobalArgs(s)
 	if trim != nil {
 		args = append(args, "-ss", jsNumber(float64(trim.StartMs)/1000))
@@ -186,7 +245,7 @@ func renditionArgs(s Settings, threads int, srcPath string, step LadderStep, tri
 	args = append(args, "-map", "0:v:0", "-map", "0:a:0?")
 	args = append(args, videoArgs...)
 	args = append(args,
-		"-vf", videoFilterChain(s, filters),
+		"-vf", videoFilterChain(s, filters, step.HDR),
 		"-g", gop,
 		"-keyint_min", gop,
 		"-force_key_frames", fmt.Sprintf("expr:gte(t,n_forced*%d)", gopSeconds),
@@ -270,6 +329,12 @@ func (t *Tools) encodeRendition(ctx context.Context, opts EncodeOptions, s Setti
 	if err != nil {
 		return nil, err
 	}
+	if opts.Step.HDR && (!probed.HDR || !strings.Contains(probed.PixFmt, "10")) {
+		return nil, errLostHDR
+	}
+	if opts.Step.ToneMap && probed.HDR {
+		return nil, fmt.Errorf("tone-mapped output still signals HDR")
+	}
 	fps := float64(opts.Step.FPS)
 	if probed.FPS != nil {
 		fps = *probed.FPS
@@ -285,6 +350,8 @@ func (t *Tools) encodeRendition(ctx context.Context, opts EncodeOptions, s Setti
 	}, nil
 }
 
+var errLostHDR = errors.New("encoder did not preserve 10-bit HDR")
+
 // EncodeRendition encodes one ladder step as a progressive (faststart) MP4.
 // When a hardware encoder exits with an error, the step is retried once in
 // software and OnHardwareFailed is called.
@@ -293,12 +360,11 @@ func (t *Tools) EncodeRendition(ctx context.Context, opts EncodeOptions) (*Encod
 	if err == nil {
 		return out, nil
 	}
-	// Only a process that ran and exited with an error can blame the
-	// encoder. Cancellation, a timeout, a missing binary or a filesystem
+	// Retry encoder failures and hardware that silently lost HDR. Cancellation, a timeout, a missing binary or a filesystem
 	// error says nothing about the hardware, so it propagates instead of
 	// starting a second encode and disabling hardware for the rest of the
 	// run.
-	if Kind(err) != FailureExit || opts.Settings.HardwareAcceleration == AccelNone {
+	if (Kind(err) != FailureExit && err != errLostHDR) || opts.Settings.HardwareAcceleration == AccelNone {
 		return nil, err
 	}
 	t.logger().Warn("hardware encode failed; falling back to software",

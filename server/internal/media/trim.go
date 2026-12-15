@@ -32,6 +32,7 @@ type CutOptions struct {
 	SourceWidth  int
 	SourceHeight int
 	SourceFPS    *float64
+	SourceHDR    bool
 	StartMs      int64
 	EndMs        int64
 	// OnHardwareFailed is as in EncodeOptions.
@@ -51,11 +52,13 @@ func (t *Tools) EncodeExactCut(ctx context.Context, opts CutOptions) (*EncodedRe
 	s := opts.Settings
 	s.Quality = min(s.Quality, cutQuality)
 	s.AudioBitrateKbps = max(s.AudioBitrateKbps, cutMinAudioKbps)
+	step := exactCutStep(opts.SourceWidth, opts.SourceHeight, opts.SourceFPS)
+	step.ToneMap = opts.SourceHDR
 	return t.EncodeRendition(ctx, EncodeOptions{
 		SrcPath:          opts.SourcePath,
 		OutDir:           opts.OutDir,
 		Settings:         s,
-		Step:             exactCutStep(opts.SourceWidth, opts.SourceHeight, opts.SourceFPS),
+		Step:             step,
 		Trim:             &Trim{StartMs: opts.StartMs, EndMs: opts.EndMs},
 		DurationMs:       opts.EndMs - opts.StartMs,
 		OnHardwareFailed: opts.OnHardwareFailed,

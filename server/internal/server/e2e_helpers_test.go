@@ -149,6 +149,10 @@ func inputs(t *testing.T) string {
 			{"-f", "lavfi", "-i", "testsrc=size=256x144:rate=10:duration=3",
 				"-f", "lavfi", "-i", "sine=frequency=440:duration=3",
 				"-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", "video.mp4"},
+			// PQ-tagged H.264 keeps the upload preview playable in Chromium.
+			{"-f", "lavfi", "-i", "testsrc2=size=320x180:rate=10:duration=6",
+				"-vf", "setparams=color_trc=smpte2084:color_primaries=bt2020:colorspace=bt2020nc",
+				"-c:v", "libx264", "pq.mp4"},
 			{"-f", "lavfi", "-i", "testsrc=size=96x64:rate=1:duration=1", "-frames:v", "1", "shot.png"},
 		}
 		for _, args := range runs {

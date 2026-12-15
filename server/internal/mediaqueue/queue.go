@@ -368,7 +368,15 @@ func (q *Queue) processRun(ctx context.Context, cancel context.CancelCauseFunc, 
 
 	act := actionFor(claim, snap)
 	var err error
+	if act == actionProbeHDR && claim.Attempt <= MaxAttempts {
+		err = q.identifyLegacyHDR(ctx, claim)
+		if err == nil {
+			act = actionFor(claim, snap)
+		}
+	}
 	switch {
+	case act == actionProbeHDR && err != nil:
+		// The probe failed. Use the same retry path as an encode.
 	case act == actionSkip || act == actionQuarantine:
 		_, err = completeClipMediaWithoutPipeline(ctx, q.pool, claim, act == actionQuarantine)
 	case claim.Attempt > MaxAttempts:
@@ -408,6 +416,27 @@ func (q *Queue) processRun(ctx context.Context, cancel context.CancelCauseFunc, 
 	if ferr := q.failRun(bg, claim, snap, act, reason); ferr != nil {
 		log.Error("media run failed", "err", ferr)
 	}
+}
+
+// identifyLegacyHDR checks pre-migration sources once when HDR is enabled.
+// Recording the result lets unchanged SDR clips skip the entire encode.
+func (q *Queue) identifyLegacyHDR(ctx context.Context, claim *Claim) error {
+	path, err := q.storage.Clips.LocalPath(*claim.Row.SourceKey)
+	if err != nil {
+		return err
+	}
+	probe, err := q.tools.ProbeMedia(ctx, path)
+	if err != nil {
+		return err
+	}
+	var u update
+	u.set("source_hdr", probe.HDR)
+	if err := abortUnless(u.execOwned(ctx, q.pool, claim, "record source HDR")); err != nil {
+		return err
+	}
+	claim.Facts.SourceHDR = probe.HDR
+	claim.Row.SourceHDR = &probe.HDR
+	return nil
 }
 
 // failRun records the failure with the fingerprint of the encode that

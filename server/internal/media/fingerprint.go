@@ -2,27 +2,19 @@ package media
 
 import (
 	"encoding/json"
+
 	"math"
 )
 
 // FingerprintFacts are the source facts an encode depends on besides the
 // settings.
 type FingerprintFacts struct {
-	Height int
+	Height    int
+	SourceHDR bool
 	// SourceFPS is the persisted source frame rate; 0 means unknown.
 	SourceFPS   int
 	TrimStartMs *int64
 	TrimEndMs   *int64
-}
-
-// ExpectedLadder is the ladder an encode with these facts produces.
-func ExpectedLadder(s Settings, facts FingerprintFacts) []LadderStep {
-	var fps *float64
-	if facts.SourceFPS != 0 {
-		v := float64(facts.SourceFPS)
-		fps = &v
-	}
-	return EffectiveLadder(s, facts.Height, fps)
 }
 
 // PersistedSourceFPS is the frame rate stored on the clip row: rounded, and
@@ -45,6 +37,7 @@ type fingerprintStep struct {
 }
 
 type fingerprint struct {
+	SourceHDR    bool              `json:"hdr,omitempty"`
 	Quality      int               `json:"q"`
 	AudioBitrate int               `json:"a"`
 	Cut          *[2]int64         `json:"cut"`
@@ -55,7 +48,7 @@ type fingerprint struct {
 // media. A stored fingerprint that differs from the current one means the
 // renditions are stale. Only the effective ladder matters for this clip.
 func EncodeFingerprint(s Settings, facts FingerprintFacts) string {
-	fp := fingerprint{Quality: s.Quality, AudioBitrate: s.AudioBitrateKbps, Steps: []fingerprintStep{}}
+	fp := fingerprint{SourceHDR: facts.SourceHDR, Quality: s.Quality, AudioBitrate: s.AudioBitrateKbps, Steps: []fingerprintStep{}}
 	if facts.TrimStartMs != nil && facts.TrimEndMs != nil {
 		fp.Cut = &[2]int64{*facts.TrimStartMs, *facts.TrimEndMs}
 	}

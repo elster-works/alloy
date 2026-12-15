@@ -25,6 +25,7 @@ type sourcePatch struct {
 	SourceAudioCodec  *string
 	SourceCodecs      *string
 	SourceFPS         *int
+	SourceHDR         bool
 	SourceSizeBytes   int64
 	SourceDurationMs  *int64
 	WaveformKey       *string
@@ -75,6 +76,7 @@ func (p *sourcePatch) apply(u *update) {
 	u.set("source_audio_codec", p.SourceAudioCodec)
 	u.set("source_codecs", p.SourceCodecs)
 	u.set("source_fps", p.SourceFPS)
+	u.set("source_hdr", p.SourceHDR)
 	u.set("source_size_bytes", p.SourceSizeBytes)
 	u.set("source_duration_ms", p.SourceDurationMs)
 	u.set("waveform_key", p.WaveformKey)

@@ -8441,12 +8441,15 @@ components:
     ClipRendition:
       type: object
       description: One encoded quality tier of a clip.
-      required: [name, height, width, fps, codecs, version]
+      required: [name, height, width, fps, codecs, version, hdr]
       properties:
         name:
           type: string
           description: Stable per-tier slug like `1080p` or `1080p60-hevc`; used as the key in rendition file URLs.
           examples: [1080p60]
+        hdr:
+          type: boolean
+          description: True for a 10-bit PQ or HLG companion rendition. Its name ends in `-hdr`.
         height:
           type: integer
         width:
@@ -8479,6 +8482,8 @@ components:
         - privacy
         - sourceContentType
         - playbackContentType
+        - playbackHdr
+        - playbackCodecs
         - sourceVideoCodec
         - sourceAudioCodec
         - sourceCodecs
@@ -8546,6 +8551,12 @@ components:
             MIME type of the default playback bytes (the source file
             endpoint). It is `video/mp4` when a derived trim cut stands in
             for the source, otherwise `sourceContentType`.
+        playbackHdr:
+          type: boolean
+          description: Whether the default playback file is known to be HDR. A trimmed H.264 playback cut is SDR.
+        playbackCodecs:
+          type: [string, "null"]
+          description: RFC 6381 codecs of the default playback file, including any committed trim.
         sourceVideoCodec:
           type: [string, "null"]
           description: Video codec of the source as probed, e.g. `h264`.
@@ -10345,6 +10356,10 @@ components:
         codec:
           $ref: "#/components/schemas/VideoCodec"
           description: Optional; omitted when unset. Per-tier codec override; falls back to the global `videoCodec`.
+        hdr:
+          type: boolean
+          default: false
+          description: Also encode a 10-bit HDR companion for PQ or HLG sources. AV1 tiers use AV1, all others use HEVC. The base rendition and social previews remain SDR.
         og:
           type: boolean
           description: Optional; omitted when unset. Marks the tier whose rendition powers OpenGraph/social embeds and webhook announcements; at most one.

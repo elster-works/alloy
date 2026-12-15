@@ -306,8 +306,9 @@ export const ADMIN_MESSAGES = {
     "Diesem ersten Konto wird die Admin-Rolle zugewiesen.",
   "This game has no SteamGridDB artwork":
     "Dieses Spiel hat keine SteamGridDB-Bilder",
-  "Tiers above the source resolution are skipped. Link preview is used for social embeds.":
-    "Stufen oberhalb der Quellauflösung werden übersprungen. Die Link-Vorschau wird für Einbettungen genutzt.",
+  "Every tier includes SDR. Enable HDR to add a 10-bit version for HDR clips. AV1 tiers use AV1 for HDR. Other tiers use HEVC.":
+    "Jede Stufe enthält SDR. Aktiviere HDR für eine zusätzliche 10-Bit-Version bei HDR-Clips. AV1-Stufen nutzen dafür AV1, alle anderen HEVC.",
+  "HDR for {tier}": "HDR für {tier}",
   "Tiers must differ in height, max FPS, or codec.":
     "Stufen müssen sich in Höhe, max. FPS oder Codec unterscheiden.",
   "Time before a clip upload link expires.":
