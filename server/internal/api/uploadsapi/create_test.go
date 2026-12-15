@@ -3,6 +3,9 @@ package uploadsapi
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
+	"image"
+	"image/jpeg"
 	"net/http"
 	"slices"
 	"strings"
@@ -10,6 +13,7 @@ import (
 	"time"
 
 	"github.com/zekurio/alloy/server/internal/auth"
+	"github.com/zekurio/alloy/server/internal/clips"
 	"github.com/zekurio/alloy/server/internal/spectest"
 	"github.com/zekurio/alloy/server/internal/storage"
 	"github.com/zekurio/alloy/server/internal/testutil"
@@ -452,4 +456,38 @@ func TestUploadDraftDeviceToken(t *testing.T) {
 
 	// Non-upload-draft route is rejected.
 	device.Do("POST", "/api/v1/clips/"+created.ClipID+"/poster", map[string]any{"timeMs": 0}).Expect(t, http.StatusUnauthorized)
+}
+
+func TestPendingUploadPreview(t *testing.T) {
+	f := setup(t)
+	_, c := f.NewUser(testutil.UserOptions{})
+	body := videoBody(3)
+	encode := func(width int) string {
+		var b bytes.Buffer
+		testutil.NoError(t, jpeg.Encode(&b, image.NewGray(image.Rect(0, 0, width, 90)), nil))
+		b.WriteString("discard this metadata")
+		return base64.StdEncoding.EncodeToString(b.Bytes())
+	}
+	for _, bad := range []string{"not jpeg", encode(321), strings.Repeat("x", 32769)} {
+		body["previewJpeg"] = bad
+		create(t, c, body).Expect(t, 400)
+	}
+	body["previewJpeg"] = encode(160)
+	id := createOK(t, c, body)
+	preview := testutil.Value[[]byte](t, f.Pool, "select preview_jpeg from upload_ticket where target_id=$1", id)
+	if bytes.Contains(preview, []byte("discard")) {
+		t.Fatal("untrusted trailer retained")
+	}
+	_, err := jpeg.Decode(bytes.NewReader(preview))
+	testutil.NoError(t, err)
+	row, err := clips.QueueClipByID(t.Context(), f.Pool, id)
+	testutil.NoError(t, err)
+	if !row.HasThumb || row.ThumbVersion == nil {
+		t.Fatal("missing queue preview")
+	}
+	putPart(c, id, 1, []byte("abc")).Expect(t, 204)
+	c.Do("POST", "/api/v1/clips/"+id+"/upload/complete", nil).Expect(t, 204)
+	if f.Count("select count(*) from upload_ticket where preview_jpeg is not null") != 0 {
+		t.Fatal("temporary preview retained")
+	}
 }

@@ -573,6 +573,7 @@ export type UploadTicket = {
 }
 
 export type CreateClipRequest = {
+  previewJpeg?: string
   clientClipId?: string
   deferRenditions?: boolean
   dedupKey?: string

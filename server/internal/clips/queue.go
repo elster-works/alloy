@@ -26,7 +26,9 @@ const queueVisible = `(c.queue_dismissed_at is null or ` + queueActive + `)`
 const queueColumns = `c.id, c.media_kind, c.title, c.status,
 	(c.encode_request_id is not null or c.encode_run_id is not null),
 	c.encode_progress, c.encode_stage, c.encode_tier, c.encode_tier_index, c.encode_tier_count,
-	c.failure_reason, c.thumb_key, c.thumb_blur_hash, coalesce(c.cut_key, c.source_key),
+	c.failure_reason, coalesce(c.thumb_key, case when c.status = 'pending' then
+        (select 'preview:' || t.id::text from upload_ticket t where t.target_id = c.id
+         and t.owner_id = c.author_id and t.preview_jpeg is not null limit 1) end), c.thumb_blur_hash, coalesce(c.cut_key, c.source_key),
 	(select count(*)::int4 from clip_rendition r where r.clip_id = c.id),
 	c.created_at, c.updated_at, c.game_id, g.slug`
 
@@ -132,4 +134,16 @@ func RequestMedia(ctx context.Context, q db.Querier, clipID string, opts MediaOp
 		return false, fmt.Errorf("request clip media: %w", err)
 	}
 	return tag.RowsAffected() > 0, nil
+}
+
+// UploadPreview is called after PolicyOwnerAsset authorizes a pending clip.
+func (s *Store) UploadPreview(ctx context.Context, clipID, ownerID string) (string, []byte, error) {
+	var key string
+	var jpeg []byte
+	err := s.q.QueryRow(ctx, `select 'preview:' || id::text, preview_jpeg from upload_ticket
+        where target_id = $1 and owner_id = $2 and preview_jpeg is not null limit 1`, clipID, ownerID).Scan(&key, &jpeg)
+	if db.IsNoRows(err) {
+		return "", nil, nil
+	}
+	return key, jpeg, err
 }

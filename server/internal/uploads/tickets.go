@@ -71,11 +71,11 @@ func SelectVideoTicket(ctx context.Context, q db.Querier, clipID, ownerID string
 
 // createUploadTicket inserts the clip's ticket inside the initiate
 // transaction.
-func createUploadTicket(ctx context.Context, tx pgx.Tx, t Ticket) error {
+func createUploadTicket(ctx context.Context, tx pgx.Tx, t Ticket, preview []byte) error {
 	_, err := tx.Exec(ctx,
-		`insert into upload_ticket (owner_id, target_id, storage_key, content_type, expected_bytes, expires_at)
-		 values ($1, $2, $3, $4, $5, $6)`,
-		t.OwnerID, t.TargetID, t.StorageKey, t.ContentType, t.ExpectedBytes, t.ExpiresAt,
+		`insert into upload_ticket (owner_id, target_id, storage_key, content_type, expected_bytes, expires_at, preview_jpeg)
+		 values ($1, $2, $3, $4, $5, $6, $7)`,
+		t.OwnerID, t.TargetID, t.StorageKey, t.ContentType, t.ExpectedBytes, t.ExpiresAt, preview,
 	)
 	if err != nil {
 		return fmt.Errorf("insert upload ticket: %w", err)
@@ -108,7 +108,7 @@ func usableVideoTicket(ctx context.Context, q db.Querier, clipID, storageKey, co
 func markUploadTicketUsed(ctx context.Context, tx pgx.Tx, ticketID string, usedAt time.Time) (string, error) {
 	var targetID string
 	err := tx.QueryRow(ctx,
-		`update upload_ticket set used_at = $2 where id = $1 and used_at is null returning target_id`,
+		`update upload_ticket set used_at = $2, preview_jpeg = null where id = $1 and used_at is null returning target_id`,
 		ticketID, usedAt,
 	).Scan(&targetID)
 	if db.IsNoRows(err) {

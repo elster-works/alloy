@@ -1,9 +1,12 @@
 package uploads
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"image/jpeg"
 	"net/http"
 	"regexp"
 	"strings"
@@ -30,6 +33,7 @@ var dedupKeyPattern = regexp.MustCompile(`^[A-Za-z0-9._:/-]{1,128}$`)
 // InitiateRequest names the fields directly so JSON type errors report
 // wire paths like "title" rather than an embedded Go struct name.
 type InitiateRequest struct {
+	PreviewJPEG      httpx.Optional[string]   `json:"previewJpeg"`
 	ClientClipID     httpx.Optional[string]   `json:"clientClipId"`
 	DedupKey         httpx.Optional[string]   `json:"dedupKey"`
 	DeferRenditions  httpx.Optional[bool]     `json:"deferRenditions"`
@@ -58,6 +62,7 @@ type InitiateOptions struct {
 
 // newClip is a validated createClip body.
 type newClip struct {
+	PreviewJPEG []byte
 	// ClientClipID is the lowercased client id, or "" for a server id.
 	ClientClipID    string
 	DedupKey        string
@@ -73,10 +78,40 @@ type newClip struct {
 	TrimEndMs   *int64
 }
 
+// Only retain pixels. Limit dimensions before decoding and strip metadata
+// and any trailing bytes before this image can be served to a browser.
+func uploadPreview(encoded string) []byte {
+	const limit = 24 * 1024
+	if len(encoded) > base64.StdEncoding.EncodedLen(limit) {
+		return nil
+	}
+	raw, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return nil
+	}
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(raw))
+	if err != nil || cfg.Width < 1 || cfg.Height < 1 || cfg.Width > 320 || cfg.Height > 320 {
+		return nil
+	}
+	img, err := jpeg.Decode(bytes.NewReader(raw))
+	if err != nil {
+		return nil
+	}
+	var b bytes.Buffer
+	if jpeg.Encode(&b, img, nil) != nil || b.Len() > limit {
+		return nil
+	}
+	return b.Bytes()
+}
+
 // Check screenshot limits and trims only after all fields are valid.
 func (r *InitiateRequest) validate(limits config.UploadLimits, opts InitiateOptions) (*newClip, error) {
 	v := httpx.NewValidator("request body")
 	out := &newClip{MediaKind: clips.MediaVideo}
+	if r.PreviewJPEG.Set {
+		out.PreviewJPEG = uploadPreview(r.PreviewJPEG.Value)
+		v.Check(out.PreviewJPEG != nil, "previewJpeg", "Expected a base64 JPEG up to 320 × 320 pixels and 24 KiB")
+	}
 	if r.ClientClipID.Set && v.Check(!r.ClientClipID.Null && httpx.IsUUID(r.ClientClipID.Value), "clientClipId", "Expected a UUID") {
 		out.ClientClipID = strings.ToLower(r.ClientClipID.Value)
 	}
@@ -418,7 +453,7 @@ func (s *Service) initiate(ctx context.Context, viewerID string, in *newClip, cl
 			ContentType:   in.ContentType,
 			ExpectedBytes: in.SizeBytes,
 			ExpiresAt:     expiresAt,
-		})
+		}, in.PreviewJPEG)
 	})
 	if err != nil {
 		// Idempotent retry: if the same user already initiated this
