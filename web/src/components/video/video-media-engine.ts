@@ -5,6 +5,7 @@ import { createObjectUrl, revokeObjectUrl } from "@/lib/object-url"
 
 export interface RenditionSource {
   name: string
+  hdr?: boolean
   url: string
   /**
    * RFC 6381 codec string. Null for a local file, whose codecs are unknown:
@@ -36,19 +37,32 @@ const SEEK_GRACE_MS = 1_000
 
 /**
  * Capability-filtered tiers plus the effective active tier: the selected
- * name when playable, else the best playable tier (index 0, best-first),
+ * name when playable, else the best playable tier matching the display range,
  * else null. Shared by the engine and the player's quality menu so the
  * highlight always matches what actually plays.
  */
-export function resolvePlayback(sources: RenditionSource[], selected: string) {
+export function resolvePlayback(
+  sources: RenditionSource[],
+  selected: string,
+  preferHDR: boolean,
+) {
   const playable = sources.filter((source) =>
     source.codecs === null
       ? canPlayContainer(source.contentType)
       : canPlaySource(source.contentType, source.codecs),
   )
   const active =
-    playable.find((source) => source.name === selected) ?? playable[0] ?? null
-  const fallback = active ? playable[playable.indexOf(active) + 1] : undefined
+    playable.find((source) => source.name === selected) ??
+    playable.find((source) => Boolean(source.hdr) === preferHDR) ??
+    playable[0] ??
+    null
+  // Prefer a same-quality SDR fallback when HDR decoding fails. Never
+  // automatically switch an SDR selection back to an HDR file.
+  const fallback = active
+    ? playable
+        .slice(playable.indexOf(active) + 1)
+        .find((source) => active.hdr || !source.hdr)
+    : undefined
   return { playable, active, fallback }
 }
 

@@ -79,14 +79,21 @@ an admin resets it, which hands the setting back to the variable.
 
 ### Transcoding
 
-| Variable                                | Type                                              | Default               | Required | Purpose                                                                                      |
-| --------------------------------------- | ------------------------------------------------- | --------------------- | -------- | -------------------------------------------------------------------------------------------- |
-| `ALLOY_TRANSCODE_VIDEO_CODEC`           | `h264`, `hevc` or `av1`                           | `h264`                | No       | Default video codec of every rendition tier.                                                 |
-| `ALLOY_TRANSCODE_HARDWARE_ACCELERATION` | `none`, `nvenc`, `qsv`, `vaapi` or `videotoolbox` | `none`                | No       | Hardware encoder used for renditions.                                                        |
-| `ALLOY_TRANSCODE_VAAPI_DEVICE`          | path                                              | `/dev/dri/renderD128` | No       | VAAPI render device.                                                                         |
-| `ALLOY_TRANSCODE_QUALITY`               | integer                                           | `22`                  | No       | CRF-scale quality, lower is better; the variable is its only source.                         |
-| `ALLOY_TRANSCODE_AUDIO_BITRATE_KBPS`    | integer                                           | `128`                 | No       | Audio bitrate of every rendition.                                                            |
-| `ALLOY_TRANSCODE_TIERS`                 | JSON array of tiers                               | 1080p, 720p, 480p     | No       | Encoding ladder; each tier has `height`, `maxFps`, `maxrateKbps`, optional `codec` and `og`. |
+| Variable                                | Type                                              | Default               | Required | Purpose                                                                            |
+| --------------------------------------- | ------------------------------------------------- | --------------------- | -------- | ---------------------------------------------------------------------------------- |
+| `ALLOY_TRANSCODE_VIDEO_CODEC`           | `h264`, `hevc` or `av1`                           | `h264`                | No       | Default video codec of every rendition tier.                                       |
+| `ALLOY_TRANSCODE_HARDWARE_ACCELERATION` | `none`, `nvenc`, `qsv`, `vaapi` or `videotoolbox` | `none`                | No       | Hardware encoder used for renditions.                                              |
+| `ALLOY_TRANSCODE_VAAPI_DEVICE`          | path                                              | `/dev/dri/renderD128` | No       | VAAPI render device.                                                               |
+| `ALLOY_TRANSCODE_QUALITY`               | integer                                           | `22`                  | No       | CRF-scale quality, lower is better; the variable is its only source.               |
+| `ALLOY_TRANSCODE_AUDIO_BITRATE_KBPS`    | integer                                           | `128`                 | No       | Audio bitrate of every rendition.                                                  |
+| `ALLOY_TRANSCODE_TIERS`                 | JSON array of tiers                               | 1080p, 720p, 480p     | No       | Tiers specify `height`, `maxFps`, `maxrateKbps` and optional `codec`, `og`, `hdr`. |
+
+Every eligible tier produces SDR. Set `"hdr": true` on a tier to also encode a
+10-bit version for PQ and HLG sources. AV1 tiers use AV1 for HDR. H.264 and
+HEVC tiers use HEVC Main 10. Both versions use the tier's bitrate cap.
+The extra rendition uses additional storage and encoding time. SDR conversion
+requires FFmpeg with `zscale` and `tonemap`. When HDR is first enabled, the
+queue probes older clips and rebuilds the ladder for HDR sources.
 
 ### Upload limits
 

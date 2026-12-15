@@ -87,6 +87,7 @@ export function TranscodingSettingsContent(props: { config: AdminConfig }) {
               maxrateKbps: tier.maxrateKbps,
             }
             if (tier.codec) config.codec = tier.codec
+            if (tier.hdr) config.hdr = true
             if (tier.og) config.og = true
             return config
           }),

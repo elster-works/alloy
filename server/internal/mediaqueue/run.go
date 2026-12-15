@@ -79,7 +79,7 @@ func (q *Queue) runPipeline(ctx context.Context, claim *Claim, settings media.Se
 		durationMs = *cut.durationMs
 	}
 	sourceFPS := media.PersistedSourceFPS(probe.FPS)
-	facts := media.FingerprintFacts{Height: probe.Height, SourceFPS: sourceFPS, TrimStartMs: row.TrimStartMs, TrimEndMs: row.TrimEndMs}
+	facts := media.FingerprintFacts{Height: probe.Height, SourceFPS: sourceFPS, SourceHDR: probe.HDR, TrimStartMs: row.TrimStartMs, TrimEndMs: row.TrimEndMs}
 	var ladder []media.LadderStep
 	if !claim.DeferRenditions {
 		ladder = media.ExpectedLadder(settings, facts)
@@ -119,6 +119,7 @@ func (q *Queue) runPipeline(ctx context.Context, claim *Claim, settings media.Se
 		SourceAudioCodec:  db.NullIfEmpty(probe.AudioCodec),
 		SourceCodecs:      db.NullIfEmpty(probe.SourceCodecs()),
 		SourceFPS:         new(sourceFPS),
+		SourceHDR:         probe.HDR,
 		SourceSizeBytes:   sourceSize,
 		SourceDurationMs:  new(probe.DurationMs),
 		WaveformKey:       waveformKey,
@@ -337,6 +338,7 @@ func (q *Queue) encodeAndPublishCut(ctx context.Context, claim *Claim, w *runWor
 		SourceWidth:      probe.Width,
 		SourceHeight:     probe.Height,
 		SourceFPS:        probe.FPS,
+		SourceHDR:        probe.HDR,
 		StartMs:          cutRange.startMs,
 		EndMs:            cutRange.endMs,
 		OnHardwareFailed: onHardwareFailed,

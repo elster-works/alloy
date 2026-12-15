@@ -635,6 +635,7 @@ export type StorageQuotaExceededDetails = {
  */
 export type ClipRendition = {
   name: string
+  hdr: boolean
   height: number
   width: number
   fps: number
@@ -658,6 +659,8 @@ export type Clip = {
   privacy: ClipPrivacy
   sourceContentType: string | null
   playbackContentType: string | null
+  playbackHdr: boolean
+  playbackCodecs: string | null
   sourceVideoCodec: string | null
   sourceAudioCodec: string | null
   sourceCodecs: string | null
@@ -1424,6 +1427,7 @@ export type RenditionTierConfig = {
   maxFps: number
   maxrateKbps: number
   codec?: VideoCodec
+  hdr?: boolean
   og?: boolean
 }
 

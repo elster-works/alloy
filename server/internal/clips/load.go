@@ -31,7 +31,7 @@ func NewStore(q db.Querier) *Store { return &Store{q: q} }
 // tie-break. The game columns follow games.Ref in decoder order.
 const clipColumns = `c.media_kind, c.id, c.author_id, c.title, c.description, c.game, c.game_id,
 	c.privacy, c.source_key, c.source_content_type, c.source_video_codec, c.source_audio_codec,
-	c.source_codecs, c.source_size_bytes, c.source_duration_ms, c.waveform_key, c.cut_key,
+	c.source_codecs, c.source_size_bytes, c.source_duration_ms, c.waveform_key, c.cut_key, c.cut_codecs, c.source_hdr is true,
 	c.duration_ms, c.width, c.height, c.thumb_key, c.thumb_blur_hash, c.view_count,
 	c.trim_start_ms, c.trim_end_ms, c.status,
 	(c.encode_request_id is not null or c.encode_run_id is not null),
@@ -82,6 +82,8 @@ func decodeClip(r *rowReader, withMentions bool) Clip {
 	c.SourceDurationMs = r.int4Ptr()
 	c.WaveformVersion = r.versionPtr(r.textBytes())
 	cutKey := r.textBytes()
+	cutCodecs := r.textPtr()
+	sourceHDR := r.bool()
 	c.DurationMs = r.int4Ptr()
 	c.Width = r.int4Ptr()
 	c.Height = r.int4Ptr()
@@ -118,9 +120,12 @@ func decodeClip(r *rowReader, withMentions bool) Clip {
 	// The playback version derives from the storage key, so it changes
 	// exactly when a republish (trim, remux) swaps the bytes.
 	if cutKey != nil {
+		c.PlaybackCodecs = cutCodecs
 		c.PlaybackContentType = &mp4Type
 		c.SourceVersion = r.versionPtr(cutKey)
 	} else {
+		c.PlaybackHDR = sourceHDR
+		c.PlaybackCodecs = c.SourceCodecs
 		c.PlaybackContentType = c.SourceContentType
 		c.SourceVersion = r.versionPtr(sourceKey)
 	}

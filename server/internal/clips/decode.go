@@ -416,8 +416,10 @@ func (r *rowReader) renditions() []Rendition {
 		var f [6][]byte
 		r.record(&a, f[:], pgtype.TextOID, pgtype.Int4OID, pgtype.Int4OID,
 			pgtype.Int4OID, pgtype.TextOID, pgtype.TextOID)
+		name := r.str(f[0])
 		out[i] = Rendition{
-			Name:    r.str(f[0]),
+			HDR:     strings.HasSuffix(name, "-hdr"),
+			Name:    name,
 			Height:  r.int4Of(f[1]),
 			Width:   r.int4Of(f[2]),
 			FPS:     r.int4Of(f[3]),

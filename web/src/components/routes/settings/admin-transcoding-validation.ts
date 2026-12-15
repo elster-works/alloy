@@ -26,9 +26,10 @@ export const HARDWARE_ACCELERATIONS = [
 // A tier keeps config-shaped numeric fields while edited; blank inputs become
 // NaN so the row can flag "required" without ever leaving a config-shaped hole.
 // `codec` is null when the tier follows the global default codec.
-export type LadderTier = Omit<RenditionTierConfig, "codec" | "og"> & {
+export type LadderTier = Omit<RenditionTierConfig, "codec" | "og" | "hdr"> & {
   id: string
   codec: VideoCodec | null
+  hdr: boolean
   og: boolean
 }
 
@@ -109,6 +110,7 @@ export function formFromConfig(
       id: `saved-${index}`,
       ...tier,
       codec: tier.codec ?? null,
+      hdr: tier.hdr ?? false,
       og: tier.og ?? false,
     })),
   }
@@ -174,6 +176,7 @@ export function formsEqual(
       tier.maxFps === savedTier.maxFps &&
       tier.maxrateKbps === savedTier.maxrateKbps &&
       tier.codec === (savedTier.codec ?? null) &&
+      tier.hdr === (savedTier.hdr ?? false) &&
       tier.og === (savedTier.og ?? false)
     )
   })

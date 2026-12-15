@@ -17,6 +17,7 @@ import (
 type MediaRow struct {
 	AuthorID          string
 	SourceKey         *string
+	SourceHDR         *bool
 	SourceContentType *string
 	SourceAudioCodec  *string
 	SourceSizeBytes   *int64
@@ -65,7 +66,7 @@ returning c.id, c.encode_request_id, c.encode_request_force, c.encode_attempt, c
 	c.author_id, c.source_key, c.source_content_type, c.source_audio_codec, c.source_size_bytes,
 	c.source_duration_ms, c.waveform_key, c.cut_key, c.thumb_key, c.thumb_blur_hash, c.thumb_failed_at,
 	c.thumb_time_ms, c.trim_start_ms, c.trim_end_ms, c.duration_ms, c.encode_fingerprint,
-	c.encode_failed_fingerprint, c.encode_failed_generation, c.height, c.source_fps,
+	c.encode_failed_fingerprint, c.encode_failed_generation, c.height, c.source_fps, c.source_hdr,
 	c.defer_renditions and c.privacy = 'private' and c.trim_start_ms is null and c.trim_end_ms is null`
 
 // The explicit claim takes the most urgent requested clip whose lease is
@@ -185,10 +186,10 @@ func (c *Claim) scan(row pgx.Row) error {
 		&r.AuthorID, &r.SourceKey, &r.SourceContentType, &r.SourceAudioCodec, &r.SourceSizeBytes,
 		&r.SourceDurationMs, &r.WaveformKey, &r.CutKey, &r.ThumbKey, &r.ThumbBlurHash, &r.ThumbFailedAt,
 		&r.ThumbTimeMs, &r.TrimStartMs, &r.TrimEndMs, &r.DurationMs, &c.EncodeFingerprint,
-		&c.EncodeFailedFingerprint, &c.EncodeFailedGeneration, &height, &sourceFPS, &c.DeferRenditions)
+		&c.EncodeFailedFingerprint, &c.EncodeFailedGeneration, &height, &sourceFPS, &r.SourceHDR, &c.DeferRenditions)
 	if err == nil && height != nil && sourceFPS != nil {
 		c.Facts = &media.FingerprintFacts{
-			Height: *height, SourceFPS: *sourceFPS, TrimStartMs: r.TrimStartMs, TrimEndMs: r.TrimEndMs,
+			Height: *height, SourceFPS: *sourceFPS, SourceHDR: r.SourceHDR != nil && *r.SourceHDR, TrimStartMs: r.TrimStartMs, TrimEndMs: r.TrimEndMs,
 		}
 	}
 	return err

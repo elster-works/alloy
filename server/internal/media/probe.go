@@ -38,6 +38,10 @@ type ProbeStream struct {
 	ColorTransfer string
 }
 
+func (s ProbeStream) isHDR() bool {
+	return s.ColorTransfer == "smpte2084" || s.ColorTransfer == "arib-std-b67"
+}
+
 // ProbeOutput is ffprobe's stream and format information.
 type ProbeOutput struct {
 	Streams        []ProbeStream
@@ -129,6 +133,8 @@ type MediaProbe struct {
 	Width      int
 	Height     int
 	VideoCodec string
+	HDR        bool
+	PixFmt     string
 	// AudioCodec is empty when there is no audio track.
 	AudioCodec string
 	// FPS is the average video frame rate; nil when the container carries
@@ -204,6 +210,8 @@ func mediaProbeFrom(probed *ProbeOutput) (*MediaProbe, error) {
 		Width:            video.Width,
 		Height:           video.Height,
 		VideoCodec:       video.CodecName,
+		HDR:              video.isHDR(),
+		PixFmt:           video.PixFmt,
 		FPS:              parseFrameRate(video.AvgFrameRate),
 		VideoCodecString: videoCodecString(video),
 	}
@@ -275,6 +283,9 @@ func videoCodecString(s *ProbeStream) string {
 		tag := "hvc1"
 		if s.CodecTagString == "hev1" {
 			tag = "hev1"
+		}
+		if s.Profile == "Main 10" {
+			return fmt.Sprintf("%s.2.4.L%d.B0", tag, *s.Level)
 		}
 		return fmt.Sprintf("%s.1.6.L%d.B0", tag, *s.Level)
 	case "av1":

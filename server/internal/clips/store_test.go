@@ -54,7 +54,7 @@ func TestClipJSON(t *testing.T) {
 		Waveform: new("clips/ace/waveform.m4a"), EncodeRun: true,
 		Width: new(int32(1920)), Height: new(int32(1080)),
 	})
-	testutil.Exec(t, pool, `update clip set description = 'desc', source_video_codec = 'hevc',
+	testutil.Exec(t, pool, `update clip set description = 'desc', source_hdr = true, source_video_codec = 'hevc',
 		source_audio_codec = 'aac', source_duration_ms = 45000, trim_start_ms = 1000, trim_end_ms = 31000,
 		encode_progress = 42, encode_stage = 'encoding', encode_tier = '720p', encode_tier_index = 1,
 		encode_tier_count = 3, failure_reason = 'ladder failed' where id = $1`, id)
@@ -90,6 +90,8 @@ func TestClipJSON(t *testing.T) {
 		"privacy":             "public",
 		"sourceContentType":   "video/quicktime",
 		"playbackContentType": "video/mp4",
+		"playbackHdr":         false,
+		"playbackCodecs":      "avc1.640028,mp4a.40.2",
 		"sourceVideoCodec":    "hevc",
 		"sourceAudioCodec":    "aac",
 		"sourceCodecs":        "hvc1.1.6.L93.B0,mp4a.40.2",
@@ -135,7 +137,7 @@ func TestClipJSON(t *testing.T) {
 	for _, r := range got["renditions"].([]any) {
 		rendition := r.(map[string]any)
 		names = append(names, rendition["name"].(string))
-		if strings.Join(keys(rendition), ",") != "codecs,fps,height,name,version,width" {
+		if strings.Join(keys(rendition), ",") != "codecs,fps,hdr,height,name,version,width" {
 			t.Errorf("rendition keys = %v", keys(rendition))
 		}
 		if rendition["version"] != AssetVersion("renditions/"+id+"/"+rendition["name"].(string)+".mp4") {

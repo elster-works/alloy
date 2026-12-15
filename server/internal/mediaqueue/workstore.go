@@ -41,10 +41,11 @@ func clipMediaClaimCompleted(ctx context.Context, q db.Querier, claim *Claim) (b
 func selectClipMediaFacts(ctx context.Context, q db.Querier, clipID string) (*media.FingerprintFacts, error) {
 	var (
 		height, fps        *int
+		hdr                bool
 		trimStart, trimEnd *int64
 	)
-	err := q.QueryRow(ctx, `select height, source_fps, trim_start_ms, trim_end_ms from clip where id = $1`, clipID).
-		Scan(&height, &fps, &trimStart, &trimEnd)
+	err := q.QueryRow(ctx, `select height, source_fps, source_hdr is true, trim_start_ms, trim_end_ms from clip where id = $1`, clipID).
+		Scan(&height, &fps, &hdr, &trimStart, &trimEnd)
 	if db.IsNoRows(err) {
 		return nil, nil
 	}
@@ -54,7 +55,7 @@ func selectClipMediaFacts(ctx context.Context, q db.Querier, clipID string) (*me
 	if height == nil || fps == nil {
 		return nil, nil
 	}
-	return &media.FingerprintFacts{Height: *height, SourceFPS: *fps, TrimStartMs: trimStart, TrimEndMs: trimEnd}, nil
+	return &media.FingerprintFacts{Height: *height, SourceFPS: *fps, SourceHDR: hdr, TrimStartMs: trimStart, TrimEndMs: trimEnd}, nil
 }
 
 // completeClipMediaWithoutPipeline settles a claim whose committed media

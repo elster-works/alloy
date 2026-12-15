@@ -180,11 +180,9 @@ func posterFilter(probe *ProbeOutput) string {
 		if stream.CodecType != "video" {
 			continue
 		}
-		switch stream.ColorTransfer {
-		case "smpte2084", "arib-std-b67": // PQ and HLG
+		if stream.isHDR() {
 			// Tone map in linear RGB, then encode sRGB with JPEG's full-range YCbCr matrix.
-			return scale + ",zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709," +
-				"tonemap=mobius:desat=2,zscale=t=iec61966-2-1:m=470bg:r=full,format=yuvj420p"
+			return scale + "," + toneMapFilter + ",zscale=t=iec61966-2-1:m=470bg:r=full,format=yuvj420p"
 		}
 		break
 	}

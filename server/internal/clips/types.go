@@ -47,6 +47,8 @@ type Clip struct {
 	Privacy             string      `json:"privacy"`
 	SourceContentType   *string     `json:"sourceContentType"`
 	PlaybackContentType *string     `json:"playbackContentType"`
+	PlaybackHDR         bool        `json:"playbackHdr"`
+	PlaybackCodecs      *string     `json:"playbackCodecs"`
 	SourceVideoCodec    *string     `json:"sourceVideoCodec"`
 	SourceAudioCodec    *string     `json:"sourceAudioCodec"`
 	SourceCodecs        *string     `json:"sourceCodecs"`
@@ -91,6 +93,7 @@ type Clip struct {
 
 // Rendition is the ClipRendition schema.
 type Rendition struct {
+	HDR     bool   `json:"hdr"`
 	Name    string `json:"name"`
 	Height  int32  `json:"height"`
 	Width   int32  `json:"width"`
