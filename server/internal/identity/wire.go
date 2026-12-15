@@ -117,6 +117,7 @@ type AuthSessionSummary struct {
 	ID         string     `json:"id"`
 	Current    bool       `json:"current"`
 	ClientKind string     `json:"clientKind"`
+	Scope      string     `json:"scope"`
 	DeviceName *string    `json:"deviceName"`
 	Browser    *string    `json:"browser"`
 	OS         *string    `json:"os"`
@@ -140,6 +141,7 @@ func SessionSummaries(sessions []auth.Session, currentID string) []AuthSessionSu
 			ID:         row.ID,
 			Current:    row.ID == currentID,
 			ClientKind: row.ClientKind,
+			Scope:      row.Scope,
 			DeviceName: row.DeviceName,
 			Browser:    browser,
 			OS:         os,

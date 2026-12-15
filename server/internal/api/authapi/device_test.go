@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zekurio/alloy/server/internal/auth"
 	"github.com/zekurio/alloy/server/internal/httpx"
@@ -326,4 +327,52 @@ func TestDeviceConcurrentExchange(t *testing.T) {
 	if min(a, b) != 200 || max(a, b) != 400 || f.Count("select count(*) from auth_session where client_kind='device'") != 1 {
 		t.Errorf("concurrent responses %d and %d, want one device session", a, b)
 	}
+}
+
+func TestDeviceUploadDraftScope(t *testing.T) {
+	f := newFixture(t)
+	user := f.user(testutil.UserOptions{})
+	browser, native := f.SignedIn(user.ID), nativeClient(f)
+	verifier := auth.RandomToken(32)
+	params := deviceRequest(verifier)
+	params.Set("scope", "invalid")
+	browser.Get(deviceAuthorize+"?"+params.Encode()).Expect(t, 400)
+
+	params.Set("scope", auth.ScopeUploadDraft)
+	start := f.call(browser, "startDeviceSignIn", "GET", deviceAuthorize+"?"+params.Encode(), nil).Expect(t, 302)
+	if got := start.Header.Get("Location"); got != "/device/authorize?"+params.Encode() {
+		t.Fatalf("confirmation redirect: %s", got)
+	}
+	params.Set("userId", user.ID)
+	code := confirmDevice(t, browser, params)
+
+	res := f.call(native, "exchangeDeviceCode", "POST", deviceToken, spectest.Request(t, "exchangeDeviceCode", map[string]string{
+		"code":         code,
+		"redirectUri":  callbackURL,
+		"codeVerifier": verifier,
+		"deviceName":   "Rune tray",
+	})).Expect(t, 200)
+	var credentials deviceSession
+	res.JSON(t, &credentials)
+	if credentials.Scope != auth.ScopeUploadDraft || len(credentials.SessionToken) != 43 || time.Until(time.Time(credentials.ExpiresAt)) < 89*24*time.Hour {
+		t.Fatalf("unexpected credentials: %+v", credentials)
+	}
+
+	device := nativeClient(f)
+	device.Header.Set("Authorization", "Bearer "+credentials.SessionToken)
+	// Scoped upload_draft tokens are rejected by full-scope routes like getSession.
+	if got := strings.TrimSpace(string(device.Get("/api/v1/auth/session").Expect(t, 200).Body)); got != "null" {
+		t.Fatalf("upload_draft token authenticated getSession: %s", got)
+	}
+	// Device status route returns metadata and account info.
+	var status deviceSessionStatus
+	f.call(device, "getDeviceSession", "GET", "/api/v1/auth/device/session", nil).Expect(t, 200).JSON(t, &status)
+	if status.Scope != auth.ScopeUploadDraft || status.User.ID != user.ID || status.DeviceName == nil || *status.DeviceName != "Rune tray" {
+		t.Fatalf("unexpected status: %+v", status)
+	}
+	// Web cookie cannot access device-only status endpoint.
+	f.call(browser, "getDeviceSession", "GET", "/api/v1/auth/device/session", nil).Expect(t, 401)
+	// Self-revocation ends the device token immediately.
+	f.call(device, "revokeCurrentDeviceSession", "DELETE", "/api/v1/auth/device/session", nil).Expect(t, 204)
+	f.call(device, "getDeviceSession", "GET", "/api/v1/auth/device/session", nil).Expect(t, 401)
 }

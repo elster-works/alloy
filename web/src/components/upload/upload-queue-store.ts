@@ -1,6 +1,6 @@
 import { createSignal } from "solid-js"
 
-import { api } from "@/api/client"
+import { api, isApiError } from "@/api/client"
 import { invalidateClipCaches, invalidateClips } from "@/lib/clip-queries"
 import { removeUploadQueueClip } from "@/lib/clip-queue-stream"
 import { isAbortError } from "@/lib/error-message"
@@ -8,11 +8,7 @@ import { randomId } from "@/lib/random-id"
 
 import { uploadClipSource } from "./clip-upload"
 import type { PublishPayload } from "./new-clip-helpers"
-import {
-  deleteUploadClipBestEffort,
-  markUploadFailedBestEffort,
-  reserveUpload,
-} from "./upload-flow-runner"
+import { deleteUploadClipBestEffort, reserveUpload } from "./upload-flow-runner"
 
 interface UploadDraft {
   title: string
@@ -84,29 +80,39 @@ export function publishClip(draft: UploadDraft): string {
 export function retryUpload(localId: string) {
   const entry = active.get(localId)
   if (entry?.status !== "error") return
-  if (entry.serverClipCreated) {
-    void deleteUploadClipBestEffort(entry.clipId, "upload retry")
+  // Keep the clip id and dedupKey so createClip resumes any parts already
+  // staged on the server (and copied unlisted links stay valid).
+  void runUpload(localId, entry.draft, entry.payload, entry.serverClipCreated)
+}
+
+async function finalizeUpload(clipId: string): Promise<void> {
+  try {
+    await api.finalizeClip({ path: { clipId } })
+  } catch (cause) {
+    if (!isApiError(cause, "clip_state_conflict")) throw cause
+    const clip = await api.getClip({ path: { clipId } })
+    if (clip.status !== "processing" && clip.status !== "ready") throw cause
   }
-  void runUpload(localId, entry.draft, entry.payload)
 }
 
 async function runUpload(
   localId: string,
   draft: UploadDraft,
   prepared?: PublishPayload,
+  serverClipCreated = false,
 ) {
-  // Keep the original id as the queue key so retries retain their position.
-  // Only a failed preparation can reuse it on the server.
-  const clipId = prepared ? randomId() : localId
+  const dedupKey = `web:${localId}`
   const abort = new AbortController()
   const { signal } = abort
   let entry: ActiveUpload = {
-    clipId,
+    clipId: localId,
     draft,
     abort,
     status: prepared ? "initiating" : "preparing",
     bytesTotal: draft.sizeBytes,
     bytesLoaded: 0,
+    serverClipCreated,
+    payload: prepared,
   }
   setUpload(localId, entry)
   const update = (change: Partial<ActiveUpload>) => {
@@ -118,26 +124,34 @@ async function runUpload(
     const payload = prepared ?? (await draft.prepare(signal))
     signal.throwIfAborted()
     update({ payload, bytesTotal: payload.sizeBytes, status: "initiating" })
-    const created = await reserveUpload(clipId, payload)
+    const created = await reserveUpload(localId, dedupKey, payload)
     // Cancellation can race with the reservation. Only a successful
     // response lets us clean up the new server row.
     if (signal.aborted) {
-      void cancelServerUpload(clipId)
+      void cancelServerUpload(created.clipId)
       return
     }
 
-    update({ serverClipCreated: true, status: "uploading" })
+    update({ clipId: created.clipId, serverClipCreated: true })
     // Don't hold the progress update behind refetching the lists.
     window.setTimeout(invalidateClips, 0)
-    await uploadClipSource(
-      created,
-      payload.file,
-      (bytesLoaded, bytesTotal) => update({ bytesLoaded, bytesTotal }),
-      signal,
-    )
-    signal.throwIfAborted()
-    update({ status: "finalizing" })
-    await api.finalizeClip({ path: { clipId } })
+
+    if (created.status === "pending") {
+      if (created.ticket !== null) {
+        update({ status: "uploading" })
+        await uploadClipSource(
+          created.clipId,
+          created.ticket,
+          payload.file,
+          (bytesLoaded, bytesTotal) => update({ bytesLoaded, bytesTotal }),
+          signal,
+        )
+      }
+      signal.throwIfAborted()
+      update({ status: "finalizing" })
+      await finalizeUpload(created.clipId)
+    }
+
     if (!signal.aborted) setUpload(localId)
     window.setTimeout(invalidateClips, 0)
   } catch (cause) {
@@ -145,9 +159,6 @@ async function runUpload(
     if (isAbortError(cause)) {
       cancelLocalUpload(localId)
       return
-    }
-    if (entry.serverClipCreated) {
-      void markUploadFailedBestEffort(clipId).finally(invalidateClips)
     }
     update({
       status: "error",

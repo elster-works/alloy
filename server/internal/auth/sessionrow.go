@@ -59,6 +59,7 @@ func (row sessionRow) decode(rows pgx.Rows) bool {
 	ss.UpdatedAt = r.timestamp()
 	ss.LastSeenAt = r.timestamp()
 	ss.ClientKind = r.text()
+	ss.Scope = r.text()
 	ss.DeviceName = r.textPtr()
 
 	u.ID = r.uuid()

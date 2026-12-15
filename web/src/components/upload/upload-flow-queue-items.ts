@@ -37,8 +37,7 @@ export function useUploadQueue(): Accessor<QueueItem[]> {
       server.delete(clipId)
       items.push({
         ...localToQueueItem(entry),
-        onCancel:
-          status !== "error" ? () => cancelLocalUpload(localId) : undefined,
+        onCancel: () => cancelLocalUpload(localId),
         onRetry: status === "error" ? () => retryUpload(localId) : undefined,
       })
     }

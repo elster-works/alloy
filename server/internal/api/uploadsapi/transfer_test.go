@@ -182,7 +182,7 @@ func TestGetClipUploadStatusAndIdempotentCreate(t *testing.T) {
 
 	// Retrying with the same clientClipId, fileSize and contentType returns the
 	// existing pending clip and open upload ticket instead of duplicating.
-	second := spectest.Check(t, create(t, c, body).Expect(t, http.StatusCreated), "createClip")
+	second := spectest.Check(t, create(t, c, body).Expect(t, http.StatusOK), "createClip")
 	second.JSON(t, &created2)
 	if created2.ClipID != created1.ClipID {
 		t.Fatalf("idempotent retry created %q, want %q", created2.ClipID, created1.ClipID)

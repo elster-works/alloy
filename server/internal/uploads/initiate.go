@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/zekurio/alloy/server/internal/clips"
 	"github.com/zekurio/alloy/server/internal/config"
@@ -22,10 +25,13 @@ const (
 	maxSafeInteger   = 1<<53 - 1
 )
 
+var dedupKeyPattern = regexp.MustCompile(`^[A-Za-z0-9._:/-]{1,128}$`)
+
 // InitiateRequest names the fields directly so JSON type errors report
 // wire paths like "title" rather than an embedded Go struct name.
 type InitiateRequest struct {
 	ClientClipID     httpx.Optional[string]   `json:"clientClipId"`
+	DedupKey         httpx.Optional[string]   `json:"dedupKey"`
 	ContentType      httpx.Optional[string]   `json:"contentType"`
 	SizeBytes        httpx.Optional[int64]    `json:"sizeBytes"`
 	Title            httpx.Optional[string]   `json:"title"`
@@ -41,10 +47,18 @@ type InitiateRequest struct {
 	TrimEndMs        httpx.Optional[int64]    `json:"trimEndMs"`
 }
 
+// InitiateOptions carries auth-derived constraints for Initiate.
+type InitiateOptions struct {
+	// PrivateOnly enforces private-draft uploads for upload_draft tokens:
+	// omitted privacy defaults to private and any other value is rejected.
+	PrivateOnly bool
+}
+
 // newClip is a validated createClip body.
 type newClip struct {
 	// ClientClipID is the lowercased client id, or "" for a server id.
 	ClientClipID string
+	DedupKey     string
 	ContentType  string
 	MediaKind    string
 	SizeBytes    int64
@@ -57,11 +71,21 @@ type newClip struct {
 }
 
 // Check screenshot limits and trims only after all fields are valid.
-func (r *InitiateRequest) validate(limits config.UploadLimits) (*newClip, error) {
+func (r *InitiateRequest) validate(limits config.UploadLimits, opts InitiateOptions) (*newClip, error) {
 	v := httpx.NewValidator("request body")
 	out := &newClip{MediaKind: clips.MediaVideo}
 	if r.ClientClipID.Set && v.Check(!r.ClientClipID.Null && httpx.IsUUID(r.ClientClipID.Value), "clientClipId", "Expected a UUID") {
 		out.ClientClipID = strings.ToLower(r.ClientClipID.Value)
+	}
+	if r.DedupKey.Set {
+		switch {
+		case r.DedupKey.Null:
+			v.Add("dedupKey", "Expected string")
+		case !dedupKeyPattern.MatchString(r.DedupKey.Value):
+			v.Add("dedupKey", "Must be 1 to 128 characters matching [A-Za-z0-9._:/-]")
+		default:
+			out.DedupKey = r.DedupKey.Value
+		}
 	}
 	switch {
 	case !r.ContentType.Set || r.ContentType.Null:
@@ -115,6 +139,13 @@ func (r *InitiateRequest) validate(limits config.UploadLimits) (*newClip, error)
 	if err := v.Err(); err != nil {
 		return nil, err
 	}
+	if opts.PrivateOnly {
+		if !r.Privacy.Set {
+			out.Privacy = new(clips.PrivacyPrivate)
+		} else if out.Privacy == nil || *out.Privacy != clips.PrivacyPrivate {
+			return nil, httpx.NewError(http.StatusForbidden, "upload_scope_private_only", "Device tokens with upload_draft scope may only upload private clips")
+		}
+	}
 	refineInitiate(v, out, limits)
 	if err := v.Err(); err != nil {
 		return nil, err
@@ -160,27 +191,36 @@ func refineInitiate(v *httpx.Validator, in *newClip, limits config.UploadLimits)
 	}
 }
 
-// InitiateResult is the created clip and its upload ticket.
-type InitiateResult struct {
-	ClipID string `json:"clipId"`
-	Ticket struct {
-		ChunkSizeBytes int64      `json:"chunkSizeBytes"`
-		ExpiresAt      httpx.Time `json:"expiresAt"`
-	} `json:"ticket"`
+// InitiateTicket is the UploadTicket schema returned by createClip.
+type InitiateTicket struct {
+	ChunkSizeBytes int64      `json:"chunkSizeBytes"`
+	ExpiresAt      httpx.Time `json:"expiresAt"`
+	UploadedParts  []int64    `json:"uploadedParts"`
 }
 
+// InitiateResult is the created or deduplicated clip and its upload ticket.
+type InitiateResult struct {
+	ClipID string          `json:"clipId"`
+	Status string          `json:"status"`
+	Ticket *InitiateTicket `json:"ticket"`
+	Reused bool            `json:"-"`
+}
+
+var errDedupConflictRace = errors.New("upload dedup key inserted concurrently")
+
 // Initiate creates a pending clip with its upload ticket for viewerID,
-// reserving the declared size against the user's quota.
-func (s *Service) Initiate(ctx context.Context, viewerID string, request *InitiateRequest) (*InitiateResult, error) {
-	in, err := request.validate(s.deps.Config.UploadLimits())
+// reserving the declared size against the user's quota. When request.DedupKey
+// matches an existing active clip of viewerID, Initiate returns it with
+// Reused=true for idempotent resume or dedup.
+func (s *Service) Initiate(ctx context.Context, viewerID string, request *InitiateRequest, opts ...InitiateOptions) (*InitiateResult, error) {
+	var opt InitiateOptions
+	if len(opts) > 0 {
+		opt = opts[0]
+	}
+	in, err := request.validate(s.deps.Config.UploadLimits(), opt)
 	if err != nil {
 		return nil, err
 	}
-	clipID := in.ClientClipID
-	if clipID == "" {
-		clipID = httpx.NewUUID()
-	}
-	uploadKey := "uploads/" + clipID + "/" + httpx.NewUUID() + "/source" + media.SourceExtension(in.ContentType)
 
 	if s.deps.Deletions != nil {
 		done := s.deps.Deletions.BeginActivity(viewerID)
@@ -189,10 +229,149 @@ func (s *Service) Initiate(ctx context.Context, viewerID string, request *Initia
 		}
 		defer done()
 	}
+
+	for attempt := 0; attempt < 2; attempt++ {
+		if in.DedupKey != "" {
+			reused, err := s.resolveDedup(ctx, viewerID, in)
+			if err != nil {
+				return nil, err
+			}
+			if reused != nil {
+				return reused, nil
+			}
+		}
+
+		clipID := in.ClientClipID
+		if clipID == "" {
+			clipID = httpx.NewUUID()
+		}
+		uploadKey := "uploads/" + clipID + "/" + httpx.NewUUID() + "/source" + media.SourceExtension(in.ContentType)
+
+		var result *InitiateResult
+		err = s.deps.Activity.Exclusive(clipID, func() error {
+			var err error
+			result, err = s.initiate(ctx, viewerID, in, clipID, uploadKey)
+			return err
+		})
+		if errors.Is(err, errDedupConflictRace) && attempt == 0 {
+			continue
+		}
+		return result, err
+	}
+	return nil, httpx.Conflict("Upload is already being initiated").WithCode("dedup_key_conflict")
+}
+
+type dedupRow struct {
+	ID               string
+	Status           string
+	UploadCleanupAt  *time.Time
+	DedupContentType string
+	DedupSizeBytes   int64
+}
+
+func (s *Service) findDedupRow(ctx context.Context, viewerID, dedupKey string) (*dedupRow, error) {
+	var row dedupRow
+	err := s.deps.Pool.QueryRow(ctx,
+		`select id, status, upload_cleanup_at, upload_dedup_content_type, upload_dedup_size_bytes
+		 from clip
+		 where author_id = $1 and upload_dedup_key = $2 and status in ('pending', 'processing', 'ready')
+		 limit 1`,
+		viewerID, dedupKey,
+	).Scan(&row.ID, &row.Status, &row.UploadCleanupAt, &row.DedupContentType, &row.DedupSizeBytes)
+	if db.IsNoRows(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("select upload dedup clip: %w", err)
+	}
+	return &row, nil
+}
+
+// resolveDedup checks whether viewerID already has an active clip with
+// in.DedupKey. It returns a reusable result, an error on payload mismatch, or
+// nil when no active clip exists (including after cleaning up an expired
+// pending upload inline).
+func (s *Service) resolveDedup(ctx context.Context, viewerID string, in *newClip) (*InitiateResult, error) {
+	row, err := s.findDedupRow(ctx, viewerID, in.DedupKey)
+	if err != nil || row == nil {
+		return nil, err
+	}
+	if row.DedupContentType != in.ContentType || row.DedupSizeBytes != in.SizeBytes {
+		return nil, httpx.Conflict("A different upload already uses this dedupKey").WithCode("dedup_key_conflict")
+	}
+	if row.Status != clips.StatusPending {
+		return &InitiateResult{ClipID: row.ID, Status: row.Status, Ticket: nil, Reused: true}, nil
+	}
+
 	var result *InitiateResult
-	err = s.deps.Activity.Exclusive(clipID, func() error {
-		var err error
-		result, err = s.initiate(ctx, viewerID, in, clipID, uploadKey)
+	err = s.withClipLocks(ctx, row.ID, func() error {
+		var status string
+		var cleanupAt *time.Time
+		err := s.deps.Pool.QueryRow(ctx,
+			`select status, upload_cleanup_at from clip where id = $1 and author_id = $2`,
+			row.ID, viewerID,
+		).Scan(&status, &cleanupAt)
+		if db.IsNoRows(err) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("re-read dedup clip: %w", err)
+		}
+		switch status {
+		case clips.StatusFailed:
+			return nil
+		case clips.StatusProcessing, clips.StatusReady:
+			result = &InitiateResult{ClipID: row.ID, Status: status, Ticket: nil, Reused: true}
+			return nil
+		}
+
+		now := time.Now()
+		ticket, err := SelectVideoTicket(ctx, s.deps.Pool, row.ID, viewerID)
+		if err != nil {
+			return err
+		}
+		if ticket != nil && ticket.UsedAt != nil {
+			if cleanupAt != nil && cleanupAt.After(now) {
+				result = &InitiateResult{ClipID: row.ID, Status: clips.StatusPending, Ticket: nil, Reused: true}
+				return nil
+			}
+			_, err = s.deleteClipRow(ctx, row.ID, nil)
+			return err
+		}
+		if ticket != nil {
+			staged, exists, err := statObject(s.deps.Storage.Clips, ticket.StorageKey)
+			if err != nil {
+				return err
+			}
+			if exists && ticket.matches(staged) {
+				adopted, err := s.adoptUpload(ctx, ticket.ID, s.deps.Config.Limits().UploadTTLSec, expectCleanupAt(cleanupAt))
+				if err != nil {
+					return err
+				}
+				if adopted {
+					result = &InitiateResult{ClipID: row.ID, Status: clips.StatusPending, Ticket: nil, Reused: true}
+					return nil
+				}
+			}
+			if ticket.acceptsBytes(now) {
+				parts, err := s.deps.Storage.Clips.ListUploadedParts(ticket.StorageKey, storage.UploadPartSize, ticket.ExpectedBytes)
+				if err != nil {
+					return fmt.Errorf("list uploaded parts: %w", err)
+				}
+				result = &InitiateResult{
+					ClipID: row.ID,
+					Status: clips.StatusPending,
+					Ticket: &InitiateTicket{
+						ChunkSizeBytes: storage.UploadPartSize,
+						ExpiresAt:      httpx.Time(ticket.ExpiresAt),
+						UploadedParts:  parts,
+					},
+					Reused: true,
+				}
+				return nil
+			}
+		}
+		_, err = s.deleteClipRow(ctx, row.ID, nil)
 		return err
 	})
 	return result, err
@@ -207,7 +386,6 @@ func (s *Service) initiate(ctx context.Context, viewerID string, in *newClip, cl
 	// The ticket's expiry is whole seconds, as the wire promises.
 	expiresAt := time.Unix(time.Now().Unix()+int64(s.deps.Config.Limits().UploadTTLSec), 0)
 
-	var existingResult *InitiateResult
 	err = db.Tx(ctx, s.deps.Pool, func(tx pgx.Tx) error {
 		quota, err := storage.LockedQuotaState(ctx, tx, viewerID)
 		if err != nil {
@@ -217,29 +395,6 @@ func (s *Service) initiate(ctx context.Context, viewerID string, in *newClip, cl
 			return e
 		}
 		if err := insertInitiatedClip(ctx, tx, clipID, viewerID, in, gameName, expiresAt); err != nil {
-			// Idempotent retry: if the same user already initiated this
-			// clientClipId with identical size & content type and still has an
-			// open unexpired ticket, return that existing ticket instead of 409.
-			if httpErr, ok := errors.AsType[*httpx.Error](err); ok && httpErr.Code == "clip_id_conflict" && in.ClientClipID != "" {
-				var existingExpiry time.Time
-				var existingBytes int64
-				var existingType string
-				var usedAt *time.Time
-				qErr := tx.QueryRow(ctx, `
-					select t.expires_at, t.expected_bytes, t.content_type, t.used_at
-					from upload_ticket t
-					join clip c on c.id = t.target_id
-					where t.target_id = $1 and t.owner_id = $2 and c.status = 'pending'
-					limit 1`, clipID, viewerID).Scan(&existingExpiry, &existingBytes, &existingType, &usedAt)
-				if qErr == nil && usedAt == nil && existingExpiry.After(time.Now()) &&
-					existingBytes == in.SizeBytes && existingType == in.ContentType {
-					res := &InitiateResult{ClipID: clipID}
-					res.Ticket.ChunkSizeBytes = storage.UploadPartSize
-					res.Ticket.ExpiresAt = httpx.Time(existingExpiry)
-					existingResult = res
-					return nil
-				}
-			}
 			return err
 		}
 		if err := in.InsertRelations(ctx, tx, clipID, viewerID); err != nil {
@@ -255,40 +410,83 @@ func (s *Service) initiate(ctx context.Context, viewerID string, in *newClip, cl
 		})
 	})
 	if err != nil {
+		// Idempotent retry: if the same user already initiated this
+		// clientClipId with identical size & content type and still has an
+		// open unexpired ticket, return that existing ticket instead of 409.
+		if httpErr, ok := errors.AsType[*httpx.Error](err); ok && httpErr.Code == "clip_id_conflict" && in.ClientClipID != "" {
+			var t Ticket
+			qErr := s.deps.Pool.QueryRow(ctx, `
+				select t.id, t.owner_id, t.target_id, t.storage_key, t.content_type, t.expected_bytes, t.expires_at, t.used_at
+				from upload_ticket t
+				join clip c on c.id = t.target_id
+				where t.target_id = $1 and t.owner_id = $2 and c.status = 'pending'
+				limit 1`, clipID, viewerID).Scan(t.scanTargets()...)
+			if qErr == nil && t.UsedAt == nil && t.ExpiresAt.After(time.Now()) &&
+				t.ExpectedBytes == in.SizeBytes && t.ContentType == in.ContentType {
+				parts, err := s.deps.Storage.Clips.ListUploadedParts(t.StorageKey, storage.UploadPartSize, t.ExpectedBytes)
+				if err != nil {
+					return nil, fmt.Errorf("list uploaded parts: %w", err)
+				}
+				return &InitiateResult{
+					ClipID: clipID,
+					Status: clips.StatusPending,
+					Ticket: &InitiateTicket{
+						ChunkSizeBytes: storage.UploadPartSize,
+						ExpiresAt:      httpx.Time(t.ExpiresAt),
+						UploadedParts:  parts,
+					},
+					Reused: true,
+				}, nil
+			}
+		}
 		s.cleanupFailedInitiate(ctx, clipID, uploadKey)
 		return nil, err
-	}
-	if existingResult != nil {
-		return existingResult, nil
 	}
 	// The low-latency wake is coupled to a successful commit; the worker's
 	// reconciliation covers a wake lost to a crash.
 	s.WakeExpiry()
 	s.deps.Hub.PublishUpsert(ctx, viewerID, clipID)
-	result := &InitiateResult{ClipID: clipID}
-	result.Ticket.ChunkSizeBytes = storage.UploadPartSize
-	result.Ticket.ExpiresAt = httpx.Time(expiresAt)
-	return result, nil
+	return &InitiateResult{
+		ClipID: clipID,
+		Status: clips.StatusPending,
+		Ticket: &InitiateTicket{
+			ChunkSizeBytes: storage.UploadPartSize,
+			ExpiresAt:      httpx.Time(expiresAt),
+			UploadedParts:  []int64{},
+		},
+	}, nil
 }
 
 func insertInitiatedClip(ctx context.Context, tx pgx.Tx, clipID, viewerID string, in *newClip, gameName *string, expiresAt time.Time) error {
-	tag, err := tx.Exec(ctx,
+	var dedupKey, dedupContentType *string
+	var dedupSizeBytes *int64
+	if in.DedupKey != "" {
+		dedupKey = &in.DedupKey
+		dedupContentType = &in.ContentType
+		dedupSizeBytes = &in.SizeBytes
+	}
+	_, err := tx.Exec(ctx,
 		`insert into clip (id, media_kind, author_id, title, description, game, game_id, privacy,
 			source_content_type, source_size_bytes, width, height, duration_ms,
-			trim_start_ms, trim_end_ms, status, upload_cleanup_at)
-		 values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, 'pending', $16)
-		 on conflict do nothing`,
+			trim_start_ms, trim_end_ms, status, upload_cleanup_at,
+			upload_dedup_key, upload_dedup_content_type, upload_dedup_size_bytes)
+		 values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, 'pending', $16, $17, $18, $19)`,
 		clipID, in.MediaKind, viewerID, in.Title, in.Description, gameName, in.GameID, in.Privacy,
 		// Client-probed hints keep the placeholder's media shape while
 		// processing; processing overwrites them.
 		in.ContentType, in.SizeBytes, in.Width, in.Height, in.DurationMs,
 		in.TrimStartMs, in.TrimEndMs, expiresAt,
+		dedupKey, dedupContentType, dedupSizeBytes,
 	)
 	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			if pgErr.ConstraintName == "clip_author_upload_dedup_idx" {
+				return errDedupConflictRace
+			}
+			return httpx.Conflict("Clip upload already exists").WithCode("clip_id_conflict")
+		}
 		return fmt.Errorf("insert clip: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return httpx.Conflict("Clip upload already exists").WithCode("clip_id_conflict")
 	}
 	return nil
 }

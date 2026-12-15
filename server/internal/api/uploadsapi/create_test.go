@@ -1,6 +1,7 @@
 package uploadsapi
 
 import (
+	"bytes"
 	"context"
 	"net/http"
 	"slices"
@@ -8,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zekurio/alloy/server/internal/auth"
 	"github.com/zekurio/alloy/server/internal/spectest"
 	"github.com/zekurio/alloy/server/internal/storage"
 	"github.com/zekurio/alloy/server/internal/testutil"
@@ -237,4 +239,171 @@ func TestCreateClipRateLimit(t *testing.T) {
 	// Per user: someone else is not limited.
 	_, other := f.NewUser(testutil.UserOptions{})
 	createOK(t, other, videoBody(1))
+}
+
+func TestCreateClipDedupAndResume(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	_, c := f.NewUser(testutil.UserOptions{})
+	_, bob := f.NewUser(testutil.UserOptions{})
+
+	type createResp struct {
+		ClipID string `json:"clipId"`
+		Status string `json:"status"`
+		Ticket *struct {
+			ChunkSizeBytes int64     `json:"chunkSizeBytes"`
+			ExpiresAt      time.Time `json:"expiresAt"`
+			UploadedParts  []int64   `json:"uploadedParts"`
+		} `json:"ticket"`
+	}
+
+	totalSize := storage.UploadPartSize + 100
+	dedupKey := "sha256:0123456789abcdef0123456789abcdef"
+	body := createBody{
+		"dedupKey":    dedupKey,
+		"contentType": "video/mp4",
+		"sizeBytes":   totalSize,
+		"title":       "Match highlight",
+		"privacy":     "private",
+	}
+
+	var first createResp
+	spectest.Check(t, create(t, c, body).Expect(t, http.StatusCreated), "createClip").JSON(t, &first)
+	if first.Status != "pending" || first.Ticket == nil || len(first.Ticket.UploadedParts) != 0 {
+		t.Fatalf("unexpected fresh create: %+v", first)
+	}
+
+	// Another user may reuse the same dedupKey without colliding.
+	var bobResp createResp
+	spectest.Check(t, create(t, bob, body).Expect(t, http.StatusCreated), "createClip").JSON(t, &bobResp)
+	if bobResp.ClipID == first.ClipID {
+		t.Fatal("dedupKey collided across users")
+	}
+
+	ticket := f.ticket(first.ClipID)
+	if ticket == nil {
+		t.Fatal("missing ticket")
+	}
+	part1 := bytes.Repeat([]byte{0x42}, int(storage.UploadPartSize))
+	_, err := f.storage.Clips.WriteUploadPart(ticket.StorageKey, 1, storage.UploadPartSize, totalSize, bytes.NewReader(part1))
+	testutil.NoError(t, err)
+
+	var resumed createResp
+	spectest.Check(t, create(t, c, body).Expect(t, http.StatusOK), "createClip").JSON(t, &resumed)
+	if resumed.ClipID != first.ClipID || resumed.Status != "pending" || resumed.Ticket == nil ||
+		!slices.Equal(resumed.Ticket.UploadedParts, []int64{1}) {
+		t.Fatalf("unexpected resume response: %+v", resumed)
+	}
+
+	// Mismatched sizeBytes for the same dedupKey fails with 409 dedup_key_conflict.
+	res := create(t, c, createBody{
+		"dedupKey":    dedupKey,
+		"contentType": "video/mp4",
+		"sizeBytes":   totalSize + 1,
+		"title":       "Match highlight",
+	}).Expect(t, http.StatusConflict)
+	spectest.Check(t, res, "createClip")
+	if res.ErrorCode() != "dedup_key_conflict" {
+		t.Fatalf("code = %q, want dedup_key_conflict", res.ErrorCode())
+	}
+
+	part2 := bytes.Repeat([]byte{0x24}, 100)
+	c.Do("PUT", "/api/v1/clips/"+first.ClipID+"/upload/parts/2", bytes.NewReader(part2), "Content-Type", "application/octet-stream").Expect(t, http.StatusNoContent)
+	c.Do("POST", "/api/v1/clips/"+first.ClipID+"/upload/complete", nil).Expect(t, http.StatusNoContent)
+
+	var afterComplete createResp
+	spectest.Check(t, create(t, c, body).Expect(t, http.StatusOK), "createClip").JSON(t, &afterComplete)
+	if afterComplete.ClipID != first.ClipID || afterComplete.Status != "pending" || afterComplete.Ticket != nil {
+		t.Fatalf("expected pending with null ticket after complete: %+v", afterComplete)
+	}
+
+	c.Do("POST", "/api/v1/clips/"+first.ClipID+"/finalize", nil).Expect(t, http.StatusOK)
+	var afterFinalize createResp
+	spectest.Check(t, create(t, c, body).Expect(t, http.StatusOK), "createClip").JSON(t, &afterFinalize)
+	if afterFinalize.ClipID != first.ClipID || afterFinalize.Status != "processing" || afterFinalize.Ticket != nil {
+		t.Fatalf("expected processing with null ticket after finalize: %+v", afterFinalize)
+	}
+
+	// Processing rewriting source_size_bytes must not break dedup matching.
+	f.Exec(`update clip set status = 'ready', source_size_bytes = 999 where id = $1`, first.ClipID)
+	var afterReady createResp
+	spectest.Check(t, create(t, c, body).Expect(t, http.StatusOK), "createClip").JSON(t, &afterReady)
+	if afterReady.ClipID != first.ClipID || afterReady.Status != "ready" || afterReady.Ticket != nil {
+		t.Fatalf("expected ready with null ticket after remux: %+v", afterReady)
+	}
+
+	// Failed clips do not block retries with the same dedupKey.
+	f.Exec(`update clip set status = 'failed' where id = $1`, first.ClipID)
+	var retried createResp
+	spectest.Check(t, create(t, c, body).Expect(t, http.StatusCreated), "createClip").JSON(t, &retried)
+	if retried.ClipID == first.ClipID || retried.Status != "pending" || retried.Ticket == nil {
+		t.Fatalf("expected fresh clip after failure: %+v", retried)
+	}
+
+	// Expired pending clip is cleaned inline so retry succeeds immediately.
+	f.Exec(`update clip set upload_cleanup_at = now() - interval '1 minute' where id = $1`, retried.ClipID)
+	f.Exec(`update upload_ticket set expires_at = now() - interval '1 minute' where target_id = $1`, retried.ClipID)
+	var afterExpiry createResp
+	spectest.Check(t, create(t, c, body).Expect(t, http.StatusCreated), "createClip").JSON(t, &afterExpiry)
+	if afterExpiry.ClipID == retried.ClipID || f.clipStatus(retried.ClipID) != "" {
+		t.Fatalf("expected expired pending clip to be cleaned inline: %+v", afterExpiry)
+	}
+}
+
+func TestUploadDraftDeviceToken(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	alice, _ := f.NewUser(testutil.UserOptions{})
+
+	rawToken := auth.RandomToken(32)
+	f.Exec(`insert into auth_session (token_hash, user_id, expires_at, client_kind, scope, device_name)
+		values ($1, $2, now() + interval '1 day', 'device', 'upload_draft', 'Rune')`,
+		auth.HashToken(rawToken), alice.ID)
+
+	device := *f.Client
+	device.Header = http.Header{"Authorization": {"Bearer " + rawToken}}
+
+	for _, privacy := range []string{"public", "unlisted"} {
+		res := create(t, &device, createBody{
+			"contentType": "video/mp4",
+			"sizeBytes":   10,
+			"title":       "Draft",
+			"privacy":     privacy,
+		}).Expect(t, http.StatusForbidden)
+		spectest.Check(t, res, "createClip")
+		if res.ErrorCode() != "upload_scope_private_only" {
+			t.Fatalf("privacy=%s code=%q", privacy, res.ErrorCode())
+		}
+	}
+
+	var created struct {
+		ClipID string `json:"clipId"`
+		Status string `json:"status"`
+	}
+	spectest.Check(t, create(t, &device, createBody{
+		"dedupKey":    "rune:rec-1",
+		"contentType": "video/mp4",
+		"sizeBytes":   10,
+		"title":       "Auto recording",
+	}).Expect(t, http.StatusCreated), "createClip").JSON(t, &created)
+	if got := testutil.Value[string](t, f.Pool, `select privacy from clip where id = $1`, created.ClipID); got != "private" {
+		t.Fatalf("privacy = %q, want private", got)
+	}
+
+	device.Do("PUT", "/api/v1/clips/"+created.ClipID+"/upload/parts/1", bytes.NewReader(bytes.Repeat([]byte{1}, 10)), "Content-Type", "application/octet-stream").Expect(t, http.StatusNoContent)
+	device.Do("GET", "/api/v1/clips/"+created.ClipID+"/upload", nil).Expect(t, http.StatusOK)
+	device.Do("POST", "/api/v1/clips/"+created.ClipID+"/upload/complete", nil).Expect(t, http.StatusNoContent)
+	device.Do("POST", "/api/v1/clips/"+created.ClipID+"/finalize", nil).Expect(t, http.StatusOK)
+
+	// upload_draft token stuffed into a cookie is rejected.
+	asCookie := f.NewBrowser(&http.Cookie{Name: auth.SessionCookie, Value: rawToken, Path: "/"})
+	create(t, asCookie, createBody{
+		"contentType": "video/mp4",
+		"sizeBytes":   10,
+		"title":       "Cookie attempt",
+		"privacy":     "private",
+	}).Expect(t, http.StatusUnauthorized)
+
+	// Non-upload-draft route is rejected.
+	device.Do("POST", "/api/v1/clips/"+created.ClipID+"/poster", map[string]any{"timeMs": 0}).Expect(t, http.StatusUnauthorized)
 }

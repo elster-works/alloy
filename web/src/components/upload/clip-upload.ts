@@ -5,7 +5,7 @@ import {
   apiUrl,
   isApiError,
 } from "@/api/client"
-import type { CreateClipResponse } from "@/api/schema.gen"
+import type { UploadTicket } from "@/api/schema.gen"
 import { isAbortError } from "@/lib/error-message"
 
 /**
@@ -41,14 +41,15 @@ function abortError(): DOMException {
 }
 
 /**
- * Sends `body` as the created clip's source in numbered parts, then
- * completes it. A failed part is retried on the same ticket; any other
- * failure cancels the ticket (best effort) and rejects. The requests go to
- * the page's own origin and carry its session cookie, like every other
- * clip write.
+ * Sends any missing parts of `body` for `clipId` using `ticket`, then
+ * completes the upload. Parts already listed in `ticket.uploadedParts` are
+ * skipped and counted toward initial progress so retries resume in place.
+ * Staged parts are only cancelled on an explicit user abort; transient
+ * failures leave the ticket open so a retry can resume.
  */
 export async function uploadClipSource(
-  { clipId, ticket }: CreateClipResponse,
+  clipId: string,
+  ticket: UploadTicket,
   body: Blob,
   onProgress: (loaded: number, total: number) => void,
   signal: AbortSignal = new AbortController().signal,
@@ -56,20 +57,33 @@ export async function uploadClipSource(
   const chunkSize = ticket.chunkSizeBytes
   const partCount = Math.max(1, Math.ceil(body.size / chunkSize))
   const expiresAtMs = Date.parse(ticket.expiresAt)
+  const uploaded = new Set(ticket.uploadedParts)
+  const missing: number[] = []
+  let loaded = 0
+  for (let index = 0; index < partCount; index += 1) {
+    const start = index * chunkSize
+    const end = Math.min(start + chunkSize, body.size)
+    if (uploaded.has(index + 1)) {
+      loaded += end - start
+    } else {
+      missing.push(index)
+    }
+  }
+  if (loaded > 0) onProgress(loaded, body.size)
+
   // One part failing for good stops the others still in flight.
   const parts = new AbortController()
   const stopParts = () => parts.abort()
   signal.addEventListener("abort", stopParts, { once: true })
-  let loaded = 0
 
   let completed = false
   try {
     if (signal.aborted) throw abortError()
-    let next = 0
+    let cursor = 0
     const worker = async () => {
-      while (next < partCount) {
-        const index = next
-        next += 1
+      while (cursor < missing.length) {
+        const index = missing[cursor]!
+        cursor += 1
         const start = index * chunkSize
         const end = Math.min(start + chunkSize, body.size)
         const chunk = body.slice(start, end)
@@ -91,23 +105,25 @@ export async function uploadClipSource(
         report(chunk.size)
       }
     }
-    const workers = Array.from(
-      { length: Math.min(PARALLEL_PARTS, partCount) },
-      () =>
-        worker().catch((cause: unknown) => {
-          stopParts()
-          throw cause
-        }),
-    )
-    const results = await Promise.allSettled(workers)
-    if (signal.aborted) throw abortError()
-    // Report the first real failure, not the aborts it caused in siblings.
-    const failures = results.flatMap((result) =>
-      result.status === "rejected" ? [result.reason] : [],
-    )
-    const failure =
-      failures.find((cause) => !isAbortError(cause)) ?? failures[0]
-    if (failures.length > 0) throw failure
+    if (missing.length > 0) {
+      const workers = Array.from(
+        { length: Math.min(PARALLEL_PARTS, missing.length) },
+        () =>
+          worker().catch((cause: unknown) => {
+            stopParts()
+            throw cause
+          }),
+      )
+      const results = await Promise.allSettled(workers)
+      if (signal.aborted) throw abortError()
+      // Report the first real failure, not the aborts it caused in siblings.
+      const failures = results.flatMap((result) =>
+        result.status === "rejected" ? [result.reason] : [],
+      )
+      const failure =
+        failures.find((cause) => !isAbortError(cause)) ?? failures[0]
+      if (failures.length > 0) throw failure
+    }
 
     await withTransientRetry(
       () => api.completeClipUpload({ path: { clipId }, signal }),
@@ -116,8 +132,9 @@ export async function uploadClipSource(
     completed = true
     onProgress(body.size, body.size)
   } catch (cause) {
-    // A completed ticket is used and answers 410; only an open one cancels.
-    if (!completed) void cancelUploadTicket(clipId)
+    // Only discard staged parts when the user explicitly aborted; on failure,
+    // keep the open ticket so Retry can resume missing parts via dedupKey.
+    if (!completed && signal.aborted) void cancelUploadTicket(clipId)
     throw cause
   } finally {
     signal.removeEventListener("abort", stopParts)

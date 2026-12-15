@@ -161,11 +161,12 @@ A native client starts with `GET /.well-known/alloy` to confirm
 `endpoints.web` URLs, then checks `GET /api/v1/instance/auth` for
 `setupRequired`. The client and server can have different release versions.
 
-1. Bind an ephemeral port on IPv4 loopback. Open
+1. Bind an ephemeral port on IPv4 or IPv6 loopback. Open
    `GET /api/v1/auth/device/authorize` in the system browser with a random
-   `state`, `redirect_uri=http://127.0.0.1:<port>/callback`, a fresh PKCE
-   `code_challenge` and `code_challenge_method=S256`. Keep the verifier in
-   the native process.
+   `state`, `redirect_uri=http://127.0.0.1:<port>/callback` (or
+   `http://[::1]:<port>/callback`), a fresh PKCE `code_challenge`,
+   `code_challenge_method=S256`, and optionally `scope=upload_draft`
+   (defaults to `full`). Keep the verifier in the native process.
 2. The browser signs in normally. On the confirmation page
    (`/device/authorize`), the user approves or declines access for the
    displayed account. The page submits a URL-encoded form to the same API
@@ -176,8 +177,15 @@ A native client starts with `GET /.well-known/alloy` to confirm
    the code within two minutes using `POST /api/v1/auth/device/token` with
    JSON `{ code, codeVerifier, redirectUri, deviceName? }`. Use the exact
    callback from step 1. Send no cookies or browser headers. The code is
-   single-use and the approving session must still be active.
+   single-use and the approving session must still be active. The response
+   returns `{ sessionToken, scope, expiresAt }`.
 4. Send `Authorization: Bearer <token>` only to the selected server's API.
-   Keep the token out of browser JavaScript. The device session
-   can be revoked independently in account settings. Downloads use
-   `GET /api/v1/clips/{clipId}/media/download` with that session.
+   Keep the token out of browser JavaScript. `scope=upload_draft` tokens may
+   only check/revoke their own device session (`GET` / `DELETE
+   /api/v1/auth/device/session`), read storage quota (`/api/v1/me/storage`),
+   look up/resolve games, create and upload `private` clips, and poll the
+   caller's own clips (`GET /api/v1/clips/{clipId}`); `scope=full` tokens
+   have full session access (including downloads via
+   `GET /api/v1/clips/{clipId}/media/download`). Every device session can be
+   revoked independently in account settings or by calling
+   `DELETE /api/v1/auth/device/session`.

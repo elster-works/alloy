@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zekurio/alloy/server/internal/auth"
 	"github.com/zekurio/alloy/server/internal/clips"
 	"github.com/zekurio/alloy/server/internal/spectest"
 	"github.com/zekurio/alloy/server/internal/testutil"
@@ -391,4 +392,33 @@ func TestGetClipETag304(t *testing.T) {
 		t.Fatalf("expected weak ETag, got %q", etag)
 	}
 	spectest.Check(t, ownerClient.Do("GET", clipPath(id), nil, "If-None-Match", etag).Expect(t, 304), "getClip")
+}
+
+func TestGetClipUploadDraftToken(t *testing.T) {
+	f := newFixture(t)
+	owner, _ := f.NewUser(testutil.UserOptions{})
+	admin, _ := f.NewUser(testutil.UserOptions{Role: "admin"})
+	ownPrivate := f.clip(clipSeed{Author: admin.ID, Status: clips.StatusPending, Privacy: clips.PrivacyPrivate, Unpublished: true})
+	otherPrivate := f.clip(clipSeed{Author: owner.ID, Privacy: clips.PrivacyPrivate})
+	otherPublic := f.clip(clipSeed{Author: owner.ID})
+
+	rawToken := auth.RandomToken(32)
+	f.Exec(`insert into auth_session (token_hash, user_id, expires_at, client_kind, scope, device_name)
+		values ($1, $2, now() + interval '1 day', 'device', 'upload_draft', 'Rune')`,
+		auth.HashToken(rawToken), admin.ID)
+
+	device := *f.Client
+	device.Header = http.Header{"Authorization": {"Bearer " + rawToken}}
+
+	spectest.Check(t, device.Get(clipPath(ownPrivate)).Expect(t, 200), "getClip")
+	// Even an admin's upload_draft token cannot read another user's clips.
+	spectest.CheckError(t, device.Get(clipPath(otherPrivate)), "getClip", 404, "not_found")
+	spectest.CheckError(t, device.Get(clipPath(otherPublic)), "getClip", 404, "not_found")
+	// Cannot mutate or delete clips.
+	spectest.CheckError(t, device.Do("PATCH", clipPath(ownPrivate), map[string]any{"privacy": "public"}), "updateClip", 401, "unauthorized")
+	spectest.CheckError(t, device.Do("DELETE", clipPath(ownPrivate), nil), "deleteClip", 401, "unauthorized")
+
+	// Revoked Bearer token answers 401 instead of falling back to anonymous.
+	f.Exec(`delete from auth_session where token_hash = $1`, auth.HashToken(rawToken))
+	spectest.CheckError(t, device.Get(clipPath(ownPrivate)), "getClip", 401, "unauthorized")
 }

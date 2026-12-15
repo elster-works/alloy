@@ -41,17 +41,23 @@ func (a API) Register(r *httpx.Router) {
 	// The instance-wide browse gate runs before any session requirement, so
 	// a disabled session on a gated instance gets 401 from the gate.
 	gate := a.Sessions.BrowseGate(a.Config.RequireAuthToBrowse)
+	uploadGate := a.Sessions.BrowseGateAllowUpload(a.Config.RequireAuthToBrowse)
 	public := httpx.Use(gate)
 	require := a.Sessions.Require()
+	requireUpload := a.Sessions.RequireUpload()
 	signedIn := httpx.Use(gate, require)
+	uploadSignedIn := httpx.Use(uploadGate, requireUpload)
 	limited := func(perMinute int) httpx.RouteOption {
 		return httpx.Use(gate, require, httpx.NewRateLimiter(time.Minute, perMinute).Limit(auth.ViewerID))
 	}
+	uploadLimited := func(perMinute int) httpx.RouteOption {
+		return httpx.Use(uploadGate, requireUpload, httpx.NewRateLimiter(time.Minute, perMinute).Limit(auth.ViewerID))
+	}
 	// Creating catalogue rows costs several SteamGridDB calls per game.
 	// Resolve and lookup share one bucket. Existing rows cost nothing.
-	creating := limited(30)
+	creating := uploadLimited(30)
 	// Each catalogue search can fetch up to a dozen artworks.
-	catalog := limited(120)
+	catalog := uploadLimited(120)
 	// Identification runs model inference over up to five frames.
 	identifying := limited(20)
 
@@ -64,7 +70,7 @@ func (a API) Register(r *httpx.Router) {
 
 	r.Handle("listGames", "GET", "/games", a.listGames, public)
 	r.Handle("searchGameCatalog", "GET", "/games/catalog/search", a.searchGameCatalog, catalog)
-	r.Handle("searchGames", "GET", "/games/search", a.searchGames, signedIn)
+	r.Handle("searchGames", "GET", "/games/search", a.searchGames, uploadSignedIn)
 	r.Handle("resolveGame", "POST", "/games/resolve", a.resolveGame, creating)
 	r.Handle("lookupGames", "POST", "/games/lookup", a.lookupGames, creating)
 	r.Handle("identifyGame", "POST", "/games/identify", a.identifyGame, identifying, httpx.MaxBody(identifyMaxBodyBytes))

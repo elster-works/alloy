@@ -88,13 +88,40 @@ func (a *API) clientIP(r *http.Request) string {
 }
 
 func (a *API) getClip(w http.ResponseWriter, r *http.Request, id string) error {
-	viewer, err := a.Sessions.User(r)
+	var viewer *auth.User
+	uploadDraftOnly := false
+	if r.Header.Get("Authorization") != "" {
+		data, err := a.Sessions.GetUploadAuth(r)
+		if err != nil {
+			return err
+		}
+		if data == nil {
+			return httpx.Unauthorized()
+		}
+		if !data.User.Active() {
+			return httpx.Forbidden()
+		}
+		u := data.User
+		if data.Session.Scope == auth.ScopeUploadDraft {
+			// Upload-draft tokens never inherit admin rights and may only
+			// read clips owned by their account.
+			u.Role = "user"
+			uploadDraftOnly = true
+		}
+		viewer = &u
+	} else {
+		var err error
+		viewer, err = a.Sessions.User(r)
+		if err != nil {
+			return err
+		}
+	}
+	c, decision, err := a.Clips.Get(r.Context(), id, viewer, clips.PolicyMetadata)
 	if err != nil {
 		return err
 	}
-	c, _, err := a.Clips.Get(r.Context(), id, viewer, clips.PolicyMetadata)
-	if err != nil {
-		return err
+	if uploadDraftOnly && !decision.IsOwner {
+		return httpx.NotFound()
 	}
 	etag := `W/"clip-` + c.ID + `-` + strconv.FormatInt(time.Time(c.UpdatedAt).UnixMicro(), 36) + `-` + strconv.FormatInt(int64(c.ViewCount), 36) + `"`
 	return httpx.OKWithETag(w, r, etag, c)

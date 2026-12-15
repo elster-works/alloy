@@ -13,9 +13,11 @@ export const ACCOUNT_MESSAGES = {
   "Add or replace banner": "Banner hinzufügen oder ersetzen",
   "Add passkey": "Passkey hinzufügen",
   "Alloy recovery key": "Alloy-Wiederherstellungsschlüssel",
+  "Allow access": "Zugriff erlauben",
+  "Allow private uploads": "Private Uploads erlauben",
+  "Allow uploads": "Uploads erlauben",
   "Already have an account?": "Hast du schon ein Konto?",
   "Auth attempt cancelled.": "Authentifizierungsversuch abgebrochen.",
-  "Authorize device": "Gerät autorisieren",
   "Authorized device": "Autorisiertes Gerät",
   Avatar: "Profilbild",
   "Avatar imported from your sign-in provider":
@@ -25,6 +27,7 @@ export const ACCOUNT_MESSAGES = {
   Banner: "Banner",
   Connected: "Verbunden",
   "Connected as {label}": "Verbunden als {label}",
+  "Continue as {username}?": "Als {username} fortfahren?",
   "Continue with a passkey": "Mit Passkey fortfahren",
   "Continue with {displayName}": "Mit {displayName} fortfahren",
   "Continue without a recovery key":
@@ -105,6 +108,8 @@ export const ACCOUNT_MESSAGES = {
   "Keep it somewhere safe, like a password manager or a printout.":
     "Bewahre ihn sicher auf, etwa in einem Passwortmanager oder ausgedruckt.",
   "Last active {time}": "Zuletzt aktiv {time}",
+  "Let an app upload drafts as {username}?":
+    "Darf eine App Entwürfe als {username} hochladen?",
   "Link another enabled sign-in method before removing this one":
     "Verknüpfe eine andere aktive Anmeldemethode, bevor du diese entfernst",
   "Link {provider}": "{provider} verknüpfen",
@@ -123,8 +128,10 @@ export const ACCOUNT_MESSAGES = {
   "Not linked": "Nicht verknüpft",
   "Not now": "Nicht jetzt",
   "Not your account?": "Nicht dein Konto?",
-  "Only continue if you started this request on this device. You can sign it out later in your account settings.":
-    "Fahre nur fort, wenn du diese Anfrage auf diesem Gerät gestartet hast. Du kannst es später in deinen Kontoeinstellungen abmelden.",
+  "Only allow this if you started it from an app on this device. It can only upload private drafts and match games, and you can revoke access anytime in your account settings.":
+    "Erlaube das nur, wenn du das selbst in einer App auf diesem Gerät gestartet hast. Sie kann nur private Entwürfe hochladen und Spiele zuordnen, und du kannst den Zugriff jederzeit in deinen Kontoeinstellungen widerrufen.",
+  "Only allow this if you started signing in from an app on this device. You can revoke access anytime in your account settings.":
+    "Erlaube das nur, wenn du die Anmeldung selbst in einer App auf diesem Gerät gestartet hast. Du kannst den Zugriff jederzeit in deinen Kontoeinstellungen widerrufen.",
   "Open account menu for {name}": "Kontomenü für {name} öffnen",
   "Open library": "Bibliothek öffnen",
   "Open the link in a browser that does.":
@@ -173,8 +180,7 @@ export const ACCOUNT_MESSAGES = {
   "Sign in": "Anmelden",
   "Sign in again before linking this account.":
     "Melde dich erneut an, bevor du dieses Konto verknüpfst.",
-  "Sign in to this device as {username}?":
-    "Auf diesem Gerät als {username} anmelden?",
+  "Sign in to an app": "In einer App anmelden",
   "Sign in without a password using your device or hardware key.":
     "Melde dich ohne Passwort mit deinem Gerät oder Hardware-Schlüssel an.",
   "Sign out": "Abmelden",
@@ -238,6 +244,7 @@ export const ACCOUNT_MESSAGES = {
   Unlink: "Trennen",
   "Upload new avatar": "Neuen Avatar hochladen",
   "Upload new banner": "Neues Banner hochladen",
+  "Uploads only": "Nur Uploads",
   User: "Nutzer",
   "User actions": "Nutzeraktionen",
   "User not found": "Nutzer nicht gefunden",
