@@ -171,8 +171,7 @@ type exchangeDeviceCodeRequest struct {
 }
 
 type deviceSession struct {
-	SessionToken    string     `json:"sessionToken"`
-	CookieExpiresAt httpx.Time `json:"cookieExpiresAt"`
+	SessionToken string `json:"sessionToken"`
 }
 
 func (a *API) exchangeDeviceCode(w http.ResponseWriter, r *http.Request) error {
@@ -219,10 +218,7 @@ func (a *API) exchangeDeviceCode(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
-	return httpx.OK(w, deviceSession{
-		SessionToken:    token,
-		CookieExpiresAt: httpx.Time(time.Now().Add(auth.SessionCookieMaxAge)),
-	})
+	return httpx.OK(w, deviceSession{SessionToken: token})
 }
 
 // A device name is an optional display label. Drop control and bidi formatting

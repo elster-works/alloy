@@ -4,7 +4,6 @@ import { api, onUnauthorized } from "@/api/client"
 import type { AuthUser, Session } from "@/api/schema.gen"
 
 import { clientLogger } from "./client-log"
-import { desktopWindow } from "./desktop"
 import { resetClientState } from "./query-client"
 
 export type { Session }
@@ -55,8 +54,7 @@ export function setCurrentUser(user: AuthUser): void {
 
 /**
  * The server sets this non-HttpOnly cookie beside the session cookie, so page
- * code can tell whether a session probably exists without a request. The
- * desktop host installs only the HttpOnly cookie after browser sign-in.
+ * code can tell whether a session probably exists without a request.
  */
 function hasSessionCookie(): boolean {
   return document.cookie
@@ -96,7 +94,7 @@ let loadWarningLogged = false
 
 /** The server's answer, or undefined when it couldn't be asked. */
 async function readSession(): Promise<Session | null | undefined> {
-  if (!hasSessionCookie() && !desktopWindow) return null
+  if (!hasSessionCookie()) return null
   try {
     return await api.getSession()
   } catch (cause) {

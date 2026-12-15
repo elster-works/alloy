@@ -1,6 +1,5 @@
 import { t } from "@/i18n"
 import { type ClipRow, getUserClipsPage } from "@/lib/clip-queries"
-import { hasDesktopSlot } from "@/lib/desktop"
 import { libraryGroupKey, parseLibrarySearch } from "@/lib/library-search"
 import { parseSearch } from "@/lib/route-search"
 import { currentUser } from "@/lib/session"
@@ -46,7 +45,7 @@ export function buildLibraryGroups(uploaded: ClipRow[]): LibraryGroupView[] {
  */
 export function preloadLibraryPage(locationSearch: string): void {
   const username = currentUser()?.username
-  if (!username || hasDesktopSlot("library")) return
+  if (!username) return
   const sort = parseLibrarySearch(parseSearch(locationSearch)).sort
   getUserClipsPage(username, sort, null).catch(() => {
     // The page reads it again and shows the failure.

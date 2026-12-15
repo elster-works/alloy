@@ -20,10 +20,10 @@ const (
 	oauthPendingLinkPath    = "/api/v1/auth/oauth/pending"
 	oauthStatePath          = "/api/v1/auth/oauth/callback/oidc"
 
-	// SessionCookieMaxAge is Chromium's cap on cookie lifetimes. The session itself expires
+	// sessionCookieMaxAge is Chromium's cap on cookie lifetimes. The session itself expires
 	// server-side after a period without use; GET /auth/session renews the
 	// cookie.
-	SessionCookieMaxAge = 400 * 24 * time.Hour
+	sessionCookieMaxAge = 400 * 24 * time.Hour
 	oauthStateMaxAge    = 10 * time.Minute
 	reactivationMaxAge  = 10 * time.Minute
 )
@@ -131,8 +131,8 @@ func (c Cookies) SessionToken(r *http.Request) string { return read(r, SessionCo
 
 // SetSession writes the session cookie and its script-readable marker.
 func (c Cookies) SetSession(w http.ResponseWriter, token string) {
-	c.set(w, SessionCookie, token, "/", SessionCookieMaxAge, true)
-	c.set(w, AuthMarkerCookie, "true", "/", SessionCookieMaxAge, false)
+	c.set(w, SessionCookie, token, "/", sessionCookieMaxAge, true)
+	c.set(w, AuthMarkerCookie, "true", "/", sessionCookieMaxAge, false)
 }
 
 // ClearSession removes the session cookies and any pending reactivation.

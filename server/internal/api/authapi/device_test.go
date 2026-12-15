@@ -5,7 +5,6 @@ import (
 	"net/url"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/zekurio/alloy/server/internal/auth"
 	"github.com/zekurio/alloy/server/internal/httpx"
@@ -32,7 +31,7 @@ func deviceRequest(verifier string) url.Values {
 
 func nativeClient(f *fixture) *testutil.Client {
 	c := *f.Client
-	c.Header = http.Header{"User-Agent": {"Alloy-Desktop/0.1.3 (linux; x86_64)"}}
+	c.Header = http.Header{"User-Agent": {"TestClient/0.1.3 (linux; x86_64)"}}
 	return &c
 }
 
@@ -93,17 +92,15 @@ func TestDeviceSignIn(t *testing.T) {
 		native.Do("POST", deviceToken, body, header[0], header[1]).Expect(t, 403)
 	}
 	res := f.call(native, "exchangeDeviceCode", "POST", deviceToken, spectest.Request(t, "exchangeDeviceCode", body)).Expect(t, 200)
-	var credentials struct {
-		SessionToken    string
-		CookieExpiresAt time.Time
-	}
+	var credentials deviceSession
 	res.JSON(t, &credentials)
 	if len(res.Cookies()) != 0 || res.Header.Get("Cache-Control") != "private, no-store" ||
-		len(credentials.SessionToken) != 43 || time.Until(credentials.CookieExpiresAt) < auth.SessionCookieMaxAge-time.Minute {
+		len(credentials.SessionToken) != 43 {
 		t.Fatal("invalid device session response")
 	}
 	f.call(native, "exchangeDeviceCode", "POST", deviceToken, body).Expect(t, 400)
-	device := f.NewBrowser(&http.Cookie{Name: auth.SessionCookie, Value: credentials.SessionToken, Path: "/"})
+	device := nativeClient(f)
+	device.Header.Set("Authorization", "Bearer "+credentials.SessionToken)
 	sessionPath := "/api/v1/auth/session"
 	var data struct {
 		User    struct{ ID string }
@@ -111,7 +108,7 @@ func TestDeviceSignIn(t *testing.T) {
 	}
 	f.call(device, "getSession", "GET", sessionPath, nil).Expect(t, 200).JSON(t, &data)
 	if data.User.ID != user.ID || data.Session.ID == "" {
-		t.Fatal("session cookie did not authenticate the device")
+		t.Fatal("bearer token did not authenticate the device")
 	}
 	sessions, err := f.sessions.ListForUser(f.ctx, user.ID, data.Session.ID)
 	if err != nil || len(sessions) != 2 || sessions[0].ClientKind != "device" ||

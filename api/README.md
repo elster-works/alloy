@@ -112,15 +112,12 @@ parts). No multipart forms, except where one request must carry several
 files with metadata.
 
 **Auth.** Session cookie (`sessionCookie`) or `Authorization: Bearer <token>`
-(`bearerAuth`, for native, CLI, and desktop clients). State-changing browser
+(`bearerAuth`, for native and CLI clients). State-changing browser
 requests must be same-origin or come from a trusted origin (`Sec-Fetch-Site`
-/ `Origin` check); there is no CSRF token. Every operation declares
-`security` in one of three forms:
-
-- `security: []` — never looks at the session.
-- `security: [{}, { sessionCookie: [] }]` — the session is optional but
-  changes the result (visibility, viewer state, the browse gate).
-- `security: [{ sessionCookie: [] }]` — an active session is required.
+/ `Origin` check); there is no CSRF token. Each operation lists the
+credentials it accepts in `security`. An empty list means the operation
+ignores the session. An empty object alongside the credential schemes
+allows anonymous access. Otherwise a session is required.
 
 Extensions on operations:
 
@@ -180,7 +177,7 @@ A native client starts with `GET /.well-known/alloy` to confirm
    JSON `{ code, codeVerifier, redirectUri, deviceName? }`. Use the exact
    callback from step 1. Send no cookies or browser headers. The code is
    single-use and the approving session must still be active.
-4. Install the returned token as the HttpOnly `alloy_session` cookie for the
-   selected server. Keep it out of renderer JavaScript. The device session
+4. Send `Authorization: Bearer <token>` only to the selected server's API.
+   Keep the token out of browser JavaScript. The device session
    can be revoked independently in account settings. Downloads use
    `GET /api/v1/clips/{clipId}/media/download` with that session.

@@ -123,12 +123,6 @@ const CATEGORIES = [
     ],
   },
   {
-    id: "desktop",
-    label: message("Desktop"),
-    description: message("Recording and app settings on this device."),
-    keywords: [[message("Desktop"), "capture", "hotkeys"]],
-  },
-  {
     id: "admin/branding",
     label: message("Branding"),
     title: message("Branding"),

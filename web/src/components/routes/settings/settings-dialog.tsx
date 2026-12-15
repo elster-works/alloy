@@ -512,11 +512,9 @@ function SettingsSectionView(props: {
                   {props.active.description}
                 </p>
               </div>
-              {/* The clip viewer's quiet round close button, so every sheet
-                  closes the same way. */}
               <DialogClose
                 aria-label={t("Close settings")}
-                class="text-foreground-dim bg-surface hover:bg-surface-raised hover:text-foreground focus-visible:ring-ring grid size-9 shrink-0 place-items-center rounded-full transition-colors focus-visible:ring-2 focus-visible:outline-none"
+                class="text-foreground-dim hover:bg-surface-raised hover:text-foreground focus-visible:ring-ring grid size-9 shrink-0 place-items-center rounded-full transition-colors focus-visible:ring-2 focus-visible:outline-none"
               >
                 <XIcon class="size-4.5" />
               </DialogClose>

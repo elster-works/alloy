@@ -463,3 +463,42 @@ test("show same-game clips in the viewer sidebar and navigate between them", asy
   ).toBeVisible()
   await expect(openingRound).toHaveCount(0)
 })
+
+test("a session refresh arriving after sign-out cannot restore the account", async ({
+  page,
+}) => {
+  await page.goto("/library")
+  const old = await page.request.get("/api/v1/auth/session")
+  let release!: () => void
+  const hold = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route("**/api/v1/auth/session", async (route) => {
+    // Keep the shared browser fixture signed in for the other tests.
+    if (route.request().method() === "DELETE") {
+      await page.context().clearCookies()
+      return route.fulfill({ status: 204 })
+    }
+    await hold
+    await route.fulfill({ json: await old.json() })
+  })
+  // The theme sync checks the session when a tab returns after 30 seconds.
+  const started = page.waitForRequest("**/api/v1/auth/session")
+  await page.clock.setFixedTime(new Date(Date.now() + 60_000))
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event("visibilitychange")),
+  )
+  await started
+  await page.getByRole("button", { name: /alice/ }).click()
+  await page.getByRole("menuitem", { name: "Sign out", exact: true }).click()
+  await expect(page).toHaveURL(/\/login$/)
+  const refreshed = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/auth/session") &&
+      response.request().method() === "GET",
+  )
+  release()
+  await (await refreshed).finished()
+  await expect(page.getByRole("button", { name: /alice/ })).toHaveCount(0)
+  await expect(page).toHaveURL(/\/login$/)
+})

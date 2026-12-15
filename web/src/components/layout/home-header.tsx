@@ -4,7 +4,6 @@ import { createEffect, createSignal, lazy, Loading, Show } from "solid-js"
 
 import { HeaderSearch } from "@/components/search/header-search"
 import { t } from "@/i18n"
-import { hasDesktopSlot } from "@/lib/desktop"
 import { AlloyLogo } from "@/ui/components/alloy-logo"
 import {
   AppHeader,
@@ -19,7 +18,6 @@ import {
 import { useEventListener } from "@/ui/hooks/use-event-listener"
 import { ChevronLeftIcon, ChevronRightIcon } from "@/ui/icons"
 
-import { DesktopReplacement } from "./desktop-replacement"
 import { UserMenu } from "./user-menu"
 
 const UploadCenter = lazy(() =>
@@ -33,17 +31,8 @@ const UploadCenter = lazy(() =>
  * passes it for signed-in viewers while no editor is open.
  */
 export function HomeHeader(props: { uploads?: boolean }) {
-  const location = useLocation()
-  const controls = hasDesktopSlot("window-controls")
-
   return (
-    <AppHeader
-      class={
-        controls
-          ? "desktop-titlebar md:[grid-template-columns:minmax(max-content,1fr)_minmax(0,36rem)_minmax(max-content,1fr)]"
-          : undefined
-      }
-    >
+    <AppHeader>
       <AppHeaderBrand class="max-md:hidden">
         {/* A flex link keeps the logo centred without a text baseline. */}
         <a href="/" aria-label={t("Home")} class="flex shrink-0 items-center">
@@ -65,15 +54,8 @@ export function HomeHeader(props: { uploads?: boolean }) {
       >
         <AlloyLogo size={32} />
       </a>
-      <DesktopReplacement
-        name="library-search"
-        enabled={
-          props.uploads === true && /^\/library\/?$/i.test(location.pathname)
-        }
-      >
-        <HeaderSearch />
-      </DesktopReplacement>
-      <AppHeaderActions class={["h-full gap-2", { "md:pr-0": controls }]}>
+      <HeaderSearch />
+      <AppHeaderActions class="h-full gap-2">
         <Show when={props.uploads}>
           <div class="hidden items-center md:flex">
             <Loading fallback={null}>
@@ -83,9 +65,6 @@ export function HomeHeader(props: { uploads?: boolean }) {
         </Show>
         {/* Wide layouts keep the account menu at the foot of the sidebar. */}
         <UserMenu class="md:hidden" />
-        <Show when={controls}>
-          <div data-alloy-slot="window-controls" class="h-full shrink-0" />
-        </Show>
       </AppHeaderActions>
     </AppHeader>
   )

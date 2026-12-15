@@ -380,7 +380,6 @@ export type ExchangeDeviceCodeRequest = {
 
 export type DeviceSession = {
   sessionToken: string
-  cookieExpiresAt: string
 }
 
 /**

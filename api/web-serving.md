@@ -126,9 +126,7 @@ Steps, in order:
    (`/recovery-key` is not on the list, so anonymous visitors there are
    redirected too.)
 4. Headers: `Content-Type: text/html; charset=utf-8`, `Cache-Control: no-cache`.
-   The confirmation page and active device sessions use
-   `Cache-Control: private, no-store`. The shell checks the session cookie
-   to select its policy even when browsing is public. On `HEAD` the
+   Only the confirmation page uses `Cache-Control: private, no-store`. On `HEAD` the
    response ends here, with no body and no
    `Content-Length`.
 5. Build the body from the in-memory `index.html`:
@@ -359,18 +357,10 @@ static files, media, `/health`, errors and 404s:
   without the `'nonce-NONCE'` source, since nothing there can use one. `img-src https:` allows OAuth avatars and SteamGridDB
   artwork.
 
-  The shell has two narrowly scoped exceptions for native client integration.
-
-  - The browser confirmation document at `/device/authorize` uses
-    `frame-ancestors 'none'` and `X-Frame-Options: DENY`. Its `form-action`
-    also allows `http://127.0.0.1:*/callback` for the server redirect.
-    The sign-in redirects use `Referrer-Policy: no-referrer`.
-  - For an active device session, the shell permits image previews from
-    `/thumbnail/` and `/media/` and video previews from `/media/` on
-    `http://127.0.0.1:*`. The native host authorizes the preview requests.
-    `connect-src` stays `'self'` for every session. Uploads and exports of
-    local captures run in the native client. Ordinary browser sessions
-    retain the default policy.
+  The browser confirmation document at `/device/authorize` uses
+  `frame-ancestors 'none'` and `X-Frame-Options: DENY`. Its `form-action`
+  also allows `http://127.0.0.1:*/callback` for the server redirect.
+  The sign-in redirects use `Referrer-Policy: no-referrer`.
 
 ## 8. `HEAD`
 
