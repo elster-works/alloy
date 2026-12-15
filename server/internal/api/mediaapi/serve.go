@@ -17,7 +17,7 @@ import (
 // skips the canonicalisation and allocation of Header.Set on this hot path.
 var (
 	acceptRangesBytes = []string{"bytes"}
-	immutableCache    = []string{"public, max-age=86400, immutable"}
+	immutableCache    = []string{"public, max-age=31536000, immutable"}
 )
 
 func headerValue(v string) []string { return []string{v} }

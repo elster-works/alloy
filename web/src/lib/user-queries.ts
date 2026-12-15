@@ -15,6 +15,7 @@ import type {
 import { setQueryValue } from "./clip-query-cache"
 import { createInfiniteList, type InfiniteList } from "./infinite-list"
 import { queryPrefix } from "./query-keys"
+import { currentSession } from "./session"
 
 /**
  * Reads about users: profiles, the viewer's relation to them, their games,
@@ -47,6 +48,9 @@ export const getUserProfile = query(
  */
 export const getUserProfileViewer = query(
   async (username: string): Promise<UserRelationship> => {
+    if (currentSession() === null) {
+      return { viewer: null, counts: null }
+    }
     try {
       return await api.getUserRelationship({ path: { username } })
     } catch (error) {
@@ -72,7 +76,7 @@ export function setProfileViewerInCache(
 }
 
 /** One page of the games a user has clipped, newest clip first. */
-const getProfileGamesPage = query(
+export const getProfileGamesPage = query(
   (username: string, cursor: string | null): Promise<ProfileGamePage> =>
     api.listUserGames({
       path: { username },

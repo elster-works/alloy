@@ -58,7 +58,7 @@ export function GameDetailPageInner(props: {
   // The search changes with every query-string change (`?clip=` when the
   // viewer opens); the filter keeps its identity while its contents match,
   // so the list keeps the pages it has loaded.
-  const filter = createMemo(() => gameFeedFilter(game().id, props.search), {
+  const filter = createMemo(() => gameFeedFilter(props.gameId, props.search), {
     equals: (a, b) => feedFilterId(a) === feedFilterId(b),
   })
   // Creators across every media kind: when there are none the game has no

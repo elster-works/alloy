@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"runtime/debug"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -115,8 +116,11 @@ func newRequestID() string {
 // sendfile through io.ReaderFrom).
 type statusWriter struct {
 	http.ResponseWriter
-	status int
+	status      int
+	acceptsGzip bool
 }
+
+func (w *statusWriter) AcceptsGzip() bool { return w.acceptsGzip }
 
 func (w *statusWriter) WriteHeader(status int) {
 	if w.status == 0 {
@@ -143,12 +147,21 @@ func (w *statusWriter) ReadFrom(src io.Reader) (int64, error) {
 	return readFrom(w.ResponseWriter, src)
 }
 
+var copyFallbackPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, 64<<10)
+		return &b
+	},
+}
+
 func readFrom(w http.ResponseWriter, src io.Reader) (int64, error) {
 	if rf, ok := w.(io.ReaderFrom); ok {
 		return rf.ReadFrom(src)
 	}
-	// Hide any ReadFrom on w so io.Copy does not recurse.
-	return io.Copy(struct{ io.Writer }{w}, src)
+	bufPtr := copyFallbackPool.Get().(*[]byte)
+	defer copyFallbackPool.Put(bufPtr)
+	// Hide any ReadFrom on w so io.CopyBuffer does not recurse.
+	return io.CopyBuffer(struct{ io.Writer }{w}, src, *bufPtr)
 }
 
 // ObserveWithTimeouts is the outermost wrapper: it assigns the request id
@@ -185,6 +198,7 @@ func ObserveWithTimeouts(log *slog.Logger, timeouts Timeouts, next http.Handler)
 
 		sw := &req.status
 		sw.ResponseWriter = w
+		sw.acceptsGzip = r.Method != http.MethodHead && AcceptsGzip(r.Header.Get("Accept-Encoding"))
 		defer func() {
 			if recovered := recover(); recovered != nil {
 				// http.ErrAbortHandler is how a handler deliberately drops

@@ -43,7 +43,7 @@ func legacySearchLocalGames(ctx context.Context, s *Service, pattern string, lim
 		 from clip c
 		 join "user" u on u.id = c.author_id
 		 join game g on g.id = c.game_id
-		 where `+visibleVideoClips+`
+		 where `+visibleClipsSQL(clips.MediaVideo)+`
 		   and (g.name ilike $1 or g.slug ilike $1 or c.game ilike $1)
 		 group by g.id
 		 order by clip_count desc, g.name, g.id
@@ -279,7 +279,7 @@ func TestSearchMatchesLegacy(t *testing.T) {
 		for _, limit := range []int{1, 3, 8, 20} {
 			want, err := legacySearchClips(ctx, f.svc, pattern, limit)
 			testutil.NoError(t, err)
-			got, err := f.svc.searchClips(ctx, pattern, limit)
+			got, err := f.svc.searchClips(ctx, pattern, clips.MediaVideo, limit)
 			testutil.NoError(t, err)
 			if !reflect.DeepEqual(got, want) {
 				t.Errorf("searchClips(%q, %d) = %v, want %v", q, limit, clipIDs(got), clipIDs(want))
@@ -290,7 +290,7 @@ func TestSearchMatchesLegacy(t *testing.T) {
 
 			wantGames, err := legacySearchLocalGames(ctx, f.svc, pattern, limit)
 			testutil.NoError(t, err)
-			gotGames, err := f.svc.searchLocalGames(ctx, pattern, limit)
+			gotGames, err := f.svc.searchLocalGames(ctx, pattern, clips.MediaVideo, limit)
 			testutil.NoError(t, err)
 			if !reflect.DeepEqual(gotGames, wantGames) {
 				t.Errorf("searchLocalGames(%q, %d) = %v, want %v", q, limit, gotGames, wantGames)

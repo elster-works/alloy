@@ -165,3 +165,45 @@ func TestCancelClipUpload(t *testing.T) {
 	done := uploadSmall(t, c, []byte("abc"))
 	spectest.Check(t, cancel(c, done).Expect(t, http.StatusGone), "cancelClipUpload")
 }
+
+func TestGetClipUploadStatusAndIdempotentCreate(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	_, c := f.NewUser(testutil.UserOptions{})
+	_, bob := f.NewUser(testutil.UserOptions{})
+
+	body := videoBody(1000)
+	body["clientClipId"] = "11111111-1111-4111-8111-111111111111"
+	first := spectest.Check(t, create(t, c, body).Expect(t, http.StatusCreated), "createClip")
+	var created1, created2 struct {
+		ClipID string `json:"clipId"`
+	}
+	first.JSON(t, &created1)
+
+	// Retrying with the same clientClipId, fileSize and contentType returns the
+	// existing pending clip and open upload ticket instead of duplicating.
+	second := spectest.Check(t, create(t, c, body).Expect(t, http.StatusCreated), "createClip")
+	second.JSON(t, &created2)
+	if created2.ClipID != created1.ClipID {
+		t.Fatalf("idempotent retry created %q, want %q", created2.ClipID, created1.ClipID)
+	}
+
+	putPart(c, created1.ClipID, 1, bytes.Repeat([]byte{9}, 1000)).Expect(t, http.StatusNoContent)
+
+	res := spectest.Check(t, c.Get("/api/v1/clips/"+created1.ClipID+"/upload").Expect(t, http.StatusOK), "getClipUploadStatus")
+	var status struct {
+		ClipID        string `json:"clipId"`
+		UploadedParts []int  `json:"uploadedParts"`
+		PartCount     int    `json:"partCount"`
+	}
+	res.JSON(t, &status)
+	if status.ClipID != created1.ClipID || len(status.UploadedParts) != 1 || status.UploadedParts[0] != 1 {
+		t.Fatalf("upload status = %+v", status)
+	}
+
+	spectest.Check(t, f.Client.Get("/api/v1/clips/"+created1.ClipID+"/upload").Expect(t, http.StatusUnauthorized), "getClipUploadStatus")
+	spectest.Check(t, bob.Get("/api/v1/clips/"+created1.ClipID+"/upload").Expect(t, http.StatusNotFound), "getClipUploadStatus")
+
+	c.Do("POST", "/api/v1/clips/"+created1.ClipID+"/upload/complete", nil).Expect(t, http.StatusNoContent)
+	spectest.Check(t, c.Get("/api/v1/clips/"+created1.ClipID+"/upload").Expect(t, http.StatusGone), "getClipUploadStatus")
+}

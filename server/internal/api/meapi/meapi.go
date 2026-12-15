@@ -10,10 +10,14 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/zekurio/alloy/server/internal/accounts"
 	"github.com/zekurio/alloy/server/internal/auth"
+	"github.com/zekurio/alloy/server/internal/clips"
+	"github.com/zekurio/alloy/server/internal/games"
 	"github.com/zekurio/alloy/server/internal/httpx"
 	"github.com/zekurio/alloy/server/internal/identity"
 	"github.com/zekurio/alloy/server/internal/storage"
@@ -44,6 +48,7 @@ type API struct {
 	RateLimits auth.RateLimits
 	Identity   *identity.Service
 	Accounts   *accounts.Service
+	Clips      *clips.Store
 	Log        *slog.Logger
 }
 
@@ -59,6 +64,7 @@ func (a API) Register(r *httpx.Router) {
 	standard := a.RateLimits.Standard
 	themeWrite := httpx.Use(active, httpx.NewRateLimiter(themeWriteWindow, themeWriteMax).Limit(auth.ViewerID))
 
+	r.Handle("getMe", http.MethodGet, "/me", a.getMe, httpx.Use(active))
 	r.Handle("updateMe", http.MethodPatch, "/me", a.updateMe, httpx.Use(standard, active))
 	r.Handle("deleteMe", http.MethodDelete, "/me", a.deleteMe, httpx.Use(standard, anySession))
 	r.Handle("updateMyThemePreferences", http.MethodPut, "/me/theme", a.updateThemePreferences, themeWrite)
@@ -68,6 +74,7 @@ func (a API) Register(r *httpx.Router) {
 	r.Handle("getMyStorage", http.MethodGet, "/me/storage", a.getStorage, httpx.Use(active))
 	r.Handle("disableMe", http.MethodPost, "/me/disable", a.disableMe, httpx.Use(active))
 	r.Handle("reactivateMe", http.MethodPost, "/me/reactivate", a.reactivateMe, httpx.Use(anySession))
+	r.Handle("listMyClips", http.MethodGet, "/me/clips", a.listMyClips, httpx.Use(active))
 	r.Handle("deleteMyClips", http.MethodDelete, "/me/clips", a.deleteClips, httpx.Use(active))
 	r.Handle("downloadMyClipsArchive", http.MethodGet, "/me/clips/archive", a.downloadArchive,
 		httpx.Use(active, archives.Limit(auth.ViewerID)))
@@ -82,6 +89,70 @@ func (a API) Register(r *httpx.Router) {
 func (a *API) respondUser(w http.ResponseWriter, r *http.Request, user *auth.User) error {
 	out, err := a.Identity.AuthUser(r.Context(), user)
 	return httpx.OKResult(w, out, err)
+}
+
+func (a *API) getMe(w http.ResponseWriter, r *http.Request) error {
+	return a.respondUser(w, r, &auth.Viewer(r).User)
+}
+
+var myClipsSlugPattern = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
+
+func (a *API) listMyClips(w http.ResponseWriter, r *http.Request) error {
+	q := httpx.NewQuery(r)
+	media := q.Enum("media", clips.MediaAll, clips.MediaAll, clips.MediaVideo, clips.MediaImage)
+	privacy := q.Enum("privacy", "", clips.PrivacyPublic, clips.PrivacyUnlisted, clips.PrivacyPrivate)
+	status := q.Enum("status", "", clips.StatusPending, clips.StatusProcessing, clips.StatusReady, clips.StatusFailed)
+	sort := q.Enum("sort", clips.ProfileSortRecent, clips.ProfileSortRecent, clips.ProfileSortOldest, clips.ProfileSortViews)
+	gameSlug := q.Get("game")
+	if gameSlug != "" && !myClipsSlugPattern.MatchString(gameSlug) {
+		q.Add("game", "Must be 1 to 64 lowercase letters, digits or dashes")
+	}
+	searchText := strings.TrimSpace(q.Get("q"))
+	if q.Get("q") != "" {
+		if n := httpx.JSLength(searchText); n < 1 || n > 120 {
+			q.Add("q", "Must be 1 to 120 characters after trimming")
+		}
+	}
+	var updatedSince *time.Time
+	if rawSince := q.Get("updatedSince"); rawSince != "" {
+		parsed, err := time.Parse(time.RFC3339Nano, rawSince)
+		if err != nil {
+			q.Add("updatedSince", "Expected an RFC 3339 timestamp")
+		} else {
+			updatedSince = &parsed
+		}
+	}
+	limit := q.Limit(50, 100)
+	rawCursor := q.Get("cursor")
+	if err := q.Err(); err != nil {
+		return err
+	}
+
+	var where clips.Where
+	where.And("c.author_id = " + where.Arg(auth.ViewerID(r)) + "::uuid")
+	clips.MediaKind(&where, media)
+	if privacy != "" {
+		where.And("c.privacy = " + where.Arg(privacy))
+	}
+	if status != "" {
+		where.And("c.status = " + where.Arg(status))
+	}
+	if gameSlug != "" {
+		if games.IsUncategorised(gameSlug) {
+			where.And("c.game_id is null")
+		} else {
+			where.And("g.slug = " + where.Arg(gameSlug))
+		}
+	}
+	if searchText != "" {
+		pat := where.Arg("%" + games.EscapeLike(searchText) + "%")
+		where.And("(c.title ilike " + pat + " or c.description ilike " + pat + " or c.game ilike " + pat + " or g.name ilike " + pat + ")")
+	}
+	if updatedSince != nil {
+		where.And("c.updated_at >= " + where.Arg(*updatedSince))
+	}
+	page, err := a.Clips.ListProfilePage(r.Context(), where, sort, rawCursor, limit)
+	return httpx.OKResult(w, page, err)
 }
 
 type updateMeRequest struct {
@@ -99,7 +170,6 @@ func (a *API) updateMe(w http.ResponseWriter, r *http.Request) error {
 	// check the values (invalid_username, invalid_display_name).
 	v := httpx.NewValidator("request body")
 	v.Check(!body.Username.Null, "username", "Expected string")
-	v.Check(!body.DisplayName.Null, "displayName", "Expected string")
 	v.Check(!body.ClipAnnouncementsEnabled.Null, "clipAnnouncementsEnabled", "Expected boolean")
 	if username := body.Username.Ptr(); username != nil {
 		n := httpx.JSLength(*username)
@@ -113,9 +183,15 @@ func (a *API) updateMe(w http.ResponseWriter, r *http.Request) error {
 	if err := v.Err(); err != nil {
 		return err
 	}
+	// Explicit null clears displayName just like "".
+	displayName := body.DisplayName.Ptr()
+	if body.DisplayName.Null {
+		empty := ""
+		displayName = &empty
+	}
 	user, err := a.Identity.UpdateProfile(r.Context(), auth.ViewerID(r), identity.ProfilePatch{
 		Username:                 body.Username.Ptr(),
-		DisplayName:              body.DisplayName.Ptr(),
+		DisplayName:              displayName,
 		ClipAnnouncementsEnabled: body.ClipAnnouncementsEnabled.Ptr(),
 	})
 	if err != nil {

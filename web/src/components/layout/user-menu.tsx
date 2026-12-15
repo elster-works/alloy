@@ -1,21 +1,11 @@
 import { useLocation } from "@solidjs/router"
-import { createMemo, createSignal, Show } from "solid-js"
+import { createMemo, lazy, Loading, Show } from "solid-js"
 
-import {
-  mobileDrawerContentClass,
-  MobileDrawerHandle,
-} from "@/components/app/mobile-drawer-surface"
 import { t } from "@/i18n"
 import { currentUser } from "@/lib/session"
 import { useOpenSettings } from "@/lib/use-open-settings"
 import { userChipData } from "@/lib/user-display"
 import { TintedAvatar } from "@/ui/components/avatar"
-import {
-  Drawer,
-  DrawerContent,
-  DrawerTitle,
-  DrawerTrigger,
-} from "@/ui/components/drawer"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -27,7 +17,9 @@ import { ChevronDownIcon, LogInIcon, SettingsIcon } from "@/ui/icons"
 import { buttonVariants } from "@/ui/lib/button-variants"
 import { cn } from "@/ui/lib/utils"
 
-import { AccountMenuItems, AccountSheetItems } from "./account-menu"
+import { AccountMenuItems } from "./account-menu"
+
+const MobileUserDrawer = lazy(() => import("./mobile-user-drawer"))
 
 /** The shell's fixed point under the header's right end (see `AppShell`). */
 const topRightAppCornerAnchor = () =>
@@ -59,7 +51,6 @@ function useAccountLabels() {
 export function UserMenu(props: { class?: string }) {
   const account = useAccountLabels()
   const isMobile = useIsMobile()
-  const [sheetOpen, setSheetOpen] = createSignal(false)
 
   return (
     <Show
@@ -140,39 +131,16 @@ export function UserMenu(props: { class?: string }) {
           >
             {/* A bottom sheet within thumb reach, like the clip actions sheet,
                 rather than a small menu pinned to the top corner. */}
-            <Drawer open={sheetOpen()} onOpenChange={setSheetOpen}>
-              <DrawerTrigger aria-label={triggerLabel()} class={triggerClass()}>
-                {triggerContent()}
-              </DrawerTrigger>
-              <DrawerContent class={mobileDrawerContentClass}>
-                <MobileDrawerHandle />
-                <div class="flex items-center gap-3 px-5 pt-3 pb-3">
-                  <TintedAvatar
-                    avatar={labels().chip.avatar}
-                    size="lg"
-                    class="!size-10 shrink-0"
-                  />
-                  <div class="flex min-w-0 flex-col">
-                    <DrawerTitle class="truncate text-base">
-                      {labels().chip.name}
-                    </DrawerTitle>
-                    <Show when={labels().secondaryLabel}>
-                      {(secondary) => (
-                        <span class="text-foreground-dim truncate text-sm">
-                          @{secondary()}
-                        </span>
-                      )}
-                    </Show>
-                  </div>
-                </div>
-                <div class="flex flex-col px-2 pb-[max(1rem,env(safe-area-inset-bottom))]">
-                  <AccountSheetItems
-                    handle={labels().handle}
-                    onClose={() => setSheetOpen(false)}
-                  />
-                </div>
-              </DrawerContent>
-            </Drawer>
+            <Loading fallback={null}>
+              <MobileUserDrawer
+                chip={labels().chip}
+                handle={labels().handle}
+                secondaryLabel={labels().secondaryLabel}
+                triggerLabel={triggerLabel()}
+                triggerClass={triggerClass()}
+                triggerContent={triggerContent()}
+              />
+            </Loading>
           </Show>
         )
       }}

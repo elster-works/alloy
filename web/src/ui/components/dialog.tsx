@@ -78,15 +78,16 @@ type DialogContentProps = WithClass<
   ComponentProps<typeof DialogContentPrimitive>
 > & {
   disableZoom?: boolean
+  overlayClass?: string
   variant?: "default" | "secondary"
 }
 
 function DialogContent(props: DialogContentProps) {
-  const rest = omit(props, "class", "disableZoom", "variant")
+  const rest = omit(props, "class", "disableZoom", "overlayClass", "variant")
   const variant = (): DialogVariant => props.variant ?? "default"
   return (
     <>
-      <DialogOverlay />
+      <DialogOverlay class={props.overlayClass} />
       <DialogVariantContext value={variant}>
         <DialogContentPrimitive
           data-variant={variant()}

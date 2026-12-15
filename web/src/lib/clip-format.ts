@@ -26,6 +26,8 @@ interface ClipCardData {
   postedAt: string
   /** Full-size poster URL; omitted when the clip has no `thumbKey` yet. */
   thumbnail?: string
+  /** Small (`w=320`) thumbnail for blurred letterbox washes. */
+  thumbnailBlur?: string
   /** Resized copies of `thumbnail`, for a responsive `<img>`. */
   thumbnailSrcSet?: string
   thumbnailBlurHash: string | null
@@ -79,6 +81,7 @@ export function toClipCardData(row: Clip): ClipCardData {
     viewCount: row.viewCount,
     postedAt: formatRelativeTime(row.publishedAt ?? row.createdAt),
     thumbnail: clipThumbnail(row),
+    thumbnailBlur: clipThumbnail(row, 320),
     thumbnailSrcSet: row.thumbKey
       ? clipThumbnailSrcSet(row.id, row.thumbVersion)
       : undefined,

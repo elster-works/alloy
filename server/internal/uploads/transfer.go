@@ -58,6 +58,62 @@ func (b *bodyReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// UploadStatus describes an open resumable upload's staged parts (ClipUploadStatus).
+type UploadStatus struct {
+	ClipID         string     `json:"clipId"`
+	ChunkSizeBytes int64      `json:"chunkSizeBytes"`
+	SizeBytes      int64      `json:"sizeBytes"`
+	ExpiresAt      httpx.Time `json:"expiresAt"`
+	UploadedParts  []int64    `json:"uploadedParts"`
+}
+
+// GetUploadStatus inspects an open upload ticket and its staged parts on disk.
+func (s *Service) GetUploadStatus(ctx context.Context, clipID, viewerID string) (*UploadStatus, error) {
+	var out *UploadStatus
+	err := s.withClipUploadTicket(ctx, clipID, viewerID, true, lookupUnused, func(ticket *Ticket) error {
+		parts, err := s.deps.Storage.Clips.ListUploadedParts(ticket.StorageKey, storage.UploadPartSize, ticket.ExpectedBytes)
+		if err != nil {
+			return fmt.Errorf("list uploaded parts: %w", err)
+		}
+		out = &UploadStatus{
+			ClipID:         clipID,
+			ChunkSizeBytes: storage.UploadPartSize,
+			SizeBytes:      ticket.ExpectedBytes,
+			ExpiresAt:      httpx.Time(ticket.ExpiresAt),
+			UploadedParts:  parts,
+		}
+		return nil
+	})
+	return out, err
+}
+
+// extendTicketIfNeeded slides expires_at forward while parts actively arrive
+// so slow connections uploading large clips do not hit 410 mid-transfer.
+func (s *Service) extendTicketIfNeeded(ctx context.Context, ticket *Ticket) {
+	ttlSec := int64(s.deps.Config.Limits().UploadTTLSec)
+	if ttlSec <= 0 {
+		return
+	}
+	now := time.Now()
+	half := time.Duration(ttlSec/2) * time.Second
+	if ticket.ExpiresAt.Sub(now) >= half {
+		return
+	}
+	newExpiry := time.Unix(now.Unix()+ttlSec, 0)
+	_, err := s.deps.Pool.Exec(ctx, `
+		with t as (
+			update upload_ticket set expires_at = $2
+			where id = $1 and used_at is null and expires_at < $2
+			returning target_id
+		)
+		update clip set upload_cleanup_at = $2
+		where id in (select target_id from t) and status = 'pending'`,
+		ticket.ID, newExpiry)
+	if err != nil {
+		s.deps.Logger.Warn("failed to extend upload ticket expiry", "clip", ticket.TargetID, "err", err)
+	}
+}
+
 // WritePart stores one numbered part of the clip's source upload, streamed
 // from body. contentLength is the request's declared length (-1 unknown).
 func (s *Service) WritePart(ctx context.Context, clipID, viewerID string, partNumber, contentLength int64, body io.Reader) error {
@@ -77,6 +133,7 @@ func (s *Service) WritePart(ctx context.Context, clipID, viewerID string, partNu
 		tracked := &bodyReader{r: body}
 		_, err = s.deps.Storage.Clips.WriteUploadPart(ticket.StorageKey, partNumber, storage.UploadPartSize, ticket.ExpectedBytes, tracked)
 		if err == nil {
+			s.extendTicketIfNeeded(ctx, ticket)
 			return nil
 		}
 		switch {

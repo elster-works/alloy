@@ -119,6 +119,14 @@ func (s *Service) BeginDeletion(ctx context.Context, userID string, source Disab
 	return found, err
 }
 
+// InvalidateUserSessions drops any cached sessions for userID after a user
+// mutation (profile, role, status, quota, avatar, banner, or session revoke).
+func (s *Service) InvalidateUserSessions(userID string) {
+	if s.sessions != nil {
+		s.sessions.InvalidateUser(userID)
+	}
+}
+
 func (s *Service) disable(ctx context.Context, userID string, source DisableSource, deleting bool) (disabledAt time.Time, found bool, err error) {
 	err = s.adminAccessTx(ctx, func(tx pgx.Tx) error {
 		row, err := lockAccountState(ctx, tx, userID)
@@ -147,6 +155,9 @@ func (s *Service) disable(ctx context.Context, userID string, source DisableSour
 		}
 		return auth.DeleteAllForUser(ctx, tx, userID)
 	})
+	if err == nil && found {
+		s.InvalidateUserSessions(userID)
+	}
 	return disabledAt, found, err
 }
 
@@ -164,6 +175,7 @@ func (s *Service) DisableSelf(ctx context.Context, userID string) (time.Time, er
 	if err := auth.DeleteAllForUser(ctx, s.pool, userID); err != nil {
 		return time.Time{}, err
 	}
+	s.InvalidateUserSessions(userID)
 	return disabledAt, nil
 }
 
@@ -236,6 +248,7 @@ func (s *Service) UpdateUserAsAdmin(ctx context.Context, userID string, patch Ad
 	if err != nil || !found {
 		return found, err
 	}
+	s.InvalidateUserSessions(userID)
 	// A disabled account must not keep live sessions.
 	if disabling {
 		return true, auth.DeleteAllForUser(ctx, s.pool, userID)
@@ -267,7 +280,7 @@ func (s *Service) ReactivateSelf(ctx context.Context, userID string) (Reactivati
 		return 0, deletionPending()
 	}
 	defer done()
-	return db.TxValue(ctx, s.pool, func(tx pgx.Tx) (ReactivationResult, error) {
+	result, err := db.TxValue(ctx, s.pool, func(tx pgx.Tx) (ReactivationResult, error) {
 		row, err := lockAccountState(ctx, tx, userID)
 		if err != nil {
 			return 0, err
@@ -283,6 +296,10 @@ func (s *Service) ReactivateSelf(ctx context.Context, userID string) (Reactivati
 		}
 		return Reactivated, writeAccountState(ctx, tx, userID, activeState(), s.now())
 	})
+	if err == nil && result == Reactivated {
+		s.InvalidateUserSessions(userID)
+	}
+	return result, err
 }
 
 // ReactivateMe is reactivateMe for a session still signed in to a disabled
@@ -389,6 +406,7 @@ func (s *Service) UpdateProfile(ctx context.Context, userID string, patch Profil
 	if err != nil {
 		return nil, err
 	}
+	s.InvalidateUserSessions(userID)
 	return &user, nil
 }
 
@@ -427,5 +445,6 @@ func (s *Service) UpdateThemePreferences(ctx context.Context, userID string, pre
 	if err != nil {
 		return nil, err
 	}
+	s.InvalidateUserSessions(userID)
 	return &user, nil
 }

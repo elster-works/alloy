@@ -1281,14 +1281,26 @@ paths:
         session and whatever the browse setting. The same object is inlined
         into the web app shell's bootstrap script, so the two must be built by
         one function.
+
+        Supports weak `ETag` / `If-None-Match` (`304 Not Modified`) and short
+        public caching (`Cache-Control: public, max-age=60, stale-while-revalidate=300`).
       security: []
+      parameters:
+        - $ref: "#/components/parameters/MediaIfNoneMatch"
       responses:
         "200":
           description: The public auth config.
+          headers:
+            ETag:
+              $ref: "#/components/headers/MediaETag"
+            Cache-Control:
+              schema: { type: string }
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/PublicAuthConfig"
+        "304":
+          description: "`If-None-Match` matched. No body."
         "500":
           $ref: "#/components/responses/Internal"
 
@@ -1308,6 +1320,7 @@ paths:
         Caching: `Cache-Control: no-store` (not the default
         `private, no-store` + `Vary: Cookie`).
       security: []
+      x-rate-limit: 60 per minute per IP
       responses:
         "200":
           description: Backdrop clips.
@@ -1320,10 +1333,36 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/LoginBackdropList"
+        "429":
+          $ref: "#/components/responses/RateLimited"
         "500":
           $ref: "#/components/responses/Internal"
 
   /me:
+    get:
+      operationId: getMe
+      tags: [me]
+      summary: Read the signed-in account
+      description: |
+        Returns the signed-in account's full `AuthUser` profile, including
+        role, status, quota, OIDC management flags and theme preferences.
+        Requires an active account (`requireSession`).
+      security:
+        - sessionCookie: []
+        - bearerAuth: []
+      responses:
+        "200":
+          description: The signed-in account.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthUser"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/Internal"
     patch:
       operationId: updateMe
       tags: [me]
@@ -2197,6 +2236,61 @@ paths:
         "409": [account_deletion_in_progress]
 
   /me/clips:
+    get:
+      operationId: listMyClips
+      tags: [me]
+      summary: List and filter the signed-in account's own clips
+      description: |
+        Returns the signed-in user's own clips in any status and visibility,
+        with server-side filtering by `media`, `privacy`, `status`, `game`
+        (slug or `uncategorised`), substring `q` (title, description or game),
+        and `updatedSince` (for incremental desktop sync).
+      security:
+        - sessionCookie: []
+        - bearerAuth: []
+      parameters:
+        - name: media
+          in: query
+          schema: { $ref: "#/components/schemas/MediaFilter" }
+          description: Media kind filter. Defaults to `all`.
+        - name: privacy
+          in: query
+          schema: { $ref: "#/components/schemas/ClipPrivacy" }
+        - name: status
+          in: query
+          schema: { $ref: "#/components/schemas/ClipStatus" }
+        - name: game
+          in: query
+          description: Game slug, or `uncategorised` for clips with no game.
+          schema: { type: string, pattern: "^[a-z0-9-]{1,64}$" }
+        - name: q
+          in: query
+          description: Case-insensitive substring filter on title, description or game name.
+          schema: { type: string, minLength: 1, maxLength: 120 }
+        - name: sort
+          in: query
+          schema:
+            { $ref: "#/components/schemas/ProfileClipSort", default: recent }
+        - name: updatedSince
+          in: query
+          description: Only clips with `updatedAt >= updatedSince` (RFC 3339 timestamp), for incremental client sync.
+          schema: { type: string, format: date-time }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - name: cursor
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: One page of the caller's clips.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClipPage" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/Internal" }
     delete:
       operationId: deleteMyClips
       tags: [me]
@@ -2649,6 +2743,68 @@ paths:
         "500":
           $ref: "#/components/responses/Internal"
 
+  /clips/batch-update:
+    post:
+      operationId: batchUpdateClips
+      tags: [clips]
+      summary: Update metadata on multiple clips in one request
+      description: |
+        Applies the same partial metadata update (`privacy`, `gameId`, or
+        `tags`) to up to 100 clips. Each clip is checked with the same owner
+        or admin permission rules as `updateClip`. Clips that cannot be found
+        or modified are reported in `failed` rather than aborting the whole
+        batch.
+      security:
+        - sessionCookie: []
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BatchUpdateClipsRequest"
+      responses:
+        "200":
+          description: Batch update summary.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BatchUpdateClipsResponse"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /clips/batch-delete:
+    post:
+      operationId: batchDeleteClips
+      tags: [clips]
+      summary: Delete multiple clips in one request
+      description: |
+        Deletes up to 100 clips by id, checking owner or admin permission on
+        each clip identically to `deleteClip`. Clips that cannot be deleted
+        are listed in `failed`.
+      security:
+        - sessionCookie: []
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BatchDeleteClipsRequest"
+      responses:
+        "200":
+          description: Batch delete summary.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BatchDeleteClipsResponse"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/Internal" }
+
   /clips/{clipId}:
     parameters:
       - $ref: "#/components/parameters/ClipId"
@@ -2678,13 +2834,20 @@ paths:
       security:
         - {}
         - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/MediaIfNoneMatch"
       responses:
         "200":
           description: The clip.
+          headers:
+            ETag:
+              $ref: "#/components/headers/MediaETag"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Clip"
+        "304":
+          description: "`If-None-Match` matched. No body."
         "400":
           $ref: "#/components/responses/BadRequest"
         "404":
@@ -2895,6 +3058,34 @@ paths:
   /clips/{clipId}/upload:
     parameters:
       - $ref: "#/components/parameters/ClipId"
+    get:
+      operationId: getClipUploadStatus
+      tags: [clips]
+      summary: Inspect an open clip upload's staged parts
+      description: |
+        Returns the open upload ticket's chunk size, declared byte length,
+        current expiry timestamp and the sorted list of 1-based part numbers
+        already staged on disk, so a client can resume an interrupted upload
+        after a restart without re-uploading completed parts.
+
+        Only the user who initiated the upload may inspect it; anyone else
+        gets `404`. A used or expired ticket answers `410 gone`.
+      security:
+        - sessionCookie: []
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Current staged upload status.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClipUploadStatus"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "410": { $ref: "#/components/responses/Gone" }
+        "500": { $ref: "#/components/responses/Internal" }
     delete:
       operationId: cancelClipUpload
       tags: [clips]
@@ -3432,6 +3623,29 @@ paths:
         "500":
           $ref: "#/components/responses/Internal"
 
+  /me/clip-queue:
+    get:
+      operationId: getMyClipQueue
+      tags: [clips]
+      summary: Read a one-shot snapshot of the caller's upload queue
+      description: |
+        Returns the same clip queue snapshot that `streamClipQueueEvents`
+        delivers as its initial `snapshot` event, without opening a long-lived
+        SSE stream. Intended for desktop/CLI clients and one-shot checks.
+      security:
+        - sessionCookie: []
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Queue snapshot.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QueueClipList"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/Internal" }
+
   /me/clip-queue/events:
     get:
       operationId: streamClipQueueEvents
@@ -3904,7 +4118,7 @@ paths:
       summary: Download the published media as an attachment
       description: |
         The same bytes as `getClipSource` (the trim cut when one exists, else
-        the stored source), sent as a file download.
+        the stored source), sent as a resumable file download.
 
         Access (policy "ownerAsset"): anyone can download unlisted and public
         clips in status `ready`. The owner or an admin can download in any
@@ -3916,31 +4130,20 @@ paths:
         an active session gets `401`. Download is not on the anonymous
         allowlist for shared links.
 
-        Headers:
-        - `Content-Type`: `video/mp4` for a cut, else the stored source
-          content type.
-        - `Content-Disposition: attachment; filename="<ascii>"; filename*=UTF-8''<encoded>`.
-          The filename is the trimmed title with each of `/ \ ? % * : | " < >`
-          replaced by `-` (the clip id when the title is empty), plus `.` and an
-          extension taken from the stored source content type (`mp4`, `png`,
-          `jpg`, `webp`, else `bin`). `<ascii>` replaces each run of characters
-          outside `[A-Za-z0-9._-]` with one `_`. `<encoded>` percent-encodes
-          the UTF-8 filename, leaving only `A-Z a-z 0-9 - _ . ! ~ * ' ( )`
-          unescaped (JavaScript `encodeURIComponent`).
-        - `Cache-Control: public, no-cache, must-revalidate` for `public`
-          clips, `private, no-cache, must-revalidate` otherwise.
-        - `ETag: "src-<Clip.sourceVersion>"`, the same version as the
-          playback URL, so a client can tell whether its download is still
-          current. `If-None-Match` is not evaluated: the full body is always
-          sent.
-
-        No `Range` support, no `Accept-Ranges`, no `Last-Modified`. `HEAD`
-        returns headers without a body. Unversioned URL; no `v`.
+        Supports `Range`, `If-Range`, `If-None-Match` (`304 Not Modified`),
+        `Accept-Ranges: bytes` and `Last-Modified` identically to
+        `getClipSource`, plus `Content-Disposition: attachment`. `HEAD` returns
+        headers without a body. Unversioned URL; no `v`.
       security:
         - {}
         - sessionCookie: []
+        - bearerAuth: []
+      x-browse-gated: true
       parameters:
         - $ref: "#/components/parameters/ClipId"
+        - $ref: "#/components/parameters/MediaRange"
+        - $ref: "#/components/parameters/MediaIfRange"
+        - $ref: "#/components/parameters/MediaIfNoneMatch"
       responses:
         "200":
           description: The file, as an attachment.
@@ -3949,10 +4152,14 @@ paths:
               description: '`attachment; filename="<ascii>"; filename*=UTF-8''''<encoded>`'
               schema:
                 type: string
+            Accept-Ranges:
+              $ref: "#/components/headers/MediaAcceptRanges"
             Cache-Control:
               $ref: "#/components/headers/MediaCacheControl"
             ETag:
               $ref: "#/components/headers/MediaETag"
+            Last-Modified:
+              $ref: "#/components/headers/MediaLastModified"
             Content-Length:
               $ref: "#/components/headers/MediaContentLength"
           content:
@@ -3963,15 +4170,20 @@ paths:
             image/*:
               schema:
                 type: string
+        "206":
+          $ref: "#/components/responses/MediaPartialBody"
+        "304":
+          $ref: "#/components/responses/MediaNotModified"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+        "416":
+          $ref: "#/components/responses/RangeNotSatisfiable"
         "500":
           $ref: "#/components/responses/Internal"
-      x-browse-gated: true
 
   /assets/users/{key}:
     get:
@@ -4176,8 +4388,12 @@ paths:
           schema: { $ref: "#/components/schemas/FeedSort", default: recent }
         - name: gameId
           in: query
-          description: Game id, required with `filter=game`. The uncategorised placeholder id selects clips without a game.
+          description: Game id, required with `filter=game` unless `gameSlug` is given. The uncategorised placeholder id selects clips without a game.
           schema: { type: string, format: uuid }
+        - name: gameSlug
+          in: query
+          description: Game slug (or `uncategorised`), alternative to `gameId` with `filter=game` so clients can load game clips in parallel with `getGame`.
+          schema: { type: string, pattern: "^[a-z0-9-]{1,64}$" }
         - name: authorId
           in: query
           description: Restrict to one author. Only applied with `filter=game`.
@@ -4280,6 +4496,14 @@ paths:
           required: true
           description: Search text. Trimmed; 1 to 120 characters after trimming.
           schema: { type: string, minLength: 1, maxLength: 120 }
+        - name: media
+          in: query
+          description: Media kind for clip and game matches. Defaults to `video`.
+          schema: { $ref: "#/components/schemas/MediaFilter" }
+        - name: types
+          in: query
+          description: Comma-separated groups to search (`clips`, `games`, `users`). Defaults to all three; omitted groups return empty arrays without querying them.
+          schema: { type: string, maxLength: 64 }
         - name: limit
           in: query
           description: Maximum rows per group.
@@ -4319,6 +4543,10 @@ paths:
           required: true
           description: Raw prefix, `#` allowed. 1 to 64 characters before canonicalising (not trimmed).
           schema: { type: string, minLength: 1, maxLength: 64 }
+        - name: media
+          in: query
+          description: Media kind to search tags across. Defaults to `video`.
+          schema: { $ref: "#/components/schemas/MediaFilter" }
       responses:
         "200":
           description: Suggested tags, most used first.
@@ -4360,6 +4588,10 @@ paths:
         - name: sort
           in: query
           schema: { $ref: "#/components/schemas/TagClipSort", default: top }
+        - name: media
+          in: query
+          description: Media kind to list. Defaults to `video`.
+          schema: { $ref: "#/components/schemas/MediaFilter" }
         - name: gameId
           in: query
           schema: { type: string, format: uuid }
@@ -4402,6 +4634,10 @@ paths:
           required: true
           description: Raw or canonical tag, 1 to 64 characters.
           schema: { type: string, minLength: 1, maxLength: 64 }
+        - name: media
+          in: query
+          description: Media kind counted. Defaults to `video`.
+          schema: { $ref: "#/components/schemas/MediaFilter" }
       responses:
         "200":
           description: Total count and per-game breakdown.
@@ -4764,12 +5000,18 @@ paths:
           in: query
           schema: { $ref: "#/components/schemas/MediaFilter" }
           description: Media kind counted. Defaults to `video`.
+        - $ref: "#/components/parameters/MediaIfNoneMatch"
       responses:
         "200":
           description: The game.
+          headers:
+            ETag:
+              $ref: "#/components/headers/MediaETag"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/GameListItem" }
+        "304":
+          description: "`If-None-Match` matched. No body."
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -4876,12 +5118,18 @@ paths:
       x-browse-gated: true
       parameters:
         - $ref: "#/components/parameters/Username"
+        - $ref: "#/components/parameters/MediaIfNoneMatch"
       responses:
         "200":
           description: The profile.
+          headers:
+            ETag:
+              $ref: "#/components/headers/MediaETag"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/UserProfile" }
+        "304":
+          description: "`If-None-Match` matched. No body."
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         "500": { $ref: "#/components/responses/Internal" }
@@ -5084,28 +5332,30 @@ paths:
       summary: Get public instance metadata
       description: |
         Public, unauthenticated metadata about this Alloy instance: the
-        application version and the effective upload limits clients must
-        respect before uploading (screenshot, avatar, banner and game asset
-        sizes). Contains no session-specific data. The server version is
-        informational.
+        application version, effective upload limits, upload protocol
+        parameters (`uploadChunkSizeBytes`, `uploadTtlSec`,
+        `allowedClipContentTypes`), and whether game identification is enabled.
+        Contains no session-specific data.
 
         Not gated by "require sign-in to browse": it answers anonymous callers
-        while that setting is on.
-
-        Caching: `Cache-Control: private, no-store` is set by the handler
-        itself, so no `Vary: Cookie` header is added.
-
-        The upload limits reflect admin changes immediately (no restart).
+        while that setting is on. Supports weak `ETag` / `If-None-Match` (`304`)
+        and short public caching (`Cache-Control: public, max-age=60, stale-while-revalidate=300`).
       security: []
+      parameters:
+        - $ref: "#/components/parameters/MediaIfNoneMatch"
       responses:
         "200":
           description: Instance metadata.
           headers:
+            ETag:
+              $ref: "#/components/headers/MediaETag"
             Cache-Control:
-              schema: { type: string, const: "private, no-store" }
+              schema: { type: string }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/InstanceInfo" }
+        "304":
+          description: "`If-None-Match` matched. No body."
         "500": { $ref: "#/components/responses/Internal" }
 
   /admin/users:
@@ -6424,6 +6674,10 @@ components:
       in: cookie
       name: alloy_session
       description: The session cookie set by every sign-in. See `api/README.md` for the cookies.
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: "Session token passed in `Authorization: Bearer <token>` for native, CLI, or desktop clients."
 
   parameters:
     UserThemeId:
@@ -6758,10 +7012,9 @@ components:
       description: The image. `HEAD` returns the same headers without a body.
       headers:
         Cache-Control:
-          description: "`public, max-age=86400, immutable`"
+          description: "`public, max-age=31536000, immutable`"
           schema:
             type: string
-            const: "public, max-age=86400, immutable"
         ETag:
           $ref: "#/components/headers/MediaETag"
         Last-Modified:
@@ -6778,10 +7031,9 @@ components:
       description: "`If-None-Match` matched. No body."
       headers:
         Cache-Control:
-          description: "`public, max-age=86400, immutable`"
+          description: "`public, max-age=31536000, immutable`"
           schema:
             type: string
-            const: "public, max-age=86400, immutable"
         ETag:
           $ref: "#/components/headers/MediaETag"
         Last-Modified:
@@ -7320,11 +7572,11 @@ components:
             OIDC provider manages the username, unless equal to the current
             one.
         displayName:
-          type: string
+          type: [string, "null"]
           maxLength: 48
           description: |
-            New display name. Trimmed; an empty string clears it to `null`.
-            At most 48 characters, no control characters.
+            New display name. Trimmed; `null` or an empty string clears it to
+            `null`. At most 48 characters, no control characters.
         clipAnnouncementsEnabled:
           type: boolean
           description: Whether this user's newly published clips are announced through the instance's announcement webhooks.
@@ -7481,8 +7733,8 @@ components:
 
     DeviceCallback:
       type: string
-      description: The client's literal IPv4 loopback callback with port 1024–65535 and no query, fragment or credentials.
-      pattern: "^http://127[.]0[.]0[.]1:[1-9][0-9]{3,4}/callback$"
+      description: The client's literal IPv4 (`127.0.0.1`) or IPv6 (`[::1]`) loopback callback with port 1024–65535 and no query, fragment or credentials.
+      pattern: "^http://(?:127[.]0[.]0[.]1|\\[::1\\]):[1-9][0-9]{3,4}/callback$"
 
     DeviceState:
       type: string
@@ -7517,7 +7769,9 @@ components:
           description: The account shown on the confirmation page, checked against the session.
         locale:
           type: string
-          enum: [en, de]
+          minLength: 2
+          maxLength: 32
+          description: Optional UI locale hint (e.g. `en`, `de`).
 
     ExchangeDeviceCodeRequest:
       type: object
@@ -7580,12 +7834,10 @@ components:
           description: Client-reported device name for device sessions when available.
         browser:
           type: [string, "null"]
-          enum: [Firefox, Chrome, Edge, Safari, Opera, null]
-          description: Browser family recognised in the User-Agent; null when unrecognised or absent.
+          description: Browser family recognised in the User-Agent (e.g. Firefox, Chrome, Edge, Safari, Opera); null when unrecognised or absent.
         os:
           type: [string, "null"]
-          enum: [Windows, macOS, Linux, Android, iOS, ChromeOS, null]
-          description: Operating system recognised in the User-Agent; null when unrecognised or absent.
+          description: Operating system recognised in the User-Agent (e.g. Windows, macOS, Linux, Android, iOS, ChromeOS); null when unrecognised or absent.
         ipAddress:
           type: [string, "null"]
           description: Client address of the request that last moved the session's idle deadline (at most hourly).
@@ -7875,9 +8127,9 @@ components:
           maxLength: 100
           description: Trimmed, then 1 to 100 characters.
         description:
-          type: string
+          type: [string, "null"]
           maxLength: 2000
-          description: Trimmed, at most 2000 characters. A blank string is stored as `null`.
+          description: Trimmed, at most 2000 characters. `null` or a blank string is stored as `null`.
         gameId:
           type: [string, "null"]
           format: uuid
@@ -7888,10 +8140,11 @@ components:
           default: public
         mentionedUserIds:
           type: array
+          maxItems: 50
           items:
             type: string
             format: uuid
-          description: Users to mention. Duplicates, the author and unknown ids are dropped silently.
+          description: Users to mention (at most 50). Duplicates, the author and unknown ids are dropped silently.
         tags:
           type: array
           maxItems: 10
@@ -7942,9 +8195,9 @@ components:
           maxLength: 100
           description: Trimmed, then 1 to 100 characters.
         description:
-          type: string
+          type: [string, "null"]
           maxLength: 2000
-          description: Trimmed, at most 2000 characters. `""` clears it (stored as `null`).
+          description: Trimmed, at most 2000 characters. `null` or `""` clears it (stored as `null`).
         gameId:
           type: [string, "null"]
           format: uuid
@@ -7953,10 +8206,11 @@ components:
           $ref: "#/components/schemas/ClipPrivacy"
         mentionedUserIds:
           type: array
+          maxItems: 50
           items:
             type: string
             format: uuid
-          description: Replaces all mentions. Duplicates, the author and unknown ids are dropped silently.
+          description: Replaces all mentions (at most 50). Duplicates, the author and unknown ids are dropped silently.
         tags:
           type: array
           maxItems: 10
@@ -8249,11 +8503,120 @@ components:
           type: [string, "null"]
           description: Opaque cursor for the next page; `null` on the last page.
 
+    ClipUploadStatus:
+      type: object
+      description: Current state of an open resumable clip upload.
+      required: [clipId, chunkSizeBytes, sizeBytes, expiresAt, uploadedParts]
+      properties:
+        clipId:
+          type: string
+          format: uuid
+        chunkSizeBytes:
+          type: integer
+          minimum: 1
+        sizeBytes:
+          type: integer
+          minimum: 1
+        expiresAt:
+          type: string
+          format: date-time
+        uploadedParts:
+          type: array
+          description: Sorted 1-based part numbers already staged on disk with their expected byte length.
+          items:
+            type: integer
+            minimum: 1
+
+    BatchClipFailure:
+      type: object
+      required: [clipId, code, message]
+      properties:
+        clipId:
+          type: string
+          format: uuid
+        code:
+          type: string
+        message:
+          type: string
+
+    BatchUpdateClipsRequest:
+      type: object
+      required: [clipIds]
+      properties:
+        clipIds:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            type: string
+            format: uuid
+        privacy:
+          $ref: "#/components/schemas/ClipPrivacy"
+        gameId:
+          type: [string, "null"]
+          format: uuid
+        tags:
+          type: array
+          maxItems: 10
+          items:
+            type: string
+            maxLength: 51
+
+    BatchUpdateClipsResponse:
+      type: object
+      required: [updatedIds, failed]
+      properties:
+        updatedIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+        failed:
+          type: array
+          items:
+            $ref: "#/components/schemas/BatchClipFailure"
+
+    BatchDeleteClipsRequest:
+      type: object
+      required: [clipIds]
+      properties:
+        clipIds:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            type: string
+            format: uuid
+
+    BatchDeleteClipsResponse:
+      type: object
+      required: [deletedIds, failed]
+      properties:
+        deletedIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+        failed:
+          type: array
+          items:
+            $ref: "#/components/schemas/BatchClipFailure"
+
+    QueueClipList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/QueueClip"
+
     QueueClip:
       type: object
       description: A clip as the upload queue shows it.
       required:
         - id
+        - mediaKind
         - title
         - status
         - encodeActive
@@ -8266,6 +8629,8 @@ components:
         - hasThumb
         - thumbVersion
         - thumbBlurHash
+        - sourceVersion
+        - renditionCount
         - createdAt
         - updatedAt
         - gameId
@@ -8274,6 +8639,8 @@ components:
         id:
           type: string
           format: uuid
+        mediaKind:
+          $ref: "#/components/schemas/MediaKind"
         title:
           type: string
         status:
@@ -8306,6 +8673,14 @@ components:
         thumbBlurHash:
           type: [string, "null"]
           description: BlurHash of the thumbnail; `null` when there is none or it is invalid.
+        sourceVersion:
+          type: [string, "null"]
+          pattern: "^[0-9a-f]{16}$"
+          description: Current playback source version, or `null` before media is committed.
+        renditionCount:
+          type: integer
+          minimum: 0
+          description: Number of encoded video renditions currently ready for playback.
         createdAt:
           type: string
           format: date-time
@@ -8864,13 +9239,33 @@ components:
     InstanceInfo:
       type: object
       description: Public, unauthenticated instance metadata.
-      required: [version, uploadLimits, gameIdentificationEnabled]
+      required:
+        [
+          version,
+          uploadLimits,
+          uploadChunkSizeBytes,
+          uploadTtlSec,
+          allowedClipContentTypes,
+          gameIdentificationEnabled,
+        ]
       properties:
         version:
           type: string
           description: Informational application SemVer, from the server's package version.
           examples: ["0.1.0"]
         uploadLimits: { $ref: "#/components/schemas/UploadLimits" }
+        uploadChunkSizeBytes:
+          type: integer
+          minimum: 1
+          description: Byte size of each resumable clip upload part (except the final part).
+        uploadTtlSec:
+          type: integer
+          minimum: 1
+          description: Upload ticket lifetime in seconds (extended while parts arrive).
+        allowedClipContentTypes:
+          type: array
+          items: { type: string }
+          description: Content types accepted by `createClip`.
         gameIdentificationEnabled:
           type: boolean
           description: Whether `identifyGame` is available, that is whether game identification is enabled and has a classifier URL. Says nothing about the classifier being reachable right now.
@@ -8922,6 +9317,7 @@ components:
         [
           id,
           username,
+          displayName,
           image,
           role,
           status,
@@ -8935,6 +9331,9 @@ components:
       properties:
         id: { type: string, format: uuid }
         username: { type: string }
+        displayName:
+          type: [string, "null"]
+          description: User display name, or null.
         image:
           type: [string, "null"]
           description: Avatar URL, or null.
@@ -9272,10 +9671,10 @@ components:
           maxLength: 2048
           description: Trimmed. Checked against the webhook's provider.
         secret:
-          type: string
+          type: [string, "null"]
           maxLength: 200
           writeOnly: true
-          description: Trimmed. Absent keeps the stored secret; blank removes it; anything else replaces it.
+          description: Trimmed. Absent keeps the stored secret; `null` or blank removes it; anything else replaces it.
         enabled:
           type: boolean
 

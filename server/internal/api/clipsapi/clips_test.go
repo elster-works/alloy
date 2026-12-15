@@ -177,7 +177,6 @@ func TestUpdateClip(t *testing.T) {
 		"blank title":      map[string]any{"title": "   "},
 		"long title":       map[string]any{"title": title + "x"},
 		"null title":       map[string]any{"title": nil},
-		"null description": map[string]any{"description": nil},
 		"long description": map[string]any{"description": strings.Repeat("x", 2001)},
 		"bad game id":      map[string]any{"gameId": "nope"},
 		"bad privacy":      map[string]any{"privacy": "friends"},
@@ -325,10 +324,71 @@ func TestReannounceClip(t *testing.T) {
 	spectest.CheckError(t, adminClient.Do("POST", clipPath("x", "/reannounce"), nil), "reannounceClip", 400, "validation_failed")
 	spectest.CheckError(t, ownerClient.Do("POST", clipPath(id, "/reannounce"), nil), "reannounceClip", 403, "forbidden")
 	spectest.CheckError(t, f.NewBrowser().Do("POST", clipPath(id, "/reannounce"), nil), "reannounceClip", 401, "unauthorized")
-	// Three per minute per IP.
+	// Three per minute per user.
 	res := adminClient.Do("POST", clipPath(id, "/reannounce"), nil)
 	spectest.CheckError(t, res, "reannounceClip", 429, "rate_limited")
 	if res.Header.Get("Retry-After") == "" {
 		t.Fatal("no Retry-After")
 	}
+}
+
+func TestBatchUpdateAndDeleteClips(t *testing.T) {
+	f := newFixture(t)
+	owner, ownerClient := f.NewUser(testutil.UserOptions{})
+	other, _ := f.NewUser(testutil.UserOptions{})
+	c1 := f.clip(clipSeed{Author: owner.ID, Privacy: clips.PrivacyPublic})
+	c2 := f.clip(clipSeed{Author: owner.ID, Privacy: clips.PrivacyPublic})
+	foreign := f.clip(clipSeed{Author: other.ID, Privacy: clips.PrivacyPublic})
+
+	res := spectest.Check(t, ownerClient.Do("POST", "/api/v1/clips/batch-update", map[string]any{
+		"clipIds": []string{c1, c2, foreign},
+		"privacy": "private",
+	}).Expect(t, 200), "batchUpdateClips")
+	var upd struct {
+		UpdatedIDs []string `json:"updatedIds"`
+		Failed     []struct {
+			ClipID string `json:"clipId"`
+			Code   string `json:"code"`
+		} `json:"failed"`
+	}
+	res.JSON(t, &upd)
+	if len(upd.UpdatedIDs) != 2 || len(upd.Failed) != 1 || upd.Failed[0].ClipID != foreign {
+		t.Fatalf("batch update result = %+v", upd)
+	}
+	if got := testutil.Value[string](t, f.Pool, `select privacy from clip where id = $1`, c1); got != clips.PrivacyPrivate {
+		t.Fatalf("c1 privacy = %q, want private", got)
+	}
+
+	res = spectest.Check(t, ownerClient.Do("POST", "/api/v1/clips/batch-delete", map[string]any{
+		"clipIds": []string{c1, foreign, missingID},
+	}).Expect(t, 200), "batchDeleteClips")
+	var del struct {
+		DeletedIDs []string `json:"deletedIds"`
+		Failed     []struct {
+			ClipID string `json:"clipId"`
+			Code   string `json:"code"`
+		} `json:"failed"`
+	}
+	res.JSON(t, &del)
+	if len(del.DeletedIDs) != 1 || del.DeletedIDs[0] != c1 || len(del.Failed) != 2 {
+		t.Fatalf("batch delete result = %+v", del)
+	}
+	if n := f.Count(`select count(*) from clip where id = $1`, c1); n != 0 {
+		t.Fatal("batch-deleted clip survived")
+	}
+
+	spectest.CheckError(t, f.NewBrowser().Do("POST", "/api/v1/clips/batch-delete", map[string]any{"clipIds": []string{c2}}), "batchDeleteClips", 401, "unauthorized")
+}
+
+func TestGetClipETag304(t *testing.T) {
+	f := newFixture(t)
+	owner, ownerClient := f.NewUser(testutil.UserOptions{})
+	id := f.clip(clipSeed{Author: owner.ID})
+
+	res := spectest.Check(t, ownerClient.Get(clipPath(id)).Expect(t, 200), "getClip")
+	etag := res.Header.Get("ETag")
+	if !strings.HasPrefix(etag, `W/"`) {
+		t.Fatalf("expected weak ETag, got %q", etag)
+	}
+	spectest.Check(t, ownerClient.Do("GET", clipPath(id), nil, "If-None-Match", etag).Expect(t, 304), "getClip")
 }

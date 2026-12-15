@@ -161,15 +161,31 @@ export function createInfiniteList<Item>(
     })
   }
 
-  const patch = (id: string, changes: Partial<Item>) =>
+  const loadedIds = createMemo(() => {
+    const ids = new Set<string>()
+    for (const page of pages()) {
+      for (const item of page.items) ids.add(options.id(item))
+    }
+    return ids
+  })
+
+  const patch = (id: string, changes: Partial<Item>) => {
+    // Ignore global channel broadcasts for clips not present in this list so
+    // background upload progress events don't recompute unrelated feeds.
+    const ids = settled(loadedIds)
+    if (ids && !ids.has(id)) return
     edit((patches) => {
       patches.set(id, { ...patches.get(id), ...changes })
     })
+  }
 
-  const remove = (id: string) =>
+  const remove = (id: string) => {
+    const ids = settled(loadedIds)
+    if (ids && !ids.has(id)) return
     edit((_patches, removed) => {
       removed.add(id)
     })
+  }
 
   if (options.edits) {
     useChannel(options.edits, (event) => {

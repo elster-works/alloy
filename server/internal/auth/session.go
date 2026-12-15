@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -106,6 +108,134 @@ type Sessions struct {
 	ips     *httpx.ClientIPResolver
 	cookies Cookies
 	now     func() time.Time
+
+	cacheTTL time.Duration
+	cacheMax int
+	cacheMu  sync.RWMutex
+	cache    map[string]cachedSession
+}
+
+type cachedSession struct {
+	data      SessionData
+	expiresAt time.Time
+}
+
+// EnableCache turns on a bounded cross-request in-memory session cache.
+// Callers in the single-process server invalidate on sign-out, revocation and
+// account mutations; ttl bounds staleness for anything else.
+func (s *Sessions) EnableCache(ttl time.Duration, maxEntries int) {
+	if ttl <= 0 || maxEntries <= 0 {
+		return
+	}
+	s.cacheMu.Lock()
+	s.cacheTTL = ttl
+	s.cacheMax = maxEntries
+	if s.cache == nil {
+		s.cache = make(map[string]cachedSession)
+	}
+	s.cacheMu.Unlock()
+}
+
+// InvalidateTokenHash drops one cached session by token hash.
+func (s *Sessions) InvalidateTokenHash(hash string) {
+	s.cacheMu.Lock()
+	delete(s.cache, hash)
+	s.cacheMu.Unlock()
+}
+
+// InvalidateUser drops every cached session belonging to userID.
+func (s *Sessions) InvalidateUser(userID string) {
+	s.cacheMu.Lock()
+	for hash, entry := range s.cache {
+		if entry.data.User.ID == userID {
+			delete(s.cache, hash)
+		}
+	}
+	s.cacheMu.Unlock()
+}
+
+// InvalidateSession drops one cached session by session ID.
+func (s *Sessions) InvalidateSession(sessionID string) {
+	s.cacheMu.Lock()
+	for hash, entry := range s.cache {
+		if entry.data.Session.ID == sessionID {
+			delete(s.cache, hash)
+			break
+		}
+	}
+	s.cacheMu.Unlock()
+}
+
+func (s *Sessions) cacheGet(hash string, now time.Time) (*SessionData, bool) {
+	s.cacheMu.RLock()
+	if s.cacheTTL <= 0 || s.cache == nil {
+		s.cacheMu.RUnlock()
+		return nil, false
+	}
+	entry, ok := s.cache[hash]
+	s.cacheMu.RUnlock()
+	if !ok {
+		return nil, false
+	}
+	if !entry.expiresAt.After(now) || !entry.data.Session.ExpiresAt.After(now) {
+		s.InvalidateTokenHash(hash)
+		return nil, false
+	}
+	cp := entry.data
+	return &cp, true
+}
+
+func (s *Sessions) cachePut(hash string, data *SessionData, now time.Time) {
+	s.cacheMu.Lock()
+	if s.cacheTTL <= 0 || s.cache == nil {
+		s.cacheMu.Unlock()
+		return
+	}
+	if len(s.cache) >= s.cacheMax {
+		for k, v := range s.cache {
+			if !v.expiresAt.After(now) {
+				delete(s.cache, k)
+			}
+		}
+		if len(s.cache) >= s.cacheMax {
+			for k := range s.cache {
+				delete(s.cache, k)
+				break
+			}
+		}
+	}
+	s.cache[hash] = cachedSession{data: *data, expiresAt: now.Add(s.cacheTTL)}
+	s.cacheMu.Unlock()
+}
+
+// BearerToken extracts the token from an Authorization: Bearer <token> header,
+// or "" if absent or malformed.
+func BearerToken(r *http.Request) string {
+	values := r.Header["Authorization"]
+	if len(values) == 0 {
+		return ""
+	}
+	authz := strings.TrimSpace(values[0])
+	if len(authz) <= len("Bearer ") || !strings.EqualFold(authz[:7], "Bearer ") {
+		return ""
+	}
+	token := strings.TrimSpace(authz[7:])
+	if token == "" || strings.ContainsAny(token, " \t\r\n") {
+		return ""
+	}
+	return token
+}
+
+// RequestToken returns the request's session token from the cookie or
+// Authorization: Bearer header, along with whether it came from a cookie.
+func (s *Sessions) RequestToken(r *http.Request) (token string, fromCookie bool) {
+	if tok := s.cookies.SessionToken(r); tok != "" {
+		return tok, true
+	}
+	if tok := BearerToken(r); tok != "" {
+		return tok, false
+	}
+	return "", false
 }
 
 // NewSessions builds the store. secureCookies marks cookies Secure; it is
@@ -158,11 +288,11 @@ func stateSlot(ctx context.Context) *any {
 	return slot
 }
 
-// Get returns the request's session, or nil when it has none: no cookie, an
-// unknown token, or an expired session. The account may be disabled; callers
-// that need an active one use ActiveUser or the Require middleware.
+// Get returns the request's session, or nil when it has none: no cookie or
+// bearer token, an unknown token, or an expired session. The account may be
+// disabled; callers that need an active one use ActiveUser or Require.
 func (s *Sessions) Get(r *http.Request) (*SessionData, error) {
-	token := s.cookies.SessionToken(r)
+	token, _ := s.RequestToken(r)
 	if token == "" {
 		// Nothing to look up, so nothing worth caching.
 		return nil, nil
@@ -213,6 +343,16 @@ func (s *Sessions) ViewerID(r *http.Request) (string, error) {
 func (s *Sessions) resolve(r *http.Request, token string) (*SessionData, error) {
 	ctx := r.Context()
 	now := s.now()
+	hash := HashToken(token)
+	if cached, ok := s.cacheGet(hash, now); ok {
+		if err := s.touch(ctx, r, &cached.Session, now); err != nil {
+			return nil, err
+		}
+		if cached.Session.UpdatedAt.Equal(now) {
+			s.cachePut(hash, cached, now)
+		}
+		return cached, nil
+	}
 	var data SessionData
 	err := s.pool.QueryRow(ctx,
 		`select `+sessionColumns+`, `+UserColumns+`
@@ -220,7 +360,7 @@ func (s *Sessions) resolve(r *http.Request, token string) (*SessionData, error) 
 		 join "user" u on u.id = s.user_id
 		 where s.token_hash = $1 and s.expires_at > $2
 		 limit 1`,
-		HashToken(token), now,
+		hash, now,
 	).Scan(sessionRow{&data})
 	if db.IsNoRows(err) {
 		return nil, nil
@@ -231,6 +371,7 @@ func (s *Sessions) resolve(r *http.Request, token string) (*SessionData, error) 
 	if err := s.touch(ctx, r, &data.Session, now); err != nil {
 		return nil, err
 	}
+	s.cachePut(hash, &data, now)
 	return &data, nil
 }
 
@@ -338,13 +479,17 @@ func (s *Sessions) IsActive(ctx context.Context, sessionID string) (bool, error)
 	return found, err
 }
 
-// DeleteCurrent ends the session of the request's cookie, if any.
+// DeleteCurrent ends the session of the request's cookie or bearer token, if any.
 func (s *Sessions) DeleteCurrent(ctx context.Context, r *http.Request) error {
-	token := s.cookies.SessionToken(r)
+	token, _ := s.RequestToken(r)
 	if token == "" {
 		return nil
 	}
-	_, err := s.pool.Exec(ctx, `delete from auth_session where token_hash = $1`, HashToken(token))
+	hash := HashToken(token)
+	_, err := s.pool.Exec(ctx, `delete from auth_session where token_hash = $1`, hash)
+	if err == nil {
+		s.InvalidateTokenHash(hash)
+	}
 	return err
 }
 
@@ -377,6 +522,9 @@ func (s *Sessions) DeleteOthers(ctx context.Context, userID, keepID string) (int
 		 select count(*) filter (where expires_at > $3) from deleted`,
 		userID, keepID, s.now(),
 	).Scan(&revoked)
+	if err == nil {
+		s.InvalidateUser(userID)
+	}
 	return revoked, err
 }
 
@@ -384,5 +532,8 @@ func (s *Sessions) DeleteOthers(ctx context.Context, userID, keepID string) (int
 func (s *Sessions) DeleteForUser(ctx context.Context, userID, sessionID string) (bool, error) {
 	tag, err := s.pool.Exec(ctx,
 		`delete from auth_session where id = $1 and user_id = $2`, sessionID, userID)
+	if err == nil && tag.RowsAffected() > 0 {
+		s.InvalidateSession(sessionID)
+	}
 	return tag.RowsAffected() > 0, err
 }

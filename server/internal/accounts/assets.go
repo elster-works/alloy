@@ -148,6 +148,9 @@ func (s *Service) uploadUserAsset(ctx context.Context, userID string, role stora
 	if user == nil {
 		return nil, errUserNotPersisted()
 	}
+	if s.deps.Identity != nil {
+		s.deps.Identity.InvalidateUserSessions(userID)
+	}
 	return user, nil
 }
 
@@ -249,6 +252,9 @@ func (s *Service) RemoveUserAsset(ctx context.Context, userID string, role stora
 	}
 	if queued > 0 {
 		s.deps.Storage.Deletions.Wake()
+	}
+	if s.deps.Identity != nil {
+		s.deps.Identity.InvalidateUserSessions(userID)
 	}
 	return user, nil
 }

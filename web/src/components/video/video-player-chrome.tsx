@@ -1,4 +1,4 @@
-import { Show } from "solid-js"
+import { createMemo, Show } from "solid-js"
 
 import { t } from "@/i18n"
 import { isFullscreenSupported } from "@/lib/fullscreen"
@@ -161,14 +161,15 @@ export function ChromeBar(props: {
 /** Elapsed and total time, e.g. "0:08 / 0:13". */
 function ChromeTimeReadout() {
   const state = usePlayerState()
-  // Whole seconds, so the text only changes once a second.
-  const elapsed = () => Math.floor(state.currentTime)
+  // Whole-second memos so the formatted strings only update at 1 Hz.
+  const elapsed = createMemo(() => Math.floor(state.currentTime))
+  const total = createMemo(() => Math.floor(state.duration))
   return (
     <Show when={Number.isFinite(state.duration) && state.duration > 0}>
       <span class="shrink-0 px-1 text-[13px] font-semibold whitespace-nowrap text-white tabular-nums [text-shadow:0_1px_2px_rgb(0_0_0_/_0.5)]">
         {formatMediaDurationMs(elapsed() * 1000)}
         <span class="text-white/60"> / </span>
-        {formatMediaDurationMs(Math.floor(state.duration) * 1000)}
+        {formatMediaDurationMs(total() * 1000)}
       </span>
     </Show>
   )
@@ -181,9 +182,15 @@ function ChromeTimeline(props: {
   expandHitArea?: boolean
 }) {
   const state = usePlayerState()
+  // Skip driving the hidden translucent scrubber while chrome is faded out, so
+  // only one VideoScrubber updates per animation frame.
+  const activeTime = () =>
+    props.variant === "translucent" && !state.chromeVisible
+      ? 0
+      : state.currentTime
   const scrubber = () => (
     <VideoScrubber
-      currentTime={state.currentTime}
+      currentTime={activeTime()}
       duration={state.duration}
       bufferedEnd={state.bufferedEnd}
       onSeek={props.onSeek}

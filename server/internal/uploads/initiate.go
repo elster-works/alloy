@@ -2,6 +2,7 @@ package uploads
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -206,6 +207,7 @@ func (s *Service) initiate(ctx context.Context, viewerID string, in *newClip, cl
 	// The ticket's expiry is whole seconds, as the wire promises.
 	expiresAt := time.Unix(time.Now().Unix()+int64(s.deps.Config.Limits().UploadTTLSec), 0)
 
+	var existingResult *InitiateResult
 	err = db.Tx(ctx, s.deps.Pool, func(tx pgx.Tx) error {
 		quota, err := storage.LockedQuotaState(ctx, tx, viewerID)
 		if err != nil {
@@ -215,6 +217,29 @@ func (s *Service) initiate(ctx context.Context, viewerID string, in *newClip, cl
 			return e
 		}
 		if err := insertInitiatedClip(ctx, tx, clipID, viewerID, in, gameName, expiresAt); err != nil {
+			// Idempotent retry: if the same user already initiated this
+			// clientClipId with identical size & content type and still has an
+			// open unexpired ticket, return that existing ticket instead of 409.
+			if httpErr, ok := errors.AsType[*httpx.Error](err); ok && httpErr.Code == "clip_id_conflict" && in.ClientClipID != "" {
+				var existingExpiry time.Time
+				var existingBytes int64
+				var existingType string
+				var usedAt *time.Time
+				qErr := tx.QueryRow(ctx, `
+					select t.expires_at, t.expected_bytes, t.content_type, t.used_at
+					from upload_ticket t
+					join clip c on c.id = t.target_id
+					where t.target_id = $1 and t.owner_id = $2 and c.status = 'pending'
+					limit 1`, clipID, viewerID).Scan(&existingExpiry, &existingBytes, &existingType, &usedAt)
+				if qErr == nil && usedAt == nil && existingExpiry.After(time.Now()) &&
+					existingBytes == in.SizeBytes && existingType == in.ContentType {
+					res := &InitiateResult{ClipID: clipID}
+					res.Ticket.ChunkSizeBytes = storage.UploadPartSize
+					res.Ticket.ExpiresAt = httpx.Time(existingExpiry)
+					existingResult = res
+					return nil
+				}
+			}
 			return err
 		}
 		if err := in.InsertRelations(ctx, tx, clipID, viewerID); err != nil {
@@ -232,6 +257,9 @@ func (s *Service) initiate(ctx context.Context, viewerID string, in *newClip, cl
 	if err != nil {
 		s.cleanupFailedInitiate(ctx, clipID, uploadKey)
 		return nil, err
+	}
+	if existingResult != nil {
+		return existingResult, nil
 	}
 	// The low-latency wake is coupled to a successful commit; the worker's
 	// reconciliation covers a wake lost to a crash.

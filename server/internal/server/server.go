@@ -142,6 +142,7 @@ func (a *App) build(ctx context.Context) error {
 	ips := httpx.NewClientIPResolver(e.TrustedProxies, a.scoped("server"))
 	secureCookies := e.Production || strings.HasPrefix(e.PublicServerURL, "https:")
 	a.Sessions = auth.NewSessions(pool, ips, secureCookies)
+	a.Sessions.EnableCache(15*time.Second, 4096)
 	rateLimits := auth.NewRateLimits(a.Sessions)
 
 	if a.Storage, err = storage.New(e.Storage, pool, a.scoped("storage")); err != nil {
@@ -307,6 +308,7 @@ func (a *App) build(ctx context.Context) error {
 		RateLimits: rateLimits,
 		Identity:   a.Identity,
 		Accounts:   a.Accounts,
+		Clips:      a.Clips,
 		Log:        a.scoped("accounts"),
 	}.Register(a.Router)
 	adminusersapi.API{

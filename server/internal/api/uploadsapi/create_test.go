@@ -124,7 +124,6 @@ func TestCreateClip(t *testing.T) {
 			"missing size":      {"contentType": "video/mp4", "title": "x"},
 			"zero size":         {"contentType": "video/mp4", "sizeBytes": 0, "title": "x"},
 			"bad type":          {"contentType": "video/webm", "sizeBytes": 1, "title": "x"},
-			"null description":  {"contentType": "video/mp4", "sizeBytes": 1, "title": "x", "description": nil},
 			"bad privacy":       {"contentType": "video/mp4", "sizeBytes": 1, "title": "x", "privacy": "secret"},
 			"bad mention":       {"contentType": "video/mp4", "sizeBytes": 1, "title": "x", "mentionedUserIds": []string{"nope"}},
 			"too many tags":     {"contentType": "video/mp4", "sizeBytes": 1, "title": "x", "tags": slices.Repeat([]string{"a"}, 11)},

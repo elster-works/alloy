@@ -3,6 +3,7 @@ import { createMemo, type Accessor } from "solid-js"
 
 import { api } from "@/api/client"
 import type {
+  BatchClipFailure,
   Clip,
   ClipPage,
   MediaFilter,
@@ -114,19 +115,31 @@ export function seedClipDetailInCache(row: Clip): void {
 }
 
 const warming = new Set<string>()
+const warmedAt = new Map<string, number>()
+const WARM_DETAIL_TTL_MS = 30_000
 
 /**
  * Seeds the detail cache from a list row and fetches the full clip in the
- * background, replacing the seed when it lands. Call on hover/focus of a
- * clip card.
+ * background, replacing the seed when it lands. Deduplicates repeated
+ * hover/focus/click events within WARM_DETAIL_TTL_MS.
  */
 export function warmClipDetailCache(row: Clip): void {
   seedClipDetailInCache(row)
+  const lastWarmed = warmedAt.get(row.id)
+  if (
+    lastWarmed !== undefined &&
+    Date.now() - lastWarmed < WARM_DETAIL_TTL_MS
+  ) {
+    return
+  }
   if (warming.has(row.id)) return
   warming.add(row.id)
   api
     .getClip({ path: { clipId: row.id } })
-    .then((fresh) => setQueryValue(getClip, [row.id], fresh))
+    .then((fresh) => {
+      warmedAt.set(row.id, Date.now())
+      setQueryValue(getClip, [row.id], fresh)
+    })
     .catch((cause: unknown) => {
       // The viewer's own read reports a real failure.
       clientLogger.warn(`[clips] Failed to warm clip ${row.id}.`, cause)
@@ -136,6 +149,7 @@ export function warmClipDetailCache(row: Clip): void {
 
 /** Shows a server-returned clip everywhere it is loaded. */
 function applyClipRow(row: Clip): void {
+  warmedAt.delete(row.id)
   clipListEdits.emit({ id: row.id, patch: row })
   if (hasQueryEntry(getClip, row.id)) setQueryValue(getClip, [row.id], row)
 }
@@ -246,6 +260,58 @@ export async function updateClip(
     revalidate(listingKeys)
   }
   return row
+}
+
+const BATCH_CLIP_LIMIT = 100
+
+/** Updates privacy, game, or tags across clips in chunked batch requests. */
+export async function batchUpdateClips(
+  clipIds: string[],
+  input: Pick<UpdateClipRequest, "privacy" | "gameId" | "tags">,
+) {
+  const updatedIds: string[] = []
+  const failed: BatchClipFailure[] = []
+  for (let i = 0; i < clipIds.length; i += BATCH_CLIP_LIMIT) {
+    const chunk = clipIds.slice(i, i + BATCH_CLIP_LIMIT)
+    const result = await api.batchUpdateClips({
+      body: { clipIds: chunk, ...input },
+    })
+    updatedIds.push(...result.updatedIds)
+    failed.push(...result.failed)
+  }
+  for (const id of updatedIds) {
+    warmedAt.delete(id)
+    if (input.privacy !== undefined) {
+      clipListEdits.emit({ id, patch: { privacy: input.privacy } })
+    }
+  }
+  if (updatedIds.length > 0) revalidate(listingKeys)
+  return { updatedIds, failed }
+}
+
+/** Deletes clips in chunked batch requests and refreshes storage/listings. */
+export async function batchDeleteClips(clipIds: string[]) {
+  const deletedIds: string[] = []
+  const failed: BatchClipFailure[] = []
+  for (let i = 0; i < clipIds.length; i += BATCH_CLIP_LIMIT) {
+    const chunk = clipIds.slice(i, i + BATCH_CLIP_LIMIT)
+    const result = await api.batchDeleteClips({ body: { clipIds: chunk } })
+    deletedIds.push(...result.deletedIds)
+    failed.push(...result.failed)
+  }
+  for (const id of deletedIds) {
+    warmedAt.delete(id)
+    clipListEdits.emit({ id, remove: true })
+  }
+  if (deletedIds.length > 0) {
+    revalidate([
+      getStorageUsage.key,
+      getUserProfile.key,
+      queryPrefix.games,
+      getFeedChips.key,
+    ])
+  }
+  return { deletedIds, failed }
 }
 
 function applyMediaChange(row: Clip): Clip {

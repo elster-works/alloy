@@ -89,22 +89,25 @@ func TestStatementsPerRead(t *testing.T) {
 			return len(c), err
 		}},
 		{"tag suggestions", 1, func() (int, error) {
-			s, err := svc.TagSuggestions(ctx, "a")
+			s, err := svc.TagSuggestions(ctx, "a", clips.MediaVideo)
 			return len(s), err
 		}},
 		{"tag clips", 1, func() (int, error) {
-			p, err := svc.TagClips(ctx, "ace", "", clips.SortTop, "", 50)
+			p, err := svc.TagClips(ctx, "ace", "", clips.MediaVideo, clips.SortTop, "", 50)
 			return len(p.Items), err
 		}},
 		{"tag games", 1, func() (int, error) {
-			g, err := svc.TagGames(ctx, "ace")
+			g, err := svc.TagGames(ctx, "ace", clips.MediaVideo)
 			return len(g.Items), err
 		}},
 		// Clips (here all four ranks, as three hits leave the page of eight
 		// short, then the page load), users and local games, plus the
 		// SteamGridDB matches with their counts.
 		{"search", 8, func() (int, error) {
-			r, err := svc.Search(ctx, "alpha", 8)
+			r, err := svc.Search(ctx, SearchOptions{
+				Query: "alpha", Media: clips.MediaVideo, Limit: 8,
+				WantClips: true, WantGames: true, WantUsers: true,
+			})
 			if err != nil {
 				return 0, err
 			}

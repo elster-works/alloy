@@ -26,15 +26,20 @@ var (
 	deviceVerifier = regexp.MustCompile(`^[A-Za-z0-9._~-]{43,128}$`)
 )
 
-// The client binds an ephemeral port on this exact address. Compare the
-// literal spelling, including the path, rather than normalizing a URL that
-// the browser and the server might parse differently.
+// The client binds an ephemeral port on loopback (IPv4 127.0.0.1 or IPv6 [::1]).
+// Compare the literal spelling, including the path, rather than normalizing a
+// URL that the browser and the server might parse differently.
 func deviceCallback(raw string) bool {
-	port, ok := strings.CutPrefix(raw, "http://127.0.0.1:")
-	if !ok {
+	var port string
+	switch {
+	case strings.HasPrefix(raw, "http://127.0.0.1:"):
+		port = strings.TrimPrefix(raw, "http://127.0.0.1:")
+	case strings.HasPrefix(raw, "http://[::1]:"):
+		port = strings.TrimPrefix(raw, "http://[::1]:")
+	default:
 		return false
 	}
-	port, ok = strings.CutSuffix(port, "/callback")
+	port, ok := strings.CutSuffix(port, "/callback")
 	if !ok || len(port) < 4 || len(port) > 5 || port[0] == '0' {
 		return false
 	}

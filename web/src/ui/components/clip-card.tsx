@@ -13,7 +13,9 @@ import { cn } from "@/ui/lib/utils"
 // it; the others use the list after it. Grid columns are 300-600 px wide from
 // md up and span the screen below; the compact row's thumbnail is 7rem.
 const GRID_THUMBNAIL_SIZES = "auto, (min-width: 768px) 480px, 100vw"
+const EAGER_GRID_THUMBNAIL_SIZES = "(min-width: 768px) 480px, 100vw"
 const COMPACT_THUMBNAIL_SIZES = "auto, 112px"
+const EAGER_COMPACT_THUMBNAIL_SIZES = "112px"
 
 /** The formatted view count and the number that picks its plural. */
 type ClipCardViews =
@@ -42,8 +44,12 @@ type ClipCardProps = ComponentProps<"article"> &
     /** Status shown over the thumbnail's top-left corner, such as "Unlisted". */
     thumbnailTag?: JSX.Element
     thumbnail?: string
+    /** Low-res thumbnail (`w=320`) used for blurred letterbox washes. */
+    thumbnailBlur?: string
     /** Resized copies of `thumbnail`. */
     thumbnailSrcSet?: string
+    /** Above-the-fold card: fetch eagerly at high priority. */
+    priority?: boolean
     thumbnailBlurHash?: string | null
     fallbackSeed?: string | number
     streamUrl?: string
@@ -199,10 +205,18 @@ function ClipCard(props: ClipCardProps) {
           fillBands={props.fillThumbnailBands}
           title={props.title}
           thumbnail={props.thumbnail}
+          blurThumbnail={props.thumbnailBlur}
           thumbnailSrcSet={props.thumbnailSrcSet}
           thumbnailSizes={
-            compact() ? COMPACT_THUMBNAIL_SIZES : GRID_THUMBNAIL_SIZES
+            compact()
+              ? props.priority
+                ? EAGER_COMPACT_THUMBNAIL_SIZES
+                : COMPACT_THUMBNAIL_SIZES
+              : props.priority
+                ? EAGER_GRID_THUMBNAIL_SIZES
+                : GRID_THUMBNAIL_SIZES
           }
+          priority={props.priority}
           thumbnailBlurHash={props.thumbnailBlurHash}
           fallbackSeed={props.fallbackSeed ?? props.game}
           streamUrl={props.streamUrl}

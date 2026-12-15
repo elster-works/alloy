@@ -4,7 +4,11 @@ import { createMemo, createSignal, For, Show, type Accessor } from "solid-js"
 import type { ClipPrivacy } from "@/api/schema.gen"
 import { t, tp } from "@/i18n"
 import { PRIVACY_BY_VALUE } from "@/lib/clip-fields"
-import { type ClipRow, deleteClip, updateClip } from "@/lib/clip-queries"
+import {
+  type ClipRow,
+  batchDeleteClips,
+  batchUpdateClips,
+} from "@/lib/clip-queries"
 import { Button } from "@/ui/components/button"
 import { ConfirmActionDialog } from "@/ui/components/confirm-action-dialog"
 import {
@@ -151,19 +155,30 @@ export function LibrarySelectionBar(props: {
   const [busy, setBusy] = createSignal(false)
   const count = () => props.selection.ids().size
 
-  // The API takes one clip at a time. Keep the selection on partial failure
-  // so the remaining visible clips can be retried.
+  // Keep the selection on partial failure so the remaining visible clips
+  // can be retried.
   const apply = async (action: ClipPrivacy | "delete") => {
+    const ids = Array.from(props.selection.ids())
+    if (ids.length === 0) return
     setBusy(true)
-    const requests = Array.from(props.selection.ids(), (id) =>
-      action === "delete"
-        ? deleteClip(id)
-        : updateClip(id, { privacy: action }),
-    )
-    const results = await Promise.allSettled(requests)
-    setBusy(false)
-    if (action === "delete") setConfirmOpen(false)
-    const failed = results.filter((r) => r.status === "rejected").length
+    let failed = 0
+    let succeeded = 0
+    try {
+      if (action === "delete") {
+        const result = await batchDeleteClips(ids)
+        succeeded = result.deletedIds.length
+        failed = result.failed.length
+      } else {
+        const result = await batchUpdateClips(ids, { privacy: action })
+        succeeded = result.updatedIds.length
+        failed = result.failed.length
+      }
+    } catch {
+      failed = ids.length
+    } finally {
+      setBusy(false)
+      if (action === "delete") setConfirmOpen(false)
+    }
     if (failed) {
       toast.error(
         action === "delete"
@@ -182,9 +197,9 @@ export function LibrarySelectionBar(props: {
     }
     toast.success(
       action === "delete"
-        ? tp(results.length, "{count} clip deleted", "{count} clips deleted")
+        ? tp(succeeded, "{count} clip deleted", "{count} clips deleted")
         : tp(
-            results.length,
+            succeeded,
             "{count} clip set to {visibility}",
             "{count} clips set to {visibility}",
             {

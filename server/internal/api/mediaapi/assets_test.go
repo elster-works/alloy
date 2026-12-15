@@ -39,7 +39,7 @@ func TestImageAssets(t *testing.T) {
 	}
 	header(t, res, "Content-Type", "image/webp")
 	header(t, res, "Content-Length", strconv.Itoa(len(body)))
-	header(t, res, "Cache-Control", "public, max-age=86400, immutable")
+	header(t, res, "Cache-Control", "public, max-age=31536000, immutable")
 	header(t, res, "ETag", etag)
 	header(t, res, "Last-Modified", info.ModTime.UTC().Format(http.TimeFormat))
 	noHeader(t, res, "Accept-Ranges")
@@ -50,7 +50,7 @@ func TestImageAssets(t *testing.T) {
 	for _, inm := range []string{etag, "W/" + etag, "*", `"x", ` + etag} {
 		res := expect(t, f.Client.Get("/api/v1/assets/users/"+userKey, "If-None-Match", inm), 304, "getUserAsset")
 		header(t, res, "ETag", etag)
-		header(t, res, "Cache-Control", "public, max-age=86400, immutable")
+		header(t, res, "Cache-Control", "public, max-age=31536000, immutable")
 		if res.Header.Get("Last-Modified") == "" {
 			t.Error("304 without Last-Modified")
 		}
@@ -63,7 +63,7 @@ func TestImageAssets(t *testing.T) {
 
 	res = expect(t, f.Client.Get("/api/v1/assets/games/"+gameKey), 200, "getGameAsset")
 	header(t, res, "Content-Type", "image/webp")
-	header(t, res, "Cache-Control", "public, max-age=86400, immutable")
+	header(t, res, "Cache-Control", "public, max-age=31536000, immutable")
 	gameETag := res.Header.Get("ETag")
 	expect(t, f.Client.Get("/api/v1/assets/games/"+gameKey, "If-None-Match", gameETag), 304, "getGameAsset")
 

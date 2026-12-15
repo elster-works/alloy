@@ -194,9 +194,7 @@ func (h *Web) serveShell(w http.ResponseWriter, r *http.Request) error {
 	if err := h.shell.render(buf, nonce, head, authConfig); err != nil {
 		return fmt.Errorf("public auth config: %w", err)
 	}
-	header.Set("Content-Length", strconv.Itoa(buf.Len()))
-	w.WriteHeader(http.StatusOK)
-	w.Write(buf.Bytes()) //nolint:errcheck // the client went away
+	httpx.WriteCompressed(w, r, http.StatusOK, htmlContentType, buf.Bytes())
 	if buf.Cap() <= maxPooledBuffer {
 		shellBuffers.Put(buf)
 	}

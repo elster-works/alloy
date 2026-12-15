@@ -288,16 +288,22 @@ func (s *Service) lookupIndexed(ctx context.Context, queries []string, viewerID 
 			})
 		}
 	},
-		`select `+RefColumns+`,
+		`with matched_games as (
+			select g.id from game g
+			where lower(g.name) = any($1) or g.name ilike any($2)
+			union
+			select distinct c.game_id from clip c
+			where c.game_id is not null and (lower(c.game) = any($1) or c.game ilike any($2))
+		 )
+		 select `+RefColumns+`,
 			coalesce(array_remove(array_agg(distinct c.game), null), array[]::text[]),
 			count(distinct c.id)::int,
 			count(distinct case when c.author_id = $3::uuid then c.id end)::int,
 			count(distinct cv.clip_id)::int
-		 from game g
+		 from matched_games mg
+		 join game g on g.id = mg.id
 		 left join clip c on c.game_id = g.id
 		 left join clip_view cv on cv.clip_id = c.id and cv.user_id = $3::uuid
-		 where lower(g.name) = any($1) or lower(c.game) = any($1)
-			or g.name ilike any($2) or c.game ilike any($2)
 		 group by g.id`,
 		exactKeys, patterns, viewer)
 	if err != nil {

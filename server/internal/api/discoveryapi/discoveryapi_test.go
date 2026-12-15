@@ -24,6 +24,8 @@ func TestListFeed(t *testing.T) {
 	equalIDs(t, "recent", get(""), w.b1, w.a1, w.a2, w.aNoGame)
 	equalIDs(t, "top", get("?sort=top"), w.a2, w.a1, w.b1, w.aNoGame)
 	equalIDs(t, "game", get("?filter=game&gameId="+w.alpha), w.b1, w.a1)
+	equalIDs(t, "gameSlug", get("?filter=game&gameSlug=alpha-strike"), w.b1, w.a1)
+	equalIDs(t, "uncategorisedSlug", get("?filter=game&gameSlug=uncategorised"), w.aNoGame)
 	equalIDs(t, "uncategorised", get("?filter=game&gameId="+games.UncategorisedID), w.aNoGame)
 	equalIDs(t, "game+author", get("?filter=game&gameId="+strings.ToUpper(w.alpha)+"&authorId="+w.alice.ID), w.a1)
 	equalIDs(t, "author ignored without game filter", get("?authorId="+w.alice.ID), w.b1, w.a1, w.a2, w.aNoGame)

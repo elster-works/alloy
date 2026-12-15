@@ -31,8 +31,9 @@ const (
 // observes either the run or the attachment and never neither.
 const clipReferenceSQL = `
 select
-	exists (select 1 from clip where lower(source_key) = lower($1)
-		or lower(waveform_key) = lower($1) or lower(cut_key) = lower($1))
+	exists (select 1 from clip where source_key is not null and lower(source_key) = lower($1))
+	or exists (select 1 from clip where waveform_key is not null and lower(waveform_key) = lower($1))
+	or exists (select 1 from clip where cut_key is not null and lower(cut_key) = lower($1))
 	or exists (select 1 from clip_rendition where lower(storage_key) = lower($1))
 	or exists (select 1 from upload_ticket where lower(storage_key) = lower($1)),
 	exists (select 1 from clip where id = $2::uuid and encode_run_id is not null
@@ -42,7 +43,7 @@ select
 // which is the key clip rows point at; the caller passes that key.
 const thumbnailReferenceSQL = `
 select
-	exists (select 1 from clip where lower(thumb_key) = lower($1)),
+	exists (select 1 from clip where thumb_key is not null and lower(thumb_key) = lower($1)),
 	exists (select 1 from clip where id = $2::uuid and encode_run_id is not null
 		and ($3::text is null or encode_run_id::text <> $3))`
 
@@ -50,14 +51,12 @@ select
 // compared exactly; a substring or pattern match could hit external URLs.
 const assetReferenceSQL = `
 select
-	exists (select 1 from "user"
-		where lower(split_part(coalesce(image, ''), '?', 1)) = lower($1)
-			or lower(split_part(coalesce(banner, ''), '?', 1)) = lower($1))
-	or exists (select 1 from game
-		where lower(split_part(coalesce(hero_url, ''), '?', 1)) = lower($2)
-			or lower(split_part(coalesce(grid_url, ''), '?', 1)) = lower($2)
-			or lower(split_part(coalesce(logo_url, ''), '?', 1)) = lower($2)
-			or lower(split_part(coalesce(icon_url, ''), '?', 1)) = lower($2))`
+	exists (select 1 from "user" where image is not null and lower(split_part(coalesce(image, ''), '?', 1)) = lower($1))
+	or exists (select 1 from "user" where banner is not null and lower(split_part(coalesce(banner, ''), '?', 1)) = lower($1))
+	or exists (select 1 from game where hero_url is not null and lower(split_part(coalesce(hero_url, ''), '?', 1)) = lower($2))
+	or exists (select 1 from game where grid_url is not null and lower(split_part(coalesce(grid_url, ''), '?', 1)) = lower($2))
+	or exists (select 1 from game where logo_url is not null and lower(split_part(coalesce(logo_url, ''), '?', 1)) = lower($2))
+	or exists (select 1 from game where icon_url is not null and lower(split_part(coalesce(icon_url, ''), '?', 1)) = lower($2))`
 
 // checkReference looks up what still owns an object before it is deleted.
 // Enqueueing and removing the last reference share a transaction, so a row

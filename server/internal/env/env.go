@@ -175,7 +175,7 @@ func Parse(lookup func(string) (string, bool)) (*Env, error) {
 	}
 
 	e.LogJSON = p.text("LOG_FORMAT", "") == "json"
-	e.DBPoolMax = p.integer("ALLOY_DB_POOL_MAX", 10, 1, 1000)
+	e.DBPoolMax = p.integer("ALLOY_DB_POOL_MAX", 25, 1, 1000)
 
 	if len(p.problems) > 0 {
 		return nil, errors.New("invalid environment:\n  " + strings.Join(p.problems, "\n  "))

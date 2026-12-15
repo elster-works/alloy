@@ -102,13 +102,11 @@ set
 from candidate
 where c.id = candidate.id` + claimReturningSQL
 
-// The reconciliation claim creates a background request for a ready video
-// whose media lags the current generation, lacks a thumbnail, or whose cut
-// does not match its trim, unless that encode already failed in this
-// generation. The guard covers the thumbnail branch too: without it a
-// quarantined clip without a thumbnail is claimed and settled again on
-// every pass, rewriting its row in a loop without doing any media work.
-const claimReconciliationSQL = `
+// Reconciliation is split into three independently indexed probes (generation
+// lag, missing thumbnail, and trim/cut mismatch) so idle sweeps stay O(1)
+// index probes instead of scanning every ready clip with an OR predicate.
+func claimReconciliationQuery(predicate string) string {
+	return `
 with candidate as (
 	select c.id
 	from clip c
@@ -118,11 +116,7 @@ with candidate as (
 		and not (c.id = any($4::uuid[]))
 		and (` + leaseAvailableSQL + `)
 		and c.encode_failed_generation is distinct from $3::int
-		and (
-			c.encode_generation <> $3::int
-			or (c.thumb_key is null and c.thumb_failed_at is null)
-			or (c.trim_start_ms is not null and c.trim_end_ms is not null) <> (c.cut_key is not null)
-		)
+		and (` + predicate + `)
 	order by c.encode_generation asc, c.id asc
 	limit 1
 	for update skip locked
@@ -142,6 +136,16 @@ set
 	updated_at = now()
 from candidate
 where c.id = candidate.id` + claimReturningSQL
+}
+
+var claimReconciliationQueries = [3]string{
+	// Generation lag (< or > lets B-tree range scan clip_encode_generation_claim_idx).
+	claimReconciliationQuery(`c.encode_generation < $3::int or c.encode_generation > $3::int`),
+	// Missing thumbnail (backed by clip_thumbnail_sweep_idx).
+	claimReconciliationQuery(`c.thumb_key is null and c.thumb_failed_at is null`),
+	// Trim/cut mismatch (backed by clip_trim_cut_mismatch_idx).
+	claimReconciliationQuery(`(c.trim_start_ms is not null and c.trim_end_ms is not null) <> (c.cut_key is not null)`),
+}
 
 // claimClipMedia claims the next clip to process: an explicit request
 // first, then reconciliation against generation. excluded clips (running
@@ -153,18 +157,22 @@ func claimClipMedia(ctx context.Context, q db.Querier, generation Generation, ex
 	}
 	claim := &Claim{RunID: httpx.NewUUID(), TargetGeneration: generation.Generation}
 	err := claim.scan(q.QueryRow(ctx, claimExplicitSQL, claim.RunID, excluded))
-	if db.IsNoRows(err) {
-		err = claim.scan(q.QueryRow(ctx, claimReconciliationSQL, claim.RunID, httpx.NewUUID(), generation.Generation, excluded))
-		if db.IsNoRows(err) {
-			return nil, nil
-		}
-		if err != nil {
-			return nil, fmt.Errorf("claim clip media reconciliation: %w", err)
-		}
-	} else if err != nil {
+	if err == nil {
+		return claim, nil
+	}
+	if !db.IsNoRows(err) {
 		return nil, fmt.Errorf("claim clip media: %w", err)
 	}
-	return claim, nil
+	for _, query := range claimReconciliationQueries {
+		err = claim.scan(q.QueryRow(ctx, query, claim.RunID, httpx.NewUUID(), generation.Generation, excluded))
+		if err == nil {
+			return claim, nil
+		}
+		if !db.IsNoRows(err) {
+			return nil, fmt.Errorf("claim clip media reconciliation: %w", err)
+		}
+	}
+	return nil, nil
 }
 
 func (c *Claim) scan(row pgx.Row) error {

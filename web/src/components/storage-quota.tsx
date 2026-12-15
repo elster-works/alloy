@@ -3,6 +3,7 @@ import { createMemo, Errored, Loading, onSettled, Show } from "solid-js"
 
 import type { StorageUsage } from "@/api/schema.gen"
 import { t } from "@/i18n"
+import { hasQueryEntry } from "@/lib/clip-query-cache"
 import { formatBytes } from "@/lib/storage-format"
 import { getStorageUsage } from "@/lib/user-queries"
 import { Progress } from "@/ui/components/progress"
@@ -33,9 +34,12 @@ export function storageMeter(usedBytes: number, quotaBytes: number | null) {
 type QuotaProps = { compact?: boolean; class?: string }
 
 export function StorageQuota(props: QuotaProps) {
-  // Reopening the account menu should reflect recent uploads and deletes.
+  // Reopening the account menu should reflect recent uploads and deletes,
+  // without double-fetching on a cold cache.
   onSettled(() => {
-    if (props.compact) return revalidate(getStorageUsage.key)
+    if (props.compact && hasQueryEntry(getStorageUsage)) {
+      void revalidate(getStorageUsage.key)
+    }
   })
   const usage = createMemo(() => getStorageUsage())
   const view = (value: StorageUsage | null) => (

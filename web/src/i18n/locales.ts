@@ -1,12 +1,21 @@
 import { fieldValues } from "../lib/field-values"
-import { DE_MESSAGES } from "./catalogs/de"
+import type { TranslationCatalog } from "./catalogs/catalog"
 
 export type { TranslationCatalog } from "./catalogs/catalog"
 
 /** Add a locale here to include it in detection, settings, and validation. */
 export const LOCALES = {
-  en: { label: "English", languageTag: "en-US", messages: {} },
-  de: { label: "Deutsch", languageTag: "de-DE", messages: DE_MESSAGES },
+  en: {
+    label: "English",
+    languageTag: "en-US",
+    load: async (): Promise<TranslationCatalog> => ({}),
+  },
+  de: {
+    label: "Deutsch",
+    languageTag: "de-DE",
+    load: async (): Promise<TranslationCatalog> =>
+      (await import("./catalogs/de")).DE_MESSAGES,
+  },
 }
 
 export type Locale = keyof typeof LOCALES

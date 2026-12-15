@@ -8,7 +8,7 @@ import { runnerImport } from "vite"
 
 const root = join(import.meta.dirname, "../..")
 // The catalogs are app modules (extensionless imports), so Vite loads them.
-const { LOCALES, SUPPORTED_LOCALES } = (
+const { SUPPORTED_LOCALES } = (
   await runnerImport<typeof import("../src/i18n/locales")>(
     join(root, "web/src/i18n/locales.ts"),
     { configFile: false },
@@ -54,7 +54,16 @@ for (const file of sources) {
 
 let missing = 0
 for (const locale of SUPPORTED_LOCALES.filter((locale) => locale !== "en")) {
-  const { messages } = LOCALES[locale]
+  const mod = (
+    await runnerImport<Record<string, Record<string, string>>>(
+      join(root, "web/src/i18n/catalogs", locale, "index.ts"),
+      { configFile: false },
+    )
+  ).module
+  const messages = mod.default ?? Object.values(mod)[0]
+  if (!messages) {
+    throw new Error(`Catalog module for locale "${locale}" has no export`)
+  }
   for (const [key, file] of keys) {
     if (Object.hasOwn(messages, key)) continue
     missing++

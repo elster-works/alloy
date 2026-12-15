@@ -1,9 +1,8 @@
 import { useLocation } from "@solidjs/router"
 import type { JSX } from "@solidjs/web"
-import { createEffect, createSignal, Show } from "solid-js"
+import { createEffect, createSignal, lazy, Loading, Show } from "solid-js"
 
 import { HeaderSearch } from "@/components/search/header-search"
-import { UploadCenter } from "@/components/upload/upload-center"
 import { t } from "@/i18n"
 import { hasDesktopSlot } from "@/lib/desktop"
 import { AlloyLogo } from "@/ui/components/alloy-logo"
@@ -22,6 +21,12 @@ import { ChevronLeftIcon, ChevronRightIcon } from "@/ui/icons"
 
 import { DesktopReplacement } from "./desktop-replacement"
 import { UserMenu } from "./user-menu"
+
+const UploadCenter = lazy(() =>
+  import("@/components/upload/upload-center").then((m) => ({
+    default: m.UploadCenter,
+  })),
+)
 
 /**
  * `uploads` adds the Upload button and the upload activity center; the shell
@@ -71,7 +76,9 @@ export function HomeHeader(props: { uploads?: boolean }) {
       <AppHeaderActions class={["h-full gap-2", { "md:pr-0": controls }]}>
         <Show when={props.uploads}>
           <div class="hidden items-center md:flex">
-            <UploadCenter />
+            <Loading fallback={null}>
+              <UploadCenter />
+            </Loading>
           </div>
         </Show>
         {/* Wide layouts keep the account menu at the foot of the sidebar. */}

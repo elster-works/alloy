@@ -227,13 +227,9 @@ func requiredTrimmed(v *httpx.Validator, path string, field httpx.Optional[strin
 }
 
 // optionalTrimmed reads an optional trimmed string of at most max
-// characters; absent is "".
+// characters; absent or explicit null is "".
 func optionalTrimmed(v *httpx.Validator, path string, field httpx.Optional[string], max int) string {
-	if !field.Set {
-		return ""
-	}
-	if field.Null {
-		v.Add(path, "Expected string")
+	if !field.Set || field.Null {
 		return ""
 	}
 	value := strings.TrimSpace(field.Value)
