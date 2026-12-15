@@ -143,6 +143,7 @@ export const MEDIA_MESSAGES = {
   "Next library item": "Nächstes Bibliothekselement",
   "Next month": "Nächster Monat",
   "Next slide": "Nächste Folie",
+  "No audio track": "Keine Audiospur",
   "No captures here": "Keine Aufnahmen hier",
   "No clips for {game} yet": "Noch keine Clips für {game}",
   "No clips in this game yet": "Noch keine Clips in diesem Spiel",

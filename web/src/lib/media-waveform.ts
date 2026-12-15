@@ -1,5 +1,8 @@
 import { createEffect, createMemo, createSignal, type Accessor } from "solid-js"
 
+import type { Clip } from "@/api/schema.gen"
+import { t } from "@/i18n"
+
 import { createMediaCache } from "./media-cache"
 
 /** Number of min/max samples kept for one source. */
@@ -24,7 +27,48 @@ const DECODE_SAMPLE_RATES = [8_000, 22_050, 44_100]
 const SAMPLE_POINTS_PER_PEAK = 16
 const NORMALIZATION_PERCENTILE = 0.98
 
-export type MediaWaveformStatus = "loading" | "ready" | "empty" | "error"
+export type MediaWaveformStatus =
+  | "loading"
+  | "ready"
+  | "no-audio"
+  | "empty"
+  | "error"
+
+export type ClipAudioMetadata = Pick<
+  Clip,
+  "mediaKind" | "waveformVersion" | "sourceVideoCodec" | "sourceAudioCodec"
+>
+
+/**
+ * Whether probed server metadata confirms a video clip has no audio stream.
+ * `sourceVideoCodec` is only populated after the source is probed, so requiring
+ * it avoids treating unprobed clips or missing waveform assets as silent.
+ */
+export function clipHasNoAudioTrack(clip: ClipAudioMetadata): boolean {
+  return (
+    clip.mediaKind === "video" &&
+    clip.waveformVersion === null &&
+    Boolean(clip.sourceVideoCodec) &&
+    !clip.sourceAudioCodec
+  )
+}
+
+/** Label shown over the waveform lane when no peaks are rendered. */
+export function waveformStatusLabel(
+  status: MediaWaveformStatus,
+): string | null {
+  switch (status) {
+    case "ready":
+      return null
+    case "loading":
+      return t("Loading…")
+    case "no-audio":
+      return t("No audio track")
+    case "empty":
+    case "error":
+      return t("Unavailable")
+  }
+}
 
 interface MediaWaveformData {
   peaks: Float32Array
@@ -65,6 +109,7 @@ export function useMediaWaveform(
   media: Accessor<WaveformSource | null>,
   cacheKey: Accessor<string | null>,
   durationHintMs: Accessor<number> = () => 0,
+  noAudio: Accessor<boolean> = () => false,
 ): Accessor<MediaWaveformState> {
   const request = createMemo<WaveformRequest | null>(
     () => {
@@ -87,8 +132,13 @@ export function useMediaWaveform(
   return createMemo(() => {
     const hintMs = durationHintMs()
     const current = request()
-    if (!current)
-      return { ...EMPTY_WAVEFORM_DATA, durationMs: hintMs, status: "empty" }
+    if (!current) {
+      return {
+        ...EMPTY_WAVEFORM_DATA,
+        durationMs: hintMs,
+        status: noAudio() ? "no-audio" : "empty",
+      }
+    }
     const settled = outcome()
     const result = settled?.key === current.key ? settled.data : undefined
     const data = finishedWaveforms.get(current.key) ?? result
@@ -102,7 +152,7 @@ export function useMediaWaveform(
     return {
       ...data,
       durationMs: data.durationMs > 0 || hintMs <= 0 ? data.durationMs : hintMs,
-      status: data.hasAudio ? "ready" : "empty",
+      status: data.hasAudio ? "ready" : "no-audio",
     }
   })
 }
