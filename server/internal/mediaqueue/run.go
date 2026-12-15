@@ -80,7 +80,10 @@ func (q *Queue) runPipeline(ctx context.Context, claim *Claim, settings media.Se
 	}
 	sourceFPS := media.PersistedSourceFPS(probe.FPS)
 	facts := media.FingerprintFacts{Height: probe.Height, SourceFPS: sourceFPS, TrimStartMs: row.TrimStartMs, TrimEndMs: row.TrimEndMs}
-	ladder := media.ExpectedLadder(settings, facts)
+	var ladder []media.LadderStep
+	if !claim.DeferRenditions {
+		ladder = media.ExpectedLadder(settings, facts)
+	}
 
 	writer := &progressWriter{
 		commit:      func(pct int) (bool, error) { return q.commitProgress(ctx, claim, pct) },
@@ -167,9 +170,9 @@ func (q *Queue) runPipeline(ctx context.Context, claim *Claim, settings media.Se
 	if err := abortUnless(q.commitThumb(ctx, claim, thumb)); err != nil {
 		return err
 	}
-	// A reprocess run keeps the old renditions until the ready commit swaps
-	// them.
-	if row.SourceKey == nil {
+	// A source-only draft can become ready and release its edit lock in
+	// the same commit. There is no ladder to wait for.
+	if row.SourceKey == nil && !claim.DeferRenditions {
 		if err := abortUnless(q.commitPlayable(ctx, claim)); err != nil {
 			return err
 		}
@@ -189,7 +192,7 @@ func (q *Queue) runPipeline(ctx context.Context, claim *Claim, settings media.Se
 	if err := abortUnless(q.commitStage(ctx, claim, "finalizing", nil)); err != nil {
 		return err
 	}
-	ready := &readyPatch{sourcePatch: *source, thumbPatch: *thumb, EncodeFingerprint: media.EncodeFingerprint(settings, facts)}
+	ready := &readyPatch{sourcePatch: *source, thumbPatch: *thumb, EncodeFingerprint: claim.fingerprint(settings, facts)}
 	if err := abortUnless(q.commitClipMediaReady(ctx, claim, ready, renditions)); err != nil {
 		return err
 	}

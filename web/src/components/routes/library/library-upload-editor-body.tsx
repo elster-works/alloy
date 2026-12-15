@@ -43,6 +43,7 @@ import {
   CircleAlertIcon,
   CopyIcon,
   Link2Icon,
+  LockIcon,
   UploadIcon,
 } from "@/ui/icons"
 
@@ -225,6 +226,10 @@ export function UploadEditorBody(props: UploadEditorBodyProps) {
                       <DropdownMenuItem onSelect={() => publish("unlisted")}>
                         <Link2Icon class="size-4" />
                         {t("Create Link")}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => publish("private")}>
+                        <LockIcon class="size-4" />
+                        {t("Save as draft")}
                       </DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>

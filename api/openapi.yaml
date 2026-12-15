@@ -4119,7 +4119,11 @@ paths:
         written, the full JPEG is served in its place, under the JPEG's own
         ETag, so the variant replaces it once made.
 
-        `404` when the clip has no thumbnail (Clip `thumbVersion` is null),
+        For a pending clip with an upload preview, the owner and admins can
+        retrieve that temporary JPEG at any requested width. The queue supplies
+        its version independently of the permanent poster.
+
+        `404` when the clip has neither an upload preview nor a thumbnail,
         which happens when the pipeline found no usable frame. The UI then
         shows a placeholder.
 
@@ -8242,6 +8246,14 @@ components:
       type: object
       required: [contentType, sizeBytes, title]
       properties:
+        previewJpeg:
+          type: string
+          maxLength: 32768
+          description: |
+            Optional base64-encoded JPEG for the pending upload queue, at most
+            24 KiB decoded and 320 pixels on either axis. Available only through
+            the protected thumbnail route until the upload is completed.
+            Ignored for reused tickets. Does not select a permanent poster.
         clientClipId:
           type: string
           format: uuid
@@ -8250,6 +8262,14 @@ components:
             row before the server answers. Lowercased by the server. If a
             clip with this id already exists (anyone's), the call fails with
             `409 clip_id_conflict`. Omitted: the server generates the id.
+        deferRenditions:
+          type: boolean
+          description: |
+            Set to true for an untrimmed private video to prepare the original,
+            poster and audio waveform now and encode quality tiers on the first
+            trim or change to public or unlisted. Other media and visibility
+            settings reject true. Omit for normal processing.
+            Uploads with the upload_draft scope always defer eligible videos.
         dedupKey:
           type: string
           minLength: 1
@@ -8829,7 +8849,7 @@ components:
           type: [string, "null"]
         hasThumb:
           type: boolean
-          description: Whether the clip has a thumbnail.
+          description: Whether the clip has a thumbnail or temporary upload preview.
         thumbVersion:
           type: [string, "null"]
           pattern: "^[0-9a-f]{16}$"

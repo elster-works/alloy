@@ -35,6 +35,10 @@ export function reserveUpload(
       description: payload.description ?? undefined,
       gameId: payload.gameId,
       privacy: payload.privacy,
+      deferRenditions:
+        payload.privacy === "private" && !image && payload.trimStartMs == null
+          ? true
+          : undefined,
       mentionedUserIds:
         payload.mentionedUserIds.length > 0
           ? payload.mentionedUserIds

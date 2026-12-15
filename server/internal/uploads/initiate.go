@@ -1,9 +1,12 @@
 package uploads
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"image/jpeg"
 	"net/http"
 	"regexp"
 	"strings"
@@ -30,8 +33,10 @@ var dedupKeyPattern = regexp.MustCompile(`^[A-Za-z0-9._:/-]{1,128}$`)
 // InitiateRequest names the fields directly so JSON type errors report
 // wire paths like "title" rather than an embedded Go struct name.
 type InitiateRequest struct {
+	PreviewJPEG      httpx.Optional[string]   `json:"previewJpeg"`
 	ClientClipID     httpx.Optional[string]   `json:"clientClipId"`
 	DedupKey         httpx.Optional[string]   `json:"dedupKey"`
+	DeferRenditions  httpx.Optional[bool]     `json:"deferRenditions"`
 	ContentType      httpx.Optional[string]   `json:"contentType"`
 	SizeBytes        httpx.Optional[int64]    `json:"sizeBytes"`
 	Title            httpx.Optional[string]   `json:"title"`
@@ -51,17 +56,20 @@ type InitiateRequest struct {
 type InitiateOptions struct {
 	// PrivateOnly enforces private-draft uploads for upload_draft tokens:
 	// omitted privacy defaults to private and any other value is rejected.
+	// Untrimmed videos stay source-only until the first trim or share.
 	PrivateOnly bool
 }
 
 // newClip is a validated createClip body.
 type newClip struct {
+	PreviewJPEG []byte
 	// ClientClipID is the lowercased client id, or "" for a server id.
-	ClientClipID string
-	DedupKey     string
-	ContentType  string
-	MediaKind    string
-	SizeBytes    int64
+	ClientClipID    string
+	DedupKey        string
+	DeferRenditions bool
+	ContentType     string
+	MediaKind       string
+	SizeBytes       int64
 	clips.Metadata
 	Width       *int64
 	Height      *int64
@@ -70,10 +78,40 @@ type newClip struct {
 	TrimEndMs   *int64
 }
 
+// Only retain pixels. Limit dimensions before decoding and strip metadata
+// and any trailing bytes before this image can be served to a browser.
+func uploadPreview(encoded string) []byte {
+	const limit = 24 * 1024
+	if len(encoded) > base64.StdEncoding.EncodedLen(limit) {
+		return nil
+	}
+	raw, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return nil
+	}
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(raw))
+	if err != nil || cfg.Width < 1 || cfg.Height < 1 || cfg.Width > 320 || cfg.Height > 320 {
+		return nil
+	}
+	img, err := jpeg.Decode(bytes.NewReader(raw))
+	if err != nil {
+		return nil
+	}
+	var b bytes.Buffer
+	if jpeg.Encode(&b, img, nil) != nil || b.Len() > limit {
+		return nil
+	}
+	return b.Bytes()
+}
+
 // Check screenshot limits and trims only after all fields are valid.
 func (r *InitiateRequest) validate(limits config.UploadLimits, opts InitiateOptions) (*newClip, error) {
 	v := httpx.NewValidator("request body")
 	out := &newClip{MediaKind: clips.MediaVideo}
+	if r.PreviewJPEG.Set {
+		out.PreviewJPEG = uploadPreview(r.PreviewJPEG.Value)
+		v.Check(out.PreviewJPEG != nil, "previewJpeg", "Expected a base64 JPEG up to 320 × 320 pixels and 24 KiB")
+	}
 	if r.ClientClipID.Set && v.Check(!r.ClientClipID.Null && httpx.IsUUID(r.ClientClipID.Value), "clientClipId", "Expected a UUID") {
 		out.ClientClipID = strings.ToLower(r.ClientClipID.Value)
 	}
@@ -147,6 +185,14 @@ func (r *InitiateRequest) validate(limits config.UploadLimits, opts InitiateOpti
 		}
 	}
 	refineInitiate(v, out, limits)
+	eligible := out.MediaKind == clips.MediaVideo && out.TrimStartMs == nil &&
+		out.Privacy != nil && *out.Privacy == clips.PrivacyPrivate
+	if r.DeferRenditions.Null {
+		v.Add("deferRenditions", "Expected boolean")
+	} else if r.DeferRenditions.Value && !eligible {
+		v.Add("deferRenditions", "Only untrimmed private videos can defer renditions")
+	}
+	out.DeferRenditions = eligible && (opts.PrivateOnly || r.DeferRenditions.Value)
 	if err := v.Err(); err != nil {
 		return nil, err
 	}
@@ -407,7 +453,7 @@ func (s *Service) initiate(ctx context.Context, viewerID string, in *newClip, cl
 			ContentType:   in.ContentType,
 			ExpectedBytes: in.SizeBytes,
 			ExpiresAt:     expiresAt,
-		})
+		}, in.PreviewJPEG)
 	})
 	if err != nil {
 		// Idempotent retry: if the same user already initiated this
@@ -469,14 +515,14 @@ func insertInitiatedClip(ctx context.Context, tx pgx.Tx, clipID, viewerID string
 		`insert into clip (id, media_kind, author_id, title, description, game, game_id, privacy,
 			source_content_type, source_size_bytes, width, height, duration_ms,
 			trim_start_ms, trim_end_ms, status, upload_cleanup_at,
-			upload_dedup_key, upload_dedup_content_type, upload_dedup_size_bytes)
-		 values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, 'pending', $16, $17, $18, $19)`,
+			upload_dedup_key, upload_dedup_content_type, upload_dedup_size_bytes, defer_renditions)
+		 values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, 'pending', $16, $17, $18, $19, $20)`,
 		clipID, in.MediaKind, viewerID, in.Title, in.Description, gameName, in.GameID, in.Privacy,
 		// Client-probed hints keep the placeholder's media shape while
 		// processing; processing overwrites them.
 		in.ContentType, in.SizeBytes, in.Width, in.Height, in.DurationMs,
 		in.TrimStartMs, in.TrimEndMs, expiresAt,
-		dedupKey, dedupContentType, dedupSizeBytes,
+		dedupKey, dedupContentType, dedupSizeBytes, in.DeferRenditions,
 	)
 	if err != nil {
 		var pgErr *pgconn.PgError

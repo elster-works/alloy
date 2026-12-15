@@ -3,6 +3,9 @@ package uploadsapi
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
+	"image"
+	"image/jpeg"
 	"net/http"
 	"slices"
 	"strings"
@@ -10,6 +13,7 @@ import (
 	"time"
 
 	"github.com/zekurio/alloy/server/internal/auth"
+	"github.com/zekurio/alloy/server/internal/clips"
 	"github.com/zekurio/alloy/server/internal/spectest"
 	"github.com/zekurio/alloy/server/internal/storage"
 	"github.com/zekurio/alloy/server/internal/testutil"
@@ -171,6 +175,35 @@ func TestCreateClip(t *testing.T) {
 	})
 }
 
+func TestWebDraft(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	_, c := f.NewUser(testutil.UserOptions{})
+	body := videoBody(10)
+	body["privacy"] = "private"
+	body["deferRenditions"] = true
+	id := createOK(t, c, body)
+	if !testutil.Value[bool](t, f.Pool, `select defer_renditions and privacy = 'private' from clip where id = $1`, id) {
+		t.Fatal("web draft was not staged privately")
+	}
+
+	for _, invalid := range []createBody{
+		{"privacy": "public"},
+		{"privacy": "unlisted"},
+		{"contentType": "image/png"},
+		{"trimStartMs": 100, "trimEndMs": 1500},
+		{"deferRenditions": nil},
+	} {
+		request := videoBody(10)
+		request["privacy"] = "private"
+		request["deferRenditions"] = true
+		for field, value := range invalid {
+			request[field] = value
+		}
+		spectest.Check(t, create(t, c, request).Expect(t, http.StatusBadRequest), "createClip")
+	}
+}
+
 func TestCreateClipQuota(t *testing.T) {
 	t.Parallel()
 	f := setup(t)
@@ -269,6 +302,9 @@ func TestCreateClipDedupAndResume(t *testing.T) {
 
 	var first createResp
 	spectest.Check(t, create(t, c, body).Expect(t, http.StatusCreated), "createClip").JSON(t, &first)
+	if testutil.Value[bool](t, f.Pool, `select defer_renditions from clip where id = $1`, first.ClipID) {
+		t.Fatal("private web upload deferred renditions")
+	}
 	if first.Status != "pending" || first.Ticket == nil || len(first.Ticket.UploadedParts) != 0 {
 		t.Fatalf("unexpected fresh create: %+v", first)
 	}
@@ -390,6 +426,20 @@ func TestUploadDraftDeviceToken(t *testing.T) {
 		t.Fatalf("privacy = %q, want private", got)
 	}
 
+	if !testutil.Value[bool](t, f.Pool, `select defer_renditions from clip where id = $1`, created.ClipID) {
+		t.Fatal("device draft did not defer renditions")
+	}
+
+	for _, body := range []createBody{
+		{"contentType": "video/mp4", "sizeBytes": 10, "title": "Cut", "trimStartMs": 100, "trimEndMs": 1500},
+		{"contentType": "image/png", "sizeBytes": 10, "title": "Screenshot"},
+	} {
+		id := createOK(t, &device, body)
+		if testutil.Value[bool](t, f.Pool, `select defer_renditions from clip where id = $1`, id) {
+			t.Fatalf("unexpected deferral for %v", body)
+		}
+	}
+
 	device.Do("PUT", "/api/v1/clips/"+created.ClipID+"/upload/parts/1", bytes.NewReader(bytes.Repeat([]byte{1}, 10)), "Content-Type", "application/octet-stream").Expect(t, http.StatusNoContent)
 	device.Do("GET", "/api/v1/clips/"+created.ClipID+"/upload", nil).Expect(t, http.StatusOK)
 	device.Do("POST", "/api/v1/clips/"+created.ClipID+"/upload/complete", nil).Expect(t, http.StatusNoContent)
@@ -406,4 +456,38 @@ func TestUploadDraftDeviceToken(t *testing.T) {
 
 	// Non-upload-draft route is rejected.
 	device.Do("POST", "/api/v1/clips/"+created.ClipID+"/poster", map[string]any{"timeMs": 0}).Expect(t, http.StatusUnauthorized)
+}
+
+func TestPendingUploadPreview(t *testing.T) {
+	f := setup(t)
+	_, c := f.NewUser(testutil.UserOptions{})
+	body := videoBody(3)
+	encode := func(width int) string {
+		var b bytes.Buffer
+		testutil.NoError(t, jpeg.Encode(&b, image.NewGray(image.Rect(0, 0, width, 90)), nil))
+		b.WriteString("discard this metadata")
+		return base64.StdEncoding.EncodeToString(b.Bytes())
+	}
+	for _, bad := range []string{"not jpeg", encode(321), strings.Repeat("x", 32769)} {
+		body["previewJpeg"] = bad
+		create(t, c, body).Expect(t, 400)
+	}
+	body["previewJpeg"] = encode(160)
+	id := createOK(t, c, body)
+	preview := testutil.Value[[]byte](t, f.Pool, "select preview_jpeg from upload_ticket where target_id=$1", id)
+	if bytes.Contains(preview, []byte("discard")) {
+		t.Fatal("untrusted trailer retained")
+	}
+	_, err := jpeg.Decode(bytes.NewReader(preview))
+	testutil.NoError(t, err)
+	row, err := clips.QueueClipByID(t.Context(), f.Pool, id)
+	testutil.NoError(t, err)
+	if !row.HasThumb || row.ThumbVersion == nil {
+		t.Fatal("missing queue preview")
+	}
+	putPart(c, id, 1, []byte("abc")).Expect(t, 204)
+	c.Do("POST", "/api/v1/clips/"+id+"/upload/complete", nil).Expect(t, 204)
+	if f.Count("select count(*) from upload_ticket where preview_jpeg is not null") != 0 {
+		t.Fatal("temporary preview retained")
+	}
 }

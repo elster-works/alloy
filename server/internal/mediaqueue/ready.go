@@ -81,9 +81,9 @@ func (q *Queue) commitReadyTx(ctx context.Context, tx pgx.Tx, claim *Claim, patc
 
 	var keys []string
 	var reserved int64
-	var firstEncode bool
-	err := tx.QueryRow(ctx, `select `+assetKeysSQL+`, coalesce(source_size_bytes,0), encode_fingerprint is null
-		from clip where id = $1 and encode_run_id = $2 for update`, clipID, runID).Scan(&keys, &reserved, &firstEncode)
+	var previousFingerprint *string
+	err := tx.QueryRow(ctx, `select `+assetKeysSQL+`, coalesce(source_size_bytes,0), encode_fingerprint
+		from clip where id = $1 and encode_run_id = $2 for update`, clipID, runID).Scan(&keys, &reserved, &previousFingerprint)
 	if db.IsNoRows(err) {
 		return readyResult{}, nil
 	}
@@ -130,11 +130,10 @@ func (q *Queue) commitReadyTx(ctx context.Context, tx pgx.Tx, claim *Claim, patc
 	}
 
 	result := readyResult{committed: true, queuedDeletions: len(intents) + staged}
-	// A publish moment is the commit that first makes the clip
-	// announceable. The fingerprint is written only here and never cleared,
-	// so a null read under the lock means no encode has completed before.
-	// Re-encodes and backfills therefore leave the ledger as it is.
-	if firstEncode && q.webhooks != nil {
+	// Source-only drafts have no social preview. Their first full encode
+	// is still a publish moment, including when shared during ingest.
+	firstEncode := previousFingerprint == nil || *previousFingerprint == sourceOnlyFingerprint
+	if firstEncode && !claim.DeferRenditions && q.webhooks != nil {
 		result.webhookClaims, err = q.webhooks.ClaimClipPublishedDeliveries(ctx, tx, clipID, "")
 		if err != nil {
 			return readyResult{}, err

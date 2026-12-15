@@ -329,6 +329,26 @@ async function selectUpload(page: Page, file: string, title: string) {
   await page.getByRole("textbox", { name: "Title" }).fill(title)
 }
 
+test("save a private video draft and reopen it in the editor", async ({
+  page,
+}) => {
+  await selectUpload(page, "video.mp4", "Practice draft")
+  await page.getByRole("button", { name: "More post options" }).click()
+  await page.getByRole("menuitem", { name: "Save as draft" }).click()
+  await page.getByRole("button", { name: "Edit Practice draft" }).click()
+  await expect(page.locator("video:visible")).toHaveJSProperty(
+    "videoWidth",
+    256,
+  )
+  await expect(
+    page.getByRole("button", { name: "Post", exact: true }),
+  ).toBeVisible()
+  await page.getByRole("button", { name: "More clip options" }).click()
+  await expect(
+    page.getByRole("menuitem", { name: "Create Link" }),
+  ).toBeVisible()
+})
+
 test("cancel an upload while the server is reserving its clip id", async ({
   page,
 }) => {

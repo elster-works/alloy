@@ -102,6 +102,25 @@ func (a *API) getClipThumbnail(w http.ResponseWriter, r *http.Request, id string
 	if err != nil {
 		return err
 	}
+	if m.ThumbKey == nil && m.Status == clips.StatusPending {
+		key, preview, err := a.Clips.UploadPreview(r.Context(), id, m.AuthorID)
+		if err != nil {
+			return err
+		}
+		if len(preview) > 0 {
+			etag := clips.ThumbnailETag(key)
+			w.Header().Set("Cache-Control", privateMediaCache)
+			w.Header().Set("ETag", etag)
+			if ifNoneMatch(r.Header, etag) {
+				w.WriteHeader(http.StatusNotModified)
+				return nil
+			}
+			w.Header().Set("Content-Type", "image/jpeg")
+			w.Header().Set("Content-Length", strconv.Itoa(len(preview)))
+			_, err = w.Write(preview)
+			return err
+		}
+	}
 	if m.ThumbKey == nil {
 		return httpx.NotFound("No thumbnail")
 	}

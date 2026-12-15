@@ -419,7 +419,7 @@ func (q *Queue) failRun(ctx context.Context, claim *Claim, snap *snapshot, act a
 	}
 	var fingerprint *string
 	if facts != nil {
-		fingerprint = new(media.EncodeFingerprint(snap.settings, *facts))
+		fingerprint = new(claim.fingerprint(snap.settings, *facts))
 	}
 	outcome, err := q.failClipMedia(ctx, claim, reason, fingerprint, act == actionThumbnail)
 	if err != nil {
