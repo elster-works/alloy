@@ -333,7 +333,9 @@ function ClipPageBackdrop(props: { row: ClipRow }) {
           />
         )}
       </Show>
-      <div class="absolute inset-0 bg-gradient-to-b from-black/35 via-transparent to-black/70" />
+      {/* Both edges end in black, so two pages meet without a seam while a
+          swipe has them on screen together. */}
+      <div class="absolute inset-0 bg-[linear-gradient(to_bottom,black_0%,transparent_14%,transparent_55%,rgb(0_0_0/0.7)_86%,black_100%)]" />
     </div>
   )
 }
