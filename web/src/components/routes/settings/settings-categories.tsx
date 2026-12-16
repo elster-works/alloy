@@ -122,9 +122,7 @@ function StoragePanel() {
       <SettingsSubsection id="storage" title={t("Storage")} titleHidden>
         <StorageQuota class="border-border bg-surface rounded-xl border p-5" />
       </SettingsSubsection>
-      <SettingsSubsection id="clips" title={t("Clips")}>
-        <ClipDataCard />
-      </SettingsSubsection>
+      <ClipDataCard />
     </SettingsSections>
   )
 }

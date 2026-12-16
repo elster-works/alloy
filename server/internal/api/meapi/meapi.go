@@ -292,6 +292,9 @@ func (a *API) reactivateMe(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *API) deleteClips(w http.ResponseWriter, r *http.Request) error {
+	if !auth.EffectivePerms(r).HasAny(auth.PermClipsDelete, auth.PermClipsModerate) {
+		return httpx.Forbidden()
+	}
 	q := httpx.NewQuery(r)
 	limit := q.Limit(100, 100)
 	if err := q.Err(); err != nil {

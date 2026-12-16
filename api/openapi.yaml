@@ -2468,7 +2468,8 @@ paths:
         This answers `200` with a body rather than `204` because the client
         needs `hasMore` to drive the loop.
 
-        Requires an active account (`requireSession`).
+        Requires an active browser session with `clips:delete` or
+        `clips:moderate`. Device and personal API tokens cannot use this operation.
       security:
         - sessionCookie: []
       parameters:

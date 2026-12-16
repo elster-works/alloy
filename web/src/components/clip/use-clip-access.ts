@@ -8,8 +8,16 @@ import { currentSession } from "@/lib/session"
  * their own as far as their permissions go. The server re-checks every action.
  */
 export function useClipAccess(authorId: Accessor<string>) {
+  return clipAccess(() => currentSession()?.user.id === authorId())
+}
+
+/** Library and storage operations only target the signed-in user's clips. */
+export function useOwnClipAccess() {
+  return clipAccess(() => true)
+}
+
+function clipAccess(isOwner: Accessor<boolean>) {
   const moderator = () => hasPermission("clips:moderate")
-  const isOwner = () => currentSession()?.user.id === authorId()
   const canEdit = () =>
     moderator() || (isOwner() && hasPermission("clips:write"))
   const canDelete = () =>

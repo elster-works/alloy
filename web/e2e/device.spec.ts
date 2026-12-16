@@ -347,6 +347,62 @@ test("admins can create and delete a custom permission group", async ({
   await expect(page.getByText("Curators", { exact: true })).toHaveCount(0)
 })
 
+test("storage and library actions follow clip permissions", async ({
+  page,
+}) => {
+  await signIn(page)
+  const session: Session = await (
+    await page.request.get("/api/v1/auth/session")
+  ).json()
+  let permissions: Permission[] = ["clips:read", "profile:write"]
+  await page.route("**/api/v1/auth/session", (route) =>
+    route.fulfill({
+      json: { ...session, user: { ...session.user, permissions } },
+    }),
+  )
+
+  const select = page.getByRole("button", { name: "Select", exact: true })
+  const toolbar = page.getByRole("toolbar", { name: "Selected clips" })
+  const deleteAll = page.getByRole("button", { name: "Delete clips" })
+  const download = page.getByRole("button", { name: "Download", exact: true })
+  await page.goto("/settings/storage")
+  await expect(download).toBeVisible()
+  await expect(deleteAll).toHaveCount(0)
+  await page.goto("/library")
+  await expect(
+    page.getByRole("button", { name: "Visibility", exact: true }),
+  ).toBeVisible()
+  await expect(select).toHaveCount(0)
+
+  for (const [permission, edit, remove] of [
+    ["clips:write", true, false],
+    ["clips:delete", false, true],
+    ["clips:moderate", true, true],
+  ] as const) {
+    permissions = ["clips:read", permission]
+    await page.goto("/settings/storage")
+    await expect(download).toBeVisible()
+    await expect(deleteAll).toBeVisible({ visible: remove })
+    await page.goto("/library")
+    await select.click()
+    await expect(toolbar).toBeVisible()
+    await expect(
+      toolbar.getByRole("button", { name: "Visibility" }),
+    ).toBeVisible({ visible: edit })
+    await expect(toolbar.getByRole("button", { name: "Delete" })).toBeVisible({
+      visible: remove,
+    })
+  }
+
+  permissions = ["clips:upload_draft"]
+  await page.goto("/settings/storage")
+  await expect(
+    page.getByRole("heading", { name: "Storage", exact: true }).first(),
+  ).toBeVisible()
+  await expect(download).toHaveCount(0)
+  await expect(deleteAll).toHaveCount(0)
+})
+
 test("an account without permissions can manage sign-in and check for restored access", async ({
   page,
 }) => {

@@ -2,6 +2,7 @@ import { Dynamic, type JSX } from "@solidjs/web"
 import { createMemo, createSignal, For, Show, type Accessor } from "solid-js"
 
 import type { ClipPrivacy } from "@/api/schema.gen"
+import { useOwnClipAccess } from "@/components/clip/use-clip-access"
 import { t, tp } from "@/i18n"
 import { PRIVACY_BY_VALUE } from "@/lib/clip-fields"
 import {
@@ -30,6 +31,7 @@ import { toast } from "@/ui/lib/toast"
 import { cn } from "@/ui/lib/utils"
 
 export interface LibrarySelection {
+  access: ReturnType<typeof useOwnClipAccess>
   /** Selected clips that the current filters still show. */
   ids: Accessor<ReadonlySet<string>>
   selecting: Accessor<boolean>
@@ -47,6 +49,7 @@ export interface LibrarySelection {
 export function useLibrarySelection(
   rows: Accessor<ClipRow[]>,
 ): LibrarySelection {
+  const access = useOwnClipAccess()
   const [picked, setPicked] = createSignal<ReadonlySet<string>>(new Set())
   const [picking, setPicking] = createSignal(false)
   const ids = createMemo(() => {
@@ -63,7 +66,7 @@ export function useLibrarySelection(
       return next
     })
   }
-  const selecting = () => picking() || ids().size > 0
+  const selecting = () => access.canManage() && (picking() || ids().size > 0)
   const clear = () => {
     setPicked(new Set<string>())
     setPicking(false)
@@ -76,6 +79,7 @@ export function useLibrarySelection(
   })
 
   return {
+    access,
     ids,
     selecting,
     setPicking,
@@ -231,42 +235,46 @@ export function LibrarySelectionBar(props: {
             {t("Select all")}
           </Button>
         </Show>
-        <span aria-hidden="true" class="bg-border mx-1 h-5 w-px" />
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            render={(triggerProps) => (
-              <Button
-                {...triggerProps}
-                variant="ghost"
-                disabled={busy() || count() === 0}
-              />
-            )}
-          >
-            <EyeIcon class="size-4" />
-            {t("Visibility")}
-            <ChevronDownIcon class="size-4" />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent side="top" align="center" sideOffset={8}>
-            <For each={PRIVACY_CHOICES}>
-              {(option) => (
-                <DropdownMenuItem onSelect={() => void apply(option.value)}>
-                  <Dynamic component={option.icon} />
-                  {option.label}
-                </DropdownMenuItem>
+        <Show when={props.selection.access.canEdit()}>
+          <span aria-hidden="true" class="bg-border mx-1 h-5 w-px" />
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={(triggerProps) => (
+                <Button
+                  {...triggerProps}
+                  variant="ghost"
+                  disabled={busy() || count() === 0}
+                />
               )}
-            </For>
-          </DropdownMenuContent>
-        </DropdownMenu>
-        <span aria-hidden="true" class="bg-border mx-1 h-5 w-px" />
-        <Button
-          variant="ghost"
-          class="hover:bg-danger-soft text-[color-mix(in_oklab,var(--danger)_75%,white)] hover:text-[color-mix(in_oklab,var(--danger)_75%,white)]"
-          disabled={busy() || count() === 0}
-          onClick={() => setConfirmOpen(true)}
-        >
-          <Trash2Icon class="size-4" />
-          {t("Delete")}
-        </Button>
+            >
+              <EyeIcon class="size-4" />
+              {t("Visibility")}
+              <ChevronDownIcon class="size-4" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent side="top" align="center" sideOffset={8}>
+              <For each={PRIVACY_CHOICES}>
+                {(option) => (
+                  <DropdownMenuItem onSelect={() => void apply(option.value)}>
+                    <Dynamic component={option.icon} />
+                    {option.label}
+                  </DropdownMenuItem>
+                )}
+              </For>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </Show>
+        <Show when={props.selection.access.canDelete()}>
+          <span aria-hidden="true" class="bg-border mx-1 h-5 w-px" />
+          <Button
+            variant="ghost"
+            class="hover:bg-danger-soft text-[color-mix(in_oklab,var(--danger)_75%,white)] hover:text-[color-mix(in_oklab,var(--danger)_75%,white)]"
+            disabled={busy() || count() === 0}
+            onClick={() => setConfirmOpen(true)}
+          >
+            <Trash2Icon class="size-4" />
+            {t("Delete")}
+          </Button>
+        </Show>
         <span aria-hidden="true" class="bg-border mx-1 h-5 w-px" />
         <Button
           variant="ghost"
@@ -279,7 +287,7 @@ export function LibrarySelectionBar(props: {
       </div>
       <ConfirmActionDialog
         confirmVariant="destructive"
-        open={confirmOpen()}
+        open={confirmOpen() && props.selection.access.canDelete()}
         onOpenChange={setConfirmOpen}
         title={tp(count(), "Delete {count} clip?", "Delete {count} clips?")}
         description={t(
