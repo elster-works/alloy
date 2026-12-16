@@ -329,7 +329,7 @@ function ClipPageBackdrop(props: { row: ClipRow }) {
             src={src()}
             alt=""
             decoding="async"
-            class="absolute inset-0 size-full scale-125 object-cover opacity-55 blur-3xl saturate-150"
+            class="absolute inset-0 size-full scale-125 object-cover opacity-70 blur-3xl saturate-150"
           />
         )}
       </Show>
