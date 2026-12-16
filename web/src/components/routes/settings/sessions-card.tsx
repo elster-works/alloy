@@ -155,7 +155,7 @@ function SessionRow(props: {
         </Show>
       </span>
       <div class="min-w-0 flex-1">
-        <div class="flex min-w-0 items-center gap-2">
+        <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           <span class="truncate text-sm font-medium">
             {sessionTitle(props.session)}
           </span>
@@ -164,13 +164,13 @@ function SessionRow(props: {
               {t("This device")}
             </Badge>
           </Show>
+          <Show when={props.session.permissions.length > 0}>
+            <PermissionBadges
+              class="contents [&>span]:h-auto [&>span]:min-h-5 [&>span]:whitespace-normal"
+              permissions={props.session.permissions}
+            />
+          </Show>
         </div>
-        <Show when={props.session.permissions.length > 0}>
-          <PermissionBadges
-            class="mt-1.5 mb-1"
-            permissions={props.session.permissions}
-          />
-        </Show>
         <p
           class="text-foreground-dim truncate text-xs"
           title={t("Signed in {date}", {
