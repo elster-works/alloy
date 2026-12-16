@@ -1,13 +1,41 @@
-import type { PublicAuthConfig } from "@/api/schema.gen"
+import type { Permission, PublicAuthConfig } from "@/api/schema.gen"
 
+import { hasPermissionInList } from "./permissions"
 import { currentSession, type Session } from "./session"
 
+/** An active account without permissions can still manage its sign-in. */
+export function hasNoAccess(): boolean {
+  const user = currentSession()?.user
+  return user?.status === "active" && user.permissions.length === 0
+}
+
 /**
- * Whether the session's user is an admin. Without an argument it reads the
- * current session, so `isAdmin()` in JSX or a memo is reactive.
+ * Whether the session holds `permission`. Without a session argument it reads
+ * the current session, so calls inside JSX or memos are reactive.
+ */
+export function hasPermission(
+  permission: Permission,
+  session: Session | null = currentSession(),
+): boolean {
+  return hasPermissionInList(session?.user.permissions, permission)
+}
+
+/** Whether the session holds at least one of `permissions`. */
+export function hasAnyPermission(
+  permissions: readonly Permission[],
+  session: Session | null = currentSession(),
+): boolean {
+  return permissions.some((permission) => hasPermission(permission, session))
+}
+
+/**
+ * Whether the session's user has full admin permissions (instance + users).
  */
 export function isAdmin(session: Session | null = currentSession()): boolean {
-  return session?.user.role === "admin"
+  return (
+    hasPermission("instance:manage", session) &&
+    hasPermission("users:manage", session)
+  )
 }
 
 /** Whether the first SSO sign-in of an unlinked identity creates an account. */

@@ -18,6 +18,7 @@ import { LoadingState } from "@/ui/components/loading-state"
 import { UploadLimitsSettingsContent } from "./admin-upload-limits-settings"
 
 export { AdminGamesCard as AdminGamesPanel } from "@/components/admin/admin-games-card"
+export { AdminGroupsCard as AdminGroupsPanel } from "@/components/admin/admin-groups-card"
 export { AdminWebhooksCard as AdminWebhooksPanel } from "@/components/admin/admin-webhooks-card"
 
 function adminLoadErrorFallback(error: () => unknown) {

@@ -3,11 +3,13 @@ package meapi_test
 import (
 	"encoding/json"
 	"fmt"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/zekurio/alloy/server/internal/auth"
 	"github.com/zekurio/alloy/server/internal/identity"
 	"github.com/zekurio/alloy/server/internal/spectest"
 	"github.com/zekurio/alloy/server/internal/testutil"
@@ -402,6 +404,44 @@ func TestReactivateMe(t *testing.T) {
 		t.Fatalf("code %q", res.ErrorCode())
 	}
 	spectest.Check(t, f.Client.Do("POST", "/api/v1/me/reactivate", nil).Expect(t, 401), "reactivateMe")
+}
+
+func TestDeleteMyClipsPermissions(t *testing.T) {
+	f := newFixture(t, nil)
+	const path = "/api/v1/me/clips"
+	viewer, browser := f.NewUser(testutil.UserOptions{Groups: []string{"viewer"}})
+	f.insertClip(viewer.ID, "viewer", "", "", 0, time.Now())
+	spectest.CheckError(t, browser.Do("DELETE", path, nil), "deleteMyClips", 403, "forbidden")
+
+	// Even a valid delete grant cannot authorize a whole-library wipe.
+	member := testutil.CreateUser(t, f.Pool, testutil.UserOptions{})
+	f.insertClip(member.ID, "member", "", "", 0, time.Now())
+	sessions := testutil.Sessions(f.Pool)
+	perms, _ := auth.ParsePermSet([]string{auth.PermClipsDelete})
+	pat, _, err := sessions.CreateAPIToken(t.Context(), member.ID, "script", perms, nil)
+	testutil.NoError(t, err)
+	req := httptest.NewRequest("GET", "/", nil)
+	_, web, err := sessions.Create(t.Context(), req, member.ID)
+	testutil.NoError(t, err)
+	device, _, err := sessions.CreateDevice(t.Context(), req, member.ID, auth.DeviceGrant{
+		BrowserSessionID: web.Session.ID, DeviceName: "desktop", Perms: perms,
+	})
+	testutil.NoError(t, err)
+	for _, token := range []string{pat, device} {
+		f.Client.Get("/api/v1/me", "Authorization", "Bearer "+token).Expect(t, 200)
+		spectest.CheckError(t, f.Client.Do("DELETE", path, nil, "Authorization", "Bearer "+token), "deleteMyClips", 401, "unauthorized")
+	}
+	if n := f.Count(`select count(*) from clip where author_id in ($1, $2)`, viewer.ID, member.ID); n != 2 {
+		t.Fatal("a denied request deleted clips")
+	}
+
+	f.Exec(`insert into permission_group (slug, name, permissions) values ('mod-only', 'Mod only', array['clips:moderate'])`)
+	mod, modBrowser := f.NewUser(testutil.UserOptions{Groups: []string{"mod-only"}})
+	f.insertClip(mod.ID, "moderator", "", "", 0, time.Now())
+	spectest.Check(t, modBrowser.Do("DELETE", path, nil).Expect(t, 200), "deleteMyClips")
+	if n := f.Count(`select count(*) from clip where author_id = $1`, mod.ID); n != 0 {
+		t.Fatal("moderator's clip was not deleted")
+	}
 }
 
 func TestDeleteMyClips(t *testing.T) {

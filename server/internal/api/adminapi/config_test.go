@@ -143,6 +143,13 @@ func TestReplaceAdminOidcConfig(t *testing.T) {
 		t.Errorf("oidc after save %+v", cfg.OIDC)
 	}
 
+	// The provider decides who signs in and with which groups, so
+	// instance:manage alone may read the settings but not point it elsewhere.
+	testutil.Exec(t, f.Pool, `insert into permission_group (slug, name, permissions) values ('config', 'Config', ARRAY['instance:manage'])`)
+	_, configOnly := f.NewUser(testutil.UserOptions{Groups: []string{"config"}})
+	adminConfig(t, configOnly.Get("/api/v1/admin/config"), "getAdminConfig")
+	spectest.CheckError(t, configOnly.Do(http.MethodPut, path, provider), op, http.StatusForbidden, "forbidden")
+
 	// With passkeys off, OIDC is the only way in: disabling it is refused.
 	f.admin.Do(http.MethodPatch, "/api/v1/admin/config/auth", map[string]any{"passkeyEnabled": false}).
 		Expect(t, http.StatusOK)

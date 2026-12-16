@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/zekurio/alloy/server/internal/auth"
@@ -47,30 +46,34 @@ func deviceCallback(raw string) bool {
 	return err == nil && n >= 1024
 }
 
-func validDeviceScope(raw string) bool {
-	return raw == "" || raw == auth.ScopeFull || raw == auth.ScopeUploadDraft
-}
-
-func deviceParameters(values url.Values) (url.Values, error) {
+func deviceParameters(values url.Values) (url.Values, auth.PermSet, error) {
 	v := httpx.NewValidator("device sign-in")
 	v.Check(len(values["redirect_uri"]) == 1 && deviceCallback(values.Get("redirect_uri")), "redirect_uri", "Invalid loopback callback")
 	v.Check(len(values["state"]) == 1 && deviceState.MatchString(values.Get("state")), "state", "Invalid state")
 	v.Check(len(values["code_challenge"]) == 1 && deviceDigest.MatchString(values.Get("code_challenge")), "code_challenge", "Expected a PKCE S256 challenge")
 	v.Check(len(values["code_challenge_method"]) == 1 && values.Get("code_challenge_method") == "S256", "code_challenge_method", "Expected S256")
-	v.Check(len(values["scope"]) <= 1 && validDeviceScope(values.Get("scope")), "scope", "Must be full or upload_draft")
+	var requestedPerms []string
+	var requestedSet auth.PermSet
+	if v.Check(len(values["scope"]) == 1 && len(values.Get("scope")) <= 512, "scope", "Required") {
+		var ok bool
+		requestedPerms, requestedSet, ok = auth.ParseScopeParam(values.Get("scope"))
+		v.Check(ok, "scope", "Must be a space-separated list of valid permissions")
+	}
+	v.Check(len(values["device_name"]) <= 1 && utf8.RuneCountInString(values.Get("device_name")) <= 256, "device_name", "Must be at most 256 characters")
 	if err := v.Err(); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	out := url.Values{
 		"redirect_uri":          values["redirect_uri"],
 		"state":                 values["state"],
 		"code_challenge":        values["code_challenge"],
 		"code_challenge_method": values["code_challenge_method"],
+		"scope":                 {strings.Join(requestedPerms, " ")},
 	}
-	if scope := values.Get("scope"); scope == auth.ScopeUploadDraft {
-		out["scope"] = []string{scope}
+	if name := auth.CleanLabel(values.Get("device_name")); name != "" {
+		out["device_name"] = []string{name}
 	}
-	return out, nil
+	return out, requestedSet, nil
 }
 
 // Include the exact callback in the lookup key. Using the wrong port cannot
@@ -92,7 +95,7 @@ func (a *API) startDeviceSignIn(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return httpx.BadRequest("Invalid device login request.")
 	}
-	params, err := deviceParameters(values)
+	params, _, err := deviceParameters(values)
 	if err != nil {
 		return err
 	}
@@ -120,7 +123,7 @@ func (a *API) authorizeDevice(w http.ResponseWriter, r *http.Request) error {
 		return httpx.BadRequest("Invalid device login request.")
 	}
 	// ParseForm also collects the URL query. Only accept the posted fields.
-	params, err := deviceParameters(r.PostForm)
+	params, requestedSet, err := deviceParameters(r.PostForm)
 	if err != nil {
 		return err
 	}
@@ -139,7 +142,7 @@ func (a *API) authorizeDevice(w http.ResponseWriter, r *http.Request) error {
 	if a.Identity.SetupRequired() {
 		return deviceRedirect(w, "/setup")
 	}
-	viewer, err := a.Sessions.Get(r)
+	viewer, err := a.Sessions.GetWeb(r)
 	if err != nil {
 		return err
 	}
@@ -152,33 +155,43 @@ func (a *API) authorizeDevice(w http.ResponseWriter, r *http.Request) error {
 		return httpx.Forbidden()
 	}
 
-	scope := params.Get("scope")
-	if scope == "" {
-		scope = auth.ScopeFull
+	selected, ok := auth.ParsePermSet(r.PostForm["permission"])
+	if !ok || selected == 0 {
+		return httpx.ValidationFailed("device sign-in", httpx.Issue{Path: "permission", Message: "Select at least one valid permission"})
 	}
+	// Approved permissions must be a subset of both the requested scope and
+	// the authorizing user's own permissions.
+	if !requestedSet.Contains(selected) {
+		return httpx.ValidationFailed("device sign-in", httpx.Issue{Path: "permission", Message: "Includes a permission that was not requested"})
+	}
+	if !viewer.User.Perms.Contains(selected) {
+		return httpx.Forbidden()
+	}
+
 	code := auth.RandomToken(32)
 	_, err = a.Challenges.Insert(r.Context(), a.Pool, webauthn.NewChallengeRow{
 		Purpose:    devicePurpose,
 		UserID:     viewer.User.ID,
 		Identifier: deviceCodeID(code, params.Get("redirect_uri")),
 		Challenge:  params.Get("code_challenge"),
-		Payload:    deviceChallengePayload{BrowserSessionID: viewer.Session.ID, Scope: scope},
-		TTL:        2 * time.Minute,
+		Payload: deviceChallengePayload{
+			BrowserSessionID: viewer.Session.ID,
+			Permissions:      selected.Names(),
+			DeviceName:       params.Get("device_name"),
+		},
+		TTL: 2 * time.Minute,
 	})
 	if err != nil {
 		return err
 	}
-	locale := "en"
-	if r.PostForm.Get("locale") == "de" {
-		locale = "de"
-	}
-	callback := url.Values{"code": {code}, "state": params["state"], "locale": {locale}}
+	callback := url.Values{"code": {code}, "state": params["state"]}
 	return deviceRedirect(w, params.Get("redirect_uri")+"?"+callback.Encode())
 }
 
 type deviceChallengePayload struct {
-	BrowserSessionID string `json:"browserSessionId"`
-	Scope            string `json:"scope"`
+	BrowserSessionID string   `json:"browserSessionId"`
+	Permissions      []string `json:"permissions"`
+	DeviceName       string   `json:"deviceName,omitempty"`
 }
 
 type exchangeDeviceCodeRequest struct {
@@ -190,22 +203,23 @@ type exchangeDeviceCodeRequest struct {
 
 type deviceSession struct {
 	SessionToken string     `json:"sessionToken"`
-	Scope        string     `json:"scope"`
+	Permissions  []string   `json:"permissions"`
 	ExpiresAt    httpx.Time `json:"expiresAt"`
 }
 
-type deviceSessionUser struct {
+type tokenUser struct {
 	ID          string  `json:"id"`
 	Username    string  `json:"username"`
 	DisplayName *string `json:"displayName"`
 }
 
-type deviceSessionStatus struct {
-	ID         string            `json:"id"`
-	Scope      string            `json:"scope"`
-	DeviceName *string           `json:"deviceName"`
-	ExpiresAt  httpx.Time        `json:"expiresAt"`
-	User       deviceSessionUser `json:"user"`
+type tokenStatus struct {
+	ID          string      `json:"id"`
+	Kind        string      `json:"kind"`
+	Name        *string     `json:"name"`
+	Permissions []string    `json:"permissions"`
+	ExpiresAt   *httpx.Time `json:"expiresAt"`
+	User        tokenUser   `json:"user"`
 }
 
 func (a *API) exchangeDeviceCode(w http.ResponseWriter, r *http.Request) error {
@@ -240,25 +254,26 @@ func (a *API) exchangeDeviceCode(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	grant := auth.DeviceGrant{DeviceName: sanitizeDeviceName(body.DeviceName), Scope: auth.ScopeFull}
 	var payload deviceChallengePayload
-	if json.Unmarshal(challenge.Payload, &payload) == nil && httpx.IsUUID(payload.BrowserSessionID) {
-		grant.BrowserSessionID = payload.BrowserSessionID
-		if payload.Scope == auth.ScopeUploadDraft {
-			grant.Scope = auth.ScopeUploadDraft
-		}
-	} else {
-		// Accept legacy string-only payloads created before a rolling upgrade.
-		var sessionID string
-		if json.Unmarshal(challenge.Payload, &sessionID) == nil && httpx.IsUUID(sessionID) {
-			grant.BrowserSessionID = sessionID
-		}
-	}
-	if challenge.UserID == nil || !httpx.IsUUID(grant.BrowserSessionID) {
+	if json.Unmarshal(challenge.Payload, &payload) != nil || !httpx.IsUUID(payload.BrowserSessionID) || challenge.UserID == nil {
 		return httpx.BadRequest("Invalid or expired code.")
 	}
-	token, created, err := a.Sessions.CreateDevice(r.Context(), r, *challenge.UserID, grant)
-	if errors.Is(err, auth.ErrInactiveAccount) {
+	perms, ok := auth.ParsePermSet(payload.Permissions)
+	if !ok || perms == 0 {
+		return httpx.BadRequest("Invalid or expired code.")
+	}
+	// Prefer the name shown on the consent screen; fall back to the exchange
+	// payload only when none was sent at authorization time.
+	deviceName := payload.DeviceName
+	if deviceName == "" {
+		deviceName = auth.CleanLabel(body.DeviceName)
+	}
+	token, created, err := a.Sessions.CreateDevice(r.Context(), r, *challenge.UserID, auth.DeviceGrant{
+		BrowserSessionID: payload.BrowserSessionID,
+		DeviceName:       deviceName,
+		Perms:            perms,
+	})
+	if errors.Is(err, auth.ErrInactiveAccount) || errors.Is(err, auth.ErrPermissionNotHeld) {
 		return httpx.Forbidden()
 	}
 	if err != nil {
@@ -267,19 +282,20 @@ func (a *API) exchangeDeviceCode(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Cache-Control", "private, no-store")
 	return httpx.OK(w, deviceSession{
 		SessionToken: token,
-		Scope:        created.Session.Scope,
+		Permissions:  created.EffectivePerms().Names(),
 		ExpiresAt:    httpx.Time(created.Session.ExpiresAt),
 	})
 }
 
-func (a *API) getDeviceSession(w http.ResponseWriter, r *http.Request) error {
+func (a *API) getCurrentToken(w http.ResponseWriter, r *http.Request) error {
 	viewer := auth.Viewer(r)
-	return httpx.OK(w, deviceSessionStatus{
-		ID:         viewer.Session.ID,
-		Scope:      viewer.Session.Scope,
-		DeviceName: viewer.Session.DeviceName,
-		ExpiresAt:  httpx.Time(viewer.Session.ExpiresAt),
-		User: deviceSessionUser{
+	return httpx.OK(w, tokenStatus{
+		ID:          viewer.Session.ID,
+		Kind:        viewer.Session.ClientKind,
+		Name:        viewer.Session.DeviceName,
+		Permissions: viewer.EffectivePerms().Names(),
+		ExpiresAt:   httpx.TimePtr(viewer.Session.ExpiresAtPtr()),
+		User: tokenUser{
 			ID:          viewer.User.ID,
 			Username:    viewer.User.Username,
 			DisplayName: viewer.User.DisplayName,
@@ -287,24 +303,13 @@ func (a *API) getDeviceSession(w http.ResponseWriter, r *http.Request) error {
 	})
 }
 
-func (a *API) revokeCurrentDeviceSession(w http.ResponseWriter, r *http.Request) error {
+func (a *API) revokeCurrentToken(w http.ResponseWriter, r *http.Request) error {
 	viewer := auth.Viewer(r)
-	_, err := a.Sessions.DeleteForUser(r.Context(), viewer.User.ID, viewer.Session.ID)
+	var err error
+	if viewer.Session.ClientKind == auth.ClientKindAPIToken {
+		_, err = a.Sessions.DeleteAPITokenForUser(r.Context(), viewer.User.ID, viewer.Session.ID)
+	} else {
+		_, err = a.Sessions.DeleteForUser(r.Context(), viewer.User.ID, viewer.Session.ID)
+	}
 	return httpx.NoContentResult(w, err)
-}
-
-// A device name is an optional display label. Drop control and bidi formatting
-// characters, collapse whitespace and enforce the database's code point limit.
-func sanitizeDeviceName(raw string) string {
-	name := strings.Map(func(r rune) rune {
-		if unicode.IsSpace(r) {
-			return ' '
-		}
-		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
-			return -1
-		}
-		return r
-	}, raw)
-	runes := []rune(strings.Join(strings.Fields(name), " "))
-	return strings.TrimSpace(string(runes[:min(64, len(runes))]))
 }

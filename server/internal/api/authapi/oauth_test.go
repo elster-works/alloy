@@ -63,7 +63,7 @@ func expectRedirect(t *testing.T, loc *url.URL, path string, query map[string]st
 func TestOAuthFirstSignInAndReturning(t *testing.T) {
 	f, idp := oidcFixture(t)
 	browser := f.NewBrowser()
-	claims := map[string]any{"sub": "sub-1", "preferred_username": "Neo Anderson", "alloy_role": "user"}
+	claims := map[string]any{"sub": "sub-1", "preferred_username": "Neo Anderson", "alloy_groups": "user"}
 
 	res, loc := f.oidcSignIn(idp, browser, claims, map[string]any{"callbackURL": " /clips?tab=new#frag "})
 	expectRedirect(t, loc, "/clips", map[string]string{"tab": "new", "welcome": "true"})
@@ -178,10 +178,36 @@ func TestOAuthAccountStates(t *testing.T) {
 	f.call(browser, "reactivateAccount", "POST", "/api/v1/auth/reactivate", nil).Expect(t, 200)
 }
 
+func TestOAuthSignInEmptyGroups(t *testing.T) {
+	f, idp := oidcFixture(t)
+	f.settings.Update(func(s *identitytest.Values) { s.OIDC.ManageGroups = true })
+	// Another admin can still sign in after Alice loses the admin group.
+	for _, name := range []string{"alice", "bob"} {
+		user := f.user(testutil.UserOptions{Username: name, Groups: []string{"admin"}})
+		identitytest.Link(t, f.Pool, user.ID, "sub-"+name)
+	}
+
+	claims := map[string]any{"sub": "sub-alice"}
+	checkGroup := func(want string) {
+		t.Helper()
+		browser := f.NewBrowser()
+		_, loc := f.oidcSignIn(idp, browser, claims, nil)
+		expectRedirect(t, loc, "/", nil)
+		who := identitytest.CurrentSession(t, browser)
+		if who == nil || len(who.User.Groups) != 1 || who.User.Groups[0].Slug != want {
+			t.Fatalf("want group %s, got session %+v", want, who)
+		}
+	}
+	checkGroup("admin")
+	claims["alloy_groups"] = []string{}
+	checkGroup("member")
+}
+
 func TestOAuthPendingLink(t *testing.T) {
 	f, idp := oidcFixture(t)
-	alice := f.user(testutil.UserOptions{Username: "alice"})
-	claims := map[string]any{"sub": "sub-alice", "preferred_username": "Alice"}
+	f.settings.Update(func(s *identitytest.Values) { s.OIDC.ManageGroups = true })
+	alice := f.user(testutil.UserOptions{Username: "alice", Groups: []string{"moderator"}})
+	claims := map[string]any{"sub": "sub-alice", "preferred_username": "Alice", "alloy_groups": []string{}}
 
 	// No pending link yet.
 	res := f.call(f.Client, "getPendingOAuthLink", "GET", oauthPending, nil).Expect(t, 200)
@@ -222,6 +248,10 @@ func TestOAuthPendingLink(t *testing.T) {
 	if n := f.Count(`select count(*) from auth_account where user_id = $1 and provider_account_id = 'sub-alice'`, alice.ID); n != 1 {
 		t.Fatal("pending identity not linked")
 	}
+	// The empty claim must survive storage and apply before the next sign-in.
+	if who := identitytest.CurrentSession(t, aliceBrowser); who == nil || len(who.User.Groups) != 1 || who.User.Groups[0].Slug != "member" {
+		t.Fatalf("expected default membership after linking, got %+v", who)
+	}
 	// Used up.
 	f.call(aliceBrowser, "linkPendingOAuth", "POST", oauthLinkSignIn, nil).ExpectError(t, 400, "bad_request")
 	// The next sign-in with it is a plain sign-in to alice.
@@ -237,7 +267,7 @@ func TestOAuthPendingLink(t *testing.T) {
 func TestOAuthPendingSignUpAndDiscard(t *testing.T) {
 	f, idp := oidcFixture(t)
 	bob := f.user(testutil.UserOptions{Username: "bob"})
-	claims := map[string]any{"sub": "sub-bob2", "preferred_username": "bob", "alloy_role": "user"}
+	claims := map[string]any{"sub": "sub-bob2", "preferred_username": "bob", "alloy_groups": "user"}
 
 	// Discard.
 	browser := f.NewBrowser()
@@ -349,16 +379,16 @@ func TestOAuthSetupFirstAdmin(t *testing.T) {
 	f.settings.Update(func(s *identitytest.Values) { s.SetupComplete = false })
 
 	var status struct {
-		Mode      *string `json:"mode"`
-		RoleClaim *string `json:"roleClaim"`
+		Mode        *string `json:"mode"`
+		GroupsClaim *string `json:"groupsClaim"`
 	}
 	f.call(f.Client, "getSetupStatus", "GET", "/api/v1/setup", nil).Expect(t, 200).JSON(t, &status)
-	if status.Mode == nil || *status.Mode != "oidc" || status.RoleClaim == nil || *status.RoleClaim != "alloy_role" {
+	if status.Mode == nil || *status.Mode != "oidc" || status.GroupsClaim == nil || *status.GroupsClaim != "alloy_groups" {
 		t.Fatalf("setup status %+v", status)
 	}
 
-	// Not an admin by the role claim: back to where setup started.
-	_, loc := f.oidcSignIn(idp, f.NewBrowser(), map[string]any{"sub": "u", "alloy_role": "user"},
+	// Not an admin by the groups claim: back to where setup started.
+	_, loc := f.oidcSignIn(idp, f.NewBrowser(), map[string]any{"sub": "u", "alloy_groups": "user"},
 		map[string]any{"callbackURL": "/setup"})
 	expectRedirect(t, loc, "/setup", map[string]string{
 		"oauth_error": "Only an account your sign-in provider marks as an admin can finish setup.",
@@ -368,11 +398,11 @@ func TestOAuthSetupFirstAdmin(t *testing.T) {
 	}
 
 	browser := f.NewBrowser()
-	res, loc := f.oidcSignIn(idp, browser, map[string]any{"sub": "root", "preferred_username": "root", "alloy_role": "admin"},
+	res, loc := f.oidcSignIn(idp, browser, map[string]any{"sub": "root", "preferred_username": "root", "alloy_groups": []any{"member", "admin"}},
 		map[string]any{"callbackURL": "/setup"})
 	expectRedirect(t, loc, "/setup", nil)
 	expectCookie(t, res, auth.SessionCookie, "/", 34560000, true)
-	if who := identitytest.CurrentSession(t, browser); who == nil || who.User.Role != "admin" {
+	if who := identitytest.CurrentSession(t, browser); who == nil || len(who.User.Groups) != 1 || who.User.Groups[0].Slug != "admin" {
 		t.Fatalf("first admin %+v", who)
 	}
 	if !f.settings.SetupComplete() {

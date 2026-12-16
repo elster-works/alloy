@@ -22,8 +22,8 @@ type API struct {
 
 // Register adds the operations to r.
 func (a API) Register(r *httpx.Router) {
-	require := a.Sessions.Require()
-	requireUpload := a.Sessions.RequireUpload()
+	requireWrite := a.Sessions.RequirePerm(auth.PermClipsWrite)
+	requireUpload := a.Sessions.RequirePerm(auth.PermClipsUploadDraft)
 	// Each creation reserves quota and stages a new upload until expiry.
 	byUser := httpx.NewRateLimiter(10*time.Minute, 120).Limit(auth.ViewerID)
 	// Poster grabs run ffmpeg in the request, with a separate server-wide ceiling.
@@ -42,8 +42,8 @@ func (a API) Register(r *httpx.Router) {
 	// The screenshot limit is an admin setting, so the body is bounded at
 	// request time by the handler rather than by a fixed route limit.
 	r.Handle("replaceClipImage", "PUT", "/clips/{clipId}/image", httpx.WithUUID("clipId", a.replaceImage),
-		httpx.Use(require), httpx.MaxBody(0))
-	r.Handle("setClipPoster", "POST", "/clips/{clipId}/poster", httpx.WithUUID("clipId", a.setPoster), httpx.Use(require, posterByUser))
+		httpx.Use(requireWrite), httpx.MaxBody(0))
+	r.Handle("setClipPoster", "POST", "/clips/{clipId}/poster", httpx.WithUUID("clipId", a.setPoster), httpx.Use(requireWrite, posterByUser))
 }
 
 func (a *API) createClip(w http.ResponseWriter, r *http.Request) error {
@@ -52,7 +52,7 @@ func (a *API) createClip(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	result, err := a.Uploads.Initiate(r.Context(), auth.ViewerID(r), &body, uploads.InitiateOptions{
-		PrivateOnly: auth.IsUploadDraft(r),
+		PrivateOnly: !auth.EffectivePerms(r).Has(auth.PermClipsUpload),
 	})
 	if err != nil {
 		return err
@@ -89,12 +89,12 @@ func (a *API) cancelUpload(w http.ResponseWriter, r *http.Request, clipID string
 }
 
 func (a *API) finalize(w http.ResponseWriter, r *http.Request, clipID string) error {
-	clip, err := a.Uploads.Finalize(r.Context(), clipID, &auth.Viewer(r).User)
+	clip, err := a.Uploads.Finalize(r.Context(), clipID, auth.EffectiveUser(r))
 	return httpx.OKResult(w, clip, err)
 }
 
 func (a *API) fail(w http.ResponseWriter, r *http.Request, clipID string) error {
-	return httpx.NoContentResult(w, a.Uploads.Fail(r.Context(), clipID, &auth.Viewer(r).User))
+	return httpx.NoContentResult(w, a.Uploads.Fail(r.Context(), clipID, auth.EffectiveUser(r)))
 }
 
 func (a *API) replaceImage(w http.ResponseWriter, r *http.Request, clipID string) error {
@@ -108,7 +108,7 @@ func (a *API) replaceImage(w http.ResponseWriter, r *http.Request, clipID string
 	if body == http.NoBody {
 		body = nil
 	}
-	clip, err := a.Uploads.ReplaceImage(r.Context(), clipID, &auth.Viewer(r).User, uploads.ImageEdit{
+	clip, err := a.Uploads.ReplaceImage(r.Context(), clipID, auth.EffectiveUser(r), uploads.ImageEdit{
 		SourceVersion: sourceVersion,
 		ContentType:   r.Header.Get("Content-Type"),
 		ContentLength: r.ContentLength,
@@ -133,6 +133,6 @@ func (a *API) setPoster(w http.ResponseWriter, r *http.Request, clipID string) e
 	if err := v.Err(); err != nil {
 		return err
 	}
-	clip, err := a.Uploads.SetPoster(r.Context(), clipID, &auth.Viewer(r).User, body.TimeMs.Value)
+	clip, err := a.Uploads.SetPoster(r.Context(), clipID, auth.EffectiveUser(r), body.TimeMs.Value)
 	return httpx.OKResult(w, clip, err)
 }

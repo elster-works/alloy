@@ -73,7 +73,6 @@ func activeState() AccountState { return AccountState{Status: StatusActive} }
 
 // lockedAccount is the account row as locked for a state change.
 type lockedAccount struct {
-	Role     string
 	Deleting bool
 	AccountState
 }
@@ -86,8 +85,8 @@ func lockAccountState(ctx context.Context, tx pgx.Tx, userID string) (*lockedAcc
 	}
 	var row lockedAccount
 	err := tx.QueryRow(ctx,
-		`select role, status, disabled_at, admin_suspended_at, deletion_requested_at is not null from "user" where id = $1 for update`, userID,
-	).Scan(&row.Role, &row.Status, &row.DisabledAt, &row.AdminSuspendedAt, &row.Deleting)
+		`select status, disabled_at, admin_suspended_at, deletion_requested_at is not null from "user" where id = $1 for update`, userID,
+	).Scan(&row.Status, &row.DisabledAt, &row.AdminSuspendedAt, &row.Deleting)
 	if db.IsNoRows(err) {
 		return nil, nil
 	}
@@ -182,16 +181,38 @@ func (s *Service) DisableSelf(ctx context.Context, userID string) (time.Time, er
 // AdminUserPatch is the updateAdminUser body after validation. Nil fields
 // are left alone.
 type AdminUserPatch struct {
-	Role   *string
-	Status *string
+	// ActorPerms is the caller's effective permissions for anti-escalation
+	// checks. Zero skips the actor check (used by internal tests).
+	ActorPerms auth.PermSet
+	// GroupIDs replaces the user's permission group memberships when non-nil.
+	GroupIDs *[]string
+	Status   *string
 	// StorageQuotaBytes: Set with Null means unlimited.
 	StorageQuotaBytes httpx.Optional[int64]
 }
 
-// UpdateUserAsAdmin applies an administrator's role, status and quota
+// CanManageUser reports whether an actor with actorPerms may perform
+// administrative actions on targetUserID (target's permissions must be a subset
+// of actorPerms). Returns (found, allowed, err).
+func (s *Service) CanManageUser(ctx context.Context, actorPerms auth.PermSet, targetUserID string) (bool, bool, error) {
+	if !httpx.IsUUID(targetUserID) {
+		return false, false, nil
+	}
+	var exists bool
+	if err := s.pool.QueryRow(ctx, `select exists (select 1 from "user" where id = $1)`, targetUserID).Scan(&exists); err != nil || !exists {
+		return false, false, err
+	}
+	_, targetPerms, err := s.UserGroups(ctx, s.pool, targetUserID)
+	if err != nil {
+		return true, false, err
+	}
+	return true, actorPerms.Contains(targetPerms), nil
+}
+
+// UpdateUserAsAdmin applies an administrator's group, status and quota
 // changes in one transaction with the account row locked, under the
-// admin-access lock. Demoting or disabling an active admin is refused with
-// LastAdminSignIn unless another active admin keeps a usable sign-in
+// admin-access lock. Demoting or disabling an active full admin is refused
+// with LastAdminSignIn unless another active full admin keeps a usable sign-in
 // method. Disabling is a suspension, and every session of the user ends
 // after the commit. found is false when the account does not exist.
 //
@@ -206,11 +227,22 @@ func (s *Service) UpdateUserAsAdmin(ctx context.Context, userID string, patch Ad
 		}
 		defer done()
 	}
-	if patch.Role != nil && !validRole(*patch.Role) {
-		return false, fmt.Errorf("identity: invalid role %q", *patch.Role)
-	}
 	if patch.Status != nil && !activating && !disabling {
 		return false, fmt.Errorf("identity: invalid status %q", *patch.Status)
+	}
+	var groupIDs []string
+	if patch.GroupIDs != nil {
+		seen := make(map[string]struct{}, len(*patch.GroupIDs))
+		for _, id := range *patch.GroupIDs {
+			if !httpx.IsUUID(id) {
+				return false, httpx.ValidationFailed("request body", httpx.Issue{Path: "groupIds", Message: "Expected UUIDs"})
+			}
+			low := strings.ToLower(id)
+			if _, ok := seen[low]; !ok {
+				seen[low] = struct{}{}
+				groupIDs = append(groupIDs, low)
+			}
+		}
 	}
 	err = s.adminAccessTx(ctx, func(tx pgx.Tx) error {
 		current, err := lockAccountState(ctx, tx, userID)
@@ -221,8 +253,28 @@ func (s *Service) UpdateUserAsAdmin(ctx context.Context, userID string, patch Ad
 		if activating && current.Deleting {
 			return deletionPending()
 		}
-		demoting := patch.Role != nil && *patch.Role != RoleAdmin
-		if current.Role == RoleAdmin && current.Status == StatusActive && (demoting || disabling) {
+		_, currentPerms, err := s.UserGroups(ctx, tx, userID)
+		if err != nil {
+			return err
+		}
+		nextPerms := currentPerms
+		if patch.GroupIDs != nil {
+			var matched int
+			nextPerms, matched, err = permsForGroupIDs(ctx, tx, groupIDs)
+			if err != nil {
+				return err
+			}
+			if matched != len(groupIDs) {
+				return httpx.ValidationFailed("request body", httpx.Issue{Path: "groupIds", Message: "Contains an unknown permission group"})
+			}
+		}
+		if patch.ActorPerms != 0 {
+			if !patch.ActorPerms.Contains(currentPerms) || !patch.ActorPerms.Contains(nextPerms) {
+				return httpx.Forbidden()
+			}
+		}
+		demoting := patch.GroupIDs != nil && !nextPerms.IsAdmin()
+		if currentPerms.IsAdmin() && current.Status == StatusActive && (demoting || disabling) {
 			if err := s.assertCanRemoveAdmin(ctx, tx, userID); err != nil {
 				return err
 			}
@@ -237,13 +289,21 @@ func (s *Service) UpdateUserAsAdmin(ctx context.Context, userID string, patch Ad
 			next = current.disabled(DisabledByAdministrator, now)
 		}
 		_, err = tx.Exec(ctx, `
-			update "user" set updated_at = $2, role = coalesce($3, role),
-				status = $4, disabled_at = $5, admin_suspended_at = $6,
-				storage_quota_bytes = case when $7 then $8 else storage_quota_bytes end
+			update "user" set updated_at = $2,
+				status = $3, disabled_at = $4, admin_suspended_at = $5,
+				storage_quota_bytes = case when $6 then $7 else storage_quota_bytes end
 			where id = $1`,
-			userID, now, patch.Role, next.Status, next.DisabledAt, next.AdminSuspendedAt,
+			userID, now, next.Status, next.DisabledAt, next.AdminSuspendedAt,
 			patch.StorageQuotaBytes.Set, patch.StorageQuotaBytes.Ptr())
-		return err
+		if err != nil {
+			return err
+		}
+		if patch.GroupIDs != nil {
+			if err := replaceUserGroups(ctx, tx, userID, groupIDs); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil || !found {
 		return found, err
@@ -315,9 +375,10 @@ func (s *Service) ReactivateMe(ctx context.Context, userID string) error {
 	return nil
 }
 
-// createUser inserts an account with the instance's default storage quota.
+// createUser inserts an account with the instance's default storage quota and
+// assigns either the admin group (when firstAdmin) or the default group(s).
 // The caller adds its sign-in method in the same transaction.
-func (s *Service) createUser(ctx context.Context, tx pgx.Tx, username, role string) (*auth.User, error) {
+func (s *Service) createUser(ctx context.Context, tx pgx.Tx, username string, firstAdmin bool) (*auth.User, error) {
 	username, err := NormalizeUsername(username)
 	if err != nil {
 		return nil, err
@@ -327,15 +388,30 @@ func (s *Service) createUser(ctx context.Context, tx pgx.Tx, username, role stri
 	}
 	var user auth.User
 	err = tx.QueryRow(ctx,
-		`insert into "user" as u (username, role, storage_quota_bytes) values ($1, $2, $3)
+		`insert into "user" as u (username, storage_quota_bytes) values ($1, $2)
 		 returning `+auth.UserColumns,
-		username, role, s.settings.Limits().DefaultStorageQuotaBytes,
+		username, s.settings.Limits().DefaultStorageQuotaBytes,
 	).Scan(auth.UserScanTargets(&user)...)
 	if db.IsUniqueViolation(err, "user_username_lower_unique") {
 		return nil, UsernameTaken()
 	}
 	if err != nil {
 		return nil, err
+	}
+	if firstAdmin {
+		if err := assignGroupBySlug(ctx, tx, user.ID, GroupAdminSlug); err != nil {
+			return nil, err
+		}
+		user.Perms = auth.PermAll
+	} else {
+		if err := assignDefaultGroups(ctx, tx, user.ID); err != nil {
+			return nil, err
+		}
+		_, perms, err := s.UserGroups(ctx, tx, user.ID)
+		if err != nil {
+			return nil, err
+		}
+		user.Perms = perms
 	}
 	return &user, nil
 }

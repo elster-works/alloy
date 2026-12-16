@@ -15,15 +15,12 @@ import (
 	"github.com/zekurio/alloy/server/internal/httpx"
 )
 
-// sessionRow reads sessionColumns and UserColumns on every authenticated
-// request. Decoding the known wire layout directly avoids planning a pgx
-// scan for each column. Unexpected types, formats, NULLs or timestamps fall
-// back to the ordinary scan, preserving pgx's values and errors.
+// sessionRow reads sessionLookupColumns, UserColumns, and the user's
+// aggregated permission CSV on every authenticated request. Decoding the known
+// wire layout directly avoids planning a pgx scan for each column. Unexpected
+// types, formats, NULLs or timestamps fall back to the ordinary scan,
+// preserving pgx's values and errors.
 type sessionRow struct{ data *SessionData }
-
-func (row sessionRow) targets() []any {
-	return slices.Concat(sessionScanTargets(&row.data.Session), UserScanTargets(&row.data.User))
-}
 
 // ScanRow implements pgx.RowScanner.
 func (row sessionRow) ScanRow(rows pgx.Rows) error {
@@ -31,7 +28,20 @@ func (row sessionRow) ScanRow(rows pgx.Rows) error {
 		return nil
 	}
 	*row.data = SessionData{}
-	return rows.Scan(row.targets()...)
+	var sessionPermsCSV, userPermsCSV string
+	targets := slices.Concat(
+		sessionScanTargets(&row.data.Session),
+		[]any{&sessionPermsCSV},
+		UserScanTargets(&row.data.User),
+		[]any{&userPermsCSV},
+	)
+	if err := rows.Scan(targets...); err != nil {
+		return err
+	}
+	row.data.Session.Perms = ParsePermCSV(sessionPermsCSV)
+	row.data.Session.Permissions = row.data.Session.Perms.Names()
+	row.data.User.Perms = ParsePermCSV(userPermsCSV)
+	return nil
 }
 
 // Each read consumes the next column and checks its wire type. A mismatch
@@ -59,15 +69,14 @@ func (row sessionRow) decode(rows pgx.Rows) bool {
 	ss.UpdatedAt = r.timestamp()
 	ss.LastSeenAt = r.timestamp()
 	ss.ClientKind = r.text()
-	ss.Scope = r.text()
 	ss.DeviceName = r.textPtr()
+	sessionPermsCSV := r.text()
 
 	u.ID = r.uuid()
 	u.Username = r.text()
 	u.DisplayName = r.textPtr()
 	u.Image = r.textPtr()
 	u.Banner = r.textPtr()
-	u.Role = r.text()
 	u.Status = r.text()
 	u.DisabledAt = r.timestampPtr()
 	u.AdminSuspendedAt = r.timestampPtr()
@@ -87,7 +96,14 @@ func (row sessionRow) decode(rows pgx.Rows) bool {
 	u.ThemePreferences = bytes.Clone(r.next(pgtype.JSONBOID, pgx.TextFormatCode))
 	u.CreatedAt = r.timestamp()
 	u.UpdatedAt = r.timestamp()
-	return !r.failed && r.col == len(r.fields)
+	userPermsCSV := r.text()
+	if r.failed || r.col != len(r.fields) {
+		return false
+	}
+	ss.Perms = ParsePermCSV(sessionPermsCSV)
+	ss.Permissions = ss.Perms.Names()
+	u.Perms = ParsePermCSV(userPermsCSV)
+	return true
 }
 
 type sessionReader struct {

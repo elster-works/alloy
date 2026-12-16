@@ -74,7 +74,8 @@ function MobileActionButton(props: MobileActionButtonProps) {
 
 type MobileActionsRailProps = {
   clipTitle: string
-  canManage: boolean
+  canEdit: boolean
+  canDelete: boolean
   deleting: boolean
   /** The clip can be downloaded through the browser. */
   canDownload: boolean
@@ -125,7 +126,7 @@ export function MobileActionsRail(props: MobileActionsRailProps) {
           </Switch>
         }
       />
-      <Show when={props.canManage || props.canDownload}>
+      <Show when={props.canEdit || props.canDelete || props.canDownload}>
         <Drawer>
           <DrawerTrigger
             render={(triggerProps) => (
@@ -166,7 +167,7 @@ export function MobileActionsRail(props: MobileActionsRailProps) {
                   {t("Download")}
                 </DrawerClose>
               </Show>
-              <Show when={props.canManage}>
+              <Show when={props.canEdit}>
                 <DrawerClose
                   type="button"
                   class={sheetRowClass}
@@ -189,7 +190,7 @@ export function MobileActionsRail(props: MobileActionsRailProps) {
                   </DrawerClose>
                 )}
               </Show>
-              <Show when={props.canManage}>
+              <Show when={props.canDelete}>
                 <DrawerClose
                   type="button"
                   class={cn(

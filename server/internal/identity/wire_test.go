@@ -22,7 +22,7 @@ func TestWireShapes(t *testing.T) {
 	encoded, _ := json.Marshal(session)
 	var decoded map[string]map[string]any
 	testutil.NoError(t, json.Unmarshal(encoded, &decoded))
-	wantUser := []string{"id", "username", "displayName", "image", "banner", "role", "status", "disabledAt",
+	wantUser := []string{"id", "username", "displayName", "image", "banner", "groups", "permissions", "status", "disabledAt",
 		"storageQuotaBytes", "clipAnnouncementsEnabled", "themePreferences", "oidcManaged", "createdAt", "updatedAt"}
 	for _, key := range wantUser {
 		if _, ok := decoded["user"][key]; !ok {
@@ -62,7 +62,7 @@ func TestWireShapes(t *testing.T) {
 	}
 
 	status, _ := json.Marshal(f.svc.SetupStatus(false))
-	if string(status) != `{"mode":null,"roleClaim":null,"tokenRequired":false}` {
+	if string(status) != `{"mode":null,"groupsClaim":null,"tokenRequired":false}` {
 		t.Errorf("setup status after setup: %s", status)
 	}
 }

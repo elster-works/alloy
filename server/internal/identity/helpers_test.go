@@ -36,7 +36,7 @@ func newFixture(t *testing.T) *fixture {
 	settings := identitytest.NewSettings(pool)
 	settings.Update(func(s *identitytest.Values) {
 		s.OIDC.AllowSignUp = true
-		s.OIDC.RoleClaim = "alloy_role"
+		s.OIDC.GroupsClaim = "alloy_groups"
 		s.Appearance.LoginSplash = config.LoginSplash{BlurPx: 24, DarkenOpacity: 0.8}
 	})
 	f := &fixture{t: t, pool: pool, settings: settings, ctx: context.Background()}

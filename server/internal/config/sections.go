@@ -77,7 +77,11 @@ type OIDC struct {
 	// ManageUsernames sets linked users' usernames from the username claim on
 	// every sign-in and stops them changing it. Off by default so turning on
 	// SSO never renames anyone.
-	ManageUsernames bool   `json:"manageUsernames"`
+	ManageUsernames bool `json:"manageUsernames"`
+	// ManageGroups syncs linked users' permission groups from the groups claim
+	// on every sign-in. Off by default so turning on SSO never overwrites
+	// manually assigned groups.
+	ManageGroups    bool   `json:"manageGroups"`
 	PKCE            bool   `json:"pkce"`
 	TokenAuthMethod string `json:"tokenAuthMethod"`
 	FetchUserInfo   bool   `json:"fetchUserInfo"`
@@ -88,7 +92,7 @@ type OIDC struct {
 	UsernameClaim string            `json:"usernameClaim"`
 	AvatarClaim   string            `json:"avatarClaim"`
 	QuotaClaim    string            `json:"quotaClaim"`
-	RoleClaim     string            `json:"roleClaim"`
+	GroupsClaim   string            `json:"groupsClaim"`
 }
 
 // Clone returns a deep copy.
@@ -318,7 +322,7 @@ func builtinValues() Values {
 			UsernameClaim:   "preferred_username",
 			AvatarClaim:     "picture",
 			QuotaClaim:      "alloy_quota",
-			RoleClaim:       "alloy_role",
+			GroupsClaim:     "alloy_groups",
 		},
 		Appearance: Appearance{
 			LoginSplash: LoginSplash{Enabled: false, BlurPx: 24, DarkenOpacity: 0.8},

@@ -382,23 +382,22 @@ func Sessions(pool *pgxpool.Pool) *auth.Sessions {
 	return auth.NewSessions(pool, httpx.NewClientIPResolver(nil, logx.Discard()), false)
 }
 
-// UserOptions customizes CreateUser. Zero values mean an active "user" role
-// account with a random username.
+// UserOptions customizes CreateUser. Zero values mean an active member
+// account with a random username. Role ("admin" or "user") maps to the
+// built-in admin or member group unless Groups is set.
 type UserOptions struct {
 	Username    string
 	DisplayName string
 	Role        string
+	Groups      []string
 	Status      string
 }
 
-// CreateUser inserts a user row and returns it.
+// CreateUser inserts a user row, assigns its permission groups, and returns it.
 func CreateUser(t testing.TB, pool *pgxpool.Pool, opts UserOptions) auth.User {
 	t.Helper()
 	if opts.Username == "" {
 		opts.Username = randomName("user_")
-	}
-	if opts.Role == "" {
-		opts.Role = "user"
 	}
 	if opts.Status == "" {
 		opts.Status = "active"
@@ -414,14 +413,51 @@ func CreateUser(t testing.TB, pool *pgxpool.Pool, opts UserOptions) auth.User {
 	}
 	var user auth.User
 	err := pool.QueryRow(context.Background(),
-		`insert into "user" as u (username, display_name, role, status, disabled_at)
-		 values ($1, $2, $3, $4, $5)
+		`insert into "user" as u (username, display_name, status, disabled_at)
+		 values ($1, $2, $3, $4)
 		 returning `+auth.UserColumns,
-		opts.Username, displayName, opts.Role, opts.Status, disabledAt,
+		opts.Username, displayName, opts.Status, disabledAt,
 	).Scan(auth.UserScanTargets(&user)...)
 	if err != nil {
 		t.Fatalf("create user: %v", err)
 	}
+	slugs := opts.Groups
+	if slugs == nil {
+		switch opts.Role {
+		case "admin":
+			slugs = []string{"admin"}
+		case "", "user":
+			slugs = []string{"member"}
+		default:
+			slugs = []string{opts.Role}
+		}
+	}
+	if len(slugs) > 0 {
+		_, err = pool.Exec(context.Background(),
+			`insert into user_group (user_id, group_id)
+			 select $1, id from permission_group where slug = any($2::text[])
+			 on conflict do nothing`,
+			user.ID, slugs,
+		)
+		if err != nil {
+			t.Fatalf("assign user groups: %v", err)
+		}
+	}
+	var permCSV string
+	err = pool.QueryRow(context.Background(),
+		`select coalesce((
+			select string_agg(distinct p, ',')
+			from user_group ug
+			join permission_group g on g.id = ug.group_id
+			cross join lateral unnest(g.permissions) as p
+			where ug.user_id = $1
+		), '')`,
+		user.ID,
+	).Scan(&permCSV)
+	if err != nil {
+		t.Fatalf("load user perms: %v", err)
+	}
+	user.Perms = auth.ParsePermCSV(permCSV)
 	return user
 }
 

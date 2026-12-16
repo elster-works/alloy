@@ -403,20 +403,20 @@ func TestGetClipUploadDraftToken(t *testing.T) {
 	otherPublic := f.clip(clipSeed{Author: owner.ID})
 
 	rawToken := auth.RandomToken(32)
-	f.Exec(`insert into auth_session (token_hash, user_id, expires_at, client_kind, scope, device_name)
-		values ($1, $2, now() + interval '1 day', 'device', 'upload_draft', 'Rune')`,
+	f.Exec(`insert into auth_session (token_hash, user_id, expires_at, client_kind, permissions, device_name)
+		values ($1, $2, now() + interval '1 day', 'device', ARRAY['clips:upload_draft'], 'Rune')`,
 		auth.HashToken(rawToken), admin.ID)
 
 	device := *f.Client
 	device.Header = http.Header{"Authorization": {"Bearer " + rawToken}}
 
 	spectest.Check(t, device.Get(clipPath(ownPrivate)).Expect(t, 200), "getClip")
-	// Even an admin's upload_draft token cannot read another user's clips.
+	// Even an admin's draft-only token cannot read another user's clips.
 	spectest.CheckError(t, device.Get(clipPath(otherPrivate)), "getClip", 404, "not_found")
 	spectest.CheckError(t, device.Get(clipPath(otherPublic)), "getClip", 404, "not_found")
 	// Cannot mutate or delete clips.
-	spectest.CheckError(t, device.Do("PATCH", clipPath(ownPrivate), map[string]any{"privacy": "public"}), "updateClip", 401, "unauthorized")
-	spectest.CheckError(t, device.Do("DELETE", clipPath(ownPrivate), nil), "deleteClip", 401, "unauthorized")
+	spectest.CheckError(t, device.Do("PATCH", clipPath(ownPrivate), map[string]any{"privacy": "public"}), "updateClip", 403, "forbidden")
+	spectest.CheckError(t, device.Do("DELETE", clipPath(ownPrivate), nil), "deleteClip", 403, "forbidden")
 
 	// Revoked Bearer token answers 401 instead of falling back to anonymous.
 	f.Exec(`delete from auth_session where token_hash = $1`, auth.HashToken(rawToken))

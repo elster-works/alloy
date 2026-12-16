@@ -95,7 +95,7 @@ func (s *Service) SetupMode() string {
 // SetupStatus is the SetupStatus schema.
 type SetupStatus struct {
 	Mode          *string `json:"mode"`
-	RoleClaim     *string `json:"roleClaim"`
+	GroupsClaim   *string `json:"groupsClaim"`
 	TokenRequired bool    `json:"tokenRequired"`
 }
 
@@ -112,8 +112,8 @@ func (s *Service) SetupStatus(setupAccess bool) SetupStatus {
 	}
 	status.Mode = &mode
 	if mode == SetupModeOIDC {
-		claim := s.settings.OIDC().RoleClaim
-		status.RoleClaim = &claim
+		claim := s.settings.OIDC().GroupsClaim
+		status.GroupsClaim = &claim
 	}
 	status.TokenRequired = mode == SetupModePasskey && !setupAccess
 	return status
@@ -198,7 +198,7 @@ func (s *Service) AnnounceSetup() {
 				"decides who becomes the admin. The token is unused.")
 		}
 		s.log.Info("Setup is not finished. Open " + setupURL + " and sign in with " + oidc.DisplayName +
-			" as an account whose " + oidc.RoleClaim + " claim is admin.")
+			" as an account whose " + oidc.GroupsClaim + " claim includes admin.")
 		return
 	}
 	if !s.settings.PasskeyEnabled() {

@@ -468,8 +468,11 @@ in
       token_hash = base64.urlsafe_b64encode(hashlib.sha256(token.encode()).digest()).decode().rstrip("=")
       seed = f"""
         with u as (
-          insert into "user" (username, display_name, role, status)
-          values ('vmtest', 'VM test', 'user', 'active') returning id
+          insert into "user" (username, display_name, status)
+          values ('vmtest', 'VM test', 'active') returning id
+        ), g as (
+          insert into user_group (user_id, group_id)
+          select u.id, pg.id from u, permission_group pg where pg.slug = 'member'
         )
         insert into auth_session (token_hash, user_id, expires_at, last_seen_at)
         select '{token_hash}', id, now() + interval '1 day', now() from u;

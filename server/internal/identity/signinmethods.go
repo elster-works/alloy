@@ -18,10 +18,10 @@ func (s *Service) currentSignInMethods() config.SignInMethods {
 	}
 }
 
-// hasAdminSignInMethod reports whether an active admin, other than
-// excludeUserID when given, could sign in under methods: they have a
-// passkey while passkeys are on, or a linked OIDC account while the
-// provider is usable.
+// hasAdminSignInMethod reports whether an active full admin (holding both
+// instance:manage and users:manage), other than excludeUserID when given,
+// could sign in under methods: they have a passkey while passkeys are on,
+// or a linked OIDC account while the provider is usable.
 func hasAdminSignInMethod(ctx context.Context, q db.Querier, methods config.SignInMethods, excludeUserID string) (bool, error) {
 	if !methods.PasskeyEnabled && !methods.OIDCUsable {
 		return false, nil
@@ -30,7 +30,17 @@ func hasAdminSignInMethod(ctx context.Context, q db.Querier, methods config.Sign
 	err := q.QueryRow(ctx,
 		`select exists (
 		   select 1 from "user" u
-		   where u.role = 'admin' and u.status = 'active'
+		   where u.status = 'active'
+		     and exists (
+		       select 1 from user_group ug
+		       join permission_group g on g.id = ug.group_id
+		       where ug.user_id = u.id and 'instance:manage' = any(g.permissions)
+		     )
+		     and exists (
+		       select 1 from user_group ug
+		       join permission_group g on g.id = ug.group_id
+		       where ug.user_id = u.id and 'users:manage' = any(g.permissions)
+		     )
 		     and ($1::uuid is null or u.id <> $1::uuid)
 		     and (($2 and exists (select 1 from user_passkey p where p.user_id = u.id))
 		       or ($3 and exists (select 1 from auth_account a
@@ -42,12 +52,25 @@ func hasAdminSignInMethod(ctx context.Context, q db.Querier, methods config.Sign
 }
 
 // assertCanRemoveAdmin refuses with LastAdminSignIn when target is an
-// active admin and no other active admin keeps a usable sign-in method. The
-// caller holds the admin-access lock.
+// active full admin and no other active full admin keeps a usable sign-in
+// method. The caller holds the admin-access lock.
 func (s *Service) assertCanRemoveAdmin(ctx context.Context, tx pgx.Tx, targetUserID string) error {
 	var isActiveAdmin bool
 	err := tx.QueryRow(ctx,
-		`select exists (select 1 from "user" where id = $1 and role = 'admin' and status = 'active')`,
+		`select exists (
+		   select 1 from "user" u
+		   where u.id = $1 and u.status = 'active'
+		     and exists (
+		       select 1 from user_group ug
+		       join permission_group g on g.id = ug.group_id
+		       where ug.user_id = u.id and 'instance:manage' = any(g.permissions)
+		     )
+		     and exists (
+		       select 1 from user_group ug
+		       join permission_group g on g.id = ug.group_id
+		       where ug.user_id = u.id and 'users:manage' = any(g.permissions)
+		     )
+		 )`,
 		targetUserID,
 	).Scan(&isActiveAdmin)
 	if err != nil || !isActiveAdmin {

@@ -1,3 +1,5 @@
+import { useNavigate } from "@solidjs/router"
+
 import { api } from "@/api/client"
 import { t } from "@/i18n"
 import { toast } from "@/ui/lib/toast"
@@ -11,6 +13,20 @@ export async function signOut(navigate: () => void) {
   await api.signOut()
   setSession(null)
   navigate()
+}
+
+export function useSignOut() {
+  const navigate = useNavigate()
+
+  return async function onSignOut() {
+    try {
+      await signOut(() => navigate("/login", { replace: true }))
+    } catch (cause) {
+      toast.error(
+        reportAuthFlowFailure("sign-out", t("Couldn't sign out"), cause),
+      )
+    }
+  }
 }
 
 /** The account was already disabled or deleted. Its session may have ended with it. */

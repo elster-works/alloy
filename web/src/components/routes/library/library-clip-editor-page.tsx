@@ -199,7 +199,7 @@ function ClipEditorBody(props: {
     navigation: props.navigation,
     hasUnsavedEdits,
     onDelete: () => {
-      if (access.canManage()) deleteFlow.openDialog()
+      if (access.canDelete()) deleteFlow.openDialog()
     },
     togglePlayback: playback.togglePlayback,
   })
@@ -234,7 +234,10 @@ function ClipEditorBody(props: {
       return props.row
     },
     get canManage() {
-      return access.canManage()
+      return access.canEdit()
+    },
+    get canDelete() {
+      return access.canDelete()
     },
     onRequestDelete: deleteFlow.openDialog,
     get deleting() {
@@ -279,7 +282,7 @@ function ClipEditorBody(props: {
                 media={media}
                 playback={playback}
                 processing={props.processing}
-                canManage={access.canManage()}
+                canManage={access.canEdit()}
                 navigation={props.navigation}
               />
             }

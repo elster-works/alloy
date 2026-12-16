@@ -97,6 +97,8 @@ func TestRecoveryRoundTrip(t *testing.T) {
 
 	// Two recoveries started on one key: one wins.
 	testutil.SessionCookie(t, f.pool, user.ID)
+	testutil.Exec(t, f.pool, `insert into api_token (user_id, name, token_prefix, token_hash, permissions)
+		values ($1, 'script', 'alloy_pat_abcdef', 'hash', ARRAY['clips:read'])`, user.ID)
 	credentials := []webauthn.Registration{identitytest.Credential(t), identitytest.Credential(t)}
 	var keys [2]*NewRecoveryKey
 	winner := expectOneWinner(t, "bad_request", func(i int) error {
@@ -123,6 +125,9 @@ func TestRecoveryRoundTrip(t *testing.T) {
 	passkeys := testutil.Value[int](t, f.pool, `select count(*) from user_passkey where user_id = $1`, user.ID)
 	if sessions != 1 || passkeys != 2 {
 		t.Fatalf("after recovery: %d sessions (want only the new one), %d passkeys (want 2)", sessions, passkeys)
+	}
+	if tokens := testutil.Value[int](t, f.pool, `select count(*) from api_token where user_id = $1`, user.ID); tokens != 0 {
+		t.Fatalf("after recovery: %d API tokens survive", tokens)
 	}
 
 	// Banned accounts are refused once the key matches; passkeys off refuses

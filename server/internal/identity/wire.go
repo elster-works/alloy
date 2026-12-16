@@ -13,31 +13,41 @@ import (
 // OIDCManagedProfile is the OidcManagedProfile schema.
 type OIDCManagedProfile struct {
 	Username bool `json:"username"`
+	Groups   bool `json:"groups"`
 }
 
 // AuthUser is the AuthUser schema: the signed-in account.
 type AuthUser struct {
-	ID                       string             `json:"id"`
-	Username                 string             `json:"username"`
-	DisplayName              *string            `json:"displayName"`
-	Image                    *string            `json:"image"`
-	Banner                   *string            `json:"banner"`
-	Role                     string             `json:"role"`
-	Status                   string             `json:"status"`
-	DisabledAt               *httpx.Time        `json:"disabledAt"`
-	StorageQuotaBytes        *int64             `json:"storageQuotaBytes"`
-	ClipAnnouncementsEnabled bool               `json:"clipAnnouncementsEnabled"`
-	ThemePreferences         json.RawMessage    `json:"themePreferences"`
-	OIDCManaged              OIDCManagedProfile `json:"oidcManaged"`
-	CreatedAt                httpx.Time         `json:"createdAt"`
-	UpdatedAt                httpx.Time         `json:"updatedAt"`
+	ID                       string                   `json:"id"`
+	Username                 string                   `json:"username"`
+	DisplayName              *string                  `json:"displayName"`
+	Image                    *string                  `json:"image"`
+	Banner                   *string                  `json:"banner"`
+	Groups                   []PermissionGroupSummary `json:"groups"`
+	Permissions              []string                 `json:"permissions"`
+	Status                   string                   `json:"status"`
+	DisabledAt               *httpx.Time              `json:"disabledAt"`
+	StorageQuotaBytes        *int64                   `json:"storageQuotaBytes"`
+	ClipAnnouncementsEnabled bool                     `json:"clipAnnouncementsEnabled"`
+	ThemePreferences         json.RawMessage          `json:"themePreferences"`
+	OIDCManaged              OIDCManagedProfile       `json:"oidcManaged"`
+	CreatedAt                httpx.Time               `json:"createdAt"`
+	UpdatedAt                httpx.Time               `json:"updatedAt"`
 }
 
-// AuthUser shapes an account for the wire. It reads which profile fields
-// the OIDC provider manages, one query while the provider manages
-// usernames and none otherwise.
-func (s *Service) AuthUser(ctx context.Context, u *auth.User) (AuthUser, error) {
-	managed, err := s.oidcManagesUsername(ctx, u.ID)
+// AuthUser shapes an account for the wire. perms is what the request may do:
+// the account's permissions for a browser session, capped by the token for a
+// Bearer one.
+func (s *Service) AuthUser(ctx context.Context, u *auth.User, perms auth.PermSet) (AuthUser, error) {
+	managedUsername, err := s.oidcManagesUsername(ctx, u.ID)
+	if err != nil {
+		return AuthUser{}, err
+	}
+	managedGroups, err := s.oidcManagesUserGroups(ctx, u.ID)
+	if err != nil {
+		return AuthUser{}, err
+	}
+	groups, _, err := s.UserGroups(ctx, s.pool, u.ID)
 	if err != nil {
 		return AuthUser{}, err
 	}
@@ -51,13 +61,14 @@ func (s *Service) AuthUser(ctx context.Context, u *auth.User) (AuthUser, error) 
 		DisplayName:              u.DisplayName,
 		Image:                    u.Image,
 		Banner:                   u.Banner,
-		Role:                     u.Role,
+		Groups:                   groups,
+		Permissions:              perms.Names(),
 		Status:                   u.Status,
 		DisabledAt:               httpx.TimePtr(u.DisabledAt),
 		StorageQuotaBytes:        u.StorageQuotaBytes,
 		ClipAnnouncementsEnabled: u.ClipAnnouncementsEnabled,
 		ThemePreferences:         prefs,
-		OIDCManaged:              OIDCManagedProfile{Username: managed},
+		OIDCManaged:              OIDCManagedProfile{Username: managedUsername, Groups: managedGroups},
 		CreatedAt:                httpx.Time(u.CreatedAt),
 		UpdatedAt:                httpx.Time(u.UpdatedAt),
 	}, nil
@@ -82,7 +93,7 @@ type Session struct {
 // Session shapes a session for the wire (getSession, and every sign-in
 // that answers with one).
 func (s *Service) Session(ctx context.Context, data *auth.SessionData) (Session, error) {
-	user, err := s.AuthUser(ctx, &data.User)
+	user, err := s.AuthUser(ctx, &data.User, data.EffectivePerms())
 	if err != nil {
 		return Session{}, err
 	}
@@ -114,17 +125,17 @@ type DisableMeResponse struct {
 // sessions in the session list. The raw User-Agent, token hash and user id
 // are left out.
 type AuthSessionSummary struct {
-	ID         string     `json:"id"`
-	Current    bool       `json:"current"`
-	ClientKind string     `json:"clientKind"`
-	Scope      string     `json:"scope"`
-	DeviceName *string    `json:"deviceName"`
-	Browser    *string    `json:"browser"`
-	OS         *string    `json:"os"`
-	IPAddress  *string    `json:"ipAddress"`
-	CreatedAt  httpx.Time `json:"createdAt"`
-	LastSeenAt httpx.Time `json:"lastSeenAt"`
-	ExpiresAt  httpx.Time `json:"expiresAt"`
+	ID          string     `json:"id"`
+	Current     bool       `json:"current"`
+	ClientKind  string     `json:"clientKind"`
+	Permissions []string   `json:"permissions"`
+	DeviceName  *string    `json:"deviceName"`
+	Browser     *string    `json:"browser"`
+	OS          *string    `json:"os"`
+	IPAddress   *string    `json:"ipAddress"`
+	CreatedAt   httpx.Time `json:"createdAt"`
+	LastSeenAt  httpx.Time `json:"lastSeenAt"`
+	ExpiresAt   httpx.Time `json:"expiresAt"`
 }
 
 // SessionSummaries shapes the list auth.Sessions.ListForUser returns.
@@ -137,18 +148,22 @@ func SessionSummaries(sessions []auth.Session, currentID string) []AuthSessionSu
 			ua = *row.UserAgent
 		}
 		browser, os := SessionClientLabel(ua)
+		perms := row.Permissions
+		if perms == nil {
+			perms = []string{}
+		}
 		out[i] = AuthSessionSummary{
-			ID:         row.ID,
-			Current:    row.ID == currentID,
-			ClientKind: row.ClientKind,
-			Scope:      row.Scope,
-			DeviceName: row.DeviceName,
-			Browser:    browser,
-			OS:         os,
-			IPAddress:  row.IPAddress,
-			CreatedAt:  httpx.Time(row.CreatedAt),
-			LastSeenAt: httpx.Time(row.LastSeenAt),
-			ExpiresAt:  httpx.Time(row.ExpiresAt),
+			ID:          row.ID,
+			Current:     row.ID == currentID,
+			ClientKind:  row.ClientKind,
+			Permissions: perms,
+			DeviceName:  row.DeviceName,
+			Browser:     browser,
+			OS:          os,
+			IPAddress:   row.IPAddress,
+			CreatedAt:   httpx.Time(row.CreatedAt),
+			LastSeenAt:  httpx.Time(row.LastSeenAt),
+			ExpiresAt:   httpx.Time(row.ExpiresAt),
 		}
 	}
 	return out

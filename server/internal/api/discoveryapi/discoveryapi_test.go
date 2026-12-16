@@ -1,10 +1,12 @@
 package discoveryapi
 
 import (
+	"net/http"
 	"net/url"
 	"strings"
 	"testing"
 
+	"github.com/zekurio/alloy/server/internal/auth"
 	"github.com/zekurio/alloy/server/internal/games"
 	"github.com/zekurio/alloy/server/internal/spectest"
 	"github.com/zekurio/alloy/server/internal/testutil"
@@ -570,6 +572,15 @@ func TestListUserClips(t *testing.T) {
 	everything := []string{w.a1, w.aPrivate, w.a2, w.aNoGame, w.aImage, w.aPending}
 	equalIDs(t, "owner", get(alice, "/api/v1/users/ALICE/clips"), everything...)
 	equalIDs(t, "admin", get(admin, "/api/v1/users/alice/clips"), everything...)
+
+	// A token without clips:read is no reader, even of its owner's clips.
+	rawToken := auth.RandomToken(32)
+	testutil.Exec(t, f.Pool, `insert into auth_session (token_hash, user_id, expires_at, client_kind, permissions, device_name)
+		values ($1, $2, now() + interval '1 day', 'device', ARRAY['profile:write'], 'Script')`,
+		auth.HashToken(rawToken), w.alice.ID)
+	scoped := *f.Client
+	scoped.Header = http.Header{"Authorization": {"Bearer " + rawToken}}
+	equalIDs(t, "owner's token without clips:read", get(&scoped, "/api/v1/users/alice/clips"), public...)
 
 	equalIDs(t, "tagged", get(anon, "/api/v1/users/alice/clips?tab=tagged"), w.b1)
 	equalIDs(t, "tagged, owner", get(alice, "/api/v1/users/alice/clips?tab=tagged"), w.b1)

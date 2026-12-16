@@ -241,12 +241,8 @@ func (s *Service) PrepareSignUp(ctx context.Context, username, inviteToken strin
 //
 // The handler then creates the session with Sessions.Create.
 func (s *Service) CreatePasskeyAccount(ctx context.Context, plan SignUpPlan, credential webauthn.Registration) (*auth.User, error) {
-	role := RoleUser
-	if plan.FirstAdmin {
-		role = RoleAdmin
-	}
 	create := func(tx pgx.Tx) (*auth.User, error) {
-		user, err := s.createUser(ctx, tx, plan.Username, role)
+		user, err := s.createUser(ctx, tx, plan.Username, plan.FirstAdmin)
 		if err != nil {
 			return nil, err
 		}

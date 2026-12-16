@@ -2,6 +2,7 @@ import type { JSX } from "@solidjs/web"
 import { Show } from "solid-js"
 
 import { t } from "@/i18n"
+import { hasPermission } from "@/lib/auth-access"
 import { currentSession } from "@/lib/session"
 import {
   AppSidebar,
@@ -51,7 +52,7 @@ export function HomeSidebar() {
           <GamepadIcon />
         </SidebarNavItem>
       </AppSidebarNav>
-      <Show when={currentSession()}>
+      <Show when={currentSession() && hasPermission("clips:read")}>
         <AppSidebarSeparator />
         <AppSidebarNav aria-label={t("Your content")}>
           <SidebarNavItem

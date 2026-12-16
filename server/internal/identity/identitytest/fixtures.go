@@ -102,10 +102,15 @@ type Session struct {
 		UserID string `json:"userId"`
 	} `json:"session"`
 	User struct {
-		ID       string `json:"id"`
-		Username string `json:"username"`
-		Role     string `json:"role"`
-		Status   string `json:"status"`
+		ID          string   `json:"id"`
+		Username    string   `json:"username"`
+		Permissions []string `json:"permissions"`
+		Groups      []struct {
+			ID   string `json:"id"`
+			Slug string `json:"slug"`
+			Name string `json:"name"`
+		} `json:"groups"`
+		Status string `json:"status"`
 	} `json:"user"`
 }
 

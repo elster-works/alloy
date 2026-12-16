@@ -89,7 +89,7 @@ export function LibraryPage(props: { search: LibrarySearch }) {
         value={props.search.visibility}
         onChange={(visibility) => navigate(href({ visibility }))}
       />
-      {selectButton}
+      <Show when={selection.access.canManage()}>{selectButton}</Show>
       <SortDropdown
         value={props.search.sort}
         options={LIBRARY_SORT_OPTIONS}

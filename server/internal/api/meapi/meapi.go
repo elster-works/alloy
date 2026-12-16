@@ -59,35 +59,39 @@ func (a API) Register(r *httpx.Router) {
 	}
 	a.Log = a.Log.With("scope", "meapi")
 	archives := httpx.NewConcurrencyLimiter(MaxArchiveDownloadsPerUser, archiveRetryAfterSec)
-	active := a.Sessions.Require()
-	anySession := a.Sessions.RequireAny()
+	active := a.Sessions.RequireActive()
+	web := a.Sessions.RequireWeb()
+	webAny := a.Sessions.RequireWebAny()
+	profileWrite := a.Sessions.RequirePerm(auth.PermProfileWrite)
+	clipsRead := a.Sessions.RequirePerm(auth.PermClipsRead)
+	storageRead := a.Sessions.RequireAnyPerm(auth.PermClipsRead, auth.PermClipsUploadDraft)
 	standard := a.RateLimits.Standard
-	themeWrite := httpx.Use(active, httpx.NewRateLimiter(themeWriteWindow, themeWriteMax).Limit(auth.ViewerID))
+	themeWrite := httpx.Use(profileWrite, httpx.NewRateLimiter(themeWriteWindow, themeWriteMax).Limit(auth.ViewerID))
 
 	r.Handle("getMe", http.MethodGet, "/me", a.getMe, httpx.Use(active))
-	r.Handle("updateMe", http.MethodPatch, "/me", a.updateMe, httpx.Use(standard, active))
-	r.Handle("deleteMe", http.MethodDelete, "/me", a.deleteMe, httpx.Use(standard, anySession))
+	r.Handle("updateMe", http.MethodPatch, "/me", a.updateMe, httpx.Use(standard, profileWrite))
+	r.Handle("deleteMe", http.MethodDelete, "/me", a.deleteMe, httpx.Use(standard, webAny))
 	r.Handle("updateMyThemePreferences", http.MethodPut, "/me/theme", a.updateThemePreferences, themeWrite)
 	r.Handle("listMyThemes", http.MethodGet, "/me/themes", a.listThemes, httpx.Use(active))
 	r.Handle("saveMyTheme", http.MethodPut, "/me/themes/{themeId}", a.saveTheme, themeWrite)
 	r.Handle("deleteMyTheme", http.MethodDelete, "/me/themes/{themeId}", a.deleteTheme, themeWrite)
-	r.Handle("getMyStorage", http.MethodGet, "/me/storage", a.getStorage, httpx.Use(a.Sessions.RequireUpload()))
-	r.Handle("disableMe", http.MethodPost, "/me/disable", a.disableMe, httpx.Use(active))
-	r.Handle("reactivateMe", http.MethodPost, "/me/reactivate", a.reactivateMe, httpx.Use(anySession))
-	r.Handle("listMyClips", http.MethodGet, "/me/clips", a.listMyClips, httpx.Use(active))
-	r.Handle("deleteMyClips", http.MethodDelete, "/me/clips", a.deleteClips, httpx.Use(active))
+	r.Handle("getMyStorage", http.MethodGet, "/me/storage", a.getStorage, httpx.Use(storageRead))
+	r.Handle("disableMe", http.MethodPost, "/me/disable", a.disableMe, httpx.Use(web))
+	r.Handle("reactivateMe", http.MethodPost, "/me/reactivate", a.reactivateMe, httpx.Use(webAny))
+	r.Handle("listMyClips", http.MethodGet, "/me/clips", a.listMyClips, httpx.Use(clipsRead))
+	r.Handle("deleteMyClips", http.MethodDelete, "/me/clips", a.deleteClips, httpx.Use(web))
 	r.Handle("downloadMyClipsArchive", http.MethodGet, "/me/clips/archive", a.downloadArchive,
-		httpx.Use(active, archives.Limit(auth.ViewerID)))
+		httpx.Use(clipsRead, archives.Limit(auth.ViewerID)))
 	// Image bodies are bounded by the configurable role limit, which the
 	// handler enforces itself.
-	r.Handle("putMyAvatar", http.MethodPut, "/me/avatar", a.putAsset(storage.AssetAvatar), httpx.Use(active), httpx.MaxBody(0))
-	r.Handle("deleteMyAvatar", http.MethodDelete, "/me/avatar", a.deleteAsset(storage.AssetAvatar), httpx.Use(active))
-	r.Handle("putMyBanner", http.MethodPut, "/me/banner", a.putAsset(storage.AssetBanner), httpx.Use(active), httpx.MaxBody(0))
-	r.Handle("deleteMyBanner", http.MethodDelete, "/me/banner", a.deleteAsset(storage.AssetBanner), httpx.Use(active))
+	r.Handle("putMyAvatar", http.MethodPut, "/me/avatar", a.putAsset(storage.AssetAvatar), httpx.Use(profileWrite), httpx.MaxBody(0))
+	r.Handle("deleteMyAvatar", http.MethodDelete, "/me/avatar", a.deleteAsset(storage.AssetAvatar), httpx.Use(profileWrite))
+	r.Handle("putMyBanner", http.MethodPut, "/me/banner", a.putAsset(storage.AssetBanner), httpx.Use(profileWrite), httpx.MaxBody(0))
+	r.Handle("deleteMyBanner", http.MethodDelete, "/me/banner", a.deleteAsset(storage.AssetBanner), httpx.Use(profileWrite))
 }
 
 func (a *API) respondUser(w http.ResponseWriter, r *http.Request, user *auth.User) error {
-	out, err := a.Identity.AuthUser(r.Context(), user)
+	out, err := a.Identity.AuthUser(r.Context(), user, auth.EffectivePerms(r))
 	return httpx.OKResult(w, out, err)
 }
 
@@ -288,6 +292,9 @@ func (a *API) reactivateMe(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *API) deleteClips(w http.ResponseWriter, r *http.Request) error {
+	if !auth.EffectivePerms(r).HasAny(auth.PermClipsDelete, auth.PermClipsModerate) {
+		return httpx.Forbidden()
+	}
 	q := httpx.NewQuery(r)
 	limit := q.Limit(100, 100)
 	if err := q.Err(); err != nil {

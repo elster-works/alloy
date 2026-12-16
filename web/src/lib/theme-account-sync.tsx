@@ -10,6 +10,7 @@ import {
 } from "@/ui/lib/theme"
 
 import { loadAccountThemes } from "./account-themes"
+import { hasPermission } from "./auth-access"
 import { clientLogger } from "./client-log"
 import { THEME_MODES } from "./contracts"
 import { currentUser, setCurrentUser, recheckSession } from "./session"
@@ -69,7 +70,7 @@ export function ThemeAccountSync() {
     if (saving) await saving
     const next = queued
     queued = null
-    if (!next || !isSyncable(next)) return
+    if (!next || !isSyncable(next) || !hasPermission("profile:write")) return
     const request = api
       .updateMyThemePreferences({ body: next })
       .then((user) => setCurrentUser(user))

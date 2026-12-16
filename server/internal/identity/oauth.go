@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -30,9 +31,9 @@ type OAuthProfile struct {
 	UsernameHint *string `json:"usernameHint"`
 	// AvatarURL is the avatar claim when it is an http(s) URL, or nil.
 	AvatarURL *string `json:"avatarUrl"`
-	// Role is "user" or "admin" from the role claim, or nil when the
-	// provider sent no usable role claim.
-	Role *string `json:"role,omitempty"`
+	// A missing claim preserves memberships, while an explicit empty list
+	// selects the default groups. Pending links must retain that distinction.
+	Groups []string `json:"groups,omitzero"`
 	// StorageQuotaBytes is the quota claim converted to bytes, or nil when
 	// the provider sent no usable quota claim.
 	StorageQuotaBytes *int64 `json:"storageQuotaBytes,omitempty"`
@@ -127,9 +128,29 @@ func (s *Service) oidcManagesUsername(ctx context.Context, userID string) (bool,
 	return false, nil
 }
 
-// createOAuthUser creates the user and links its provider identity in the
-// same transaction, so a link conflict rolls the user back too.
-func (s *Service) createOAuthUser(ctx context.Context, tx pgx.Tx, profile OAuthProfile, role string) (string, error) {
+// OIDCManagesGroups reports whether OIDC sign-ins set the permission groups
+// of linked users.
+func (s *Service) OIDCManagesGroups() bool {
+	return s.settings.OIDCUsable() && s.settings.OIDC().ManageGroups
+}
+
+// oidcManagesUserGroups reports whether the user's groups are managed by OIDC.
+func (s *Service) oidcManagesUserGroups(ctx context.Context, userID string) (bool, error) {
+	if !s.OIDCManagesGroups() {
+		return false, nil
+	}
+	var linked bool
+	err := s.pool.QueryRow(ctx,
+		`select exists (select 1 from auth_account where user_id = $1 and provider_id = $2)`,
+		userID, oidcProviderID,
+	).Scan(&linked)
+	return linked, err
+}
+
+// createOAuthUser creates the user, assigns its initial groups, and links its
+// provider identity in the same transaction, so a link conflict rolls the user
+// back too.
+func (s *Service) createOAuthUser(ctx context.Context, tx pgx.Tx, profile OAuthProfile, firstAdmin bool) (string, error) {
 	username, err := GenerateUniqueUsername(ctx, tx, profile.UsernameHint)
 	if err != nil {
 		return "", err
@@ -140,20 +161,26 @@ func (s *Service) createOAuthUser(ctx context.Context, tx pgx.Tx, profile OAuthP
 	}
 	var id string
 	err = tx.QueryRow(ctx,
-		`insert into "user" (username, role, storage_quota_bytes) values ($1, $2, $3) returning id`,
-		username, role, quota,
+		`insert into "user" (username, storage_quota_bytes) values ($1, $2) returning id`,
+		username, quota,
 	).Scan(&id)
 	if err != nil {
 		return "", err
 	}
-	return id, insertLinkedAccount(ctx, tx, id, profile)
-}
-
-func profileRole(profile OAuthProfile) string {
-	if profile.Role != nil {
-		return *profile.Role
+	if firstAdmin {
+		if err := assignGroupBySlug(ctx, tx, id, GroupAdminSlug); err != nil {
+			return "", err
+		}
+	} else {
+		groupIDs, _, err := oidcGroupsOrDefault(ctx, tx, profile.Groups)
+		if err != nil {
+			return "", err
+		}
+		if err := replaceUserGroups(ctx, tx, id, groupIDs); err != nil {
+			return "", err
+		}
 	}
-	return RoleUser
+	return id, insertLinkedAccount(ctx, tx, id, profile)
 }
 
 // CreateUserForOAuth creates a user for an OIDC identity no user is linked
@@ -166,12 +193,9 @@ func (s *Service) CreateUserForOAuth(ctx context.Context, profile OAuthProfile) 
 		return "", httpx.BadRequest(oauthNoLinkedAccount)
 	}
 	userID, err := db.TxValue(ctx, s.pool, func(tx pgx.Tx) (string, error) {
-		return s.createOAuthUser(ctx, tx, profile, profileRole(profile))
+		return s.createOAuthUser(ctx, tx, profile, false)
 	})
 	if err != nil {
-		return "", err
-	}
-	if err := s.syncOAuthUserRole(ctx, userID, profile); err != nil {
 		return "", err
 	}
 	s.syncOAuthAvatar(ctx, userID, profile)
@@ -179,7 +203,7 @@ func (s *Service) CreateUserForOAuth(ctx context.Context, profile OAuthProfile) 
 }
 
 // CreateFirstAdminForOAuth creates the first admin for an OIDC identity and
-// finishes setup. The caller checked that the role claim marks it as an
+// finishes setup. The caller checked that the groups claim marks it as an
 // admin; sign-up being off does not apply.
 func (s *Service) CreateFirstAdminForOAuth(ctx context.Context, profile OAuthProfile) (string, error) {
 	if err := validateProfile(profile); err != nil {
@@ -188,7 +212,7 @@ func (s *Service) CreateFirstAdminForOAuth(ctx context.Context, profile OAuthPro
 	var userID string
 	err := s.createFirstAdmin(ctx, func(tx pgx.Tx) error {
 		var err error
-		userID, err = s.createOAuthUser(ctx, tx, profile, RoleAdmin)
+		userID, err = s.createOAuthUser(ctx, tx, profile, true)
 		return err
 	})
 	if err != nil {
@@ -222,7 +246,7 @@ func (s *Service) LinkOAuthAccount(ctx context.Context, userID string, profile O
 		if err := insertLinkedAccount(ctx, s.pool, userID, profile); err != nil {
 			return err
 		}
-		if err := s.syncOAuthUserRole(ctx, userID, profile); err != nil {
+		if err := s.syncOAuthUserGroups(ctx, userID, profile); err != nil {
 			return err
 		}
 	}
@@ -245,9 +269,13 @@ const (
 // A linked identity syncs its label, role, managed username and avatar.
 func (s *Service) resolveSignInUser(ctx context.Context, profile OAuthProfile) (OAuthResolution, string, error) {
 	if s.SetupRequired() {
-		if profile.Role == nil || *profile.Role != RoleAdmin {
-			s.log.Warn("refused an OIDC sign-in during setup: its " + s.settings.OIDC().RoleClaim +
-				" claim does not say admin")
+		_, isAdmin, err := matchOIDCGroups(ctx, s.pool, profile.Groups)
+		if err != nil {
+			return "", "", err
+		}
+		if !isAdmin {
+			s.log.Warn("refused an OIDC sign-in during setup: its " + s.settings.OIDC().GroupsClaim +
+				" claim does not grant admin")
 			return "", "", httpx.BadRequest(setupAdminClaimRequired)
 		}
 		id, err := s.CreateFirstAdminForOAuth(ctx, profile)
@@ -261,7 +289,7 @@ func (s *Service) resolveSignInUser(ctx context.Context, profile OAuthProfile) (
 		if err := s.updateLinkedAccount(ctx, existing.ID, profile); err != nil {
 			return "", "", err
 		}
-		if err := s.syncOAuthUserRole(ctx, existing.UserID, profile); err != nil {
+		if err := s.syncOAuthUserGroups(ctx, existing.UserID, profile); err != nil {
 			return "", "", err
 		}
 		s.syncOAuthProfile(ctx, existing.UserID, profile)
@@ -393,28 +421,41 @@ func (s *Service) syncOAuthUsername(ctx context.Context, userID string, profile 
 	}
 }
 
-// syncOAuthUserRole applies the role claim, under the admin-access lock. A
-// demotion that would leave no admin able to sign in is skipped and logged.
-func (s *Service) syncOAuthUserRole(ctx context.Context, userID string, profile OAuthProfile) error {
-	if profile.Role == nil {
+// syncOAuthUserGroups applies the groups claim when manageGroups is on, under
+// the admin-access lock. A claim that names no group here leaves the user in
+// the default groups, as a new account would be; a provider that sends no
+// claim at all changes nothing. A demotion that would leave no full admin
+// able to sign in is skipped and logged.
+func (s *Service) syncOAuthUserGroups(ctx context.Context, userID string, profile OAuthProfile) error {
+	if !s.OIDCManagesGroups() || profile.Groups == nil {
 		return nil
 	}
-	role := *profile.Role
 	var skipped error
 	err := s.adminAccessTx(ctx, func(tx pgx.Tx) error {
-		var current, status string
-		err := tx.QueryRow(ctx, `select role, status from "user" where id = $1 for update`, userID).
-			Scan(&current, &status)
+		var status string
+		err := tx.QueryRow(ctx, `select status from "user" where id = $1 for update`, userID).Scan(&status)
 		if db.IsNoRows(err) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		if current == role {
+		matched, nextIsAdmin, err := oidcGroupsOrDefault(ctx, tx, profile.Groups)
+		if err != nil {
+			return err
+		}
+		currentIDs, err := userGroupIDs(ctx, tx, userID)
+		if err != nil {
+			return err
+		}
+		if slices.Equal(currentIDs, matched) {
 			return nil
 		}
-		if current == RoleAdmin && status == StatusActive && role != RoleAdmin {
+		_, currentPerms, err := s.UserGroups(ctx, tx, userID)
+		if err != nil {
+			return err
+		}
+		if currentPerms.IsAdmin() && status == StatusActive && !nextIsAdmin {
 			if err := s.assertCanRemoveAdmin(ctx, tx, userID); err != nil {
 				if isLastAdminSignIn(err) {
 					skipped = err
@@ -423,11 +464,10 @@ func (s *Service) syncOAuthUserRole(ctx context.Context, userID string, profile 
 				return err
 			}
 		}
-		_, err = tx.Exec(ctx, `update "user" set role = $2, updated_at = $3 where id = $1`, userID, role, s.now())
-		return err
+		return replaceUserGroups(ctx, tx, userID, matched)
 	})
 	if skipped != nil {
-		s.log.Warn("skipped OAuth role demotion", "user", userID, "err", skipped)
+		s.log.Warn("skipped OAuth group demotion", "user", userID, "err", skipped)
 	}
 	if err == nil {
 		s.InvalidateUserSessions(userID)
@@ -438,9 +478,6 @@ func (s *Service) syncOAuthUserRole(ctx context.Context, userID string, profile 
 func validateProfile(profile OAuthProfile) error {
 	if profile.ProviderAccountID == "" {
 		return httpx.BadRequest("OAuth profile is missing a subject.")
-	}
-	if profile.Role != nil && !validRole(*profile.Role) {
-		return errors.New("identity: OAuth profile role must be user or admin")
 	}
 	return nil
 }
@@ -460,7 +497,7 @@ func pendingLinkFromPayload(raw json.RawMessage) (callbackURL string, profile *O
 		return "", nil
 	}
 	p := payload.Profile
-	if p.ProviderAccountID == "" || (p.Role != nil && !validRole(*p.Role)) {
+	if p.ProviderAccountID == "" {
 		return "", nil
 	}
 	return payload.CallbackURL, p

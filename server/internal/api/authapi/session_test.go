@@ -149,23 +149,28 @@ func TestBearerAuth(t *testing.T) {
 	user := f.user(testutil.UserOptions{})
 	cookie := testutil.SessionCookie(t, f.Pool, user.ID)
 
-	bearer := *f.Client
-	bearer.Header = http.Header{"Authorization": {"Bearer " + cookie.Value}}
-	res := f.call(&bearer, "getSession", "GET", "/api/v1/auth/session", nil).Expect(t, 200)
-	if s := testutil.ReadJSON[identitytest.Session](t, res); s.User.ID != user.ID {
-		t.Fatalf("bearer session user %q, want %q", s.User.ID, user.ID)
-	}
-	if len(res.Cookies()) != 0 {
-		t.Fatalf("bearer auth should not emit cookies: %v", res.Cookies())
-	}
-
-	// Invalid bearer token resolves to anonymous (null) without clearing cookies.
-	badBearer := *f.Client
-	badBearer.Header = http.Header{"Authorization": {"Bearer invalid-token"}}
-	res = f.call(&badBearer, "getSession", "GET", "/api/v1/auth/session", nil).Expect(t, 200)
+	// Web session tokens cannot be used as Bearer tokens and getSession ignores Bearer.
+	webAsBearer := *f.Client
+	webAsBearer.Header = http.Header{"Authorization": {"Bearer " + cookie.Value}}
+	res := f.call(&webAsBearer, "getSession", "GET", "/api/v1/auth/session", nil).Expect(t, 200)
 	if string(res.Body) != "null\n" || len(res.Cookies()) != 0 {
-		t.Fatalf("invalid bearer response: %q cookies=%v", res.Body, res.Cookies())
+		t.Fatalf("web-as-bearer getSession: %q cookies=%v", res.Body, res.Cookies())
 	}
+	f.call(&webAsBearer, "getCurrentToken", "GET", "/api/v1/auth/token", nil).Expect(t, 401)
+
+	// Personal API tokens authenticate /auth/token and can self-revoke.
+	perms, _ := auth.ParsePermSet([]string{auth.PermClipsRead})
+	pat, _, err := f.sessions.CreateAPIToken(f.ctx, user.ID, "CI script", perms, nil)
+	testutil.NoError(t, err)
+	asPAT := *f.Client
+	asPAT.Header = http.Header{"Authorization": {"Bearer " + pat}}
+	var status tokenStatus
+	f.call(&asPAT, "getCurrentToken", "GET", "/api/v1/auth/token", nil).Expect(t, 200).JSON(t, &status)
+	if status.Kind != auth.ClientKindAPIToken || status.User.ID != user.ID || status.Name == nil || *status.Name != "CI script" || status.ExpiresAt != nil {
+		t.Fatalf("pat status = %+v", status)
+	}
+	f.call(&asPAT, "revokeCurrentToken", "DELETE", "/api/v1/auth/token", nil).Expect(t, 204)
+	f.call(&asPAT, "getCurrentToken", "GET", "/api/v1/auth/token", nil).Expect(t, 401)
 }
 
 func checkSecure(t *testing.T, res *testutil.Response, names ...string) {

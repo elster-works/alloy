@@ -154,7 +154,14 @@ cookies" clears both and `alloy_account_reactivation`.
 **Schemas.** Named in `components.schemas`, `PascalCase`. A request body
 schema is named `<Operation>Request` when it is not a resource itself.
 
-## Device sign-in
+## Device sign-in & API tokens
+
+Permissions are shared across permission groups, device sessions, and personal
+API tokens. Every Bearer token's effective permissions are the intersection of
+the token's granted permissions and its user's current group permissions.
+Account security operations (passkeys, recovery key, linked accounts, session
+and token management, self-disable/delete) always require a browser cookie
+session.
 
 A native client starts with `GET /.well-known/alloy` to confirm
 `product: "alloy"` and learn the instance's `endpoints.api` and
@@ -165,27 +172,22 @@ A native client starts with `GET /.well-known/alloy` to confirm
    `GET /api/v1/auth/device/authorize` in the system browser with a random
    `state`, `redirect_uri=http://127.0.0.1:<port>/callback` (or
    `http://[::1]:<port>/callback`), a fresh PKCE `code_challenge`,
-   `code_challenge_method=S256`, and optionally `scope=upload_draft`
-   (defaults to `full`). Keep the verifier in the native process.
+   `code_challenge_method=S256`, a space-separated `scope` of requested
+   permissions (e.g. `clips:upload_draft clips:read`), and optionally
+   `device_name`. Keep the verifier in the native process.
 2. The browser signs in normally. On the confirmation page
-   (`/device/authorize`), the user approves or declines access for the
-   displayed account. The page submits a URL-encoded form to the same API
-   endpoint. Only approval by that account can create a code. A decline
-   returns `error=access_denied` and the original state to the validated
-   callback.
+   (`/device/authorize`), the user reviews the device name and requested
+   permissions, toggles which permissions to grant (capped to their own
+   account permissions), and approves or declines. Only approval by that
+   account can create a code. A decline returns `error=access_denied` and the
+   original state to the validated callback.
 3. Check the returned state before accepting a code or cancellation. Exchange
    the code within two minutes using `POST /api/v1/auth/device/token` with
    JSON `{ code, codeVerifier, redirectUri, deviceName? }`. Use the exact
    callback from step 1. Send no cookies or browser headers. The code is
    single-use and the approving session must still be active. The response
-   returns `{ sessionToken, scope, expiresAt }`.
+   returns `{ sessionToken, permissions, expiresAt }`.
 4. Send `Authorization: Bearer <token>` only to the selected server's API.
-   Keep the token out of browser JavaScript. `scope=upload_draft` tokens may
-   only check/revoke their own device session (`GET` / `DELETE
-   /api/v1/auth/device/session`), read storage quota (`/api/v1/me/storage`),
-   look up/resolve games, create and upload `private` clips, and poll the
-   caller's own clips (`GET /api/v1/clips/{clipId}`); `scope=full` tokens
-   have full session access (including downloads via
-   `GET /api/v1/clips/{clipId}/media/download`). Every device session can be
-   revoked independently in account settings or by calling
-   `DELETE /api/v1/auth/device/session`.
+   Keep the token out of browser JavaScript. Both device tokens and personal
+   API tokens (`alloy_pat_...`, created via `POST /api/v1/me/tokens`) can
+   inspect and revoke themselves through `GET` / `DELETE /api/v1/auth/token`.

@@ -91,17 +91,32 @@ func (f *fixture) clip(authorID, status string, size int64) {
 }
 
 type adminUser struct {
-	ID                string  `json:"id"`
-	Username          string  `json:"username"`
-	Image             *string `json:"image"`
-	Role              string  `json:"role"`
-	Status            string  `json:"status"`
-	DisabledAt        *string `json:"disabledAt"`
-	AdminSuspendedAt  *string `json:"adminSuspendedAt"`
-	CreatedAt         string  `json:"createdAt"`
-	StorageQuotaBytes *int64  `json:"storageQuotaBytes"`
-	StorageUsedBytes  int64   `json:"storageUsedBytes"`
-	ClipCount         int64   `json:"clipCount"`
+	ID                string                            `json:"id"`
+	Username          string                            `json:"username"`
+	Image             *string                           `json:"image"`
+	Groups            []identity.PermissionGroupSummary `json:"groups"`
+	Permissions       []string                          `json:"permissions"`
+	Status            string                            `json:"status"`
+	DisabledAt        *string                           `json:"disabledAt"`
+	AdminSuspendedAt  *string                           `json:"adminSuspendedAt"`
+	CreatedAt         string                            `json:"createdAt"`
+	StorageQuotaBytes *int64                            `json:"storageQuotaBytes"`
+	StorageUsedBytes  int64                             `json:"storageUsedBytes"`
+	ClipCount         int64                             `json:"clipCount"`
+}
+
+func (f *fixture) groupID(slug string) string {
+	f.T.Helper()
+	return testutil.Value[string](f.T, f.Pool, `select id from permission_group where slug = $1`, slug)
+}
+
+func hasGroupSlug(u adminUser, slug string) bool {
+	for _, g := range u.Groups {
+		if g.Slug == slug {
+			return true
+		}
+	}
+	return false
 }
 
 type userPage struct {
@@ -204,7 +219,7 @@ func TestListAdminUsers(t *testing.T) {
 			if u.ID == tied[1] && (u.Status != "disabled" || u.DisabledAt == nil || u.AdminSuspendedAt == nil) {
 				t.Fatalf("bob = %+v", u)
 			}
-			if u.ID == f.adminID && (u.Role != "admin" || u.CreatedAt != "2026-01-01T00:00:00.000Z") {
+			if u.ID == f.adminID && (!hasGroupSlug(u, "admin") || u.CreatedAt != "2026-01-01T00:00:00.000Z") {
 				t.Fatalf("admin = %+v", u)
 			}
 		}
@@ -316,9 +331,11 @@ func TestUpdateAdminUserFields(t *testing.T) {
 		t.Fatalf("unlimited quota = %v", *u.StorageQuotaBytes)
 	}
 
-	// Role changes, upper-case id normalised.
-	f.patch(f.admin, strings.ToUpper(f.userID), map[string]any{"role": "admin"}).Expect(t, 200).JSON(t, &u)
-	if u.Role != "admin" || u.ID != f.userID {
+	// Group changes, upper-case id normalised.
+	adminGroupID := f.groupID("admin")
+	memberGroupID := f.groupID("member")
+	f.patch(f.admin, strings.ToUpper(f.userID), map[string]any{"groupIds": []string{adminGroupID}}).Expect(t, 200).JSON(t, &u)
+	if !hasGroupSlug(u, "admin") || u.ID != f.userID {
 		t.Fatalf("promote = %+v", u)
 	}
 
@@ -330,11 +347,12 @@ func TestUpdateAdminUserFields(t *testing.T) {
 		`{"storageQuotaBytes":1.5}`,
 		`{"storageQuotaBytes":9007199254740992}`,
 		`{"storageQuotaBytes":"10"}`,
-		`{"role":"owner"}`,
-		`{"role":null}`,
+		`{"groupIds":["not-a-uuid"]}`,
+		`{"groupIds":["00000000-0000-4000-8000-000000000000"]}`,
+		`{"groupIds":null}`,
 		`{"status":"banned"}`,
 		`{"status":null,"storageQuotaBytes":10}`,
-		`{"role":`,
+		`{"groupIds":`,
 	} {
 		res := f.patch(f.admin, f.userID, []byte(bad))
 		res.ExpectError(t, 400, "validation_failed")
@@ -348,8 +366,8 @@ func TestUpdateAdminUserFields(t *testing.T) {
 		t.Fatalf("empty patch body = %s", res.Body)
 	}
 
-	f.patch(f.admin, unknownID, map[string]any{"role": "user"}).ExpectError(t, 404, "not_found")
-	f.patch(f.admin, "not-a-uuid", map[string]any{"role": "user"}).ExpectIssue(t, "userId")
+	f.patch(f.admin, unknownID, map[string]any{"groupIds": []string{memberGroupID}}).ExpectError(t, 404, "not_found")
+	f.patch(f.admin, "not-a-uuid", map[string]any{"groupIds": []string{memberGroupID}}).ExpectIssue(t, "userId")
 	f.patch(f.admin, unknownID, map[string]any{"status": "active"}).ExpectError(t, 404, "not_found")
 
 	big := bytes.Repeat([]byte(" "), 1<<20+1)
@@ -401,26 +419,33 @@ func TestUpdateAdminUserStatus(t *testing.T) {
 
 func TestUpdateAdminUserLastAdmin(t *testing.T) {
 	f := newFixture(t)
+	memberGroupID := f.groupID("member")
 	for _, body := range []map[string]any{
-		{"role": "user"},
+		{"groupIds": []string{memberGroupID}},
 		{"status": "disabled"},
-		{"role": "user", "status": "disabled", "storageQuotaBytes": 10},
+		{"groupIds": []string{memberGroupID}, "status": "disabled", "storageQuotaBytes": 10},
 	} {
 		f.patch(f.admin, f.adminID, body).ExpectError(t, 400, "last_admin_sign_in")
 	}
 
 	// Another active admin without a sign-in method does not count.
 	other := testutil.CreateUser(t, f.Pool, testutil.UserOptions{Username: "other", Role: "admin"})
-	f.patch(f.admin, f.adminID, map[string]any{"role": "user"}).ExpectError(t, 400, "last_admin_sign_in")
+	f.patch(f.admin, f.adminID, map[string]any{"groupIds": []string{memberGroupID}}).ExpectError(t, 400, "last_admin_sign_in")
 	// Nor does one whose passkey is unusable while passkeys are off.
 	f.passkey(other.ID)
 	f.settings.SetPasskeys(false)
 	f.patch(f.admin, f.adminID, map[string]any{"status": "disabled"}).ExpectError(t, 400, "last_admin_sign_in")
 	f.settings.SetPasskeys(true)
 
-	role := testutil.Value[string](t, f.Pool, `select role || ' ' || status from "user" where id = $1`, f.adminID)
-	if role != "admin active" {
-		t.Fatalf("admin is %s after refused changes", role)
+	isAdminActive := testutil.Value[bool](t, f.Pool, `
+		select exists (
+			select 1 from "user" u
+			join user_group ug on ug.user_id = u.id
+			join permission_group g on g.id = ug.group_id
+			where u.id = $1 and u.status = 'active' and g.slug = 'admin'
+		)`, f.adminID)
+	if !isAdminActive {
+		t.Fatal("admin lost status/group after refused changes")
 	}
 
 	// Quota changes on the last admin are fine.
@@ -429,8 +454,8 @@ func TestUpdateAdminUserLastAdmin(t *testing.T) {
 	// With another admin who can sign in, demoting yourself works, and the
 	// next admin request is refused.
 	var u adminUser
-	f.patch(f.admin, f.adminID, map[string]any{"role": "user"}).Expect(t, 200).JSON(t, &u)
-	if u.Role != "user" {
+	f.patch(f.admin, f.adminID, map[string]any{"groupIds": []string{memberGroupID}}).Expect(t, 200).JSON(t, &u)
+	if hasGroupSlug(u, "admin") || !hasGroupSlug(u, "member") {
 		t.Fatalf("self-demotion = %+v", u)
 	}
 	spectest.Check(t, f.admin.Get("/api/v1/admin/users").Expect(t, 403), "listAdminUsers")
@@ -446,15 +471,18 @@ func TestUpdateAdminUserLastAdmin(t *testing.T) {
 
 func TestUpdateAdminUserConcurrentDemotions(t *testing.T) {
 	f := newFixture(t)
+	adminGroupID := f.groupID("admin")
+	memberGroupID := f.groupID("member")
 	bID, b := f.adminWithPasskey("second")
 	for round := 0; round < 10; round++ {
-		f.Exec(`update "user" set role = 'admin' where id = any($1::uuid[])`, []string{f.adminID, bID})
+		f.Exec(`delete from user_group where user_id = any($1::uuid[])`, []string{f.adminID, bID})
+		f.Exec(`insert into user_group (user_id, group_id) select unnest($1::uuid[]), $2`, []string{f.adminID, bID}, adminGroupID)
 		results := testutil.ConcurrentRequests(t, 2, func(i int) (*testutil.Response, error) {
 			client, target := f.admin, bID
 			if i == 1 {
 				client, target = b, f.adminID
 			}
-			return client.Request("PATCH", "/api/v1/admin/users/"+target, map[string]any{"role": "user"})
+			return client.Request("PATCH", "/api/v1/admin/users/"+target, map[string]any{"groupIds": []string{memberGroupID}})
 		})
 
 		ok := 0
@@ -469,11 +497,113 @@ func TestUpdateAdminUserConcurrentDemotions(t *testing.T) {
 				t.Fatalf("round %d: unexpected %d %s", round, res.StatusCode, res.Body)
 			}
 		}
-		admins := f.Count(`select count(*) from "user" where role = 'admin' and status = 'active'`)
+		admins := f.Count(`
+			select count(*) from "user" u
+			where u.status = 'active'
+			  and exists (select 1 from user_group ug join permission_group g on g.id = ug.group_id where ug.user_id = u.id and g.slug = 'admin')`)
 		if ok != 1 || admins != 1 {
 			t.Fatalf("round %d: %d demotions succeeded, %d admins left", round, ok, admins)
 		}
 	}
+}
+
+func TestPermissionGroupsAndAntiEscalation(t *testing.T) {
+	f := newFixture(t)
+	// List built-in groups.
+	var list struct {
+		Items []identity.PermissionGroup `json:"items"`
+	}
+	spectest.Check(t, f.admin.Get("/api/v1/admin/groups").Expect(t, 200), "listAdminGroups").JSON(t, &list)
+	if len(list.Items) != 4 {
+		t.Fatalf("built-in groups = %d, want 4", len(list.Items))
+	}
+
+	// Create custom group with users:manage + member perms (not instance:manage).
+	var userMgrGroup identity.PermissionGroup
+	spectest.Check(t, f.admin.Do("POST", "/api/v1/admin/groups", map[string]any{
+		"slug":           "user-managers",
+		"name":           "User Managers",
+		"permissions":    []string{auth.PermClipsRead, auth.PermUsersManage},
+		"oidcClaimValue": "Alloy User Managers",
+	}).Expect(t, 201), "createAdminGroup").JSON(t, &userMgrGroup)
+
+	// Duplicate slug fails with 409.
+	spectest.CheckError(t, f.admin.Do("POST", "/api/v1/admin/groups", map[string]any{
+		"slug":        "user-managers",
+		"name":        "Duplicate",
+		"permissions": []string{auth.PermClipsRead},
+	}), "createAdminGroup", 409, "group_slug_taken")
+
+	// System admin group cannot be deleted or stripped of admin permissions.
+	adminGroupID := f.groupID("admin")
+	spectest.Check(t, f.admin.Do("DELETE", "/api/v1/admin/groups/"+adminGroupID, nil).Expect(t, 400), "deleteAdminGroup")
+	spectest.Check(t, f.admin.Do("PATCH", "/api/v1/admin/groups/"+adminGroupID, map[string]any{
+		"permissions": []string{auth.PermClipsRead},
+	}).Expect(t, 400), "updateAdminGroup")
+
+	// Assign user-managers group to a new user and verify anti-escalation.
+	mgr := testutil.CreateUser(t, f.Pool, testutil.UserOptions{Username: "mgr", Groups: []string{"user-managers"}})
+	mgrClient := f.SignedIn(mgr.ID)
+	viewerGroupID := f.groupID("viewer")
+	// Can list groups and users, cannot create groups.
+	spectest.Check(t, mgrClient.Get("/api/v1/admin/groups").Expect(t, 200), "listAdminGroups")
+	spectest.Check(t, mgrClient.Do("POST", "/api/v1/admin/groups", map[string]any{
+		"slug": "nope", "name": "Nope", "permissions": []string{auth.PermClipsRead},
+	}).Expect(t, 403), "createAdminGroup")
+	// Cannot grant admin group (lacks instance:manage) or touch the admin user.
+	f.patch(mgrClient, f.userID, map[string]any{"groupIds": []string{adminGroupID}}).Expect(t, 403)
+	f.patch(mgrClient, f.adminID, map[string]any{"storageQuotaBytes": 100}).Expect(t, 403)
+	// Can manage a viewer user within own permissions.
+	target := testutil.CreateUser(t, f.Pool, testutil.UserOptions{Username: "v", Groups: []string{"viewer"}})
+	f.patch(mgrClient, target.ID, map[string]any{"groupIds": []string{viewerGroupID}}).Expect(t, 403) // viewer has profile:write which mgr lacks
+	// Update user-managers to include profile:write, then mgr can assign viewer!
+	spectest.Check(t, f.admin.Do("PATCH", "/api/v1/admin/groups/"+userMgrGroup.ID, map[string]any{
+		"permissions": []string{auth.PermClipsRead, auth.PermProfileWrite, auth.PermUsersManage},
+	}).Expect(t, 200), "updateAdminGroup")
+	f.patch(mgrClient, target.ID, map[string]any{"groupIds": []string{viewerGroupID}}).Expect(t, 200)
+
+	// Delete custom group.
+	spectest.Check(t, f.admin.Do("DELETE", "/api/v1/admin/groups/"+userMgrGroup.ID, nil).Expect(t, 204), "deleteAdminGroup")
+
+	// A default group cannot make every new account a manager, so the admin
+	// group can never be one.
+	spectest.Check(t, f.admin.Do("PATCH", "/api/v1/admin/groups/"+adminGroupID, map[string]any{
+		"isDefault": true,
+	}), "updateAdminGroup").ExpectIssue(t, "isDefault")
+	spectest.Check(t, f.admin.Do("POST", "/api/v1/admin/groups", map[string]any{
+		"slug": "everyone-manages", "name": "Everyone manages", "isDefault": true,
+		"permissions": []string{auth.PermClipsRead, auth.PermUsersManage},
+	}), "createAdminGroup").ExpectIssue(t, "isDefault")
+	spectest.Check(t, f.admin.Do("PATCH", "/api/v1/admin/groups/"+f.groupID("member"), map[string]any{
+		"permissions": []string{auth.PermClipsRead, auth.PermInstanceManage},
+	}), "updateAdminGroup").ExpectIssue(t, "isDefault")
+
+	// instance:manage alone manages groups, but only within its own
+	// permissions: it cannot widen its group, nor touch a group above it.
+	var configGroup identity.PermissionGroup
+	spectest.Check(t, f.admin.Do("POST", "/api/v1/admin/groups", map[string]any{
+		"slug": "config", "name": "Config", "permissions": []string{auth.PermClipsRead, auth.PermInstanceManage},
+	}).Expect(t, 201), "createAdminGroup").JSON(t, &configGroup)
+	cfg := testutil.CreateUser(t, f.Pool, testutil.UserOptions{Username: "cfg", Groups: []string{"config"}})
+	cfgClient := f.SignedIn(cfg.ID)
+	spectest.CheckError(t, cfgClient.Do("PATCH", "/api/v1/admin/groups/"+configGroup.ID, map[string]any{
+		"permissions": []string{auth.PermClipsRead, auth.PermInstanceManage, auth.PermUsersManage},
+	}), "updateAdminGroup", 403, "forbidden")
+	spectest.CheckError(t, cfgClient.Do("POST", "/api/v1/admin/groups", map[string]any{
+		"slug": "mods2", "name": "Mods", "permissions": []string{auth.PermClipsModerate},
+	}), "createAdminGroup", 403, "forbidden")
+	spectest.CheckError(t, cfgClient.Do("PATCH", "/api/v1/admin/groups/"+adminGroupID, map[string]any{
+		"oidcClaimValue": "everyone",
+	}), "updateAdminGroup", 403, "forbidden")
+	spectest.CheckError(t, cfgClient.Do("DELETE", "/api/v1/admin/groups/"+f.groupID("moderator"), nil), "deleteAdminGroup", 403, "forbidden")
+	var readers identity.PermissionGroup
+	spectest.Check(t, cfgClient.Do("POST", "/api/v1/admin/groups", map[string]any{
+		"slug": "readers", "name": "Readers", "permissions": []string{auth.PermClipsRead},
+	}).Expect(t, 201), "createAdminGroup").JSON(t, &readers)
+	spectest.Check(t, cfgClient.Do("PATCH", "/api/v1/admin/groups/"+readers.ID, map[string]any{
+		"name": "Read only",
+	}).Expect(t, 200), "updateAdminGroup")
+	spectest.Check(t, cfgClient.Do("DELETE", "/api/v1/admin/groups/"+readers.ID, nil).Expect(t, 204), "deleteAdminGroup")
 }
 
 func TestDeleteAdminUser(t *testing.T) {

@@ -36,7 +36,11 @@ const (
 	DefaultUsernameClaim = "preferred_username"
 	DefaultAvatarClaim   = "picture"
 	DefaultQuotaClaim    = "alloy_quota"
-	DefaultRoleClaim     = "alloy_role"
+	DefaultGroupsClaim   = "alloy_groups"
+	// LegacyRoleClaim set a user's role before permission groups. Its values
+	// "admin" and "user" match the built-in groups, so a provider set up for
+	// it keeps working while the groups claim is left at its default.
+	LegacyRoleClaim = "alloy_role"
 )
 
 // CallbackURL is the redirect URI for a server reachable at publicServerURL
@@ -73,7 +77,7 @@ type Settings struct {
 	UsernameClaim string
 	AvatarClaim   string
 	QuotaClaim    string
-	RoleClaim     string
+	GroupsClaim   string
 
 	// RedirectURI is CallbackURL(PUBLIC_SERVER_URL).
 	RedirectURI string

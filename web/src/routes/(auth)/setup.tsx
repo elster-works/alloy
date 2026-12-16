@@ -52,10 +52,10 @@ export default function SetupPage() {
               // token: only an identity whose role claim says admin gets in.
               <AdminAccountStep
                 description={t(
-                  "Sign in with {provider} as an account whose {claim} claim is admin. That account becomes the admin here.",
+                  "Sign in with {provider} as an account whose {claim} claim includes admin. That account becomes the admin here.",
                   {
                     provider: oidc().displayName,
-                    claim: status().roleClaim ?? "",
+                    claim: status().groupsClaim ?? "",
                   },
                 )}
               >

@@ -33,14 +33,18 @@ type API struct {
 
 // Register adds the operations to r.
 func (a API) Register(r *httpx.Router) {
-	read := httpx.Use(a.Sessions.Require())
+	read := httpx.Use(a.Sessions.RequireWeb())
 	// The shared auth bucket counts every mutating request, signed in or
 	// not, so it runs before the session check.
-	write := httpx.Use(a.RateLimits.Standard, a.Sessions.Require())
+	write := httpx.Use(a.RateLimits.Standard, a.Sessions.RequireWeb())
 
 	r.Handle("listMySessions", "GET", "/me/sessions", a.listSessions, read)
 	r.Handle("revokeMyOtherSessions", "DELETE", "/me/sessions", a.revokeOtherSessions, write)
 	r.Handle("revokeMySession", "DELETE", "/me/sessions/{sessionId}", httpx.WithUUID("sessionId", a.revokeSession), write)
+
+	r.Handle("listMyTokens", "GET", "/me/tokens", a.listTokens, read)
+	r.Handle("createMyToken", "POST", "/me/tokens", a.createToken, write)
+	r.Handle("revokeMyToken", "DELETE", "/me/tokens/{tokenId}", httpx.WithUUID("tokenId", a.revokeToken), write)
 
 	r.Handle("listMyPasskeys", "GET", "/me/passkeys", a.listPasskeys, read)
 	r.Handle("startMyPasskeyRegistration", "POST", "/me/passkeys/options", a.startPasskeyRegistration, write)

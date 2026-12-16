@@ -14,6 +14,7 @@ import {
   ToggleRow,
 } from "@/components/routes/settings/settings-panel"
 import { message, t } from "@/i18n"
+import { hasPermission } from "@/lib/auth-access"
 import { fieldValues } from "@/lib/field-values"
 import { Button } from "@/ui/components/button"
 import { Callout } from "@/ui/components/callout"
@@ -31,6 +32,7 @@ const TOGGLES = [
   "enabled",
   "allowSignUp",
   "manageUsernames",
+  "manageGroups",
   "pkce",
   "fetchUserInfo",
 ] as const
@@ -61,9 +63,9 @@ const CLAIMS = [
     message("Storage quota in GiB for new accounts."),
   ],
   [
-    "roleClaim",
-    message("Role claim"),
-    message("Sets admin or user role on sign-in."),
+    "groupsClaim",
+    message("Groups claim"),
+    message("Matches permission group slugs or OIDC claim values on sign-in."),
   ],
 ] as const
 
@@ -160,6 +162,16 @@ export function OidcSettings(props: { config: AdminConfig }) {
           "OpenID Connect. Leave fields empty to use the placeholder defaults.",
         )}
       >
+        {/* The provider decides who signs in and with which groups, so the
+            server only takes changes from a full admin. */}
+        <Show when={!hasPermission("users:manage")}>
+          <Callout tone="info">
+            <InfoIcon />
+            {t(
+              "You can view these settings, but changing single sign-on also needs the Manage users permission.",
+            )}
+          </Callout>
+        </Show>
         <SettingRows>
           <ToggleRow title={t("Enabled")} {...toggle("enabled")} />
           <ToggleRow
@@ -175,6 +187,13 @@ export function OidcSettings(props: { config: AdminConfig }) {
               "Sync usernames from the provider on sign-in and lock local edits.",
             )}
             {...toggle("manageUsernames")}
+          />
+          <ToggleRow
+            title={t("Manage groups")}
+            description={t(
+              "Set linked users' permission groups from the groups claim on every sign-in. A claim that names no group leaves them in the default groups.",
+            )}
+            {...toggle("manageGroups")}
           />
           <TextRow
             {...textField("displayName")}

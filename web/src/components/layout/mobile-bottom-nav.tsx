@@ -2,6 +2,7 @@ import type { JSX } from "@solidjs/web"
 import { lazy, Loading, Show } from "solid-js"
 
 import { t } from "@/i18n"
+import { hasPermission } from "@/lib/auth-access"
 import {
   ClapperboardIcon,
   GamepadIcon,
@@ -25,6 +26,10 @@ const GlobalUploadControl = lazy(() =>
  */
 export function MobileBottomNav(props: { session: boolean }) {
   const flags = useNavFlags()
+  // Signed-out visitors keep the Library tab, which leads to sign-in. An
+  // account that can't read or upload has no use for either entry.
+  const uploads = () => props.session && hasPermission("clips:upload_draft")
+  const library = () => !props.session || hasPermission("clips:read")
 
   return (
     <nav
@@ -38,7 +43,11 @@ export function MobileBottomNav(props: { session: boolean }) {
       <div
         class={cn(
           "grid h-[var(--bottomnav-h)] items-stretch",
-          props.session ? "grid-cols-5" : "grid-cols-4",
+          uploads() && library()
+            ? "grid-cols-5"
+            : uploads() || library()
+              ? "grid-cols-4"
+              : "grid-cols-3",
         )}
       >
         <BottomNavLink
@@ -53,7 +62,7 @@ export function MobileBottomNav(props: { session: boolean }) {
           label={t("Screenshots")}
           icon={<ImageIcon />}
         />
-        <Show when={props.session}>
+        <Show when={uploads()}>
           <Loading fallback={null}>
             <GlobalUploadControl variant="mobile" />
           </Loading>
@@ -64,12 +73,14 @@ export function MobileBottomNav(props: { session: boolean }) {
           label={t("Games")}
           icon={<GamepadIcon />}
         />
-        <BottomNavLink
-          href="/library"
-          active={flags().isLibrary}
-          label={t("Library")}
-          icon={<LayersIcon />}
-        />
+        <Show when={library()}>
+          <BottomNavLink
+            href="/library"
+            active={flags().isLibrary}
+            label={t("Library")}
+            icon={<LayersIcon />}
+          />
+        </Show>
       </div>
     </nav>
   )

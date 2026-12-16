@@ -67,9 +67,12 @@ environment variables yourself. See
 Open the server in a browser to create the first (admin) account:
 
 - **With OIDC (`ALLOY_OIDC_*`)**: setup uses only the provider and asks for no
-  token. The first sign-in whose `alloy_role` claim (`ALLOY_OIDC_ROLE_CLAIM`) is
-  `admin` becomes admin; everyone else is turned away. In Pocket ID, assign a
-  group such as `alloy-admins` the custom claim `alloy_role` with value `admin`.
+  token. The first sign-in whose `alloy_groups` claim
+  (`ALLOY_OIDC_GROUPS_CLAIM`) contains `admin` becomes admin; everyone else is
+  turned away. In Pocket ID, assign a group such as `alloy-admins` the custom
+  claim `alloy_groups` with value `admin`. Claim values match permission group
+  slugs; turn on `ALLOY_OIDC_MANAGE_GROUPS` to apply them on every sign-in. The
+  older `alloy_role` claim is still read when `alloy_groups` is absent.
 - **Without OIDC**: enter the setup token logged at startup (or
   `ALLOY_SETUP_TOKEN`) and create the admin with a username and passkey.
 
