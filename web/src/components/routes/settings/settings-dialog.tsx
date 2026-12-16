@@ -362,7 +362,7 @@ function SettingsProfile(props: { hint: string | null }) {
         <span class="text-foreground text-md truncate font-semibold">
           {chip().name}
         </span>
-        <span class="text-foreground-dim truncate text-sm">
+        <span class="text-foreground-dim truncate text-sm font-medium">
           {props.hint ?? t("Edit profile")}
         </span>
       </span>
@@ -373,7 +373,7 @@ function SettingsProfile(props: { hint: string | null }) {
 const navButtonClass = cn(
   "flex min-h-9 shrink-0 items-center gap-3 rounded-lg px-3 py-2 text-left text-base font-medium transition-colors",
   "text-foreground-muted hover:bg-surface-raised hover:text-foreground focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
-  "aria-[current=page]:bg-input aria-[current=page]:text-foreground aria-[current=page]:font-semibold aria-[current=page]:[&>svg:first-child]:text-accent",
+  "aria-[current=page]:bg-input aria-[current=page]:text-foreground aria-[current=page]:[&>svg:first-child]:text-accent",
 )
 
 function SettingsSectionView(props: {

@@ -76,7 +76,7 @@ export function ProfileTabsNav(props: ProfileTabsNavProps) {
                 // Underline tab: plain label, accent underline when active. The
                 // -mb-px pulls the active border onto the nav's bottom rule.
                 "group relative -mb-px inline-flex h-10 shrink-0 items-center gap-1.5 border-b-2 px-0.5",
-                "border-transparent text-sm font-bold whitespace-nowrap text-foreground-muted",
+                "border-transparent text-sm font-medium whitespace-nowrap text-foreground-muted",
                 "transition-[color,border-color] duration-[var(--duration-fast)] ease-[var(--ease-out)]",
                 "outline-none hover:text-foreground",
                 "focus-visible:text-foreground",
