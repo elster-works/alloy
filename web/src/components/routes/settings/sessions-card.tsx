@@ -3,6 +3,7 @@ import { createMemo, createSignal, Errored, For, Loading, Show } from "solid-js"
 
 import { api } from "@/api/client"
 import type { AuthSessionSummary } from "@/api/schema.gen"
+import { PermissionBadges } from "@/components/permission-checklist"
 import { LoadErrorCallout } from "@/components/routes/load-error"
 import { SettingsSubsection } from "@/components/routes/settings/settings-panel"
 import { t } from "@/i18n"
@@ -163,10 +164,13 @@ function SessionRow(props: {
               {t("This device")}
             </Badge>
           </Show>
-          <Show when={props.session.scope === "upload_draft"}>
-            <Badge class="shrink-0">{t("Uploads only")}</Badge>
-          </Show>
         </div>
+        <Show when={props.session.permissions.length > 0}>
+          <PermissionBadges
+            class="mt-1.5 mb-1"
+            permissions={props.session.permissions}
+          />
+        </Show>
         <p
           class="text-foreground-dim truncate text-xs"
           title={t("Signed in {date}", {

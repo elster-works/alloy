@@ -21,7 +21,7 @@ type API struct {
 
 // Register adds the operations to r.
 func (a API) Register(r *httpx.Router) {
-	admin := httpx.Use(a.Sessions.RequireAdmin())
+	admin := httpx.Use(a.Sessions.RequirePerm(auth.PermInstanceManage))
 	r.Handle("listAdminWebhooks", "GET", "/admin/webhooks", a.list, admin)
 	r.Handle("createAdminWebhook", "POST", "/admin/webhooks", a.create, admin)
 	r.Handle("updateAdminWebhook", "PATCH", "/admin/webhooks/{webhookId}", httpx.WithUUID("webhookId", a.update), admin)

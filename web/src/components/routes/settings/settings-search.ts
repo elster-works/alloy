@@ -69,6 +69,7 @@ const CATEGORIES = [
         "account recovery",
       ],
       [message("Sessions"), "devices", "logged in"],
+      [message("API tokens"), "personal access tokens", "pat", "bearer"],
       [message("Sign out other sessions"), "sign out everywhere"],
       [message("Disable account"), "deactivate"],
     ],
@@ -239,15 +240,30 @@ const CATEGORIES = [
   {
     id: "admin/users",
     label: message("Users"),
-    description: message("Manage roles, storage quotas, and account access."),
+    description: message(
+      "Manage permission groups, storage quotas, and account access.",
+    ),
     keywords: [
       message("Users"),
-      message("Role"),
+      message("Permission groups"),
       message("Ban"),
       message("Storage quota (GiB)"),
       [message("Users"), "user accounts"],
-      [message("Role"), "roles"],
+      [message("Permission groups"), "roles", "groups"],
       [message("Ban"), "moderation"],
+    ],
+  },
+  {
+    id: "admin/groups",
+    label: message("Groups"),
+    title: message("Permission groups"),
+    description: message(
+      "Define permission groups and map OIDC claims to them.",
+    ),
+    keywords: [
+      message("Permission groups"),
+      message("Permissions"),
+      [message("Permission groups"), "roles", "access control", "oidc"],
     ],
   },
   {

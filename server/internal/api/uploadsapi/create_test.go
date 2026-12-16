@@ -392,8 +392,8 @@ func TestUploadDraftDeviceToken(t *testing.T) {
 	alice, _ := f.NewUser(testutil.UserOptions{})
 
 	rawToken := auth.RandomToken(32)
-	f.Exec(`insert into auth_session (token_hash, user_id, expires_at, client_kind, scope, device_name)
-		values ($1, $2, now() + interval '1 day', 'device', 'upload_draft', 'Rune')`,
+	f.Exec(`insert into auth_session (token_hash, user_id, expires_at, client_kind, permissions, device_name)
+		values ($1, $2, now() + interval '1 day', 'device', ARRAY['clips:upload_draft'], 'Rune')`,
 		auth.HashToken(rawToken), alice.ID)
 
 	device := *f.Client
@@ -454,8 +454,8 @@ func TestUploadDraftDeviceToken(t *testing.T) {
 		"privacy":     "private",
 	}).Expect(t, http.StatusUnauthorized)
 
-	// Non-upload-draft route is rejected.
-	device.Do("POST", "/api/v1/clips/"+created.ClipID+"/poster", map[string]any{"timeMs": 0}).Expect(t, http.StatusUnauthorized)
+	// Non-upload-draft route is rejected with 403.
+	device.Do("POST", "/api/v1/clips/"+created.ClipID+"/poster", map[string]any{"timeMs": 0}).Expect(t, http.StatusForbidden)
 }
 
 func TestPendingUploadPreview(t *testing.T) {

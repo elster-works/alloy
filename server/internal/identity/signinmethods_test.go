@@ -62,23 +62,25 @@ func TestDeletePasskeyConcurrent(t *testing.T) {
 
 func TestLastAdminRules(t *testing.T) {
 	f := newFixture(t)
-	admin := f.user(testutil.UserOptions{Role: RoleAdmin})
+	memberGroupID := testutil.Value[string](t, f.pool, `select id from permission_group where slug = 'member'`)
+	memberGroups := []string{memberGroupID}
+	admin := f.user(testutil.UserOptions{Role: "admin"})
 	f.passkey(admin.ID)
-	keyless := f.user(testutil.UserOptions{Role: RoleAdmin}) // an admin without a method
+	keyless := f.user(testutil.UserOptions{Role: "admin"}) // an admin without a method
 
 	// The only admin with a method cannot be demoted, disabled or
 	// self-disabled; the admin without one can.
-	_, err := f.svc.UpdateUserAsAdmin(f.ctx, admin.ID, AdminUserPatch{Role: new(RoleUser)})
+	_, err := f.svc.UpdateUserAsAdmin(f.ctx, admin.ID, AdminUserPatch{GroupIDs: &memberGroups})
 	expectCode(t, "demote last admin", err, "last_admin_sign_in")
 	_, err = f.svc.UpdateUserAsAdmin(f.ctx, admin.ID, AdminUserPatch{Status: new(StatusDisabled)})
 	expectCode(t, "suspend last admin", err, "last_admin_sign_in")
 	_, err = f.svc.DisableSelf(f.ctx, admin.ID)
 	expectCode(t, "self-disable last admin", err, "last_admin_sign_in")
-	found, err := f.svc.UpdateUserAsAdmin(f.ctx, keyless.ID, AdminUserPatch{Role: new(RoleUser)})
+	found, err := f.svc.UpdateUserAsAdmin(f.ctx, keyless.ID, AdminUserPatch{GroupIDs: &memberGroups})
 	if err != nil || !found {
 		t.Fatalf("demote keyless admin: %v, %v", found, err)
 	}
-	found, err = f.svc.UpdateUserAsAdmin(f.ctx, "00000000-0000-0000-0000-000000000000", AdminUserPatch{Role: new(RoleUser)})
+	found, err = f.svc.UpdateUserAsAdmin(f.ctx, "00000000-0000-0000-0000-000000000000", AdminUserPatch{GroupIDs: &memberGroups})
 	if err != nil || found {
 		t.Fatalf("unknown user: %v, %v", found, err)
 	}
@@ -106,10 +108,10 @@ func TestLastAdminRules(t *testing.T) {
 func TestLastAdminConcurrent(t *testing.T) {
 	f := newFixture(t)
 	for round := 0; round < 10; round++ {
-		testutil.Exec(t, f.pool, `update "user" set role = 'user' where role = 'admin'`)
+		testutil.Exec(t, f.pool, `delete from user_group where group_id = (select id from permission_group where slug = 'admin')`)
 		admins := []string{
-			f.user(testutil.UserOptions{Role: RoleAdmin}).ID,
-			f.user(testutil.UserOptions{Role: RoleAdmin}).ID,
+			f.user(testutil.UserOptions{Role: "admin"}).ID,
+			f.user(testutil.UserOptions{Role: "admin"}).ID,
 		}
 		for _, id := range admins {
 			f.passkey(id)
@@ -123,7 +125,10 @@ func TestLastAdminConcurrent(t *testing.T) {
 			_, _, err := f.svc.DisableUser(f.ctx, admins[i], DisabledBySelf)
 			return err
 		})
-		active := testutil.Value[int](t, f.pool, `select count(*) from "user" where role = 'admin' and status = 'active'`)
+		active := testutil.Value[int](t, f.pool, `
+			select count(*) from "user" u
+			where u.status = 'active'
+			  and exists (select 1 from user_group ug join permission_group g on g.id = ug.group_id where ug.user_id = u.id and g.slug = 'admin')`)
 		if active != 1 {
 			t.Fatalf("round %d: %d active admins, want 1", round, active)
 		}
@@ -202,8 +207,8 @@ func TestBeginDeletionRevokesSessionsAtomically(t *testing.T) {
 	other := f.user(testutil.UserOptions{})
 	testutil.SessionCookie(t, f.pool, user.ID)
 	testutil.SessionCookie(t, f.pool, other.ID)
-	testutil.Exec(t, f.pool, `insert into auth_session (token_hash, user_id, client_kind, expires_at)
-  values ('device', $1, 'device', now() + interval '1 day')`, user.ID)
+	testutil.Exec(t, f.pool, `insert into auth_session (token_hash, user_id, client_kind, permissions, expires_at)
+  values ('device', $1, 'device', ARRAY['clips:read'], now() + interval '1 day')`, user.ID)
 
 	// Make revocation fail. Neither the disable nor the request may commit.
 	testutil.Exec(t, f.pool, `create table retained_session (id uuid references auth_session);

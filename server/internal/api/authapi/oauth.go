@@ -36,7 +36,7 @@ func (a *API) oidcClient() *oidc.Client {
 		UsernameClaim:    c.UsernameClaim,
 		AvatarClaim:      c.AvatarClaim,
 		QuotaClaim:       c.QuotaClaim,
-		RoleClaim:        c.RoleClaim,
+		GroupsClaim:      c.GroupsClaim,
 		RedirectURI:      oidc.CallbackURL(a.PublicServerURL),
 	}, a.OIDCHTTPClient)
 }
@@ -264,9 +264,8 @@ func profileOf(p *oidc.Profile) identity.OAuthProfile {
 		avatar := p.AvatarURL
 		out.AvatarURL = &avatar
 	}
-	if p.Role != "" {
-		role := string(p.Role)
-		out.Role = &role
+	if len(p.Groups) > 0 {
+		out.Groups = append([]string(nil), p.Groups...)
 	}
 	return out
 }

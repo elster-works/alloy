@@ -64,7 +64,7 @@ func newFixtureWith(t *testing.T, newSessions func(*pgxpool.Pool) *auth.Sessions
 		s.OIDC = config.OIDC{
 			DisplayName: "SSO", AllowSignUp: true, Scopes: []string{"openid", "profile"},
 			TokenAuthMethod: string(oidc.ClientSecretPost), UIDClaim: "sub",
-			UsernameClaim: "preferred_username", AvatarClaim: "picture", RoleClaim: "alloy_role",
+			UsernameClaim: "preferred_username", AvatarClaim: "picture", GroupsClaim: "alloy_groups",
 			QuotaClaim: "alloy_quota", AuthParams: map[string]string{},
 		}
 	})

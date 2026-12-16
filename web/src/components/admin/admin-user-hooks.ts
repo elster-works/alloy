@@ -3,8 +3,8 @@ import { action, createMemo, createSignal, type Accessor } from "solid-js"
 
 import { api } from "@/api/client"
 import type { UpdateAdminUserRequest } from "@/api/schema.gen"
-import { t } from "@/i18n"
 import { createInfiniteList } from "@/lib/infinite-list"
+import { recheckSession } from "@/lib/session"
 import { invalidateStorageUsage } from "@/lib/user-queries"
 
 const getAdminUsersPage = query(
@@ -55,6 +55,7 @@ export function useAdminUsers(
     list.patch(userId, updated)
     if (userId === currentUserId() && "storageQuotaBytes" in changes)
       invalidateStorageUsage()
+    if (userId === currentUserId() && "groupIds" in changes) recheckSession()
   })
 
   return {
@@ -63,13 +64,6 @@ export function useAdminUsers(
     busyId,
     remove: (userId: string) => onRow(userId, () => remove(userId)),
     async update(userId: string, changes: UpdateAdminUserRequest) {
-      if (userId === currentUserId() && changes.role === "user") {
-        throw new Error(
-          t(
-            "Demote yourself from the profile page after promoting another admin first.",
-          ),
-        )
-      }
       await onRow(userId, () => update(userId, changes))
     },
   }

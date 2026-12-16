@@ -26,7 +26,8 @@ export type AuthUser = {
   displayName: string | null
   image: string | null
   banner: string | null
-  role: UserRole
+  groups: PermissionGroupSummary[]
+  permissions: Permission[]
   status: UserStatus
   disabledAt: string | null
   storageQuotaBytes: number | null
@@ -38,16 +39,29 @@ export type AuthUser = {
 }
 
 /**
- * Profile fields the OIDC provider sets on each sign-in, which the user cannot edit.
+ * Account fields the OIDC provider sets on each sign-in.
  */
 export type OidcManagedProfile = {
   username: boolean
+  groups: boolean
 }
 
 /**
- * An account's role. `admin` may use the admin API.
+ * Fine-grained account and administration capability shared by
+ * permission groups, device sessions, and personal API tokens.
+ *
+ * Nobody can hand out a permission they do not hold: group membership,
+ * group contents, device sessions and tokens are all capped by the
+ * caller's own permissions. An account with both `instance:manage` and
+ * `users:manage` is a full admin, and controls the sign-in provider.
  */
-export type UserRole = "user" | "admin"
+export type Permission = "clips:read" | "clips:upload_draft" | "clips:upload" | "clips:write" | "clips:delete" | "profile:write" | "clips:moderate" | "games:manage" | "users:manage" | "instance:manage"
+
+export type PermissionGroupSummary = {
+  id: string
+  slug: string
+  name: string
+}
 
 /**
  * An account's status. A `disabled` account cannot use the instance until it is reactivated.
@@ -103,7 +117,7 @@ export type PendingOAuthLink = {
  */
 export type SetupStatus = {
   mode: "oidc" | "passkey" | null
-  roleClaim: string | null
+  groupsClaim: string | null
   tokenRequired: boolean
 }
 
@@ -366,18 +380,12 @@ export type AuthorizeDeviceRequest = {
   state: DeviceState
   code_challenge: DeviceChallenge
   code_challenge_method: "S256"
+  scope: string
+  device_name?: string
+  permission?: Permission | Permission[]
   decision: "approve" | "deny"
   userId: string
-  locale?: string
-  scope?: DeviceScope
 }
-
-/**
- * `full`: full-account session. `upload_draft`: Bearer-only device token
- * restricted to private-draft uploads, game lookup/search/resolve, own
- * clip reads, storage usage, and device session status/revocation.
- */
-export type DeviceScope = "full" | "upload_draft"
 
 export type ExchangeDeviceCodeRequest = {
   redirectUri: DeviceCallback
@@ -388,22 +396,50 @@ export type ExchangeDeviceCodeRequest = {
 
 export type DeviceSession = {
   sessionToken: string
-  scope: DeviceScope
+  permissions: Permission[]
   expiresAt: string
 }
 
-export type DeviceSessionUser = {
+export type TokenUser = {
   id: string
   username: string
   displayName: string | null
 }
 
-export type DeviceSessionStatus = {
+export type TokenStatus = {
   id: string
-  scope: DeviceScope
-  deviceName: string | null
-  expiresAt: string
-  user: DeviceSessionUser
+  kind: "device" | "api_token"
+  name: string | null
+  permissions: Permission[]
+  expiresAt: string | null
+  user: TokenUser
+}
+
+export type ApiTokenSummary = {
+  id: string
+  name: string
+  tokenPrefix: string
+  permissions: Permission[]
+  effectivePermissions: Permission[]
+  createdAt: string
+  lastUsedAt: string | null
+  expiresAt: string | null
+}
+
+export type ApiTokenSummaryList = {
+  maxTokens: number
+  items: ApiTokenSummary[]
+}
+
+export type CreateApiTokenRequest = {
+  name: string
+  permissions: Permission[]
+  expiresInDays?: number | null
+}
+
+export type CreatedApiToken = {
+  token: string
+  item: ApiTokenSummary
 }
 
 /**
@@ -416,7 +452,7 @@ export type AuthSessionSummary = {
   id: string
   current: boolean
   clientKind: "web" | "device"
-  scope: DeviceScope
+  permissions: Permission[]
   deviceName: string | null
   browser: string | null
   os: string | null
@@ -1066,6 +1102,41 @@ export type UploadLimits = {
   gameAssetMaxBytes: number
 }
 
+export type AdminPermissionGroup = {
+  id: string
+  slug: string
+  name: string
+  permissions: Permission[]
+  isSystem: boolean
+  isDefault: boolean
+  oidcClaimValue: string | null
+  memberCount: number
+  createdAt: string
+  updatedAt: string
+}
+
+export type AdminPermissionGroupList = {
+  items: AdminPermissionGroup[]
+}
+
+export type CreateAdminPermissionGroupRequest = {
+  slug: string
+  name: string
+  permissions: Permission[]
+  isDefault?: boolean
+  oidcClaimValue?: string | null
+}
+
+/**
+ * At least one property is required.
+ */
+export type UpdateAdminPermissionGroupRequest = {
+  name?: string
+  permissions?: Permission[]
+  isDefault?: boolean
+  oidcClaimValue?: string | null
+}
+
 /**
  * A user as the admin user list shows it.
  */
@@ -1074,7 +1145,9 @@ export type AdminUser = {
   username: string
   displayName: string | null
   image: string | null
-  role: UserRole
+  groups: PermissionGroupSummary[]
+  permissions: Permission[]
+  groupsManaged: boolean
   status: UserStatus
   disabledAt: string | null
   adminSuspendedAt: string | null
@@ -1094,7 +1167,7 @@ export type AdminUserPage = {
  * At least one property is required.
  */
 export type UpdateAdminUserRequest = {
-  role?: UserRole
+  groupIds?: string[]
   status?: UserStatus
   storageQuotaBytes?: number | null
 }
@@ -1371,6 +1444,7 @@ export type AdminOidcConfig = {
   scopes: string[]
   allowSignUp: boolean
   manageUsernames: boolean
+  manageGroups: boolean
   pkce: boolean
   tokenAuthMethod: OidcTokenAuthMethod
   fetchUserInfo: boolean
@@ -1381,7 +1455,7 @@ export type AdminOidcConfig = {
   usernameClaim: string
   avatarClaim: string
   quotaClaim: string
-  roleClaim: string
+  groupsClaim: string
   clientSecretSource: "environment" | "settings" | null
 }
 
@@ -1514,6 +1588,7 @@ export type ReplaceAdminOidcConfigRequest = {
   scopes?: string[]
   allowSignUp?: boolean
   manageUsernames?: boolean
+  manageGroups?: boolean
   pkce?: boolean
   tokenAuthMethod?: OidcTokenAuthMethod
   fetchUserInfo?: boolean
@@ -1521,7 +1596,7 @@ export type ReplaceAdminOidcConfigRequest = {
   usernameClaim?: string
   avatarClaim?: string
   quotaClaim?: string
-  roleClaim?: string
+  groupsClaim?: string
   clientSecret?: string | null
 }
 
@@ -1558,7 +1633,8 @@ export interface Operations {
       state: DeviceState
       code_challenge: DeviceChallenge
       code_challenge_method: "S256"
-      scope?: DeviceScope
+      scope: string
+      device_name?: string
     }
     response: Response
   }
@@ -1572,12 +1648,12 @@ export interface Operations {
     body: ExchangeDeviceCodeRequest
     response: DeviceSession
   }
-  /** Read the current device session status — `GET /auth/device/session` */
-  getDeviceSession: {
-    response: DeviceSessionStatus
+  /** Read the current Bearer token status — `GET /auth/token` */
+  getCurrentToken: {
+    response: TokenStatus
   }
-  /** Revoke the current device session — `DELETE /auth/device/session` */
-  revokeCurrentDeviceSession: {
+  /** Revoke the current Bearer token — `DELETE /auth/token` */
+  revokeCurrentToken: {
     response: void
   }
   /** Reactivate a self-disabled account and sign in — `POST /auth/reactivate` */
@@ -1729,6 +1805,22 @@ export interface Operations {
   revokeMySession: {
     path: {
       sessionId: string
+    }
+    response: void
+  }
+  /** List the signed-in user's personal API tokens — `GET /me/tokens` */
+  listMyTokens: {
+    response: ApiTokenSummaryList
+  }
+  /** Create a personal API token — `POST /me/tokens` */
+  createMyToken: {
+    body: CreateApiTokenRequest
+    response: CreatedApiToken
+  }
+  /** Revoke one of the user's personal API tokens — `DELETE /me/tokens/{tokenId}` */
+  revokeMyToken: {
+    path: {
+      tokenId: string
     }
     response: void
   }
@@ -2260,6 +2352,30 @@ export interface Operations {
   getInstance: {
     response: InstanceInfo
   }
+  /** List permission groups — `GET /admin/groups` */
+  listAdminGroups: {
+    response: AdminPermissionGroupList
+  }
+  /** Create a permission group — `POST /admin/groups` */
+  createAdminGroup: {
+    body: CreateAdminPermissionGroupRequest
+    response: AdminPermissionGroup
+  }
+  /** Update a permission group — `PATCH /admin/groups/{groupId}` */
+  updateAdminGroup: {
+    path: {
+      groupId: string
+    }
+    body: UpdateAdminPermissionGroupRequest
+    response: AdminPermissionGroup
+  }
+  /** Delete a custom permission group — `DELETE /admin/groups/{groupId}` */
+  deleteAdminGroup: {
+    path: {
+      groupId: string
+    }
+    response: void
+  }
   /** List users with storage usage — `GET /admin/users` */
   listAdminUsers: {
     query?: {
@@ -2439,8 +2555,8 @@ export const OPERATIONS: Readonly<
   startDeviceSignIn: ["GET", "/auth/device/authorize"],
   authorizeDevice: ["POST", "/auth/device/authorize"],
   exchangeDeviceCode: ["POST", "/auth/device/token"],
-  getDeviceSession: ["GET", "/auth/device/session"],
-  revokeCurrentDeviceSession: ["DELETE", "/auth/device/session"],
+  getCurrentToken: ["GET", "/auth/token"],
+  revokeCurrentToken: ["DELETE", "/auth/token"],
   reactivateAccount: ["POST", "/auth/reactivate"],
   startPasskeySignUp: ["POST", "/auth/passkey/sign-up/options"],
   finishPasskeySignUp: ["POST", "/auth/passkey/sign-up/verify"],
@@ -2471,6 +2587,9 @@ export const OPERATIONS: Readonly<
   listMySessions: ["GET", "/me/sessions"],
   revokeMyOtherSessions: ["DELETE", "/me/sessions"],
   revokeMySession: ["DELETE", "/me/sessions/{sessionId}"],
+  listMyTokens: ["GET", "/me/tokens"],
+  createMyToken: ["POST", "/me/tokens"],
+  revokeMyToken: ["DELETE", "/me/tokens/{tokenId}"],
   listMyPasskeys: ["GET", "/me/passkeys"],
   createMyPasskey: ["POST", "/me/passkeys"],
   startMyPasskeyRegistration: ["POST", "/me/passkeys/options"],
@@ -2543,6 +2662,10 @@ export const OPERATIONS: Readonly<
   blockUser: ["PUT", "/users/{username}/block"],
   unblockUser: ["DELETE", "/users/{username}/block"],
   getInstance: ["GET", "/instance"],
+  listAdminGroups: ["GET", "/admin/groups"],
+  createAdminGroup: ["POST", "/admin/groups"],
+  updateAdminGroup: ["PATCH", "/admin/groups/{groupId}"],
+  deleteAdminGroup: ["DELETE", "/admin/groups/{groupId}"],
   listAdminUsers: ["GET", "/admin/users"],
   updateAdminUser: ["PATCH", "/admin/users/{userId}"],
   deleteAdminUser: ["DELETE", "/admin/users/{userId}"],

@@ -60,22 +60,26 @@ func (a API) Register(r *httpx.Router) {
 	reEncode := httpx.NewRateLimiter(time.Minute, 10).Limit(auth.ViewerID)
 	reannounce := httpx.NewRateLimiter(time.Minute, 3).Limit(auth.ViewerID)
 	streams := httpx.NewConcurrencyLimiter(a.MaxStreams, eventStreamRetryAfterSec).Limit(auth.ViewerID)
-	require := httpx.Use(a.Sessions.Require())
-	r.Handle("batchUpdateClips", http.MethodPost, "/clips/batch-update", a.batchUpdateClips, require)
-	r.Handle("batchDeleteClips", http.MethodPost, "/clips/batch-delete", a.batchDeleteClips, require)
+	writeOrMod := httpx.Use(a.Sessions.RequireAnyPerm(auth.PermClipsWrite, auth.PermClipsModerate))
+	deleteOrMod := httpx.Use(a.Sessions.RequireAnyPerm(auth.PermClipsDelete, auth.PermClipsModerate))
+	writeOwn := httpx.Use(a.Sessions.RequirePerm(auth.PermClipsWrite))
+	queueRead := httpx.Use(a.Sessions.RequireAnyPerm(auth.PermClipsRead, auth.PermClipsUploadDraft))
+	moderate := a.Sessions.RequirePerm(auth.PermClipsModerate)
+	r.Handle("batchUpdateClips", http.MethodPost, "/clips/batch-update", a.batchUpdateClips, writeOrMod)
+	r.Handle("batchDeleteClips", http.MethodPost, "/clips/batch-delete", a.batchDeleteClips, deleteOrMod)
 	r.Handle("getClip", http.MethodGet, "/clips/{clipId}", httpx.WithUUID("clipId", a.getClip))
-	r.Handle("updateClip", http.MethodPatch, "/clips/{clipId}", httpx.WithUUID("clipId", a.updateClip), require)
-	r.Handle("deleteClip", http.MethodDelete, "/clips/{clipId}", httpx.WithUUID("clipId", a.deleteClip), require)
-	r.Handle("trimClip", http.MethodPost, "/clips/{clipId}/trim", httpx.WithUUID("clipId", a.trimClip), require)
+	r.Handle("updateClip", http.MethodPatch, "/clips/{clipId}", httpx.WithUUID("clipId", a.updateClip), writeOrMod)
+	r.Handle("deleteClip", http.MethodDelete, "/clips/{clipId}", httpx.WithUUID("clipId", a.deleteClip), deleteOrMod)
+	r.Handle("trimClip", http.MethodPost, "/clips/{clipId}/trim", httpx.WithUUID("clipId", a.trimClip), writeOwn)
 	r.Handle("reEncodeClip", http.MethodPost, "/clips/{clipId}/re-encode", httpx.WithUUID("clipId", a.reEncodeClip),
-		require, httpx.Use(reEncode))
+		writeOrMod, httpx.Use(reEncode))
 	r.Handle("reannounceClip", http.MethodPost, "/clips/{clipId}/reannounce", httpx.WithUUID("clipId", a.reannounceClip),
-		httpx.Use(a.Sessions.RequireAdmin(), reannounce))
+		httpx.Use(moderate, reannounce))
 	r.Handle("recordClipView", http.MethodPost, "/clips/{clipId}/views", httpx.WithUUID("clipId", a.recordClipView))
-	r.Handle("dismissClipFromQueue", http.MethodPost, "/clips/{clipId}/queue-dismissal", httpx.WithUUID("clipId", a.dismissClipFromQueue), require)
-	r.Handle("getMyClipQueue", http.MethodGet, "/me/clip-queue", a.getMyClipQueue, require)
+	r.Handle("dismissClipFromQueue", http.MethodPost, "/clips/{clipId}/queue-dismissal", httpx.WithUUID("clipId", a.dismissClipFromQueue), writeOwn)
+	r.Handle("getMyClipQueue", http.MethodGet, "/me/clip-queue", a.getMyClipQueue, queueRead)
 	r.Handle("streamClipQueueEvents", http.MethodGet, "/me/clip-queue/events", a.streamClipQueueEvents,
-		require, httpx.Use(streams))
+		queueRead, httpx.Use(streams))
 }
 
 // clientIP keys the per-IP limiters. Peers without a usable address share
@@ -88,39 +92,31 @@ func (a *API) clientIP(r *http.Request) string {
 }
 
 func (a *API) getClip(w http.ResponseWriter, r *http.Request, id string) error {
-	var viewer *auth.User
-	uploadDraftOnly := false
-	if r.Header.Get("Authorization") != "" {
-		data, err := a.Sessions.GetUploadAuth(r)
+	viewer, err := a.Sessions.ReadViewer(r)
+	if err != nil {
+		return err
+	}
+	// A Bearer token must be valid and able to read or upload. An upload-only
+	// token reads its own clips, to follow the uploads it made.
+	ownerOnly := false
+	if viewer == nil && r.Header.Get("Authorization") != "" {
+		data, err := a.Sessions.GetBearer(r)
 		if err != nil {
 			return err
 		}
 		if data == nil {
 			return httpx.Unauthorized()
 		}
-		if !data.User.Active() {
+		if !data.User.Active() || !data.EffectivePerms().Has(auth.PermClipsUploadDraft) {
 			return httpx.Forbidden()
 		}
-		u := data.User
-		if data.Session.Scope == auth.ScopeUploadDraft {
-			// Upload-draft tokens never inherit admin rights and may only
-			// read clips owned by their account.
-			u.Role = "user"
-			uploadDraftOnly = true
-		}
-		viewer = &u
-	} else {
-		var err error
-		viewer, err = a.Sessions.User(r)
-		if err != nil {
-			return err
-		}
+		viewer, ownerOnly = data.EffectiveUser(), true
 	}
 	c, decision, err := a.Clips.Get(r.Context(), id, viewer, clips.PolicyMetadata)
 	if err != nil {
 		return err
 	}
-	if uploadDraftOnly && !decision.IsOwner {
+	if ownerOnly && !decision.IsOwner {
 		return httpx.NotFound()
 	}
 	etag := `W/"clip-` + c.ID + `-` + strconv.FormatInt(time.Time(c.UpdatedAt).UnixMicro(), 36) + `-` + strconv.FormatInt(int64(c.ViewCount), 36) + `"`
@@ -204,7 +200,7 @@ func (a *API) batchUpdateClips(w http.ResponseWriter, r *http.Request) error {
 	if err := v.Err(); err != nil {
 		return err
 	}
-	viewer := &auth.Viewer(r).User
+	viewer := auth.EffectiveUser(r)
 	out := batchUpdateClipsResponse{
 		UpdatedIDs: make([]string, 0, len(ids)),
 		Failed:     []batchClipFailure{},
@@ -229,7 +225,7 @@ func (a *API) batchDeleteClips(w http.ResponseWriter, r *http.Request) error {
 	if err := v.Err(); err != nil {
 		return err
 	}
-	viewer := &auth.Viewer(r).User
+	viewer := auth.EffectiveUser(r)
 	out := batchDeleteClipsResponse{
 		DeletedIDs: make([]string, 0, len(ids)),
 		Failed:     []batchClipFailure{},
@@ -254,12 +250,12 @@ func (a *API) updateClip(w http.ResponseWriter, r *http.Request, id string) erro
 	if err := httpx.DecodeJSON(r, &body); err != nil {
 		return err
 	}
-	c, err := a.Ops.Update(r.Context(), &auth.Viewer(r).User, id, body)
+	c, err := a.Ops.Update(r.Context(), auth.EffectiveUser(r), id, body)
 	return httpx.OKResult(w, c, err)
 }
 
 func (a *API) deleteClip(w http.ResponseWriter, r *http.Request, id string) error {
-	return httpx.NoContentResult(w, a.Ops.Delete(r.Context(), &auth.Viewer(r).User, id))
+	return httpx.NoContentResult(w, a.Ops.Delete(r.Context(), auth.EffectiveUser(r), id))
 }
 
 func (a *API) trimClip(w http.ResponseWriter, r *http.Request, id string) error {
@@ -267,12 +263,12 @@ func (a *API) trimClip(w http.ResponseWriter, r *http.Request, id string) error 
 	if err := httpx.DecodeJSON(r, &body); err != nil {
 		return err
 	}
-	c, err := a.Ops.Trim(r.Context(), &auth.Viewer(r).User, id, body)
+	c, err := a.Ops.Trim(r.Context(), auth.EffectiveUser(r), id, body)
 	return httpx.OKResult(w, c, err)
 }
 
 func (a *API) reEncodeClip(w http.ResponseWriter, r *http.Request, id string) error {
-	c, err := a.Ops.ReEncode(r.Context(), &auth.Viewer(r).User, id)
+	c, err := a.Ops.ReEncode(r.Context(), auth.EffectiveUser(r), id)
 	return httpx.OKResult(w, c, err)
 }
 
@@ -281,9 +277,15 @@ func (a *API) reannounceClip(w http.ResponseWriter, r *http.Request, id string) 
 }
 
 func (a *API) recordClipView(w http.ResponseWriter, r *http.Request, id string) error {
-	user, err := a.Sessions.User(r)
+	// Any session names the viewer here, a disabled account's included: the
+	// account only keys the count, so each account counts once.
+	data, err := a.Sessions.Get(r)
 	if err != nil {
 		return err
+	}
+	var user *auth.User
+	if data != nil {
+		user = data.EffectiveUser()
 	}
 	var cookie string
 	if c, err := r.Cookie(clipops.ViewerCookie); err == nil {

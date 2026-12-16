@@ -124,9 +124,14 @@ paths:
           schema: { type: string, const: S256 }
         - name: scope
           in: query
+          required: true
+          description: Space-separated list of requested permissions (see `Permission`).
+          schema: { type: string, minLength: 1, maxLength: 512 }
+        - name: device_name
+          in: query
           required: false
-          description: Optional access scope requested by the device (`full` by default, or `upload_draft` for private-draft uploaders).
-          schema: { $ref: "#/components/schemas/DeviceScope" }
+          description: Optional display label for the requesting device, shown on the confirmation page and locked into the grant.
+          schema: { type: string, maxLength: 256 }
       responses:
         "302":
           description: The web confirmation page or first-run setup.
@@ -142,13 +147,15 @@ paths:
       description: |
         A browser form submission after explicit confirmation. Requires
         same-origin fetch metadata or a trusted Origin. Rechecks the loopback
-        URI, state, challenge and S256 method. An active session is required
-        to issue a code.
+        URI, state, challenge, S256 method and requested scope. An active web
+        session is required to issue a code.
         If the session disappeared or the displayed account changed, returns
         to confirmation. A disabled account cannot authorize a device.
-        Approval redirects to the callback with `code`, `state` and a `locale`
-        hint. Declining redirects to the validated callback with only
-        `error=access_denied` and the original `state`, issuing no code.
+        The submitted `permission` values must be a non-empty subset of both
+        the requested `scope` and the signed-in user's permissions.
+        Approval redirects to the callback with `code` and `state`. Declining
+        redirects to the validated callback with only `error=access_denied`
+        and the original `state`, issuing no code.
         The code expires in two minutes and requires the original verifier,
         exact callback URI and a still-active authorizing session at exchange.
       security:
@@ -184,13 +191,12 @@ paths:
         metadata. Browser requests are refused. A matching code, PKCE verifier
         and exact redirectUri can be used once. Invalid, expired and previously
         used codes return 400.
-        Rechecks account and authorizing session before creating an
-        independently revocable device session. No Set-Cookie is sent.
-        Send the token as Authorization: Bearer <token> to this server's API.
-        Keep it out of browser JavaScript. When authorized with
-        `scope=upload_draft`, the token is restricted to private-draft
-        uploads, game lookup/search/resolve, own clip reads, storage usage,
-        and device session status/revocation, and never inherits admin rights.
+        Rechecks account, authorizing session, and current user permissions
+        before creating an independently revocable device session. No
+        Set-Cookie is sent. Send the token as Authorization: Bearer <token> to
+        this server's API. Keep it out of browser JavaScript. Effective
+        permissions are always capped to the intersection of the granted token
+        permissions and the user's current group permissions.
       security: []
       x-rate-limit: 30 per minute per IP (shared auth bucket)
       requestBody:
@@ -211,40 +217,40 @@ paths:
         "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/Internal" }
 
-  /auth/device/session:
+  /auth/token:
     get:
-      operationId: getDeviceSession
+      operationId: getCurrentToken
       tags: [auth]
-      summary: Read the current device session status
+      summary: Read the current Bearer token status
       description: |
-        Returns metadata for the active device Bearer token's session and its
-        account. Works for both `full` and `upload_draft` device tokens.
+        Returns metadata, effective permissions, and account info for the
+        active Bearer token (either a device session or a personal API token).
         Answers `401` when missing, expired, or revoked, and `403` when the
         account is disabled.
       security:
         - bearerAuth: []
       responses:
         "200":
-          description: Active device session status.
+          description: Active Bearer token status.
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/DeviceSessionStatus" }
+              schema: { $ref: "#/components/schemas/TokenStatus" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "500": { $ref: "#/components/responses/Internal" }
     delete:
-      operationId: revokeCurrentDeviceSession
+      operationId: revokeCurrentToken
       tags: [auth]
-      summary: Revoke the current device session
+      summary: Revoke the current Bearer token
       description: |
-        Deletes the device session the Bearer token belongs to and answers
-        `204`. Works for both `full` and `upload_draft` device tokens.
+        Deletes the device session or personal API token the Bearer token
+        belongs to and answers `204`.
       security:
         - bearerAuth: []
       x-rate-limit: 30 per minute per IP (shared auth bucket; see updateMe)
       responses:
         "204":
-          description: Device session revoked.
+          description: Token revoked.
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "429": { $ref: "#/components/responses/RateLimited" }
@@ -840,8 +846,9 @@ paths:
         recovery key with a new one, but only while the presented key is still
         the stored one (of two recoveries started on one key, one wins; the
         other gets 400 "That username and recovery key do not match."), adds the
-        passkey (with no name), and deletes every session of the account, since
-        whoever lost the passkeys may have lost a signed-in device too.
+        passkey (with no name), deletes every session of the account and
+        revokes its personal API tokens, since whoever lost the passkeys may
+        have lost a signed-in device or a token too.
 
         Then it signs in as `finishPasskeySignIn` does. On success the response
         carries the new session and the new recovery key, the only time that
@@ -1760,6 +1767,107 @@ paths:
       x-error-codes:
         "400": [current_session]
 
+  /me/tokens:
+    get:
+      operationId: listMyTokens
+      tags: [me]
+      summary: List the signed-in user's personal API tokens
+      description: |
+        Lists personal API tokens belonging to the caller, newest first.
+        Expired tokens count toward `maxTokens` until revoked.
+        Requires an active browser session.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The user's personal API tokens.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiTokenSummaryList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/Internal"
+    post:
+      operationId: createMyToken
+      tags: [me]
+      summary: Create a personal API token
+      description: |
+        Creates a new personal API token scoped to a non-empty subset of the
+        caller's current permissions. The plaintext token is returned once.
+        At 50 tokens (including expired ones), creation fails with
+        `api_token_limit_reached` until the caller revokes a token.
+        Requires an active browser session.
+      x-rate-limit: "30 per minute per IP (shared auth bucket; see updateMe)"
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateApiTokenRequest"
+      responses:
+        "201":
+          description: The created personal API token and its one-time secret.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreatedApiToken"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/Internal"
+      x-error-codes:
+        "409": [api_token_limit_reached]
+
+  /me/tokens/{tokenId}:
+    parameters:
+      - name: tokenId
+        in: path
+        required: true
+        description: The personal API token's id (a UUID; matched case-insensitively).
+        schema:
+          type: string
+          format: uuid
+    delete:
+      operationId: revokeMyToken
+      tags: [me]
+      summary: Revoke one of the user's personal API tokens
+      description: |
+        Deletes a personal API token belonging to the caller. Answers `404`
+        when the token does not exist or belongs to another user.
+        Requires an active browser session.
+      x-rate-limit: "30 per minute per IP (shared auth bucket; see updateMe)"
+      security:
+        - sessionCookie: []
+      responses:
+        "204":
+          description: The token is gone.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/Internal"
+
   /me/passkeys:
     get:
       operationId: listMyPasskeys
@@ -2187,8 +2295,7 @@ paths:
         counts until the upload is released. Renditions, thumbnails, avatar and
         banner do not count.
 
-        Requires an active account (web session or Bearer token, including
-        `upload_draft`).
+        Requires an active account with `clips:read` or `clips:upload_draft`.
       security:
         - sessionCookie: []
         - bearerAuth: []
@@ -2214,8 +2321,9 @@ paths:
       description: |
         Self-disables the caller's account (status `disabled`). Content stays
         but the account cannot be used until it is reactivated. Every session
-        of the account is deleted, including the current one, and the session
-        cookies are cleared, so the caller is signed out.
+        of the account is deleted, including the current one, its personal API
+        tokens are revoked, and the session cookies are cleared, so the caller
+        is signed out.
 
         A later sign-in answers `409 account_reactivation_required` (auth
         domain), after which the user can reactivate. A self-disable does not
@@ -2759,8 +2867,8 @@ paths:
         `409 account_deletion_in_progress` while the caller's account is
         being deleted.
 
-        When authenticated with an `upload_draft` device token, `privacy`
-        defaults to `private` and any other value fails with
+        When the caller holds `clips:upload_draft` without `clips:upload`,
+        `privacy` defaults to `private` and any other value fails with
         `403 upload_scope_private_only`.
 
         When `dedupKey` is supplied and matches an active (`pending`,
@@ -2902,8 +3010,11 @@ paths:
         | author's account disabled | owner or admin |
 
         The rows combine: the viewer must pass every row that applies.
-        When authenticated with an `upload_draft` device token, only clips
-        owned by the token's account are readable (no admin bypass).
+        A browser session without `clips:read` or `clips:moderate` reads as an
+        anonymous visitor does. A Bearer token needs `clips:read`,
+        `clips:moderate` or `clips:upload_draft` (`403 forbidden` otherwise);
+        with only `clips:upload_draft`, only clips owned by the caller are
+        readable.
       security:
         - {}
         - sessionCookie: []
@@ -5233,7 +5344,8 @@ paths:
       description: |
         Viewer-dependent half of the profile page.
 
-        - Signed out, or the session's account is not active: `viewer` and
+        - Signed out, the session's account is not active, or the caller
+          holds neither `clips:read` nor `clips:moderate`: `viewer` and
           `counts` are both `null` (still `200`).
         - Signed in: `viewer` tells whether this is the viewer's own profile
           and the block state in each direction (`isBlocked`: the viewer
@@ -5267,7 +5379,9 @@ paths:
         Profile media grid.
 
         **Tabs and visibility** (viewer-dependent; "owner" and "admin" mean an
-        active session):
+        active session that holds `clips:read` or `clips:moderate`; any other
+        caller, a narrowly scoped token of the owner included, reads as an
+        anonymous visitor):
         - `tab=all` (default): clips authored by the user. Everyone else sees
           only ready public clips. The owner and admins also see private and
           unlisted clips and clips in any status (`pending`, `processing`,
@@ -5447,6 +5561,120 @@ paths:
               schema: { $ref: "#/components/schemas/InstanceInfo" }
         "304":
           description: "`If-None-Match` matched. No body."
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /admin/groups:
+    get:
+      operationId: listAdminGroups
+      tags: [admin]
+      summary: List permission groups
+      description: |
+        Lists all permission groups with their permissions, OIDC claim mapping,
+        and member counts. Requires `instance:manage` or `users:manage`.
+      security:
+        - sessionCookie: []
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Permission groups.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminPermissionGroupList" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/Internal" }
+    post:
+      operationId: createAdminGroup
+      tags: [admin]
+      summary: Create a permission group
+      description: |
+        Creates a custom permission group. Requires `instance:manage`.
+
+        A group may only grant permissions the caller holds (`403 forbidden`
+        otherwise), so managing groups never widens the caller's own access.
+        A default group cannot grant `users:manage` or `instance:manage`
+        (`400 validation_failed`, issue path `isDefault`).
+      security:
+        - sessionCookie: []
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              { $ref: "#/components/schemas/CreateAdminPermissionGroupRequest" }
+      responses:
+        "201":
+          description: The created permission group.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminPermissionGroup" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/Internal" }
+      x-error-codes:
+        "409": [group_slug_taken]
+
+  /admin/groups/{groupId}:
+    parameters:
+      - name: groupId
+        in: path
+        required: true
+        description: Permission group id (UUID).
+        schema: { type: string, format: uuid }
+    patch:
+      operationId: updateAdminGroup
+      tags: [admin]
+      summary: Update a permission group
+      description: |
+        Updates a permission group's name, permissions, default flag, or OIDC
+        claim value. System groups cannot lose `instance:manage` or
+        `users:manage`. Requires `instance:manage`.
+
+        The caller must hold every permission the group grants before and
+        after the change (`403 forbidden` otherwise). A default group cannot
+        grant `users:manage` or `instance:manage` (`400 validation_failed`,
+        issue path `isDefault`).
+      security:
+        - sessionCookie: []
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              { $ref: "#/components/schemas/UpdateAdminPermissionGroupRequest" }
+      responses:
+        "200":
+          description: The updated permission group.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminPermissionGroup" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/Internal" }
+    delete:
+      operationId: deleteAdminGroup
+      tags: [admin]
+      summary: Delete a custom permission group
+      description: |
+        Deletes a non-system permission group. Requires `instance:manage`,
+        and the caller must hold every permission the group grants
+        (`403 forbidden` otherwise).
+      security:
+        - sessionCookie: []
+        - bearerAuth: []
+      responses:
+        "204":
+          description: Permission group deleted.
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
         "500": { $ref: "#/components/responses/Internal" }
 
   /admin/users:
@@ -6320,6 +6548,9 @@ paths:
         defaults (`defaults.oidc`): every field left out goes back to its
         default, so a form must send every field it edits.
 
+        Requires both `instance:manage` and `users:manage`: the provider
+        decides who signs in and which permission groups they join.
+
         `authParams` cannot be set here; only `ALLOY_OIDC_AUTH_PARAMS` sets
         it (it is returned read-only in the config).
 
@@ -7166,7 +7397,8 @@ components:
         - displayName
         - image
         - banner
-        - role
+        - groups
+        - permissions
         - status
         - disabledAt
         - storageQuotaBytes
@@ -7193,8 +7425,13 @@ components:
         banner:
           type: [string, "null"]
           description: URL of the profile banner, or null without one.
-        role:
-          $ref: "#/components/schemas/UserRole"
+        groups:
+          type: array
+          items: { $ref: "#/components/schemas/PermissionGroupSummary" }
+        permissions:
+          type: array
+          description: Effective permissions for the current session or token.
+          items: { $ref: "#/components/schemas/Permission" }
         status:
           description: |
             `disabled` covers both an account its owner disabled (it can
@@ -7231,19 +7468,56 @@ components:
 
     OidcManagedProfile:
       type: object
-      description: Profile fields the OIDC provider sets on each sign-in, which the user cannot edit.
-      required: [username]
+      description: Account fields the OIDC provider sets on each sign-in.
+      required: [username, groups]
       properties:
         username:
           type: boolean
           description: |
             True while the provider manages usernames and one of the user's
             linked OIDC identities last sent a usable username claim.
+        groups:
+          type: boolean
+          description: |
+            True while the provider manages permission groups and the user has
+            a linked OIDC identity.
 
-    UserRole:
+    Permission:
       type: string
-      enum: [user, admin]
-      description: An account's role. `admin` may use the admin API.
+      enum:
+        - clips:read
+        - clips:upload_draft
+        - clips:upload
+        - clips:write
+        - clips:delete
+        - profile:write
+        - clips:moderate
+        - games:manage
+        - users:manage
+        - instance:manage
+      description: |
+        Fine-grained account and administration capability shared by
+        permission groups, device sessions, and personal API tokens.
+
+        Nobody can hand out a permission they do not hold: group membership,
+        group contents, device sessions and tokens are all capped by the
+        caller's own permissions. An account with both `instance:manage` and
+        `users:manage` is a full admin, and controls the sign-in provider.
+
+    PermissionGroupSummary:
+      type: object
+      required: [id, slug, name]
+      properties:
+        id:
+          type: string
+          format: uuid
+        slug:
+          type: string
+          pattern: "^[a-z0-9][a-z0-9_-]{0,63}$"
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
 
     UserStatus:
       type: string
@@ -7341,20 +7615,20 @@ components:
     SetupStatus:
       type: object
       description: The first-run setup state, for the browser that asks.
-      required: [mode, roleClaim, tokenRequired]
+      required: [mode, groupsClaim, tokenRequired]
       properties:
         mode:
           type: [string, "null"]
           enum: [oidc, passkey, null]
           description: |
             How the first admin gets created. `oidc`: by signing in as an
-            identity the provider's role claim marks as admin (chosen whenever
-            OIDC is usable). `passkey`: with a username and a passkey after
+            identity whose groups claim includes admin (chosen whenever OIDC
+            is usable). `passkey`: with a username and a passkey after
             presenting the setup token. Null once setup is done, and while no
             sign-in method is on.
-        roleClaim:
+        groupsClaim:
           type: [string, "null"]
-          description: The claim that has to say `admin`. Set only in `oidc` mode.
+          description: The claim that has to include `admin`. Set only in `oidc` mode.
         tokenRequired:
           type: boolean
           description: |
@@ -7845,6 +8119,7 @@ components:
           state,
           code_challenge,
           code_challenge_method,
+          scope,
           userId,
           decision,
         ]
@@ -7853,26 +8128,27 @@ components:
         state: { $ref: "#/components/schemas/DeviceState" }
         code_challenge: { $ref: "#/components/schemas/DeviceChallenge" }
         code_challenge_method: { type: string, const: S256 }
+        scope:
+          type: string
+          minLength: 1
+          maxLength: 512
+          description: Space-separated list of originally requested permissions.
+        device_name:
+          type: string
+          maxLength: 256
+          description: Optional display name for the requesting device.
+        permission:
+          description: Approved permissions chosen on the confirmation form.
+          oneOf:
+            - $ref: "#/components/schemas/Permission"
+            - type: array
+              minItems: 1
+              items: { $ref: "#/components/schemas/Permission" }
         decision: { type: string, enum: [approve, deny] }
         userId:
           type: string
           format: uuid
           description: The account shown on the confirmation page, checked against the session.
-        locale:
-          type: string
-          minLength: 2
-          maxLength: 32
-          description: Optional UI locale hint (e.g. `en`, `de`).
-        scope:
-          $ref: "#/components/schemas/DeviceScope"
-
-    DeviceScope:
-      type: string
-      enum: [full, upload_draft]
-      description: |
-        `full`: full-account session. `upload_draft`: Bearer-only device token
-        restricted to private-draft uploads, game lookup/search/resolve, own
-        clip reads, storage usage, and device session status/revocation.
 
     ExchangeDeviceCodeRequest:
       type: object
@@ -7889,17 +8165,20 @@ components:
         deviceName:
           type: string
           maxLength: 256
-          description: Optional name of this device for the session list.
+          description: Fallback device name if `device_name` was not provided during authorization.
 
     DeviceSession:
       type: object
-      required: [sessionToken, scope, expiresAt]
+      required: [sessionToken, permissions, expiresAt]
       properties:
         sessionToken: { type: string, pattern: "^[A-Za-z0-9_-]{43}$" }
-        scope: { $ref: "#/components/schemas/DeviceScope" }
+        permissions:
+          type: array
+          minItems: 1
+          items: { $ref: "#/components/schemas/Permission" }
         expiresAt: { type: string, format: date-time }
 
-    DeviceSessionUser:
+    TokenUser:
       type: object
       required: [id, username, displayName]
       properties:
@@ -7911,23 +8190,110 @@ components:
         displayName:
           type: [string, "null"]
 
-    DeviceSessionStatus:
+    TokenStatus:
       type: object
-      required: [id, scope, deviceName, expiresAt, user]
+      required: [id, kind, name, permissions, expiresAt, user]
       properties:
         id:
           type: string
           format: uuid
-        scope:
-          $ref: "#/components/schemas/DeviceScope"
-        deviceName:
+        kind:
+          type: string
+          enum: [device, api_token]
+        name:
           type: [string, "null"]
           maxLength: 64
+        permissions:
+          type: array
+          description: Effective permissions currently granted to this token.
+          items: { $ref: "#/components/schemas/Permission" }
         expiresAt:
-          type: string
+          type: [string, "null"]
           format: date-time
         user:
-          $ref: "#/components/schemas/DeviceSessionUser"
+          $ref: "#/components/schemas/TokenUser"
+
+    ApiTokenSummary:
+      type: object
+      required:
+        [
+          id,
+          name,
+          tokenPrefix,
+          permissions,
+          effectivePermissions,
+          createdAt,
+          lastUsedAt,
+          expiresAt,
+        ]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+        tokenPrefix:
+          type: string
+          minLength: 8
+          maxLength: 24
+        permissions:
+          type: array
+          minItems: 1
+          items: { $ref: "#/components/schemas/Permission" }
+        effectivePermissions:
+          type: array
+          items: { $ref: "#/components/schemas/Permission" }
+        createdAt:
+          type: string
+          format: date-time
+        lastUsedAt:
+          type: [string, "null"]
+          format: date-time
+        expiresAt:
+          type: [string, "null"]
+          format: date-time
+
+    ApiTokenSummaryList:
+      type: object
+      required: [items, maxTokens]
+      properties:
+        maxTokens:
+          type: integer
+          minimum: 1
+          description: Maximum number of personal API tokens per account.
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/ApiTokenSummary" }
+
+    CreateApiTokenRequest:
+      type: object
+      required: [name, permissions]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+        permissions:
+          type: array
+          minItems: 1
+          items: { $ref: "#/components/schemas/Permission" }
+        expiresInDays:
+          type: [integer, "null"]
+          minimum: 1
+          maximum: 3650
+          description: Optional fixed lifetime in days; null or omitted means the token never expires.
+
+    CreatedApiToken:
+      type: object
+      required: [token, item]
+      properties:
+        token:
+          type: string
+          description: Plaintext Bearer token (`alloy_pat_...`), shown once.
+        item:
+          $ref: "#/components/schemas/ApiTokenSummary"
 
     AuthSessionSummary:
       type: object
@@ -7941,7 +8307,7 @@ components:
           id,
           current,
           clientKind,
-          scope,
+          permissions,
           deviceName,
           browser,
           os,
@@ -7961,8 +8327,10 @@ components:
           type: string
           enum: [web, device]
           description: How the session was issued, independent of its User-Agent.
-        scope:
-          $ref: "#/components/schemas/DeviceScope"
+        permissions:
+          type: array
+          description: Granted permissions for device sessions (empty for browser sessions).
+          items: { $ref: "#/components/schemas/Permission" }
         deviceName:
           type: [string, "null"]
           maxLength: 64
@@ -8269,7 +8637,7 @@ components:
             poster and audio waveform now and encode quality tiers on the first
             trim or change to public or unlisted. Other media and visibility
             settings reject true. Omit for normal processing.
-            Uploads with the upload_draft scope always defer eligible videos.
+            Draft-only uploads (`clips:upload_draft` without `clips:upload`) always defer eligible videos.
         dedupKey:
           type: string
           minLength: 1
@@ -9504,6 +9872,93 @@ components:
           maximum: 1073741824
           description: Largest game artwork upload in bytes. Built-in default 10,485,760 (10 MiB).
 
+    AdminPermissionGroup:
+      type: object
+      required:
+        [
+          id,
+          slug,
+          name,
+          permissions,
+          isSystem,
+          isDefault,
+          oidcClaimValue,
+          memberCount,
+          createdAt,
+          updatedAt,
+        ]
+      properties:
+        id: { type: string, format: uuid }
+        slug:
+          type: string
+          pattern: "^[a-z0-9][a-z0-9_-]{0,63}$"
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+        permissions:
+          type: array
+          items: { $ref: "#/components/schemas/Permission" }
+        isSystem: { type: boolean }
+        isDefault: { type: boolean }
+        oidcClaimValue:
+          type: [string, "null"]
+          minLength: 1
+          maxLength: 128
+        memberCount:
+          type: integer
+          minimum: 0
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    AdminPermissionGroupList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/AdminPermissionGroup" }
+
+    CreateAdminPermissionGroupRequest:
+      type: object
+      required: [slug, name, permissions]
+      properties:
+        slug:
+          type: string
+          pattern: "^[a-z0-9][a-z0-9_-]{0,63}$"
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+        permissions:
+          type: array
+          items: { $ref: "#/components/schemas/Permission" }
+        isDefault:
+          type: boolean
+        oidcClaimValue:
+          type: [string, "null"]
+          minLength: 1
+          maxLength: 128
+
+    UpdateAdminPermissionGroupRequest:
+      type: object
+      description: At least one property is required.
+      minProperties: 1
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+        permissions:
+          type: array
+          items: { $ref: "#/components/schemas/Permission" }
+        isDefault:
+          type: boolean
+        oidcClaimValue:
+          type: [string, "null"]
+          minLength: 1
+          maxLength: 128
+
     AdminUser:
       type: object
       description: A user as the admin user list shows it.
@@ -9513,7 +9968,9 @@ components:
           username,
           displayName,
           image,
-          role,
+          groups,
+          permissions,
+          groupsManaged,
           status,
           disabledAt,
           adminSuspendedAt,
@@ -9531,8 +9988,18 @@ components:
         image:
           type: [string, "null"]
           description: Avatar URL, or null.
-        role:
-          $ref: "#/components/schemas/UserRole"
+        groups:
+          type: array
+          items: { $ref: "#/components/schemas/PermissionGroupSummary" }
+        permissions:
+          type: array
+          items: { $ref: "#/components/schemas/Permission" }
+        groupsManaged:
+          type: boolean
+          description: |
+            True while the OIDC provider manages permission groups and the
+            user has a linked OIDC identity: their next sign-in sets their
+            groups from the groups claim, replacing a change made here.
         status:
           $ref: "#/components/schemas/UserStatus"
         disabledAt:
@@ -9580,8 +10047,10 @@ components:
       description: At least one property is required.
       minProperties: 1
       properties:
-        role:
-          $ref: "#/components/schemas/UserRole"
+        groupIds:
+          type: array
+          items: { type: string, format: uuid }
+          description: Replaces the user's permission group memberships.
         status:
           $ref: "#/components/schemas/UserStatus"
         storageQuotaBytes:
@@ -10174,6 +10643,7 @@ components:
           scopes,
           allowSignUp,
           manageUsernames,
+          manageGroups,
           pkce,
           tokenAuthMethod,
           fetchUserInfo,
@@ -10182,7 +10652,7 @@ components:
           usernameClaim,
           avatarClaim,
           quotaClaim,
-          roleClaim,
+          groupsClaim,
           clientSecretSource,
         ]
       properties:
@@ -10225,6 +10695,9 @@ components:
         manageUsernames:
           type: boolean
           description: Set linked users' usernames from the username claim on every sign-in and stop them changing it. Built-in default false.
+        manageGroups:
+          type: boolean
+          description: Set linked users' permission groups from the groups claim on every sign-in. A claim that names no group leaves the user in the default groups; a provider that sends no claim changes nothing. Built-in default false.
         pkce:
           type: boolean
           description: Use PKCE. Built-in default true.
@@ -10258,11 +10731,11 @@ components:
           minLength: 1
           maxLength: 128
           description: Claim carrying a storage quota. Built-in default "alloy_quota".
-        roleClaim:
+        groupsClaim:
           type: string
           minLength: 1
           maxLength: 128
-          description: Claim whose value `admin` grants the admin role. Built-in default "alloy_role".
+          description: Claim whose values match permission group slugs or configured OIDC claim values. Built-in default "alloy_groups"; while it is left at that default, the older "alloy_role" claim is read when "alloy_groups" is absent.
         clientSecretSource:
           type: [string, "null"]
           enum: [environment, settings, null]
@@ -10508,6 +10981,7 @@ components:
           items: { type: string, minLength: 1 }
         allowSignUp: { type: boolean }
         manageUsernames: { type: boolean }
+        manageGroups: { type: boolean }
         pkce: { type: boolean }
         tokenAuthMethod:
           $ref: "#/components/schemas/OidcTokenAuthMethod"
@@ -10516,7 +10990,7 @@ components:
         usernameClaim: { type: string, minLength: 1, maxLength: 128 }
         avatarClaim: { type: string, minLength: 1, maxLength: 128 }
         quotaClaim: { type: string, minLength: 1, maxLength: 128 }
-        roleClaim: { type: string, minLength: 1, maxLength: 128 }
+        groupsClaim: { type: string, minLength: 1, maxLength: 128 }
         clientSecret:
           type: [string, "null"]
           writeOnly: true

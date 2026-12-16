@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/zekurio/alloy/server/internal/auth"
 	"github.com/zekurio/alloy/server/internal/config"
 	"github.com/zekurio/alloy/server/internal/identity/identitytest"
 	"github.com/zekurio/alloy/server/internal/logx"
@@ -191,7 +192,7 @@ func TestOpenSignUpAndProfile(t *testing.T) {
 
 	plan, _ = f.svc.PrepareSignUp(f.ctx, "fresh", "", false)
 	user, err := f.svc.CreatePasskeyAccount(f.ctx, plan, identitytest.Credential(t))
-	if err != nil || user.Role != RoleUser || user.StorageQuotaBytes == nil || *user.StorageQuotaBytes != 5<<30 {
+	if err != nil || user.IsAdmin() || !user.HasPerm(auth.PermClipsUpload) || user.StorageQuotaBytes == nil || *user.StorageQuotaBytes != 5<<30 {
 		t.Fatalf("open sign-up: %+v, %v", user, err)
 	}
 
@@ -215,7 +216,7 @@ func TestOpenSignUpAndProfile(t *testing.T) {
 	// passes.
 	f.settings.Update(func(s *identitytest.Values) { s.OIDC.Enabled = true; s.OIDC.ManageUsernames = true })
 	f.link(user.ID, "fresh") // label "fresh" is a usable username claim
-	authUser, err := f.svc.AuthUser(f.ctx, updated)
+	authUser, err := f.svc.AuthUser(f.ctx, updated, 0)
 	if err != nil || !authUser.OIDCManaged.Username {
 		t.Fatalf("oidcManaged: %+v, %v", authUser.OIDCManaged, err)
 	}
@@ -265,7 +266,7 @@ func TestSetupOnce(t *testing.T) {
 	if svc.SetupRequired() {
 		t.Fatal("setup still required")
 	}
-	admins := testutil.Value[int](t, pool, `select count(*) from "user" where role = 'admin'`)
+	admins := testutil.Value[int](t, pool, `select count(*) from user_group ug join permission_group g on g.id = ug.group_id where g.slug = 'admin'`)
 	if admins != 1 {
 		t.Fatalf("%d admins", admins)
 	}

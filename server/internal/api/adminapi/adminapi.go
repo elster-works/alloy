@@ -81,28 +81,32 @@ func (a API) Register(r *httpx.Router) {
 	r.Handle("getPublicAuthConfig", http.MethodGet, "/instance/auth", a.getPublicAuthConfig)
 	r.Handle("listLoginBackdrops", http.MethodGet, "/instance/login-backdrops", a.listLoginBackdrops, httpx.Use(backdropsLimit))
 
-	admin := httpx.Use(a.Sessions.RequireAdmin())
+	gamesManage := httpx.Use(a.Sessions.RequirePerm(auth.PermGamesManage))
+	instanceManage := httpx.Use(a.Sessions.RequirePerm(auth.PermInstanceManage))
 	// Upload routes bound their bodies themselves, at a limit read per
 	// request so an admin change applies without a restart.
 	unbounded := httpx.MaxBody(0)
 
-	r.Handle("listAdminGames", http.MethodGet, "/admin/games", a.listGames, admin)
-	r.Handle("createAdminGame", http.MethodPost, "/admin/games", a.createGame, admin, unbounded)
-	r.Handle("updateAdminGame", http.MethodPatch, "/admin/games/{gameId}", httpx.WithUUID("gameId", a.updateGame), admin)
-	r.Handle("deleteAdminGame", http.MethodDelete, "/admin/games/{gameId}", httpx.WithUUID("gameId", a.deleteGame), admin)
-	r.Handle("listAdminGameArtwork", http.MethodGet, "/admin/games/{gameId}/artwork", httpx.WithUUID("gameId", a.listGameArtwork), admin)
-	r.Handle("replaceAdminGameAsset", http.MethodPut, "/admin/games/{gameId}/assets/{role}", withGameAsset(a.replaceGameAsset), admin, unbounded)
-	r.Handle("deleteAdminGameAsset", http.MethodDelete, "/admin/games/{gameId}/assets/{role}", withGameAsset(a.deleteGameAsset), admin)
+	r.Handle("listAdminGames", http.MethodGet, "/admin/games", a.listGames, gamesManage)
+	r.Handle("createAdminGame", http.MethodPost, "/admin/games", a.createGame, gamesManage, unbounded)
+	r.Handle("updateAdminGame", http.MethodPatch, "/admin/games/{gameId}", httpx.WithUUID("gameId", a.updateGame), gamesManage)
+	r.Handle("deleteAdminGame", http.MethodDelete, "/admin/games/{gameId}", httpx.WithUUID("gameId", a.deleteGame), gamesManage)
+	r.Handle("listAdminGameArtwork", http.MethodGet, "/admin/games/{gameId}/artwork", httpx.WithUUID("gameId", a.listGameArtwork), gamesManage)
+	r.Handle("replaceAdminGameAsset", http.MethodPut, "/admin/games/{gameId}/assets/{role}", withGameAsset(a.replaceGameAsset), gamesManage, unbounded)
+	r.Handle("deleteAdminGameAsset", http.MethodDelete, "/admin/games/{gameId}/assets/{role}", withGameAsset(a.deleteGameAsset), gamesManage)
 
 	settings := a.Config
-	r.Handle("getAdminConfig", http.MethodGet, "/admin/config", a.getConfig, admin)
-	r.Handle("replaceAdminUploadLimits", http.MethodPut, "/admin/config/upload-limits", saveConfig(settings.ReplaceUploadLimits), admin)
-	r.Handle("replaceAdminLimits", http.MethodPut, "/admin/config/limits", saveConfig(settings.ReplaceLimits), admin)
-	r.Handle("updateAdminAuthConfig", http.MethodPatch, "/admin/config/auth", saveSignInConfig(&a, settings.UpdateAuth), admin)
-	r.Handle("replaceAdminOidcConfig", http.MethodPut, "/admin/config/oidc", saveSignInConfig(&a, settings.ReplaceOIDC), admin)
-	r.Handle("updateAdminAppearanceConfig", http.MethodPatch, "/admin/config/appearance", saveConfig(settings.UpdateAppearance), admin)
-	r.Handle("updateAdminTranscodingConfig", http.MethodPatch, "/admin/config/transcoding", saveConfig(a.updateTranscoding), admin)
-	r.Handle("updateAdminGameIdentificationConfig", http.MethodPatch, "/admin/config/game-identification", saveConfig(settings.UpdateGameIdentification), admin)
-	r.Handle("getAdminGameIdentificationStatus", http.MethodGet, "/admin/game-identification/status", a.getGameIdentificationStatus, admin)
-	r.Handle("getAdminTranscodingCapabilities", http.MethodGet, "/admin/transcoding/capabilities", a.getTranscodingCapabilities, admin)
+	r.Handle("getAdminConfig", http.MethodGet, "/admin/config", a.getConfig, instanceManage)
+	r.Handle("replaceAdminUploadLimits", http.MethodPut, "/admin/config/upload-limits", saveConfig(settings.ReplaceUploadLimits), instanceManage)
+	r.Handle("replaceAdminLimits", http.MethodPut, "/admin/config/limits", saveConfig(settings.ReplaceLimits), instanceManage)
+	r.Handle("updateAdminAuthConfig", http.MethodPatch, "/admin/config/auth", saveSignInConfig(&a, settings.UpdateAuth), instanceManage)
+	// The provider decides who signs in and which groups they join, so
+	// pointing it elsewhere needs the permissions of a full admin.
+	r.Handle("replaceAdminOidcConfig", http.MethodPut, "/admin/config/oidc", saveSignInConfig(&a, settings.ReplaceOIDC),
+		instanceManage, httpx.Use(a.Sessions.RequirePerm(auth.PermUsersManage)))
+	r.Handle("updateAdminAppearanceConfig", http.MethodPatch, "/admin/config/appearance", saveConfig(settings.UpdateAppearance), instanceManage)
+	r.Handle("updateAdminTranscodingConfig", http.MethodPatch, "/admin/config/transcoding", saveConfig(a.updateTranscoding), instanceManage)
+	r.Handle("updateAdminGameIdentificationConfig", http.MethodPatch, "/admin/config/game-identification", saveConfig(settings.UpdateGameIdentification), instanceManage)
+	r.Handle("getAdminGameIdentificationStatus", http.MethodGet, "/admin/game-identification/status", a.getGameIdentificationStatus, instanceManage)
+	r.Handle("getAdminTranscodingCapabilities", http.MethodGet, "/admin/transcoding/capabilities", a.getTranscodingCapabilities, instanceManage)
 }

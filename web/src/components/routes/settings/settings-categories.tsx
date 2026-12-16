@@ -1,6 +1,7 @@
 import type { Accessor, Component } from "solid-js"
 import { createMemo, createSignal, lazy, Show } from "solid-js"
 
+import { ApiTokensCard } from "@/components/routes/settings/api-tokens-card"
 import { ClipAnnouncementRow } from "@/components/routes/settings/clip-announcement-settings"
 import { DangerZoneCard } from "@/components/routes/settings/danger-zone-card"
 import { ClipDataCard } from "@/components/routes/settings/data-card"
@@ -28,7 +29,7 @@ import {
   t,
   type Locale,
 } from "@/i18n"
-import { isAdmin } from "@/lib/auth-access"
+import { hasAnyPermission, hasPermission } from "@/lib/auth-access"
 import { publicConfig } from "@/lib/public-config"
 import { currentUser } from "@/lib/session"
 import { SettingRows } from "@/ui/components/setting-row"
@@ -38,6 +39,7 @@ import {
   Gamepad2Icon,
   GaugeIcon,
   KeyRoundIcon,
+  LayersIcon,
   PaintbrushIcon,
   PaletteIcon,
   ShieldUserIcon,
@@ -106,6 +108,7 @@ function AccountPanel() {
       <AccountPreferences />
       <SecuritySettings />
       <SessionsCard />
+      <ApiTokensCard />
       <SettingsSubsection id="danger-zone" title={t("Danger zone")}>
         <DangerZoneCard />
       </SettingsSubsection>
@@ -157,7 +160,9 @@ function AccountPreferences() {
           getOptionLabel={(option) => LOCALE_LABELS[option]}
           onChange={changeLocale}
         />
-        <ClipAnnouncementRow />
+        <Show when={hasPermission("profile:write")}>
+          <ClipAnnouncementRow />
+        </Show>
       </SettingRows>
     </SettingsSubsection>
   )
@@ -189,6 +194,7 @@ const CATEGORY_PANELS = {
     Panel: adminPanel("AdminGameSuggestionsPanel"),
   },
   "admin/users": { icon: UsersIcon, Panel: adminPanel("AdminUsersPanel") },
+  "admin/groups": { icon: LayersIcon, Panel: adminPanel("AdminGroupsPanel") },
   "admin/games": { icon: Gamepad2Icon, Panel: adminPanel("AdminGamesPanel") },
   "admin/webhooks": {
     icon: WebhookIcon,
@@ -205,12 +211,33 @@ const ALL_CATEGORIES: SettingsCategory[] = settingsSearchCategories().map(
   (category) => ({ ...category, ...CATEGORY_PANELS[category.id] }),
 )
 
+function canSeeCategory(id: SettingsCategoryId): boolean {
+  switch (id) {
+    case "profile":
+    case "appearance":
+      return hasPermission("profile:write")
+    case "storage":
+      return hasAnyPermission(["clips:read", "clips:upload_draft"])
+    case "admin/users":
+      return hasPermission("users:manage")
+    case "admin/games":
+      return hasPermission("games:manage")
+    case "admin/groups":
+    case "admin/branding":
+    case "admin/authentication":
+    case "admin/upload-limits":
+    case "admin/transcoding":
+    case "admin/game-suggestions":
+    case "admin/webhooks":
+      return hasPermission("instance:manage")
+    default:
+      return true
+  }
+}
+
 /** Visible categories for the current user, in nav order. */
 export function useSettingsCategories(): Accessor<SettingsCategory[]> {
-  return createMemo(() => {
-    const admin = isAdmin()
-    return ALL_CATEGORIES.filter(
-      (category) => category.group !== "admin" || admin,
-    )
-  })
+  return createMemo(() =>
+    ALL_CATEGORIES.filter((category) => canSeeCategory(category.id)),
+  )
 }

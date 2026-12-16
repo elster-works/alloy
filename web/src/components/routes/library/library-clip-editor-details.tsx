@@ -91,7 +91,9 @@ const VISIBILITY_ACTIONS = {
 export interface ClipDetailsProps {
   row: ClipRow
   navigation: LibraryNavigation
+  /** The viewer may edit the clip: metadata, visibility, poster, trim. */
   canManage: boolean
+  canDelete: boolean
   onRequestDelete: () => void
   deleting: boolean
   /** True while the stage holds an unsaved image or trim edit. */
@@ -231,7 +233,7 @@ export function ClipEditorDetails(props: ClipDetailsProps) {
 
       <ClipFileLocation
         row={props.row}
-        onDelete={props.canManage ? props.onRequestDelete : undefined}
+        onDelete={props.canDelete ? props.onRequestDelete : undefined}
         deleting={props.deleting}
         disabled={actionsDisabled()}
       />

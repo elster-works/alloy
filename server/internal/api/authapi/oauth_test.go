@@ -63,7 +63,7 @@ func expectRedirect(t *testing.T, loc *url.URL, path string, query map[string]st
 func TestOAuthFirstSignInAndReturning(t *testing.T) {
 	f, idp := oidcFixture(t)
 	browser := f.NewBrowser()
-	claims := map[string]any{"sub": "sub-1", "preferred_username": "Neo Anderson", "alloy_role": "user"}
+	claims := map[string]any{"sub": "sub-1", "preferred_username": "Neo Anderson", "alloy_groups": "user"}
 
 	res, loc := f.oidcSignIn(idp, browser, claims, map[string]any{"callbackURL": " /clips?tab=new#frag "})
 	expectRedirect(t, loc, "/clips", map[string]string{"tab": "new", "welcome": "true"})
@@ -237,7 +237,7 @@ func TestOAuthPendingLink(t *testing.T) {
 func TestOAuthPendingSignUpAndDiscard(t *testing.T) {
 	f, idp := oidcFixture(t)
 	bob := f.user(testutil.UserOptions{Username: "bob"})
-	claims := map[string]any{"sub": "sub-bob2", "preferred_username": "bob", "alloy_role": "user"}
+	claims := map[string]any{"sub": "sub-bob2", "preferred_username": "bob", "alloy_groups": "user"}
 
 	// Discard.
 	browser := f.NewBrowser()
@@ -349,16 +349,16 @@ func TestOAuthSetupFirstAdmin(t *testing.T) {
 	f.settings.Update(func(s *identitytest.Values) { s.SetupComplete = false })
 
 	var status struct {
-		Mode      *string `json:"mode"`
-		RoleClaim *string `json:"roleClaim"`
+		Mode        *string `json:"mode"`
+		GroupsClaim *string `json:"groupsClaim"`
 	}
 	f.call(f.Client, "getSetupStatus", "GET", "/api/v1/setup", nil).Expect(t, 200).JSON(t, &status)
-	if status.Mode == nil || *status.Mode != "oidc" || status.RoleClaim == nil || *status.RoleClaim != "alloy_role" {
+	if status.Mode == nil || *status.Mode != "oidc" || status.GroupsClaim == nil || *status.GroupsClaim != "alloy_groups" {
 		t.Fatalf("setup status %+v", status)
 	}
 
-	// Not an admin by the role claim: back to where setup started.
-	_, loc := f.oidcSignIn(idp, f.NewBrowser(), map[string]any{"sub": "u", "alloy_role": "user"},
+	// Not an admin by the groups claim: back to where setup started.
+	_, loc := f.oidcSignIn(idp, f.NewBrowser(), map[string]any{"sub": "u", "alloy_groups": "user"},
 		map[string]any{"callbackURL": "/setup"})
 	expectRedirect(t, loc, "/setup", map[string]string{
 		"oauth_error": "Only an account your sign-in provider marks as an admin can finish setup.",
@@ -368,11 +368,11 @@ func TestOAuthSetupFirstAdmin(t *testing.T) {
 	}
 
 	browser := f.NewBrowser()
-	res, loc := f.oidcSignIn(idp, browser, map[string]any{"sub": "root", "preferred_username": "root", "alloy_role": "admin"},
+	res, loc := f.oidcSignIn(idp, browser, map[string]any{"sub": "root", "preferred_username": "root", "alloy_groups": []any{"member", "admin"}},
 		map[string]any{"callbackURL": "/setup"})
 	expectRedirect(t, loc, "/setup", nil)
 	expectCookie(t, res, auth.SessionCookie, "/", 34560000, true)
-	if who := identitytest.CurrentSession(t, browser); who == nil || who.User.Role != "admin" {
+	if who := identitytest.CurrentSession(t, browser); who == nil || len(who.User.Groups) != 1 || who.User.Groups[0].Slug != "admin" {
 		t.Fatalf("first admin %+v", who)
 	}
 	if !f.settings.SetupComplete() {

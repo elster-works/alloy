@@ -287,14 +287,10 @@ func (s *benchmarkSeed) generate(storageRoot string, media *mediaFiles) error {
 		if i%4 == 0 {
 			displayName = fmt.Sprintf("Bench Player %03d", i)
 		}
-		role := "user"
-		if i == 0 {
-			role = "admin"
-		}
 		created := seedBaseTime.Add(-time.Duration(i%90) * 24 * time.Hour)
-		userRows[i] = []any{userIDs[i], name, displayName, role, "active", created, created}
+		userRows[i] = []any{userIDs[i], name, displayName, "active", created, created}
 	}
-	s.addTable("user", "id username display_name role status created_at updated_at", userRows)
+	s.addTable("user", "id username display_name status created_at updated_at", userRows)
 
 	games := make([]seedGame, gameCount)
 	gameRows := make([][]any, gameCount)

@@ -69,7 +69,7 @@ func (s *Service) ReEncode(ctx context.Context, viewer *auth.User, clipID string
 		// A ready clip carrying failure_reason is recovering from a failed
 		// rendition ladder; a clean ready clip is full transcode work, which
 		// stays admin only.
-		if !row.HasFailure && !viewer.IsAdmin() {
+		if !row.HasFailure && !viewer.HasPerm(auth.PermClipsModerate) {
 			return nil, httpx.Forbidden()
 		}
 		// Re-encode in place: the clip keeps serving its committed

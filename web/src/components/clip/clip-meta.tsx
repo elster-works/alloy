@@ -168,7 +168,8 @@ function ClipMetaActions(props: ClipMetaProps) {
             <MoreVerticalIcon class="size-4" />
           </Button>
         )}
-        canManage={access.canManage()}
+        canEdit={access.canEdit()}
+        canDelete={access.canDelete()}
         deleting={props.deletePending}
         canDownload={clipBrowserDownloadActionSupported(props.row)}
         downloadAction={<ClipBrowserDownloadMenuItem row={props.row} />}

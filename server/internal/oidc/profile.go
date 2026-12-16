@@ -7,14 +7,6 @@ import (
 	"strings"
 )
 
-// Role is a user role a provider's role claim can grant.
-type Role string
-
-const (
-	RoleUser  Role = "user"
-	RoleAdmin Role = "admin"
-)
-
 // Profile is what a sign-in learns about the provider identity.
 type Profile struct {
 	// ProviderAccountID is the stable id from the UID claim (falling back to
@@ -24,8 +16,9 @@ type Profile struct {
 	UsernameHint string
 	// AvatarURL is the avatar claim when it is an http(s) URL, or "".
 	AvatarURL string
-	// Role is "" when the provider sent no usable role claim.
-	Role Role
+	// Groups holds the trimmed, deduplicated values from the groups claim, or
+	// nil when the provider sent no usable groups claim.
+	Groups []string
 	// StorageQuotaBytes is nil when the provider sent no usable quota claim.
 	StorageQuotaBytes *int64
 }
@@ -43,11 +36,16 @@ func ProfileFromClaims(claims map[string]any, s Settings) (*Profile, error) {
 	if id == "" {
 		return nil, failf(StageProfile, msgMissingSubject, "claim %q is missing or empty", uidClaim)
 	}
+	groupsClaim := orDefault(s.GroupsClaim, DefaultGroupsClaim)
+	groups := groupsFromClaim(claims[groupsClaim])
+	if groups == nil && groupsClaim == DefaultGroupsClaim {
+		groups = groupsFromClaim(claims[LegacyRoleClaim])
+	}
 	return &Profile{
 		ProviderAccountID: id,
 		UsernameHint:      stringClaim(claims, orDefault(s.UsernameClaim, DefaultUsernameClaim)),
 		AvatarURL:         httpURLClaim(claims, orDefault(s.AvatarClaim, DefaultAvatarClaim)),
-		Role:              roleFromClaim(claims[orDefault(s.RoleClaim, DefaultRoleClaim)]),
+		Groups:            groups,
 		StorageQuotaBytes: quotaFromClaim(claims[orDefault(s.QuotaClaim, DefaultQuotaClaim)]),
 	}, nil
 }
@@ -74,40 +72,38 @@ func httpURLClaim(claims map[string]any, key string) string {
 	return u.String()
 }
 
-// roleFromClaim reads a role from a string, or from a list where admin wins
-// over any other recognised role.
-func roleFromClaim(value any) Role {
+// groupsFromClaim reads group names from a string or string array claim.
+// Returns nil when the claim is absent or not a usable string/list.
+func groupsFromClaim(value any) []string {
 	switch v := value.(type) {
 	case string:
-		return roleFromString(v)
+		s := strings.TrimSpace(v)
+		if s == "" {
+			return nil
+		}
+		return []string{s}
 	case []any:
-		var first Role
+		seen := make(map[string]struct{}, len(v))
+		out := make([]string, 0, len(v))
 		for _, item := range v {
-			s, ok := item.(string)
+			raw, ok := item.(string)
 			if !ok {
 				continue
 			}
-			role := roleFromString(s)
-			if role == RoleAdmin {
-				return RoleAdmin
+			s := strings.TrimSpace(raw)
+			if s == "" {
+				continue
 			}
-			if first == "" {
-				first = role
+			key := strings.ToLower(s)
+			if _, dup := seen[key]; dup {
+				continue
 			}
+			seen[key] = struct{}{}
+			out = append(out, s)
 		}
-		return first
+		return out
 	}
-	return ""
-}
-
-func roleFromString(value string) Role {
-	switch Role(strings.ToLower(strings.TrimSpace(value))) {
-	case RoleUser:
-		return RoleUser
-	case RoleAdmin:
-		return RoleAdmin
-	}
-	return ""
+	return nil
 }
 
 // quotaFromClaim reads a quota in GiB (a number or a numeric string) and

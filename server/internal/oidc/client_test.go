@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -75,7 +76,7 @@ func TestExchangeHappyPath(t *testing.T) {
 			}
 			quota := int64(2.5 * (1 << 30))
 			if p.ProviderAccountID != "user-1" || p.UsernameHint != "alice" || p.AvatarURL != "https://cdn.example.com/a.png" ||
-				p.Role != RoleAdmin || p.StorageQuotaBytes == nil || *p.StorageQuotaBytes != quota {
+				!slices.Equal(p.Groups, []string{"user", "Admin"}) || p.StorageQuotaBytes == nil || *p.StorageQuotaBytes != quota {
 				t.Errorf("profile = %+v (quota %v)", p, p.StorageQuotaBytes)
 			}
 			if got := idp.lastAuthz.Load(); got != "Bearer "+testToken {

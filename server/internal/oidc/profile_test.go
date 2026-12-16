@@ -1,11 +1,12 @@
 package oidc
 
 import (
+	"slices"
 	"testing"
 )
 
 func TestProfileFromClaims(t *testing.T) {
-	s := Settings{UIDClaim: "sub", UsernameClaim: "preferred_username", AvatarClaim: "picture", QuotaClaim: "alloy_quota", RoleClaim: "alloy_role"}
+	s := Settings{UIDClaim: "sub", UsernameClaim: "preferred_username", AvatarClaim: "picture", QuotaClaim: "alloy_quota", GroupsClaim: "alloy_groups"}
 	p, err := ProfileFromClaims(map[string]any{"sub": "  ", "id": " 7 ", "preferred_username": "\u00a0bob\u0085", "picture": "ftp://x/y.png"}, s)
 	if err != nil {
 		t.Fatal(err)
@@ -16,6 +17,22 @@ func TestProfileFromClaims(t *testing.T) {
 	if _, err := ProfileFromClaims(map[string]any{"id": 7.0}, s); PublicMessage(err) != msgMissingSubject {
 		t.Fatalf("numeric id accepted: %v", err)
 	}
+	// A provider still set up for the role claim keeps working while the
+	// groups claim is left at its default, and the groups claim wins.
+	legacy := map[string]any{"sub": "7", "alloy_role": "admin"}
+	if p, _ := ProfileFromClaims(legacy, s); !slices.Equal(p.Groups, []string{"admin"}) {
+		t.Fatalf("legacy role claim: groups = %v", p.Groups)
+	}
+	legacy["alloy_groups"] = []any{"member"}
+	if p, _ := ProfileFromClaims(legacy, s); !slices.Equal(p.Groups, []string{"member"}) {
+		t.Fatalf("groups claim over legacy role claim: groups = %v", p.Groups)
+	}
+	delete(legacy, "alloy_groups")
+	custom := s
+	custom.GroupsClaim = "groups"
+	if p, _ := ProfileFromClaims(legacy, custom); p.Groups != nil {
+		t.Fatalf("legacy role claim read with a custom groups claim: groups = %v", p.Groups)
+	}
 	// The id fallback only applies to the sub UID claim.
 	s.UIDClaim = "oid"
 	if _, err := ProfileFromClaims(map[string]any{"id": "7"}, s); PublicMessage(err) != msgMissingSubject {
@@ -23,23 +40,23 @@ func TestProfileFromClaims(t *testing.T) {
 	}
 }
 
-func TestRoleFromClaim(t *testing.T) {
+func TestGroupsFromClaim(t *testing.T) {
 	cases := []struct {
 		value any
-		want  Role
+		want  []string
 	}{
-		{" ADMIN ", RoleAdmin},
-		{"user", RoleUser},
-		{"owner", ""},
-		{[]any{"user", "admin"}, RoleAdmin},
-		{[]any{"owner", 3.0, "User"}, RoleUser},
-		{[]any{"owner"}, ""},
-		{true, ""},
-		{nil, ""},
+		{" ADMIN ", []string{"ADMIN"}},
+		{"member", []string{"member"}},
+		{"   ", nil},
+		{[]any{"user", "admin", "Admin"}, []string{"user", "admin"}},
+		{[]any{"owner", 3.0, " User "}, []string{"owner", "User"}},
+		{[]any{"  "}, []string{}},
+		{true, nil},
+		{nil, nil},
 	}
 	for _, tc := range cases {
-		if got := roleFromClaim(tc.value); got != tc.want {
-			t.Errorf("roleFromClaim(%#v) = %q, want %q", tc.value, got, tc.want)
+		if got := groupsFromClaim(tc.value); !slices.Equal(got, tc.want) {
+			t.Errorf("groupsFromClaim(%#v) = %#v, want %#v", tc.value, got, tc.want)
 		}
 	}
 }

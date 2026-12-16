@@ -1,9 +1,15 @@
-import { createMemo, createSignal, Show } from "solid-js"
+import { createMemo, createSignal, For, Show } from "solid-js"
 
-import type { AdminUser, UpdateAdminUserRequest } from "@/api/schema.gen"
+import type {
+  AdminPermissionGroup,
+  AdminUser,
+  UpdateAdminUserRequest,
+} from "@/api/schema.gen"
 import { storageMeter } from "@/components/storage-quota"
 import { t, tp } from "@/i18n"
+import { coversAllPermissions } from "@/lib/permissions"
 import { publicConfig } from "@/lib/public-config"
+import { currentUser } from "@/lib/session"
 import { useDialogAction } from "@/lib/use-action-feedback"
 import { displayName, userAvatar } from "@/lib/user-display"
 import { Badge } from "@/ui/components/badge"
@@ -35,6 +41,7 @@ type UserDialog = "edit" | "passkey-link" | "status" | "delete"
 
 export function UserCard(props: {
   user: AdminUser
+  groups: readonly AdminPermissionGroup[]
   self: boolean
   busy: boolean
   onUpdate: (changes: UpdateAdminUserRequest) => Promise<void>
@@ -49,6 +56,9 @@ export function UserCard(props: {
   const meter = createMemo(() =>
     storageMeter(props.user.storageUsedBytes, props.user.storageQuotaBytes),
   )
+  // The server refuses to manage an account that holds more than the caller.
+  const manageable = () =>
+    coversAllPermissions(currentUser()?.permissions, props.user.permissions)
   const dialogOpenChange = (dialog: UserDialog) => (next: boolean) => {
     setOpenDialog(next ? dialog : null)
     if (!next && dialog === "status") toggle.clearError()
@@ -81,13 +91,20 @@ export function UserCard(props: {
       </div>
       <div class="grid min-w-0 flex-1 items-center gap-1 @xl/panel:grid-cols-2 @xl/panel:gap-x-5">
         <div class="min-w-0">
-          <div class="flex items-center gap-2">
+          <div class="flex flex-wrap items-center gap-2">
             <span class="truncate text-base font-semibold" title={name()}>
               {name()}
             </span>
-            <Show when={props.user.role === "admin"}>
-              <Badge variant="accent">{t("Admin")}</Badge>
-            </Show>
+            <For each={props.user.groups}>
+              {(group) => (
+                <Badge
+                  variant={group.slug === "admin" ? "accent" : "default"}
+                  class="shrink-0"
+                >
+                  {group.name}
+                </Badge>
+              )}
+            </For>
             <Show when={props.user.status === "disabled"}>
               <Badge variant="danger" class="shrink-0">
                 {isBanned() ? t("Banned") : t("Disabled")}
@@ -123,7 +140,7 @@ export function UserCard(props: {
       <div class="shrink-0">
         <DropdownMenu>
           <DropdownMenuTrigger
-            disabled={props.busy}
+            disabled={props.busy || !manageable()}
             render={(triggerProps) => (
               <Button
                 {...triggerProps}
@@ -131,6 +148,13 @@ export function UserCard(props: {
                 variant="ghost"
                 size="icon-sm"
                 aria-label={t("User actions")}
+                title={
+                  manageable()
+                    ? undefined
+                    : t(
+                        "This user holds permissions you don't, so you can't manage them.",
+                      )
+                }
               >
                 <MoreVerticalIcon class="size-3.5" />
               </Button>
@@ -165,6 +189,8 @@ export function UserCard(props: {
 
         <EditUserDialog
           user={props.user}
+          groups={props.groups}
+          self={props.self}
           busy={props.busy}
           open={openDialog() === "edit"}
           onOpenChange={dialogOpenChange("edit")}

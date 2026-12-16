@@ -22,11 +22,14 @@ func Viewer(r *http.Request) *SessionData {
 // ViewerID returns the id of the user a Require* middleware authenticated.
 func ViewerID(r *http.Request) string { return Viewer(r).User.ID }
 
-// IsUploadDraft reports whether the request authenticated with an upload_draft
-// scoped device token.
-func IsUploadDraft(r *http.Request) bool { return Viewer(r).Session.Scope == ScopeUploadDraft }
+// EffectivePerms returns the effective permissions of the authenticated caller.
+func EffectivePerms(r *http.Request) PermSet { return Viewer(r).EffectivePerms() }
 
-func (s *Sessions) requireWith(lookup func(*http.Request) (*SessionData, error), check func(*User) error) httpx.Middleware {
+// EffectiveUser returns a copy of the authenticated user whose Perms is
+// clamped to the request's effective permissions.
+func EffectiveUser(r *http.Request) *User { return Viewer(r).EffectiveUser() }
+
+func (s *Sessions) requireWith(lookup func(*http.Request) (*SessionData, error), check func(*SessionData) error) httpx.Middleware {
 	return func(next httpx.HandlerFunc) httpx.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) error {
 			data, err := lookup(r)
@@ -36,7 +39,7 @@ func (s *Sessions) requireWith(lookup func(*http.Request) (*SessionData, error),
 			if data == nil {
 				return httpx.Unauthorized()
 			}
-			if err := check(&data.User); err != nil {
+			if err := check(data); err != nil {
 				return err
 			}
 			ctx := context.WithValue(r.Context(), viewerKey{}, data)
@@ -45,83 +48,90 @@ func (s *Sessions) requireWith(lookup func(*http.Request) (*SessionData, error),
 	}
 }
 
-// Require admits a full-scope session of an active account: 401 without a
-// session, 403 for a disabled account.
-func (s *Sessions) Require() httpx.Middleware {
-	return s.requireWith(s.Get, func(u *User) error {
-		if !u.Active() {
+// RequireWeb admits an active browser cookie session only (never Bearer
+// tokens). Used for account security, token/session management, and
+// destructive account actions.
+func (s *Sessions) RequireWeb() httpx.Middleware {
+	return s.requireWith(s.GetWeb, func(d *SessionData) error {
+		if !d.User.Active() {
 			return httpx.Forbidden()
 		}
 		return nil
 	})
 }
 
-// RequireAny admits any full-scope session, including one of a disabled
+// RequireWebAny admits any browser cookie session, including one of a disabled
 // account. Only the routes a disabled account needs (reactivate, delete) use it.
-func (s *Sessions) RequireAny() httpx.Middleware {
-	return s.requireWith(s.Get, func(*User) error { return nil })
+func (s *Sessions) RequireWebAny() httpx.Middleware {
+	return s.requireWith(s.GetWeb, func(*SessionData) error { return nil })
 }
 
-// RequireAdmin admits a full-scope session of an active admin: 401 without a
-// session, 403 otherwise.
-func (s *Sessions) RequireAdmin() httpx.Middleware {
-	return s.requireWith(s.Get, func(u *User) error {
-		if !u.Active() || !u.IsAdmin() {
+// RequireBearer admits any active Bearer token (device session or personal API
+// token). Cookies are rejected.
+func (s *Sessions) RequireBearer() httpx.Middleware {
+	return s.requireWith(s.GetBearer, func(d *SessionData) error {
+		if !d.User.Active() {
 			return httpx.Forbidden()
 		}
 		return nil
 	})
 }
 
-// RequireDevice admits any active Bearer device session (full or upload_draft).
-func (s *Sessions) RequireDevice() httpx.Middleware {
-	return s.requireWith(s.GetDevice, func(u *User) error {
-		if !u.Active() {
+// RequireActive admits any active session (web cookie or Bearer token)
+// regardless of specific permissions.
+func (s *Sessions) RequireActive() httpx.Middleware {
+	return s.requireWith(s.Get, func(d *SessionData) error {
+		if !d.User.Active() {
 			return httpx.Forbidden()
 		}
 		return nil
 	})
 }
 
-// RequireUpload admits an active full-scope session or an active upload_draft
-// Bearer device token.
-func (s *Sessions) RequireUpload() httpx.Middleware {
-	return s.requireWith(s.GetUploadAuth, func(u *User) error {
-		if !u.Active() {
+// RequirePerm admits an active session (web cookie or Bearer token) whose
+// effective permissions include perm.
+func (s *Sessions) RequirePerm(perm string) httpx.Middleware {
+	return s.requireWith(s.Get, func(d *SessionData) error {
+		if !d.User.Active() || !d.EffectivePerms().Has(perm) {
 			return httpx.Forbidden()
 		}
 		return nil
 	})
 }
 
-func (s *Sessions) browseGate(required func() bool, lookup func(*http.Request) (*SessionData, error)) httpx.Middleware {
+// RequireAnyPerm admits an active session (web cookie or Bearer token) whose
+// effective permissions include at least one of perms.
+func (s *Sessions) RequireAnyPerm(perms ...string) httpx.Middleware {
+	return s.requireWith(s.Get, func(d *SessionData) error {
+		if !d.User.Active() || !d.EffectivePerms().HasAny(perms...) {
+			return httpx.Forbidden()
+		}
+		return nil
+	})
+}
+
+// BrowseGate guards routes marked x-browse-gated in the spec. While the
+// instance requires sign-in to browse (required returns true), they need an
+// active session whose effective permissions include at least one of perms
+// (defaulting to PermClipsRead when none are given) and answer 401 otherwise;
+// when it does not, they are public.
+func (s *Sessions) BrowseGate(required func() bool, perms ...string) httpx.Middleware {
+	if len(perms) == 0 {
+		perms = []string{PermClipsRead}
+	}
 	return func(next httpx.HandlerFunc) httpx.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) error {
 			if !required() {
 				return next(w, r)
 			}
-			data, err := lookup(r)
+			data, err := s.Get(r)
 			if err != nil {
 				return err
 			}
-			if data == nil || !data.User.Active() {
+			if data == nil || !data.User.Active() || !data.EffectivePerms().HasAny(perms...) {
 				return httpx.Unauthorized()
 			}
 			return next(w, r)
 		}
 	}
-}
-
-// BrowseGate guards the routes marked x-browse-gated in the spec. While the
-// instance requires sign-in to browse (required returns true), they need a
-// full-scope session of an active account and answer 401 otherwise; when it
-// does not, they are public.
-func (s *Sessions) BrowseGate(required func() bool) httpx.Middleware {
-	return s.browseGate(required, s.Get)
-}
-
-// BrowseGateAllowUpload is BrowseGate for routes that also accept an
-// upload_draft Bearer token (game lookup/search/resolve).
-func (s *Sessions) BrowseGateAllowUpload(required func() bool) httpx.Middleware {
-	return s.browseGate(required, s.GetUploadAuth)
 }

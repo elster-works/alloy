@@ -268,7 +268,7 @@ func TestEndToEnd(t *testing.T) {
 	step("first-run setup creates the admin", func(t *testing.T) {
 		admin = x.setupAdmin(t, "root")
 		who := identitytest.CurrentSession(t, admin.c)
-		if who.User.Role != "admin" || who.User.Status != "active" {
+		if len(who.User.Groups) != 1 || who.User.Groups[0].Slug != "admin" || who.User.Status != "active" {
 			t.Fatalf("first account: %+v", who.User)
 		}
 		spectest.Check(t, admin.c.Get("/api/v1/admin/config").Expect(t, 200), "getAdminConfig")

@@ -57,9 +57,9 @@ func benchRouter(sessions *auth.Sessions) *httpx.Router {
 	})
 	r.Handle("whoami", "GET", "/whoami", func(w http.ResponseWriter, r *http.Request) error {
 		return httpx.OK(w, map[string]string{"id": auth.ViewerID(r)})
-	}, httpx.Use(sessions.Require()))
+	}, httpx.Use(sessions.RequireActive()))
 	r.Handle("anon", "GET", "/anon", func(w http.ResponseWriter, r *http.Request) error {
-		id, err := sessions.ViewerID(r)
+		id, err := sessions.ReadViewerID(r)
 		if err != nil {
 			return err
 		}

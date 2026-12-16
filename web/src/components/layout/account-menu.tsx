@@ -1,32 +1,16 @@
-import { useNavigate } from "@solidjs/router"
 import { Show } from "solid-js"
 
 import { StorageQuota } from "@/components/storage-quota"
 import { t } from "@/i18n"
 import { userProfileHref } from "@/lib/app-paths"
-import { reportAuthFlowFailure, signOut } from "@/lib/auth-flow"
+import { useSignOut } from "@/lib/auth-flow"
 import { useOpenSettings } from "@/lib/use-open-settings"
 import {
   DropdownMenuItem,
   DropdownMenuSeparator,
 } from "@/ui/components/dropdown-menu"
 import { LogOutIcon, SettingsIcon, UserIcon } from "@/ui/icons"
-import { toast } from "@/ui/lib/toast"
 import { cn } from "@/ui/lib/utils"
-
-function useSignOut() {
-  const navigate = useNavigate()
-
-  return async function onSignOut() {
-    try {
-      await signOut(() => navigate("/login", { replace: true }))
-    } catch (cause) {
-      toast.error(
-        reportAuthFlowFailure("sign-out", t("Couldn't sign out"), cause),
-      )
-    }
-  }
-}
 
 export function AccountMenuItems(props: { handle: string | null }) {
   const openSettings = useOpenSettings()

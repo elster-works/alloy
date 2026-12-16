@@ -14,7 +14,7 @@ var privateMediaCache = clips.MediaCacheControl(clips.PrivacyPrivate)
 
 // access applies the clip policy for the request's viewer in one query.
 func (a *API) access(r *http.Request, id string, policy clips.Policy) (*clips.Media, error) {
-	viewer, err := a.Sessions.User(r)
+	viewer, err := a.Sessions.ReadViewer(r)
 	if err != nil {
 		return nil, err
 	}
@@ -68,7 +68,7 @@ func (a *API) getClipRendition(w http.ResponseWriter, r *http.Request, id string
 	if n := utf8.RuneCountInString(name); n < 1 || n > 64 {
 		return httpx.ValidationFailed("path parameters", httpx.Issue{Path: "name", Message: "Must be between 1 and 64 characters"})
 	}
-	viewer, err := a.Sessions.User(r)
+	viewer, err := a.Sessions.ReadViewer(r)
 	if err != nil {
 		return err
 	}

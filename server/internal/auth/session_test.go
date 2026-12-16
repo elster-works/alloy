@@ -21,11 +21,11 @@ func TestSessionsAndMiddleware(t *testing.T) {
 	whoami := func(w http.ResponseWriter, r *http.Request) error {
 		return httpx.OK(w, map[string]string{"id": auth.ViewerID(r)})
 	}
-	r.Handle("active", "GET", "/active", whoami, httpx.Use(sessions.Require()))
-	r.Handle("any", "GET", "/any", whoami, httpx.Use(sessions.RequireAny()))
-	r.Handle("admin", "GET", "/admin", whoami, httpx.Use(sessions.RequireAdmin()))
+	r.Handle("active", "GET", "/active", whoami, httpx.Use(sessions.RequireActive()))
+	r.Handle("any", "GET", "/any", whoami, httpx.Use(sessions.RequireWebAny()))
+	r.Handle("admin", "GET", "/admin", whoami, httpx.Use(sessions.RequirePerm(auth.PermInstanceManage)))
 	r.Handle("browse", "GET", "/browse", func(w http.ResponseWriter, r *http.Request) error {
-		id, err := sessions.ViewerID(r)
+		id, err := sessions.ReadViewerID(r)
 		if err != nil {
 			return err
 		}

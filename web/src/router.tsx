@@ -2,6 +2,7 @@ import {
   createRouter,
   defineRoutes,
   intentPreload,
+  type RoutePreloadFunc,
   type RouteSectionProps,
 } from "@solidjs/router"
 import type { JSX } from "@solidjs/web"
@@ -11,6 +12,7 @@ import { preloadGamePage } from "@/components/routes/game-detail/game-page-searc
 import { preloadHomeFeed } from "@/components/routes/home/home-feed"
 import { preloadLibraryPage } from "@/components/routes/library/library-data"
 import { preloadTagPage } from "@/components/routes/tags/tag-page-search"
+import { hasNoAccess } from "@/lib/auth-access"
 import {
   allGuards,
   browseGate,
@@ -18,6 +20,7 @@ import {
   redirectSignedInUnlessLinking,
   redirectSignedInUnlessShowingRecoveredKey,
   requirePasskeys,
+  requireLibrary,
   requireSetupPending,
   requireSignedIn,
   requireSignUpOpen,
@@ -74,6 +77,13 @@ function page(load: () => Promise<{ default: RoutePage }>) {
   return lazy(load)
 }
 
+// Preloads run before the layout can replace the page with the no-access screen.
+function preloadPage(load: RoutePreloadFunc<void>): RoutePreloadFunc<void> {
+  return (args) => {
+    if (!hasNoAccess()) load(args)
+  }
+}
+
 const routes = defineRoutes([
   {
     component: page(() => import("./routes/(app)/_app")),
@@ -82,12 +92,16 @@ const routes = defineRoutes([
       {
         path: "/",
         component: page(() => import("./routes/(app)/_app.index")),
-        preload: ({ location }) => preloadHomeFeed(location.search, "video"),
+        preload: preloadPage(({ location }) =>
+          preloadHomeFeed(location.search, "video"),
+        ),
       },
       {
         path: "/screenshots",
         component: page(() => import("./routes/(app)/_app.screenshots")),
-        preload: ({ location }) => preloadHomeFeed(location.search, "image"),
+        preload: preloadPage(({ location }) =>
+          preloadHomeFeed(location.search, "image"),
+        ),
       },
       {
         path: "/games",
@@ -95,13 +109,14 @@ const routes = defineRoutes([
           {
             path: "/",
             component: page(() => import("./routes/(app)/_app.games.index")),
-            preload: () => void getGamesList(),
+            preload: preloadPage(() => void getGamesList()),
           },
           {
             path: "/:gameId",
             component: page(() => import("./routes/(app)/_app.games.$gameId")),
-            preload: ({ params, location }) =>
+            preload: preloadPage(({ params, location }) =>
               preloadGamePage(params.gameId, location.search),
+            ),
             children: [
               // The game page alone; it renders no outlet content.
               { path: "/" },
@@ -113,7 +128,9 @@ const routes = defineRoutes([
                 ),
                 // `getClip`, not the permalink read: a hover preload of an
                 // unavailable clip stays silent, and the page reuses the fetch.
-                preload: ({ params }) => preloadClip(params.clipId),
+                preload: preloadPage(({ params }) =>
+                  preloadClip(params.clipId),
+                ),
               },
             ],
           },
@@ -121,19 +138,21 @@ const routes = defineRoutes([
       },
       {
         path: "/library",
-        info: { guard: requireSignedIn },
+        info: { guard: requireLibrary },
         children: [
           {
             path: "/",
             component: page(() => import("./routes/(app)/_app.library.index")),
-            preload: ({ location }) => preloadLibraryPage(location.search),
+            preload: preloadPage(({ location }) =>
+              preloadLibraryPage(location.search),
+            ),
           },
           {
             path: "/clips/:clipId",
             component: page(
               () => import("./routes/(app)/_app.library.clips.$clipId"),
             ),
-            preload: ({ params }) => preloadClip(params.clipId),
+            preload: preloadPage(({ params }) => preloadClip(params.clipId)),
           },
         ],
       },
@@ -146,18 +165,19 @@ const routes = defineRoutes([
       {
         path: "/tags/:tag",
         component: page(() => import("./routes/(app)/_app.tags.$tag")),
-        preload: ({ params, location }) =>
+        preload: preloadPage(({ params, location }) =>
           preloadTagPage(params.tag, location.search),
+        ),
       },
       {
         path: "/u/:username",
         component: page(() => import("./routes/(app)/_app.u.$username")),
-        preload: ({ params }) => {
+        preload: preloadPage(({ params }) => {
           const username = params.username
           if (!username) return
           void getUserProfile(username)
           void getUserProfileViewer(username)
-        },
+        }),
         children: [
           {
             path: "/",
@@ -170,7 +190,7 @@ const routes = defineRoutes([
             component: page(
               () => import("./routes/(app)/_app.u.$username.all"),
             ),
-            preload: ({ params, location }) => {
+            preload: preloadPage(({ params, location }) => {
               const username = params.username
               if (!username) return
               const search = parseProfileClipSearch(
@@ -187,17 +207,17 @@ const routes = defineRoutes([
                 null,
               )
               void getProfileGamesPage(username, null)
-            },
+            }),
           },
           {
             path: "/games",
             component: page(
               () => import("./routes/(app)/_app.u.$username.games"),
             ),
-            preload: ({ params }) => {
+            preload: preloadPage(({ params }) => {
               if (params.username)
                 void getProfileGamesPage(params.username, null)
-            },
+            }),
           },
           {
             path: "/screenshots",

@@ -58,7 +58,7 @@ func LoadMutable(ctx context.Context, q db.Querier, clipID string, viewer *auth.
 	if err != nil {
 		return nil, fmt.Errorf("load clip %s: %w", clipID, err)
 	}
-	if c.AuthorID != viewer.ID && !(rule.AllowAdmin && viewer.IsAdmin()) {
+	if c.AuthorID != viewer.ID && !(rule.AllowAdmin && viewer.HasPerm(auth.PermClipsModerate)) {
 		return nil, httpx.Forbidden()
 	}
 	if len(rule.Statuses) > 0 && !slices.Contains(rule.Statuses, c.Status) {

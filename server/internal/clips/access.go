@@ -65,7 +65,7 @@ type Subject struct {
 func Evaluate(policy Policy, viewer *auth.User, subject Subject) (Decision, error) {
 	active := viewer != nil && viewer.Active()
 	isOwner := active && viewer.ID == subject.AuthorID
-	isAdmin := active && viewer.IsAdmin()
+	isAdmin := active && viewer.HasPerm(auth.PermClipsModerate)
 	bypass := isOwner || isAdmin
 
 	if !bypass && (subject.AuthorDisabled || subject.Privacy == PrivacyPrivate) {

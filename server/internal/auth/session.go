@@ -21,13 +21,8 @@ const (
 	ClientKindWeb = "web"
 	// ClientKindDevice is a native client session authenticated by Bearer token.
 	ClientKindDevice = "device"
-
-	// ScopeFull grants full access to the account's API surface.
-	ScopeFull = "full"
-	// ScopeUploadDraft restricts a device Bearer token to private-draft
-	// uploads, game lookup/search/resolve, own clip reads, storage usage, and
-	// device session status/revocation.
-	ScopeUploadDraft = "upload_draft"
+	// ClientKindAPIToken is a personal API token authenticated by Bearer token.
+	ClientKindAPIToken = "api_token"
 
 	// Sessions never rotate: a client keeps one token until it signs out or
 	// stops using it for this long. Every copy of the cookie stays valid, so a
@@ -40,14 +35,13 @@ const (
 	userAgentMaxLength   = 512
 )
 
-// User is a row of the "user" table.
+// User is a row of the "user" table together with its aggregated group permissions.
 type User struct {
 	ID                       string
 	Username                 string
 	DisplayName              *string
 	Image                    *string
 	Banner                   *string
-	Role                     string // "user" | "admin"
 	Status                   string // "active" | "disabled"
 	DisabledAt               *time.Time
 	AdminSuspendedAt         *time.Time
@@ -57,65 +51,131 @@ type User struct {
 	ThemePreferences json.RawMessage
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
+	// Perms holds the union of permissions from the user's groups (or the
+	// effective permissions on an EffectiveUser copy).
+	Perms PermSet
 }
 
 // Active reports whether the account may use the app.
 func (u *User) Active() bool { return u.Status == "active" }
 
-// IsAdmin reports whether the account has the admin role.
-func (u *User) IsAdmin() bool { return u.Role == "admin" }
+// HasPerm reports whether u holds perm.
+func (u *User) HasPerm(perm string) bool { return u.Perms.Has(perm) }
 
-// UserColumns lists the "user" columns in the order ScanUser reads them,
+// HasAnyPerm reports whether u holds at least one of perms.
+func (u *User) HasAnyPerm(perms ...string) bool { return u.Perms.HasAny(perms...) }
+
+// IsAdmin reports whether u holds full administrative permissions
+// (instance:manage and users:manage).
+func (u *User) IsAdmin() bool { return u.Perms.IsAdmin() }
+
+// UserColumns lists the "user" columns in the order UserScanTargets reads them,
 // qualified with the alias u.
-const UserColumns = `u.id, u.username, u.display_name, u.image, u.banner, u.role, u.status,
+const UserColumns = `u.id, u.username, u.display_name, u.image, u.banner, u.status,
 	u.disabled_at, u.admin_suspended_at, u.storage_quota_bytes, u.clip_announcements_enabled,
 	u.theme_preferences, u.created_at, u.updated_at`
 
 // UserScanTargets returns the destinations for UserColumns.
 func UserScanTargets(u *User) []any {
 	return []any{
-		&u.ID, &u.Username, &u.DisplayName, &u.Image, &u.Banner, &u.Role, &u.Status,
+		&u.ID, &u.Username, &u.DisplayName, &u.Image, &u.Banner, &u.Status,
 		&u.DisabledAt, &u.AdminSuspendedAt, &u.StorageQuotaBytes, &u.ClipAnnouncementsEnabled,
 		&u.ThemePreferences, &u.CreatedAt, &u.UpdatedAt,
 	}
 }
 
-// Session is a row of auth_session, without the token hash.
+func userPermsSubqueryFor(userIDExpr string) string {
+	return `coalesce((
+		select string_agg(distinct p, ',')
+		from user_group ug
+		join permission_group g on g.id = ug.group_id
+		cross join lateral unnest(g.permissions) as p
+		where ug.user_id = ` + userIDExpr + `
+	), '')`
+}
+
+const userPermsSubquery = `coalesce((
+	select string_agg(distinct p, ',')
+	from user_group ug
+	join permission_group g on g.id = ug.group_id
+	cross join lateral unnest(g.permissions) as p
+	where ug.user_id = u.id
+), '')`
+
+// Session is a live auth_session or api_token, without the token hash.
 type Session struct {
-	ID         string
-	UserID     string
-	ExpiresAt  time.Time
-	IPAddress  *string
-	UserAgent  *string
-	ClientKind string
-	Scope      string
-	DeviceName *string
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
-	LastSeenAt time.Time
+	ID          string
+	UserID      string
+	ExpiresAt   time.Time // zero means no expiry (personal API token)
+	IPAddress   *string
+	UserAgent   *string
+	ClientKind  string
+	Permissions []string
+	Perms       PermSet
+	DeviceName  *string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+	LastSeenAt  time.Time
+}
+
+// ExpiresAtPtr returns nil when the session/token has no expiration.
+func (s *Session) ExpiresAtPtr() *time.Time {
+	if s.ExpiresAt.IsZero() {
+		return nil
+	}
+	t := s.ExpiresAt
+	return &t
 }
 
 const sessionColumns = `s.id, s.user_id, s.expires_at, s.ip_address, s.user_agent,
-	s.created_at, s.updated_at, s.last_seen_at, s.client_kind, s.scope, s.device_name`
+	s.created_at, s.updated_at, s.last_seen_at, s.client_kind, s.device_name`
+
+const sessionLookupColumns = sessionColumns + `, array_to_string(s.permissions, ',')`
 
 func sessionScanTargets(s *Session) []any {
 	return []any{
 		&s.ID, &s.UserID, &s.ExpiresAt, &s.IPAddress, &s.UserAgent,
-		&s.CreatedAt, &s.UpdatedAt, &s.LastSeenAt, &s.ClientKind, &s.Scope, &s.DeviceName,
+		&s.CreatedAt, &s.UpdatedAt, &s.LastSeenAt, &s.ClientKind, &s.DeviceName,
 	}
 }
 
-// SessionData is a live session with its account.
+// SessionData is a live session or personal API token with its account.
 type SessionData struct {
 	Session Session
 	User    User
+}
+
+// IsWeb reports whether the request authenticated via a browser cookie session.
+func (d *SessionData) IsWeb() bool { return d.Session.ClientKind == ClientKindWeb }
+
+// IsBearer reports whether the request authenticated via a Bearer token
+// (device session or personal API token).
+func (d *SessionData) IsBearer() bool {
+	return d.Session.ClientKind == ClientKindDevice || d.Session.ClientKind == ClientKindAPIToken
+}
+
+// EffectivePerms returns the permissions this request actually holds:
+// full user group permissions for web sessions, or the intersection of the
+// user's group permissions and the token's permissions for Bearer tokens.
+func (d *SessionData) EffectivePerms() PermSet {
+	if d.IsWeb() {
+		return d.User.Perms
+	}
+	return IntersectPerms(d.User.Perms, d.Session.Perms)
+}
+
+// EffectiveUser returns a copy of User whose Perms is clamped to EffectivePerms.
+func (d *SessionData) EffectiveUser() *User {
+	u := d.User
+	u.Perms = d.EffectivePerms()
+	return &u
 }
 
 // ErrInactiveAccount is returned when a session is requested for an account
 // that is not active.
 var ErrInactiveAccount = errors.New("account is not active")
 
-// Sessions is the session store.
+// Sessions is the session and personal API token store.
 type Sessions struct {
 	pool    *pgxpool.Pool
 	ips     *httpx.ClientIPResolver
@@ -134,8 +194,9 @@ type cachedSession struct {
 }
 
 // EnableCache turns on a bounded cross-request in-memory session cache.
-// Callers in the single-process server invalidate on sign-out, revocation and
-// account mutations; ttl bounds staleness for anything else.
+// Callers in the single-process server invalidate on sign-out, revocation,
+// permission group edits, and account mutations; ttl bounds staleness for
+// anything else.
 func (s *Sessions) EnableCache(ttl time.Duration, maxEntries int) {
 	if ttl <= 0 || maxEntries <= 0 {
 		return
@@ -167,7 +228,7 @@ func (s *Sessions) InvalidateUser(userID string) {
 	s.cacheMu.Unlock()
 }
 
-// InvalidateSession drops one cached session by session ID.
+// InvalidateSession drops one cached session or API token by ID.
 func (s *Sessions) InvalidateSession(sessionID string) {
 	s.cacheMu.Lock()
 	for hash, entry := range s.cache {
@@ -176,6 +237,13 @@ func (s *Sessions) InvalidateSession(sessionID string) {
 			break
 		}
 	}
+	s.cacheMu.Unlock()
+}
+
+// InvalidateAll drops every cached session (used when a permission group changes).
+func (s *Sessions) InvalidateAll() {
+	s.cacheMu.Lock()
+	clear(s.cache)
 	s.cacheMu.Unlock()
 }
 
@@ -190,7 +258,8 @@ func (s *Sessions) cacheGet(hash string, now time.Time) (*SessionData, bool) {
 	if !ok {
 		return nil, false
 	}
-	if !entry.expiresAt.After(now) || !entry.data.Session.ExpiresAt.After(now) {
+	sessionExpired := !entry.data.Session.ExpiresAt.IsZero() && !entry.data.Session.ExpiresAt.After(now)
+	if !entry.expiresAt.After(now) || sessionExpired {
 		s.InvalidateTokenHash(hash)
 		return nil, false
 	}
@@ -242,11 +311,14 @@ func BearerToken(r *http.Request) string {
 // RequestToken returns the request's session token from the cookie or
 // Authorization: Bearer header, along with whether it came from a cookie.
 func (s *Sessions) RequestToken(r *http.Request) (token string, fromCookie bool) {
+	if r.Header.Get("Authorization") != "" {
+		if tok := BearerToken(r); tok != "" {
+			return tok, false
+		}
+		return "", false
+	}
 	if tok := s.cookies.SessionToken(r); tok != "" {
 		return tok, true
-	}
-	if tok := BearerToken(r); tok != "" {
-		return tok, false
 	}
 	return "", false
 }
@@ -273,10 +345,9 @@ type requestStateKey struct{}
 // requestState caches session lookups for one request, so the browse gate
 // and the handler share a single query.
 type requestState struct {
-	anyLoaded    bool
-	anyData      *SessionData
-	anyFromCook  bool
-	anyErr       error
+	webLoaded    bool
+	webData      *SessionData
+	webErr       error
 	bearerLoaded bool
 	bearerData   *SessionData
 	bearerErr    error
@@ -319,20 +390,27 @@ func (s *Sessions) requestCache(r *http.Request) *requestState {
 	return state
 }
 
-func (s *Sessions) resolveRequest(r *http.Request) (*SessionData, bool, error) {
-	token, fromCookie := s.RequestToken(r)
+func (s *Sessions) resolveCookie(r *http.Request) (*SessionData, error) {
+	token := s.cookies.SessionToken(r)
 	if token == "" {
-		return nil, false, nil
+		return nil, nil
 	}
 	cache := s.requestCache(r)
-	if cache != nil && cache.anyLoaded {
-		return cache.anyData, cache.anyFromCook, cache.anyErr
+	if cache != nil && cache.webLoaded {
+		return cache.webData, cache.webErr
 	}
-	data, err := s.resolve(r, token)
+	var data *SessionData
+	var err error
+	if !strings.HasPrefix(token, APITokenPrefix) {
+		data, err = s.resolveSession(r, token)
+		if data != nil && data.Session.ClientKind != ClientKindWeb {
+			data = nil
+		}
+	}
 	if cache != nil {
-		cache.anyLoaded, cache.anyData, cache.anyFromCook, cache.anyErr = true, data, fromCookie, err
+		cache.webLoaded, cache.webData, cache.webErr = true, data, err
 	}
-	return data, fromCookie, err
+	return data, err
 }
 
 func (s *Sessions) resolveBearer(r *http.Request) (*SessionData, error) {
@@ -344,85 +422,72 @@ func (s *Sessions) resolveBearer(r *http.Request) (*SessionData, error) {
 	if cache != nil && cache.bearerLoaded {
 		return cache.bearerData, cache.bearerErr
 	}
-	data, err := s.resolve(r, token)
+	var data *SessionData
+	var err error
+	if strings.HasPrefix(token, APITokenPrefix) {
+		data, err = s.resolveAPIToken(r, token)
+	} else {
+		data, err = s.resolveSession(r, token)
+		if data != nil && data.Session.ClientKind != ClientKindDevice {
+			data = nil
+		}
+	}
 	if cache != nil {
 		cache.bearerLoaded, cache.bearerData, cache.bearerErr = true, data, err
 	}
 	return data, err
 }
 
-// Get returns the request's full-scope session (from cookie or Bearer token),
-// or nil when it has none, the token is unknown/expired, or its scope is
-// narrower than ScopeFull. The account may be disabled; callers that need an
-// active one use ActiveUser or Require.
+// Get returns the request's authenticated session or personal API token:
+// when an Authorization header is present, only Bearer authentication is
+// attempted (never falling back to cookies); otherwise the web session cookie
+// is resolved.
 func (s *Sessions) Get(r *http.Request) (*SessionData, error) {
-	data, _, err := s.resolveRequest(r)
-	if err != nil || data == nil || data.Session.Scope != ScopeFull {
-		return nil, err
-	}
-	return data, nil
-}
-
-// GetDevice returns the request's Bearer device session (full or
-// upload_draft), or nil when no valid unexpired device Bearer token is present.
-func (s *Sessions) GetDevice(r *http.Request) (*SessionData, error) {
-	data, err := s.resolveBearer(r)
-	if err != nil || data == nil || data.Session.ClientKind != ClientKindDevice {
-		return nil, err
-	}
-	return data, nil
-}
-
-// GetUploadAuth returns a session permitted on upload-draft endpoints: any
-// valid Bearer token (full or upload_draft) when Authorization is present, or
-// a full-scope cookie session otherwise. An upload_draft token sent as a
-// cookie is rejected, and an invalid Authorization header never falls back to
-// cookies.
-func (s *Sessions) GetUploadAuth(r *http.Request) (*SessionData, error) {
 	if r.Header.Get("Authorization") != "" {
 		return s.resolveBearer(r)
 	}
-	data, fromCookie, err := s.resolveRequest(r)
-	if err != nil || data == nil {
-		return nil, err
-	}
-	if fromCookie && data.Session.Scope != ScopeFull {
-		return nil, nil
-	}
-	return data, nil
+	return s.resolveCookie(r)
 }
 
-// User returns the session's account, including disabled accounts, or nil
-// when signed out. Use ActiveUser unless the access policy needs both.
-func (s *Sessions) User(r *http.Request) (*User, error) {
+// GetWeb returns the request's browser cookie session, or nil when absent or
+// not a web session. Bearer tokens are ignored.
+func (s *Sessions) GetWeb(r *http.Request) (*SessionData, error) {
+	return s.resolveCookie(r)
+}
+
+// GetBearer returns the request's Bearer device session or personal API token,
+// or nil when absent or invalid. Cookies are ignored.
+func (s *Sessions) GetBearer(r *http.Request) (*SessionData, error) {
+	return s.resolveBearer(r)
+}
+
+// ReadViewer returns the account a public read route answers for: the active
+// signed-in user when the request may read clips as them (clips:read or
+// clips:moderate), else nil. A signed-out request, a disabled account and a
+// token without read access all get what an anonymous visitor gets, so a
+// narrowly scoped token never sees its owner's private clips.
+func (s *Sessions) ReadViewer(r *http.Request) (*User, error) {
 	data, err := s.Get(r)
-	if err != nil || data == nil {
+	if err != nil || data == nil || !data.User.Active() {
 		return nil, err
 	}
-	return &data.User, nil
-}
-
-// ActiveUser returns the signed-in user, or nil when signed out or the
-// account is not active.
-func (s *Sessions) ActiveUser(r *http.Request) (*User, error) {
-	user, err := s.User(r)
-	if user != nil && !user.Active() {
+	user := data.EffectiveUser()
+	if !user.HasAnyPerm(PermClipsRead, PermClipsModerate) {
 		return nil, nil
 	}
-	return user, err
+	return user, nil
 }
 
-// ViewerID returns the active signed-in user's id, or "" for an anonymous
-// (or disabled) viewer.
-func (s *Sessions) ViewerID(r *http.Request) (string, error) {
-	user, err := s.ActiveUser(r)
+// ReadViewerID returns ReadViewer's id, or "" for an anonymous viewer.
+func (s *Sessions) ReadViewerID(r *http.Request) (string, error) {
+	user, err := s.ReadViewer(r)
 	if err != nil || user == nil {
 		return "", err
 	}
 	return user.ID, nil
 }
 
-func (s *Sessions) resolve(r *http.Request, token string) (*SessionData, error) {
+func (s *Sessions) resolveSession(r *http.Request, token string) (*SessionData, error) {
 	ctx := r.Context()
 	now := s.now()
 	hash := HashToken(token)
@@ -437,7 +502,7 @@ func (s *Sessions) resolve(r *http.Request, token string) (*SessionData, error) 
 	}
 	var data SessionData
 	err := s.pool.QueryRow(ctx,
-		`select `+sessionColumns+`, `+UserColumns+`
+		`select `+sessionLookupColumns+`, `+UserColumns+`, `+userPermsSubquery+`
 		 from auth_session s
 		 join "user" u on u.id = s.user_id
 		 where s.token_hash = $1 and s.expires_at > $2
@@ -478,7 +543,7 @@ func (s *Sessions) touch(ctx context.Context, r *http.Request, session *Session,
 	return nil
 }
 
-// Create signs userID in from this request and returns the new session's
+// Create signs userID in from this request and returns the new web session's
 // token. It locks the account row, so it cannot race a disable or delete, and
 // fails with ErrInactiveAccount when the account is missing or not active.
 func (s *Sessions) Create(ctx context.Context, r *http.Request, userID string) (string, *SessionData, error) {
@@ -490,7 +555,7 @@ func (s *Sessions) Create(ctx context.Context, r *http.Request, userID string) (
 type DeviceGrant struct {
 	BrowserSessionID string
 	DeviceName       string
-	Scope            string
+	Perms            PermSet
 }
 
 func (s *Sessions) CreateDevice(ctx context.Context, r *http.Request, userID string, grant DeviceGrant) (string, *SessionData, error) {
@@ -515,13 +580,20 @@ func (s *Sessions) create(ctx context.Context, r *http.Request, userID string, g
 		if err != nil {
 			return err
 		}
-		kind, scope, device := ClientKindWeb, ScopeFull, ""
+		var userPermCSV string
+		if err := tx.QueryRow(ctx, `select `+userPermsSubqueryFor("$1"), userID).Scan(&userPermCSV); err != nil {
+			return err
+		}
+		data.User.Perms = ParsePermCSV(userPermCSV)
+
+		kind, device := ClientKindWeb, ""
+		perms := []string{}
 		if grant != nil {
 			// A sign-out or revocation since approval also invalidates the
 			// code. Hold the session until the new one has been issued.
 			var present bool
 			err = tx.QueryRow(ctx, `select true from auth_session
-				where id = $1 and user_id = $2 and scope = 'full' and expires_at > now() for share`,
+				where id = $1 and user_id = $2 and client_kind = 'web' and expires_at > now() for share`,
 				grant.BrowserSessionID, userID).Scan(&present)
 			if db.IsNoRows(err) {
 				return ErrInactiveAccount
@@ -529,19 +601,30 @@ func (s *Sessions) create(ctx context.Context, r *http.Request, userID string, g
 			if err != nil {
 				return err
 			}
-			kind, device = ClientKindDevice, grant.DeviceName
-			if grant.Scope != "" {
-				scope = grant.Scope
+			granted := IntersectPerms(data.User.Perms, grant.Perms)
+			if granted == 0 {
+				return ErrPermissionNotHeld
 			}
+			kind, device = ClientKindDevice, grant.DeviceName
+			perms = granted.Names()
+			data.Session.Perms = granted
+			data.Session.Permissions = perms
 		}
-		return tx.QueryRow(ctx,
+		var permCSV string
+		targets := append(sessionScanTargets(&data.Session), &permCSV)
+		if err := tx.QueryRow(ctx,
 			`insert into auth_session as s
-			   (token_hash, user_id, expires_at, ip_address, user_agent, last_seen_at, client_kind, scope, device_name)
+			   (token_hash, user_id, expires_at, ip_address, user_agent, last_seen_at, client_kind, permissions, device_name)
 			 values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-			 returning `+sessionColumns,
+			 returning `+sessionLookupColumns,
 			HashToken(token), userID, now.Add(sessionIdleTTL),
-			db.NullIfEmpty(s.ips.ClientIP(r)), db.NullIfEmpty(userAgent), now, kind, scope, db.NullIfEmpty(device),
-		).Scan(sessionScanTargets(&data.Session)...)
+			db.NullIfEmpty(s.ips.ClientIP(r)), db.NullIfEmpty(userAgent), now, kind, perms, db.NullIfEmpty(device),
+		).Scan(targets...); err != nil {
+			return err
+		}
+		data.Session.Perms = ParsePermCSV(permCSV)
+		data.Session.Permissions = data.Session.Perms.Names()
+		return nil
 	})
 	if err != nil {
 		return "", nil, err
@@ -549,56 +632,83 @@ func (s *Sessions) create(ctx context.Context, r *http.Request, userID string, g
 	return token, data, nil
 }
 
-// IsActive reports whether a session is still signed in to an active
-// account. Long-lived requests such as event streams authenticate once, then
-// poll this to notice a sign-out, a revocation from another device, expiry,
-// or a disabled account.
+// IsActive reports whether a session or personal API token is still active for
+// an active account. Long-lived requests such as event streams authenticate
+// once, then poll this to notice a sign-out, a revocation from another device,
+// expiry, or a disabled account.
 func (s *Sessions) IsActive(ctx context.Context, sessionID string) (bool, error) {
 	var found bool
+	now := s.now()
 	err := s.pool.QueryRow(ctx,
 		`select exists (
 		   select 1 from auth_session s
 		   join "user" u on u.id = s.user_id
 		   where s.id = $1 and s.expires_at > $2 and u.status = 'active'
-		 )`, sessionID, s.now(),
+		 ) or exists (
+		   select 1 from api_token t
+		   join "user" u on u.id = t.user_id
+		   where t.id = $1 and (t.expires_at is null or t.expires_at > $2) and u.status = 'active'
+		 )`, sessionID, now,
 	).Scan(&found)
 	return found, err
 }
 
-// DeleteCurrent ends the session of the request's cookie or bearer token, if any.
+// DeleteCurrent ends the session of the request's web cookie, if any.
 func (s *Sessions) DeleteCurrent(ctx context.Context, r *http.Request) error {
-	token, _ := s.RequestToken(r)
+	token := s.cookies.SessionToken(r)
 	if token == "" {
 		return nil
 	}
 	hash := HashToken(token)
-	_, err := s.pool.Exec(ctx, `delete from auth_session where token_hash = $1`, hash)
+	_, err := s.pool.Exec(ctx, `delete from auth_session where token_hash = $1 and client_kind = 'web'`, hash)
 	if err == nil {
 		s.InvalidateTokenHash(hash)
 	}
 	return err
 }
 
-// DeleteAllForUser ends every session of a user. q may be a transaction.
+// DeleteAllForUser ends every session of a user and revokes their personal
+// API tokens: after a recovery or a disabled account, no credential minted
+// before it may keep working. q may be a transaction.
 func DeleteAllForUser(ctx context.Context, q db.Querier, userID string) error {
-	_, err := q.Exec(ctx, `delete from auth_session where user_id = $1`, userID)
+	_, err := q.Exec(ctx,
+		`with ended as (delete from auth_session where user_id = $1)
+		 delete from api_token where user_id = $1`, userID)
 	return err
 }
 
 // ListForUser returns a user's live sessions: the current one first, then
 // most recently used.
 func (s *Sessions) ListForUser(ctx context.Context, userID, currentID string) ([]Session, error) {
-	return db.Collect(ctx, s.pool, db.Scan(sessionScanTargets),
-		`select `+sessionColumns+`
+	rows, err := s.pool.Query(ctx,
+		`select `+sessionLookupColumns+`
 		 from auth_session s
 		 where s.user_id = $1 and s.expires_at > $2
 		 order by (s.id = $3) desc, s.last_seen_at desc, s.created_at desc`,
 		userID, s.now(), currentID,
 	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Session
+	for rows.Next() {
+		var row Session
+		var permCSV string
+		targets := append(sessionScanTargets(&row), &permCSV)
+		if err := rows.Scan(targets...); err != nil {
+			return nil, err
+		}
+		row.Perms = ParsePermCSV(permCSV)
+		row.Permissions = row.Perms.Names()
+		out = append(out, row)
+	}
+	return out, rows.Err()
 }
 
 // DeleteOthers ends every other session of the user and returns how many
-// live ones it revoked. Expired rows go too but do not count.
+// live ones it revoked. Expired rows go too but do not count. Personal API
+// tokens are intentionally unaffected.
 func (s *Sessions) DeleteOthers(ctx context.Context, userID, keepID string) (int, error) {
 	var revoked int
 	err := s.pool.QueryRow(ctx,

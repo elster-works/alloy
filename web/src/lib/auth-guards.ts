@@ -2,7 +2,7 @@ import type { SearchParams } from "@solidjs/router"
 
 import type { PublicAuthConfig } from "@/api/schema.gen"
 
-import { canSignUp } from "./auth-access"
+import { canSignUp, hasPermission } from "./auth-access"
 import { sanitizeLoginRedirect } from "./login-redirect"
 import type { Session } from "./session"
 
@@ -58,6 +58,10 @@ export const requireSetupPending: RouteGuard = ({ config }) =>
 /** Pages for a signed-in user: the library, settings, the recovery key. */
 export const requireSignedIn: RouteGuard = ({ session }) =>
   session ? null : "/login"
+
+/** The library lists the user's own clips, which takes `clips:read`. */
+export const requireLibrary: RouteGuard = ({ session }) =>
+  !session ? "/login" : hasPermission("clips:read", session) ? null : "/"
 
 /**
  * Pages for a signed-out visitor (login, sign-up, recover). Already signed

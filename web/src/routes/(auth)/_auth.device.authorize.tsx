@@ -1,12 +1,15 @@
-import { onSettled, Show } from "solid-js"
+import { createMemo, createSignal, onSettled, Show } from "solid-js"
 
 import { apiUrl } from "@/api/client"
-import { getRuntimeLocale, t } from "@/i18n"
+import type { Permission } from "@/api/schema.gen"
+import { PermissionChecklist } from "@/components/permission-checklist"
+import { t } from "@/i18n"
 import {
   deviceRequestSearch,
   isConsentDocument,
   parseDeviceRequest,
 } from "@/lib/device-authorize"
+import { hasPermissionInList, isAdminPermission } from "@/lib/permissions"
 import { useRouteSearch } from "@/lib/route-search"
 import { currentUser } from "@/lib/session"
 import { Button } from "@/ui/components/button"
@@ -25,11 +28,12 @@ export default function DeviceAuthorizePage() {
     })
     return null
   }
-  const uploadOnly = () => request()?.scope === "upload_draft"
   return (
     <>
-      <h1 class="text-foreground mb-3 text-2xl font-semibold tracking-tight">
-        {uploadOnly() ? t("Allow private uploads") : t("Sign in to an app")}
+      {/* The heading never repeats what the app says about itself: any local
+          program can start this flow under any name. */}
+      <h1 class="text-foreground mb-2 text-2xl font-semibold tracking-tight">
+        {t("Authorize an app")}
       </h1>
       <Show
         when={request()}
@@ -42,32 +46,62 @@ export default function DeviceAuthorizePage() {
         {(params) => (
           <Show when={currentUser()}>
             {(user) => {
+              const grantable = createMemo(() =>
+                params().permissions.filter((perm) =>
+                  hasPermissionInList(user().permissions, perm),
+                ),
+              )
+              // Everything the account holds starts checked, except what
+              // reaches beyond the account: that is a deliberate opt-in.
+              const [toggled, setToggled] = createSignal<readonly Permission[]>(
+                [],
+              )
+              const selected = createMemo(() =>
+                grantable().filter(
+                  (perm) =>
+                    isAdminPermission(perm) === toggled().includes(perm),
+                ),
+              )
+
+              function togglePermission(perm: Permission) {
+                setToggled((current) =>
+                  current.includes(perm)
+                    ? current.filter((p) => p !== perm)
+                    : [...current, perm],
+                )
+              }
+
               return (
                 <>
-                  <p class="text-foreground-muted mb-3 text-base">
-                    {uploadOnly()
-                      ? t("Let an app upload drafts as {username}?", {
-                          username: user().username,
-                        })
-                      : t("Continue as {username}?", {
-                          username: user().username,
-                        })}
+                  <p class="text-foreground-muted mb-4 text-sm leading-relaxed">
+                    {t(
+                      "An app on this device wants to use your account. Only continue if you started this yourself. You can revoke access anytime in your account settings.",
+                    )}
                   </p>
-                  <p class="text-foreground-muted mb-7 text-sm leading-relaxed">
-                    {uploadOnly()
-                      ? t(
-                          "Only allow this if you started it from an app on this device. It can only upload private drafts and match games, and you can revoke access anytime in your account settings.",
-                        )
-                      : t(
-                          "Only allow this if you started signing in from an app on this device. You can revoke access anytime in your account settings.",
-                        )}
-                  </p>
+                  <dl class="border-border bg-surface mb-4 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 rounded-lg border px-3 py-2.5 text-sm">
+                    <dt class="text-foreground-muted">{t("Account")}</dt>
+                    <dd class="min-w-0 truncate font-medium">
+                      {user().username}
+                    </dd>
+                    <Show when={params().device_name}>
+                      {(name) => (
+                        <>
+                          <dt class="text-foreground-muted">
+                            {t("App says it is")}
+                          </dt>
+                          <dd class="min-w-0 font-medium break-words">
+                            {name()}
+                          </dd>
+                        </>
+                      )}
+                    </Show>
+                  </dl>
                   {/* A real form navigation keeps the code out of the web app.
                       The server redirects to the client's loopback listener. */}
                   <form
                     method="post"
                     action={apiUrl("authorizeDevice")}
-                    class="flex flex-col gap-2"
+                    class="flex flex-col gap-4"
                   >
                     <input
                       type="hidden"
@@ -85,35 +119,69 @@ export default function DeviceAuthorizePage() {
                       name="code_challenge_method"
                       value={params().code_challenge_method}
                     />
-                    <Show when={params().scope}>
-                      {(scope) => (
-                        <input type="hidden" name="scope" value={scope()} />
+                    <input type="hidden" name="scope" value={params().scope} />
+                    <Show when={params().device_name}>
+                      {(name) => (
+                        <input
+                          type="hidden"
+                          name="device_name"
+                          value={name()}
+                        />
                       )}
                     </Show>
                     <input type="hidden" name="userId" value={user().id} />
-                    <input
-                      type="hidden"
-                      name="locale"
-                      value={getRuntimeLocale()}
+
+                    <PermissionChecklist
+                      name="permission"
+                      permissions={params().permissions}
+                      selected={selected()}
+                      onToggle={togglePermission}
+                      locked={(perm) =>
+                        grantable().includes(perm)
+                          ? undefined
+                          : t("Your account doesn't have this permission.")
+                      }
                     />
-                    <Button
-                      type="submit"
-                      name="decision"
-                      value="approve"
-                      size="lg"
-                      disabled={user().status !== "active"}
-                    >
-                      {uploadOnly() ? t("Allow uploads") : t("Allow access")}
-                    </Button>
-                    <Button
-                      type="submit"
-                      name="decision"
-                      value="deny"
-                      size="lg"
-                      variant="ghost"
-                    >
-                      {t("Cancel")}
-                    </Button>
+
+                    <Show when={grantable().length === 0}>
+                      <p role="alert" class="text-danger text-sm">
+                        {t(
+                          "Your account does not hold any of the requested permissions.",
+                        )}
+                      </p>
+                    </Show>
+                    <Show when={user().status !== "active"}>
+                      <p role="alert" class="text-danger text-sm">
+                        {t(
+                          "Your account is disabled, so it can't authorize apps.",
+                        )}
+                      </p>
+                    </Show>
+
+                    {/* Stays in view however long the list is. On a phone
+                        the two sit side by side, as a drawer's footer does. */}
+                    <div class="bg-background/90 sticky bottom-0 -mx-2 flex flex-row-reverse gap-2 rounded-xl p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur sm:flex-col [&>button]:flex-1 sm:[&>button]:flex-none">
+                      <Button
+                        type="submit"
+                        name="decision"
+                        value="approve"
+                        size="lg"
+                        disabled={
+                          user().status !== "active" || selected().length === 0
+                        }
+                      >
+                        {t("Allow access")}
+                      </Button>
+                      <Button
+                        type="submit"
+                        name="decision"
+                        value="deny"
+                        size="lg"
+                        variant="ghost"
+                      >
+                        {t("Cancel")}
+                      </Button>
+                    </div>
                   </form>
                 </>
               )

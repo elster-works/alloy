@@ -23,7 +23,8 @@ type ClipActionsMenuTrigger = NonNullable<
  */
 export function ClipActionsMenu(props: {
   renderTrigger: ClipActionsMenuTrigger
-  canManage: boolean
+  canEdit: boolean
+  canDelete: boolean
   deleting: boolean
   /** Whether `downloadAction` renders an item. */
   canDownload: boolean
@@ -33,8 +34,9 @@ export function ClipActionsMenu(props: {
   onEdit: () => void
   onDelete: () => void
 }) {
+  const canManage = () => props.canEdit || props.canDelete
   return (
-    <Show when={props.canManage || props.canDownload}>
+    <Show when={canManage() || props.canDownload}>
       <DropdownMenu>
         <DropdownMenuTrigger render={props.renderTrigger} />
         <DropdownMenuContent
@@ -42,15 +44,19 @@ export function ClipActionsMenu(props: {
           class="w-max max-w-[calc(100dvw-2rem)] min-w-56"
         >
           <Show when={props.canDownload}>{props.downloadAction}</Show>
-          <Show when={props.canManage && props.canDownload}>
+          <Show when={canManage() && props.canDownload}>
             <DropdownMenuSeparator />
           </Show>
-          <Show when={props.canManage}>
+          <Show when={props.canEdit}>
             <DropdownMenuItem onSelect={() => props.onEdit()}>
               <PencilIcon /> {t("Edit")}
             </DropdownMenuItem>
             {props.adminActions}
+          </Show>
+          <Show when={props.canEdit && props.canDelete}>
             <DropdownMenuSeparator />
+          </Show>
+          <Show when={props.canDelete}>
             <DropdownMenuItem
               variant="destructive"
               disabled={props.deleting}

@@ -55,7 +55,7 @@ func (o *OIDC) normalizeAndValidate(is *issues) {
 	o.UsernameClaim = strings.TrimSpace(o.UsernameClaim)
 	o.AvatarClaim = strings.TrimSpace(o.AvatarClaim)
 	o.QuotaClaim = strings.TrimSpace(o.QuotaClaim)
-	o.RoleClaim = strings.TrimSpace(o.RoleClaim)
+	o.GroupsClaim = strings.TrimSpace(o.GroupsClaim)
 
 	checkLength(is, "displayName", o.DisplayName, 1, 64)
 	for _, field := range []struct{ path, value string }{
@@ -78,7 +78,7 @@ func (o *OIDC) normalizeAndValidate(is *issues) {
 	checkLength(is, "usernameClaim", o.UsernameClaim, 1, 128)
 	checkLength(is, "avatarClaim", o.AvatarClaim, 1, 128)
 	checkLength(is, "quotaClaim", o.QuotaClaim, 1, 128)
-	checkLength(is, "roleClaim", o.RoleClaim, 1, 128)
+	checkLength(is, "groupsClaim", o.GroupsClaim, 1, 128)
 
 	// A disabled provider may be half filled in; it only has to be complete
 	// once sign-in can reach it.

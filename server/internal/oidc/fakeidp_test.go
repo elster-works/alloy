@@ -263,11 +263,11 @@ func (idp *fakeIdP) idToken(cfg idpConfig) string {
 		"iss": idp.issuer(),
 		"aud": testClientID,
 		"sub": "user-1", "nonce": "nonce-1",
-		"exp":         now + 300,
-		"iat":         now,
-		"picture":     "HTTPS://CDN.Example.com:443/a.png",
-		"alloy_role":  []any{"user", "Admin"},
-		"alloy_quota": "2.5",
+		"exp":          now + 300,
+		"iat":          now,
+		"picture":      "HTTPS://CDN.Example.com:443/a.png",
+		"alloy_groups": []any{"user", "Admin"},
+		"alloy_quota":  "2.5",
 	}
 	applyOverrides(claims, cfg.idClaims)
 	return signJWT(idp.t, cfg.idHeader, claims, cfg.idKey)

@@ -102,10 +102,10 @@ func (a API) Register(r *httpx.Router) {
 		httpx.Use(strict), httpx.MaxBody(4096))
 	r.Handle("exchangeDeviceCode", "POST", "/auth/device/token", a.exchangeDeviceCode,
 		httpx.Use(standard), httpx.MaxBody(4096))
-	r.Handle("getDeviceSession", "GET", "/auth/device/session", a.getDeviceSession,
-		httpx.Use(a.Sessions.RequireDevice()))
-	r.Handle("revokeCurrentDeviceSession", "DELETE", "/auth/device/session", a.revokeCurrentDeviceSession,
-		httpx.Use(standard, a.Sessions.RequireDevice()))
+	r.Handle("getCurrentToken", "GET", "/auth/token", a.getCurrentToken,
+		httpx.Use(a.Sessions.RequireBearer()))
+	r.Handle("revokeCurrentToken", "DELETE", "/auth/token", a.revokeCurrentToken,
+		httpx.Use(standard, a.Sessions.RequireBearer()))
 
 	r.Handle("startPasskeySignUp", "POST", "/auth/passkey/sign-up/options", a.startPasskeySignUp, httpx.Use(strict))
 	r.Handle("finishPasskeySignUp", "POST", "/auth/passkey/sign-up/verify", a.finishPasskeySignUp, httpx.Use(standard))
@@ -124,9 +124,9 @@ func (a API) Register(r *httpx.Router) {
 	r.Handle("getPendingOAuthLink", "GET", "/auth/oauth/pending", a.getPendingOAuthLink)
 	r.Handle("discardPendingOAuthLink", "DELETE", "/auth/oauth/pending", a.discardPendingOAuthLink, httpx.Use(standard))
 	r.Handle("linkPendingOAuth", "POST", "/auth/oauth/pending/link", a.linkPendingOAuth,
-		httpx.Use(standard, a.Sessions.Require()))
+		httpx.Use(standard, a.Sessions.RequireWeb()))
 	r.Handle("signUpPendingOAuth", "POST", "/auth/oauth/pending/sign-up", a.signUpPendingOAuth, httpx.Use(strict))
-	r.Handle("linkMyAccount", "POST", "/me/accounts/link", a.linkMyAccount, httpx.Use(strict, a.Sessions.Require()))
+	r.Handle("linkMyAccount", "POST", "/me/accounts/link", a.linkMyAccount, httpx.Use(strict, a.Sessions.RequireWeb()))
 
 	r.Handle("getSetupStatus", "GET", "/setup", a.getSetupStatus)
 	r.Handle("verifySetupToken", "POST", "/setup/verify", a.verifySetupToken, httpx.Use(setupVerify.Limit(byIP)))

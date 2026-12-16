@@ -216,7 +216,8 @@ function MobileClipViewerBody(props: ClipViewerBodyProps & { row: ClipRow }) {
           >
             <MobileActionsRail
               clipTitle={props.row.title}
-              canManage={access.canManage()}
+              canEdit={access.canEdit()}
+              canDelete={access.canDelete()}
               deleting={deleteFlow.pending()}
               canDownload={clipBrowserDownloadActionSupported(props.row)}
               reannounce={

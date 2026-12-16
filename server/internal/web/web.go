@@ -236,7 +236,7 @@ var cspPrefix, cspSuffix = func() (string, string) {
 // document needs to reach the native client's callback.
 var consentCSPSuffix = strings.NewReplacer(
 	"frame-ancestors 'self'", "frame-ancestors 'none'",
-	"form-action 'self'", "form-action 'self' http://127.0.0.1:*/callback",
+	"form-action 'self'", "form-action 'self' http://127.0.0.1:*/callback http://[::1]:*/callback",
 ).Replace(cspSuffix)
 
 // writeNotFound is the plain-text 404 for paths outside /api.

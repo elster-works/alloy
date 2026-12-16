@@ -144,15 +144,11 @@ func (s *Service) adminAccessTx(ctx context.Context, fn func(tx pgx.Tx) error) e
 // provider.
 const oidcProviderID = "oidc"
 
-// User roles and statuses.
+// Account statuses.
 const (
-	RoleUser       = "user"
-	RoleAdmin      = "admin"
 	StatusActive   = "active"
 	StatusDisabled = "disabled"
 )
-
-func validRole(role string) bool { return role == RoleUser || role == RoleAdmin }
 
 func marshalPayload(v any) (string, error) {
 	raw, err := json.Marshal(v)

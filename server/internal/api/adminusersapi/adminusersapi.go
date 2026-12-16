@@ -27,15 +27,23 @@ type API struct {
 	Accounts *accounts.Service
 }
 
-// Register adds the routes. Every one needs an active admin session, which
-// is checked before any parameter is read.
+// Register adds the routes. Every one needs an active session with the
+// required permission, checked before any parameter is read.
 func (a API) Register(r *httpx.Router) {
-	admin := httpx.Use(a.Sessions.RequireAdmin())
-	r.Handle("listAdminUsers", http.MethodGet, "/admin/users", a.listUsers, admin)
-	r.Handle("updateAdminUser", http.MethodPatch, "/admin/users/{userId}", httpx.WithUUID("userId", a.updateUser), admin)
-	r.Handle("deleteAdminUser", http.MethodDelete, "/admin/users/{userId}", httpx.WithUUID("userId", a.deleteUser), admin)
-	r.Handle("createAdminInvite", http.MethodPost, "/admin/invites", a.createInvite, admin)
-	r.Handle("createAdminUserPasskeyLink", http.MethodPost, "/admin/users/{userId}/passkey-link", httpx.WithUUID("userId", a.createPasskeyLink), admin)
+	usersManage := httpx.Use(a.Sessions.RequirePerm(auth.PermUsersManage))
+	groupsRead := httpx.Use(a.Sessions.RequireAnyPerm(auth.PermInstanceManage, auth.PermUsersManage))
+	groupsManage := httpx.Use(a.Sessions.RequirePerm(auth.PermInstanceManage))
+
+	r.Handle("listAdminGroups", http.MethodGet, "/admin/groups", a.listGroups, groupsRead)
+	r.Handle("createAdminGroup", http.MethodPost, "/admin/groups", a.createGroup, groupsManage)
+	r.Handle("updateAdminGroup", http.MethodPatch, "/admin/groups/{groupId}", httpx.WithUUID("groupId", a.updateGroup), groupsManage)
+	r.Handle("deleteAdminGroup", http.MethodDelete, "/admin/groups/{groupId}", httpx.WithUUID("groupId", a.deleteGroup), groupsManage)
+
+	r.Handle("listAdminUsers", http.MethodGet, "/admin/users", a.listUsers, usersManage)
+	r.Handle("updateAdminUser", http.MethodPatch, "/admin/users/{userId}", httpx.WithUUID("userId", a.updateUser), usersManage)
+	r.Handle("deleteAdminUser", http.MethodDelete, "/admin/users/{userId}", httpx.WithUUID("userId", a.deleteUser), usersManage)
+	r.Handle("createAdminInvite", http.MethodPost, "/admin/invites", a.createInvite, usersManage)
+	r.Handle("createAdminUserPasskeyLink", http.MethodPost, "/admin/users/{userId}/passkey-link", httpx.WithUUID("userId", a.createPasskeyLink), usersManage)
 }
 
 func userNotFound() *httpx.Error { return httpx.NotFound("User not found") }
@@ -58,7 +66,7 @@ func (a *API) listUsers(w http.ResponseWriter, r *http.Request) error {
 		}
 		query.after = after
 	}
-	page, err := listUsers(r.Context(), a.Pool, query)
+	page, err := listUsers(r.Context(), a.Pool, query, a.Identity.OIDCManagesGroups())
 	return httpx.OKResult(w, page, err)
 }
 
@@ -66,22 +74,28 @@ func (a *API) listUsers(w http.ResponseWriter, r *http.Request) error {
 // as a float64, the number a JavaScript client sends, so 1e3 is 1000 and the
 // bounds are checked on that value.
 type updateUserRequest struct {
-	Role              httpx.Optional[string]  `json:"role"`
-	Status            httpx.Optional[string]  `json:"status"`
-	StorageQuotaBytes httpx.Optional[float64] `json:"storageQuotaBytes"`
+	GroupIDs          httpx.Optional[[]string] `json:"groupIds"`
+	Status            httpx.Optional[string]   `json:"status"`
+	StorageQuotaBytes httpx.Optional[float64]  `json:"storageQuotaBytes"`
 }
 
 // maxQuotaBytes is Number.MAX_SAFE_INTEGER, the spec's bound and the
 // database's check constraint.
 const maxQuotaBytes = 1<<53 - 1
 
-func (req *updateUserRequest) patch() (identity.AdminUserPatch, error) {
+func (req *updateUserRequest) patch(actorPerms auth.PermSet) (identity.AdminUserPatch, error) {
 	v := httpx.NewValidator("request body")
-	var patch identity.AdminUserPatch
-	if req.Role.Set {
-		if v.Check(!req.Role.Null && (req.Role.Value == identity.RoleUser || req.Role.Value == identity.RoleAdmin),
-			"role", "Must be one of: user, admin") {
-			patch.Role = &req.Role.Value
+	patch := identity.AdminUserPatch{ActorPerms: actorPerms}
+	if req.GroupIDs.Set {
+		if v.Check(!req.GroupIDs.Null, "groupIds", "Expected an array of UUIDs") {
+			for _, id := range req.GroupIDs.Value {
+				if !httpx.IsUUID(id) {
+					v.Add("groupIds", "Expected UUIDs")
+					break
+				}
+			}
+			ids := append([]string(nil), req.GroupIDs.Value...)
+			patch.GroupIDs = &ids
 		}
 	}
 	if req.Status.Set {
@@ -111,7 +125,7 @@ func (req *updateUserRequest) patch() (identity.AdminUserPatch, error) {
 	if err := v.Err(); err != nil {
 		return patch, err
 	}
-	if !req.Role.Set && !req.Status.Set && !req.StorageQuotaBytes.Set {
+	if !req.GroupIDs.Set && !req.Status.Set && !req.StorageQuotaBytes.Set {
 		return patch, httpx.ValidationFailed("request body", httpx.Issue{Message: "No updates provided"})
 	}
 	return patch, nil
@@ -122,7 +136,7 @@ func (a *API) updateUser(w http.ResponseWriter, r *http.Request, id string) erro
 	if err := httpx.DecodeJSON(r, &req); err != nil {
 		return err
 	}
-	patch, err := req.patch()
+	patch, err := req.patch(auth.EffectivePerms(r))
 	if err != nil {
 		return err
 	}
@@ -136,7 +150,7 @@ func (a *API) updateUser(w http.ResponseWriter, r *http.Request, id string) erro
 		return userNotFound()
 	}
 
-	user, err := getUser(ctx, a.Pool, id)
+	user, err := getUser(ctx, a.Pool, id, a.Identity.OIDCManagesGroups())
 	if err != nil {
 		return err
 	}
@@ -148,10 +162,20 @@ func (a *API) updateUser(w http.ResponseWriter, r *http.Request, id string) erro
 }
 
 func (a *API) deleteUser(w http.ResponseWriter, r *http.Request, id string) error {
+	found, allowed, err := a.Identity.CanManageUser(r.Context(), auth.EffectivePerms(r), id)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return userNotFound()
+	}
+	if !allowed {
+		return httpx.Forbidden()
+	}
 	// Deleting an account with many clips takes a while. A deletion that
 	// has started finishes even if the admin's request goes away; it is
 	// shared with any concurrent request anyway.
-	found, err := a.Accounts.DeleteUserAccount(context.WithoutCancel(r.Context()), id, identity.DisabledByAdministrator)
+	found, err = a.Accounts.DeleteUserAccount(context.WithoutCancel(r.Context()), id, identity.DisabledByAdministrator)
 	if err != nil {
 		return err
 	}
@@ -171,6 +195,13 @@ func (a *API) createInvite(w http.ResponseWriter, r *http.Request) error {
 
 // The route checks the id first. The service checks passkeys_disabled before looking up the user.
 func (a *API) createPasskeyLink(w http.ResponseWriter, r *http.Request, id string) error {
+	found, allowed, err := a.Identity.CanManageUser(r.Context(), auth.EffectivePerms(r), id)
+	if err != nil {
+		return err
+	}
+	if found && !allowed {
+		return httpx.Forbidden()
+	}
 	link, err := a.Identity.CreateAccountPasskeyLink(r.Context(), id)
 	return httpx.OKResult(w, link, err)
 }

@@ -40,26 +40,25 @@ type API struct {
 func (a API) Register(r *httpx.Router) {
 	// The instance-wide browse gate runs before any session requirement, so
 	// a disabled session on a gated instance gets 401 from the gate.
-	gate := a.Sessions.BrowseGate(a.Config.RequireAuthToBrowse)
-	uploadGate := a.Sessions.BrowseGateAllowUpload(a.Config.RequireAuthToBrowse)
+	gate := a.Sessions.BrowseGate(a.Config.RequireAuthToBrowse, auth.PermClipsRead)
+	gameSearchGate := a.Sessions.BrowseGate(a.Config.RequireAuthToBrowse, auth.PermClipsRead, auth.PermClipsUploadDraft, auth.PermClipsWrite, auth.PermGamesManage)
+	gameLookupGate := a.Sessions.BrowseGate(a.Config.RequireAuthToBrowse, auth.PermClipsUploadDraft, auth.PermClipsWrite, auth.PermGamesManage)
 	public := httpx.Use(gate)
-	require := a.Sessions.Require()
-	requireUpload := a.Sessions.RequireUpload()
-	signedIn := httpx.Use(gate, require)
-	uploadSignedIn := httpx.Use(uploadGate, requireUpload)
-	limited := func(perMinute int) httpx.RouteOption {
-		return httpx.Use(gate, require, httpx.NewRateLimiter(time.Minute, perMinute).Limit(auth.ViewerID))
-	}
-	uploadLimited := func(perMinute int) httpx.RouteOption {
-		return httpx.Use(uploadGate, requireUpload, httpx.NewRateLimiter(time.Minute, perMinute).Limit(auth.ViewerID))
+	requireProfileWrite := a.Sessions.RequirePerm(auth.PermProfileWrite)
+	requireGameSearch := a.Sessions.RequireAnyPerm(auth.PermClipsRead, auth.PermClipsUploadDraft, auth.PermClipsWrite, auth.PermGamesManage)
+	requireGameLookup := a.Sessions.RequireAnyPerm(auth.PermClipsUploadDraft, auth.PermClipsWrite, auth.PermGamesManage)
+	blockSignedIn := httpx.Use(gate, requireProfileWrite)
+	gameSearchSignedIn := httpx.Use(gameSearchGate, requireGameSearch)
+	gameLookupLimited := func(perMinute int) httpx.RouteOption {
+		return httpx.Use(gameLookupGate, requireGameLookup, httpx.NewRateLimiter(time.Minute, perMinute).Limit(auth.ViewerID))
 	}
 	// Creating catalogue rows costs several SteamGridDB calls per game.
 	// Resolve and lookup share one bucket. Existing rows cost nothing.
-	creating := uploadLimited(30)
+	creating := gameLookupLimited(30)
 	// Each catalogue search can fetch up to a dozen artworks.
-	catalog := uploadLimited(120)
+	catalog := gameLookupLimited(120)
 	// Identification runs model inference over up to five frames.
-	identifying := limited(20)
+	identifying := gameLookupLimited(20)
 
 	r.Handle("listFeed", "GET", "/feed", a.listFeed, public)
 	r.Handle("listFeedChips", "GET", "/feed/chips", a.listFeedChips, public)
@@ -70,7 +69,7 @@ func (a API) Register(r *httpx.Router) {
 
 	r.Handle("listGames", "GET", "/games", a.listGames, public)
 	r.Handle("searchGameCatalog", "GET", "/games/catalog/search", a.searchGameCatalog, catalog)
-	r.Handle("searchGames", "GET", "/games/search", a.searchGames, uploadSignedIn)
+	r.Handle("searchGames", "GET", "/games/search", a.searchGames, gameSearchSignedIn)
 	r.Handle("resolveGame", "POST", "/games/resolve", a.resolveGame, creating)
 	r.Handle("lookupGames", "POST", "/games/lookup", a.lookupGames, creating)
 	r.Handle("identifyGame", "POST", "/games/identify", a.identifyGame, identifying, httpx.MaxBody(identifyMaxBodyBytes))
@@ -82,8 +81,8 @@ func (a API) Register(r *httpx.Router) {
 	r.Handle("getUserRelationship", "GET", "/users/{username}/relationship", a.getUserRelationship, public)
 	r.Handle("listUserClips", "GET", "/users/{username}/clips", a.listUserClips, public)
 	r.Handle("listUserGames", "GET", "/users/{username}/games", a.listUserGames, public)
-	r.Handle("blockUser", "PUT", "/users/{username}/block", a.blockUser, signedIn)
-	r.Handle("unblockUser", "DELETE", "/users/{username}/block", a.unblockUser, signedIn)
+	r.Handle("blockUser", "PUT", "/users/{username}/block", a.blockUser, blockSignedIn)
+	r.Handle("unblockUser", "DELETE", "/users/{username}/block", a.unblockUser, blockSignedIn)
 }
 
 // ---- feed, search, tags ----
@@ -122,7 +121,7 @@ func (a *API) listFeedChips(w http.ResponseWriter, r *http.Request) error {
 	if err := q.Err(); err != nil {
 		return err
 	}
-	viewerID, err := a.Sessions.ViewerID(r)
+	viewerID, err := a.Sessions.ReadViewerID(r)
 	if err != nil {
 		return err
 	}
@@ -406,7 +405,7 @@ func (a *API) listUsers(w http.ResponseWriter, r *http.Request) error {
 	if err := q.Err(); err != nil {
 		return err
 	}
-	viewerID, err := a.Sessions.ViewerID(r)
+	viewerID, err := a.Sessions.ReadViewerID(r)
 	if err != nil {
 		return err
 	}
@@ -423,7 +422,7 @@ func (a *API) getUserProfile(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *API) getUserRelationship(w http.ResponseWriter, r *http.Request) error {
-	viewer, err := a.Sessions.ActiveUser(r)
+	viewer, err := a.Sessions.ReadViewer(r)
 	if err != nil {
 		return err
 	}
@@ -447,7 +446,7 @@ func (a *API) listUserClips(w http.ResponseWriter, r *http.Request) error {
 	if err := q.Err(); err != nil {
 		return err
 	}
-	viewer, err := a.Sessions.ActiveUser(r)
+	viewer, err := a.Sessions.ReadViewer(r)
 	if err != nil {
 		return err
 	}
@@ -462,7 +461,7 @@ func (a *API) listUserGames(w http.ResponseWriter, r *http.Request) error {
 	if err := q.Err(); err != nil {
 		return err
 	}
-	viewer, err := a.Sessions.ActiveUser(r)
+	viewer, err := a.Sessions.ReadViewer(r)
 	if err != nil {
 		return err
 	}

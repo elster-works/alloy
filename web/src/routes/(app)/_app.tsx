@@ -5,9 +5,11 @@ import {
   useSearchParams,
 } from "@solidjs/router"
 import type { JSX } from "@solidjs/web"
-import { createMemo } from "solid-js"
+import { createMemo, Show } from "solid-js"
 
+import { NoAccessScreen } from "@/components/auth/no-access-screen"
 import { parseAppSearch } from "@/lib/app-search"
+import { hasNoAccess, hasPermission } from "@/lib/auth-access"
 import { useOpenClipDialog } from "@/lib/clip-navigation"
 import { useRouteSearch } from "@/lib/route-search"
 import { currentSession } from "@/lib/session"
@@ -133,22 +135,24 @@ export default function AppLayout(props: { children?: JSX.Element }) {
 
   return (
     <AppProviders>
-      <AppShellContent session={signedIn()}>{props.children}</AppShellContent>
-      <ClipViewerSlot
-        clipId={search().clip ?? null}
-        onClose={closeClipViewer}
-        onNavigate={showClip}
-      />
+      <Show when={!hasNoAccess()} fallback={<NoAccessScreen />}>
+        <AppShellContent session={signedIn()}>{props.children}</AppShellContent>
+        <ClipViewerSlot
+          clipId={search().clip ?? null}
+          onClose={closeClipViewer}
+          onNavigate={showClip}
+        />
+        <WelcomeDialogSlot
+          open={signedIn() && search().welcome === true}
+          onClose={closeWelcome}
+        />
+      </Show>
       <SettingsDialogSlot
         section={signedIn() ? settings() : null}
         onNavigate={navigateSettings}
         onOpenSection={openSettingsSection}
         onBack={settingsBack}
         onClose={closeSettings}
-      />
-      <WelcomeDialogSlot
-        open={signedIn() && search().welcome === true}
-        onClose={closeWelcome}
       />
     </AppProviders>
   )
@@ -164,7 +168,11 @@ function AppShellContent(props: { session: boolean; children?: JSX.Element }) {
 
   return (
     <AppShell>
-      <AppChrome uploads={props.session && !editorOpen()} />
+      <AppChrome
+        uploads={
+          props.session && hasPermission("clips:upload_draft") && !editorOpen()
+        }
+      />
       <UploadEditorHost>
         <RouteBoundary variant="panel" inShell>
           {props.children}

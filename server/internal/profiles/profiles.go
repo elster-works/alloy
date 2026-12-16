@@ -146,7 +146,7 @@ func (s *Service) Relationship(ctx context.Context, username string, viewer *aut
 		targetID              string
 		blocked, blockedBy    bool
 		counts                Counts
-		privileged            = viewer.IsAdmin()
+		privileged            = viewer.HasPerm(auth.PermClipsModerate)
 		viewerID              = viewer.ID
 		restrictedCountsQuery = countsSelect + ` and ($3 or u.id = $2::uuid)`
 	)
@@ -289,7 +289,7 @@ type ClipListOptions struct {
 func (s *Service) ListUserClips(ctx context.Context, username string, viewer *auth.User, opts ClipListOptions) (httpx.Page[clips.Clip], error) {
 	var w clips.Where
 	target := targetIDSubquery(w.Arg(username))
-	isAdmin := viewer != nil && viewer.IsAdmin()
+	isAdmin := viewer != nil && viewer.HasPerm(auth.PermClipsModerate)
 	if opts.Tab == TabTagged {
 		// Driven from the mention index: the user's mentions are few next to
 		// the clips table.
@@ -351,7 +351,7 @@ func (s *Service) ListUserGames(ctx context.Context, username string, viewer *au
 	if id == "" {
 		return httpx.Page[games.ProfileGame]{}, httpx.NotFound()
 	}
-	includePrivate := viewer != nil && (viewer.IsAdmin() || viewer.ID == id)
+	includePrivate := viewer != nil && (viewer.HasPerm(auth.PermClipsModerate) || viewer.ID == id)
 	items, more, err := s.games.UserGames(ctx, id, includePrivate, offset, limit)
 	if err != nil {
 		return httpx.Page[games.ProfileGame]{}, err

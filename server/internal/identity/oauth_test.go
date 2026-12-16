@@ -113,18 +113,22 @@ func TestOAuthFindOrCreate(t *testing.T) {
 	expectCode(t, "link with SSO off", err, "oauth_disabled")
 }
 
-func TestOAuthRoleSync(t *testing.T) {
+func TestOAuthGroupSync(t *testing.T) {
 	f := newFixture(t)
-	f.settings.Update(func(s *identitytest.Values) { s.OIDC.Enabled = true; s.PasskeyEnabled = false })
+	f.settings.Update(func(s *identitytest.Values) {
+		s.OIDC.Enabled = true
+		s.OIDC.ManageGroups = true
+		s.PasskeyEnabled = false
+	})
 
 	// The only admin with a method (a linked account) is not demoted by a
-	// role claim; the demotion is skipped and sign-in goes on.
-	admin := f.user(testutil.UserOptions{Role: RoleAdmin})
+	// groups claim; the demotion is skipped and sign-in goes on.
+	admin := f.user(testutil.UserOptions{Role: "admin"})
 	f.link(admin.ID, "sub-admin")
 	p := profile("sub-admin", nil)
-	p.Role = new(RoleUser)
+	p.Groups = []string{"member"}
 	res, err := f.svc.OAuthSignIn(f.ctx, request(), "/", p)
-	if err != nil || res.Kind != OAuthMatched || res.SignIn.Session.User.Role != RoleAdmin {
+	if err != nil || res.Kind != OAuthMatched || !res.SignIn.Session.User.IsAdmin() {
 		t.Fatalf("demotion of last admin: %+v, %v", res, err)
 	}
 
@@ -132,14 +136,45 @@ func TestOAuthRoleSync(t *testing.T) {
 	user := f.user(testutil.UserOptions{})
 	f.link(user.ID, "sub-user")
 	p = profile("sub-user", nil)
-	p.Role = new(RoleAdmin)
-	if res, err := f.svc.OAuthSignIn(f.ctx, request(), "/", p); err != nil || res.SignIn.Session.User.Role != RoleAdmin {
+	p.Groups = []string{"admin"}
+	if res, err := f.svc.OAuthSignIn(f.ctx, request(), "/", p); err != nil || !res.SignIn.Session.User.IsAdmin() {
 		t.Fatalf("promotion: %+v, %v", res, err)
 	}
 	p = profile("sub-admin", nil)
-	p.Role = new(RoleUser)
-	if res, err := f.svc.OAuthSignIn(f.ctx, request(), "/", p); err != nil || res.SignIn.Session.User.Role != RoleUser {
+	p.Groups = []string{"member"}
+	if res, err := f.svc.OAuthSignIn(f.ctx, request(), "/", p); err != nil || res.SignIn.Session.User.IsAdmin() {
 		t.Fatalf("demotion: %+v, %v", res, err)
+	}
+
+	// A claim that names no group here leaves the user in the default group,
+	// never without one; a provider that sends no claim changes nothing.
+	mod := f.user(testutil.UserOptions{Groups: []string{"moderator"}})
+	f.link(mod.ID, "sub-mod")
+	groupsOf := func(userID string) string {
+		return testutil.Value[string](t, f.pool, `
+			select coalesce(string_agg(g.slug, ',' order by g.slug), '')
+			from user_group ug join permission_group g on g.id = ug.group_id
+			where ug.user_id = $1`, userID)
+	}
+	if _, err := f.svc.OAuthSignIn(f.ctx, request(), "/", profile("sub-mod", nil)); err != nil || groupsOf(mod.ID) != "moderator" {
+		t.Fatalf("no groups claim: groups %q, %v", groupsOf(mod.ID), err)
+	}
+	for _, claim := range [][]string{{"staff", "everyone"}, {}} {
+		testutil.Exec(t, f.pool, `delete from user_group where user_id = $1`, mod.ID)
+		testutil.Exec(t, f.pool, `insert into user_group (user_id, group_id) select $1, id from permission_group where slug = 'moderator'`, mod.ID)
+		p = profile("sub-mod", nil)
+		p.Groups = claim
+		if _, err := f.svc.OAuthSignIn(f.ctx, request(), "/", p); err != nil || groupsOf(mod.ID) != "member" {
+			t.Fatalf("groups claim %v: groups %q, %v", claim, groupsOf(mod.ID), err)
+		}
+	}
+
+	// When ManageGroups is off, existing users' groups are left alone.
+	f.settings.Update(func(s *identitytest.Values) { s.OIDC.ManageGroups = false })
+	p = profile("sub-admin", nil)
+	p.Groups = []string{"admin"}
+	if res, err := f.svc.OAuthSignIn(f.ctx, request(), "/", p); err != nil || res.SignIn.Session.User.IsAdmin() {
+		t.Fatalf("unmanaged promotion should not apply: %+v, %v", res, err)
 	}
 }
 
@@ -174,10 +209,10 @@ func TestOAuthFirstAdmin(t *testing.T) {
 		t.Fatalf("non-admin during setup: %v", err)
 	}
 	p := profile("sub-1", new("root"))
-	p.Role = new(RoleAdmin)
+	p.Groups = []string{"admin"}
 	res, err := f.svc.OAuthSignIn(f.ctx, request(), "/", p)
 	if err != nil || res.Kind != OAuthFirstAdmin || res.SignIn.Kind != SignInSession ||
-		res.SignIn.Session.User.Role != RoleAdmin || f.svc.SetupRequired() {
+		!res.SignIn.Session.User.IsAdmin() || f.svc.SetupRequired() {
 		t.Fatalf("first admin: %+v, %v", res, err)
 	}
 	if _, err := f.svc.CreateFirstAdminForOAuth(f.ctx, profile("sub-2", nil)); errCode(err) != "bad_request" {
@@ -188,18 +223,18 @@ func TestOAuthFirstAdmin(t *testing.T) {
 func TestPendingLinkPayload(t *testing.T) {
 	raw, err := json.Marshal(pendingLinkPayload{
 		CallbackURL: "https://a.example/x", Profile: &OAuthProfile{
-			ProviderAccountID: "sub", Role: new(RoleAdmin), StorageQuotaBytes: new(int64(1 << 30)), UsernameHint: new("bob"),
+			ProviderAccountID: "sub", Groups: []string{"admin"}, StorageQuotaBytes: new(int64(1 << 30)), UsernameHint: new("bob"),
 		},
 	})
 	testutil.NoError(t, err)
 	callback, p := pendingLinkFromPayload(raw)
-	if callback != "https://a.example/x" || p == nil || p.ProviderAccountID != "sub" || *p.Role != RoleAdmin ||
+	if callback != "https://a.example/x" || p == nil || p.ProviderAccountID != "sub" || len(p.Groups) != 1 || p.Groups[0] != "admin" ||
 		*p.StorageQuotaBytes != 1<<30 || *p.UsernameHint != "bob" || p.AvatarURL != nil {
 		t.Fatalf("pending payload: %q %+v", callback, p)
 	}
 	for _, bad := range []string{
 		`{}`, `{"profile":{"providerAccountId":"s"}}`, `{"callbackURL":"x"}`, `{"callbackURL":"x","profile":{"providerAccountId":""}}`,
-		`{"callbackURL":"x","profile":{"providerAccountId":"s","role":"owner"}}`, `[]`,
+		`[]`,
 	} {
 		if _, p := pendingLinkFromPayload(json.RawMessage(bad)); p != nil {
 			t.Errorf("payload %s accepted", bad)

@@ -1,6 +1,8 @@
 import type { TranslationCatalog } from "../catalog"
 
 export const ADMIN_MESSAGES = {
+  "A group that manages users or the instance can't be a default.":
+    "Eine Gruppe, die Nutzer oder die Instanz verwaltet, kann kein Standard sein.",
   "Add hashtag": "Hashtag hinzufügen",
   "Add tier": "Stufe hinzufügen",
   "Add webhook": "Webhook hinzufügen",
@@ -10,6 +12,53 @@ export const ADMIN_MESSAGES = {
   "alloy-ml {version}": "alloy-ml {version}",
   "Also read claims from the user info endpoint.":
     "Liest Claims auch vom User-Info-Endpunkt.",
+  "Changes apply to {count} member right away.":
+    "Änderungen gelten sofort für {count} Mitglied.",
+  "Changes apply to {count} members right away.":
+    "Änderungen gelten sofort für {count} Mitglieder.",
+  "Couldn't delete permission group":
+    "Berechtigungsgruppe konnte nicht gelöscht werden",
+  "Couldn't save permission group":
+    "Berechtigungsgruppe konnte nicht gespeichert werden",
+  "Create group": "Gruppe erstellen",
+  "Create permission group": "Berechtigungsgruppe erstellen",
+  Default: "Standard",
+  "Default for new users": "Standard für neue Nutzer",
+  "Define permission groups and map OIDC claims to them.":
+    "Berechtigungsgruppen definieren und OIDC-Claims zuordnen.",
+  "Delete group": "Gruppe löschen",
+  "Delete {name}?": "{name} löschen?",
+  "e.g. game-curators": "z. B. game-curators",
+  "Edit group": "Gruppe bearbeiten",
+  "Edit permission group": "Berechtigungsgruppe bearbeiten",
+  "Failed to load permission groups":
+    "Berechtigungsgruppen konnten nicht geladen werden",
+  "Grants permissions you don't hold.":
+    "Erteilt Berechtigungen, die du nicht besitzt.",
+  "Group actions": "Gruppenaktionen",
+  Groups: "Gruppen",
+  "Groups claim": "Gruppen-Claim",
+  "Lowercase letters, digits, dashes and underscores. It can't be changed later.":
+    "Kleinbuchstaben, Ziffern, Binde- und Unterstriche. Er lässt sich später nicht ändern.",
+  "Manage groups": "Gruppen verwalten",
+  "Manage permission groups, storage quotas, and account access.":
+    "Verwalte Berechtigungsgruppen, Speicherkontingente und Kontozugriff.",
+  "Matches permission group slugs or OIDC claim values on sign-in.":
+    "Gleicht bei der Anmeldung Gruppen-Slugs oder OIDC-Claim-Werte ab.",
+  member: "Mitglied",
+  members: "Mitglieder",
+  "Members hold every permission checked here.":
+    "Mitglieder besitzen jede hier ausgewählte Berechtigung.",
+  "Members will lose any permissions granted only by this group.":
+    "Mitglieder verlieren alle Berechtigungen, die nur durch diese Gruppe erteilt wurden.",
+  "New accounts join every default group.":
+    "Neue Konten treten jeder Standardgruppe bei.",
+  "No permissions": "Keine Berechtigungen",
+  "OIDC: {claim}": "OIDC: {claim}",
+  "permission group": "Berechtigungsgruppe",
+  "Permission groups": "Berechtigungsgruppen",
+  "permission groups": "Berechtigungsgruppen",
+  Permissions: "Berechtigungen",
   "Send new clips to Discord, Fluxer, or another service.":
     "Sende neue Clips an Discord, Fluxer oder einen anderen Dienst.",
   "Announces public clips once per webhook. Authors can opt out.":
@@ -253,6 +302,8 @@ export const ADMIN_MESSAGES = {
   "Set by ALLOY_OIDC_CLIENT_SECRET": "Durch ALLOY_OIDC_CLIENT_SECRET gesetzt",
   "Set by ALLOY_OIDC_ISSUER_URL. Unset it to use manual endpoints instead.":
     "Durch ALLOY_OIDC_ISSUER_URL gesetzt. Variable entfernen, um manuelle Endpunkte zu nutzen.",
+  "Set linked users' permission groups from the groups claim on every sign-in. A claim that names no group leaves them in the default groups.":
+    "Setzt die Berechtigungsgruppen verknüpfter Nutzer bei jeder Anmeldung aus dem Gruppen-Claim. Nennt der Claim keine Gruppe, bleiben sie in den Standardgruppen.",
   "Sets admin or user role on sign-in.":
     "Setzt die Rolle bei der Anmeldung auf admin oder user.",
   "Setup token": "Setup-Token",
@@ -265,6 +316,9 @@ export const ADMIN_MESSAGES = {
     "Die Anmeldung bleibt aus, bis der Anbieter ein Client-Secret hat.",
   "Signing secret": "Signatur-Secret",
   "Single sign-on": "Single Sign-on",
+  "Single sign-on group": "Single-Sign-on-Gruppe",
+  "Single sign-on sets this user's groups each time they sign in, so a change here lasts until their next sign-in.":
+    "Single Sign-on setzt die Gruppen dieses Nutzers bei jeder Anmeldung, daher gilt eine Änderung hier nur bis zur nächsten Anmeldung.",
   "Single-use, expires in 1 hour. Won't be shown again.":
     "Einmal gültig, läuft nach 1 Stunde ab. Wird nicht erneut angezeigt.",
   "Single-use, expires in 7 days. Won't be shown again.":
@@ -290,6 +344,8 @@ export const ADMIN_MESSAGES = {
   "Test delivered": "Test zugestellt",
   "Choose the classifier and model used to identify games in clips.":
     "Wähle den Klassifikator und das Modell für die Spielerkennung.",
+  "The Admin group always keeps this permission.":
+    "Die Admin-Gruppe behält diese Berechtigung immer.",
   "The first account becomes the admin. Enter the setup token from the server log, or the value of ALLOY_SETUP_TOKEN if you set one.":
     "Das erste Konto wird Admin. Gib den Setup-Token aus dem Server-Log ein oder den Wert von ALLOY_SETUP_TOKEN, falls du einen gesetzt hast.",
   "The game and its artwork will be removed. This can't be undone.":
@@ -298,6 +354,8 @@ export const ADMIN_MESSAGES = {
     "Der ausgewählte {backend}-Encoder ist für {codec} auf diesem Server nicht verfügbar.",
   "Customize the sign-in page backdrop.":
     "Passe den Hintergrund der Anmeldeseite an.",
+  "The value in the provider's groups claim that puts someone in this group. Leave empty to match the slug.":
+    "Der Wert im Gruppen-Claim des Anbieters, der jemanden dieser Gruppe zuordnet. Leer lassen, um den Slug zu verwenden.",
   "The {backend} encoder for {codec} failed its test on this server. Pick another backend or check the GPU drivers.":
     "Der {backend}-Encoder für {codec} hat seinen Test auf diesem Server nicht bestanden. Wähle ein anderes Backend oder prüfe die GPU-Treiber.",
   "This ffmpeg build has no {backend} encoder for {codec}. Pick another backend or install jellyfin-ffmpeg.":
@@ -309,6 +367,12 @@ export const ADMIN_MESSAGES = {
   "Every tier includes SDR. Enable HDR to add a 10-bit version for HDR clips. AV1 tiers use AV1 for HDR. Other tiers use HEVC.":
     "Jede Stufe enthält SDR. Aktiviere HDR für eine zusätzliche 10-Bit-Version bei HDR-Clips. AV1-Stufen nutzen dafür AV1, alle anderen HEVC.",
   "HDR for {tier}": "HDR für {tier}",
+  "This group grants permissions you don't hold, so you can't change it.":
+    "Diese Gruppe erteilt Berechtigungen, die du nicht besitzt, daher kannst du sie nicht ändern.",
+  "This removes your own access to user management. You won't be able to undo it yourself.":
+    "Damit entziehst du dir selbst den Zugriff auf die Nutzerverwaltung. Du kannst das nicht selbst rückgängig machen.",
+  "This user holds permissions you don't, so you can't manage them.":
+    "Dieser Nutzer besitzt Berechtigungen, die du nicht hast, daher kannst du ihn nicht verwalten.",
   "Tiers must differ in height, max FPS, or codec.":
     "Stufen müssen sich in Höhe, max. FPS oder Codec unterscheiden.",
   "Time before a clip upload link expires.":
@@ -326,6 +390,8 @@ export const ADMIN_MESSAGES = {
   Unlimited: "Unbegrenzt",
   Unreachable: "Nicht erreichbar",
   Unsaved: "Nicht gespeichert",
+  "Update permission groups and storage quota for {username}.":
+    "Berechtigungsgruppen und Speicherkontingent für {username} aktualisieren.",
   "Update role and storage quota for {username}.":
     "Aktualisiere Rolle und Speicherkontingent für {username}.",
   "Upload limits": "Upload-Limits",
@@ -352,6 +418,10 @@ export const ADMIN_MESSAGES = {
     "Lege fest, wie Alloy Video und Audio für die Wiedergabe kodiert.",
   "View on Hugging Face": "Auf Hugging Face ansehen",
   Webhooks: "Webhooks",
+  "You can view these settings, but changing single sign-on also needs the Manage users permission.":
+    "Du kannst diese Einstellungen ansehen, aber für Änderungen an Single Sign-on ist zusätzlich die Berechtigung „Nutzer verwalten“ nötig.",
+  "You can't grant a permission you don't hold.":
+    "Du kannst keine Berechtigung erteilen, die du nicht besitzt.",
   "Your endpoint receives a signed JSON payload.":
     "Dein Endpunkt erhält eine signierte JSON-Nutzlast.",
   "e.g. #clips": "z. B. #clips",

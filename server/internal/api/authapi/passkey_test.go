@@ -39,7 +39,7 @@ func TestPasskeySignUpThenSignIn(t *testing.T) {
 	response["id"], response["rawId"] = postedID, postedID
 	res := f.call(browser, "finishPasskeySignUp", "POST", signUpVerify, registration).Expect(t, 200)
 	s := testutil.ReadJSON[identitytest.Session](t, res)
-	if s.User.Username != "Alice" || s.User.Role != "user" {
+	if s.User.Username != "Alice" || len(s.User.Groups) != 1 || s.User.Groups[0].Slug != "member" {
 		t.Fatalf("signed up as %+v", s.User)
 	}
 	expectCookie(t, res, auth.SessionCookie, "/", 34560000, true)
@@ -175,11 +175,11 @@ func TestPasskeySetupFirstAdmin(t *testing.T) {
 
 	var status struct {
 		Mode          *string `json:"mode"`
-		RoleClaim     *string `json:"roleClaim"`
+		GroupsClaim   *string `json:"groupsClaim"`
 		TokenRequired bool    `json:"tokenRequired"`
 	}
 	f.call(browser, "getSetupStatus", "GET", "/api/v1/setup", nil).Expect(t, 200).JSON(t, &status)
-	if status.Mode == nil || *status.Mode != "passkey" || status.RoleClaim != nil || !status.TokenRequired {
+	if status.Mode == nil || *status.Mode != "passkey" || status.GroupsClaim != nil || !status.TokenRequired {
 		t.Fatalf("setup status %+v", status)
 	}
 	f.call(browser, "verifySetupToken", "POST", "/api/v1/setup/verify", map[string]any{"token": " "}).ExpectError(t, 400, "validation_failed")
@@ -198,8 +198,8 @@ func TestPasskeySetupFirstAdmin(t *testing.T) {
 
 	opts = testutil.ReadCeremony(t, f.call(browser, "startPasskeySignUp", "POST", signUpOptions, map[string]any{"username": "root"}).Expect(t, 200))
 	res = f.call(browser, "finishPasskeySignUp", "POST", signUpVerify, a.Register(opts)).Expect(t, 200)
-	if s := testutil.ReadJSON[identitytest.Session](t, res); s.User.Role != "admin" {
-		t.Fatalf("first account role %q", s.User.Role)
+	if s := testutil.ReadJSON[identitytest.Session](t, res); len(s.User.Groups) != 1 || s.User.Groups[0].Slug != "admin" {
+		t.Fatalf("first account groups %+v", s.User.Groups)
 	}
 	expectCookie(t, res, identity.SetupAccessCookie, "/api", -1, true)
 	if !f.settings.SetupComplete() {

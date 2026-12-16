@@ -19,6 +19,7 @@ import {
   useWebUploadActionContext,
   UploadFlowProvider,
 } from "@/components/upload/upload-flow-controls"
+import { hasAnyPermission } from "@/lib/auth-access"
 import { getClip } from "@/lib/clip-queries"
 import { animateWithMotionTokens } from "@/ui/lib/motion"
 
@@ -62,7 +63,13 @@ const UploadFlow = lazy(() =>
 export function AppShellExtras(props: { session: boolean }) {
   return (
     <>
-      <Show when={props.session}>
+      {/* The upload queue reads the clip queue, which needs one of these. */}
+      <Show
+        when={
+          props.session &&
+          hasAnyPermission(["clips:read", "clips:upload_draft"])
+        }
+      >
         <Loading fallback={null}>
           <UploadFlow />
         </Loading>

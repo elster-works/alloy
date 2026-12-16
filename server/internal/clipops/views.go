@@ -88,7 +88,7 @@ func (s *Service) RecordView(ctx context.Context, clipID string, viewer Viewer) 
 		userID = &user.ID
 		if user.Active() {
 			activeID = userID
-			isAdmin = user.IsAdmin()
+			isAdmin = user.HasPerm(auth.PermClipsModerate)
 		}
 	}
 	var found bool

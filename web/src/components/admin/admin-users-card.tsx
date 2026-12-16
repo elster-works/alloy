@@ -1,4 +1,12 @@
-import { createSignal, Errored, For, latest, Loading, Show } from "solid-js"
+import {
+  createMemo,
+  createSignal,
+  Errored,
+  For,
+  latest,
+  Loading,
+  Show,
+} from "solid-js"
 
 import { ListFooter } from "@/components/feedback/list-footer"
 import { SettingsEmpty } from "@/components/routes/settings/settings-empty"
@@ -11,6 +19,7 @@ import { Spinner } from "@/ui/components/spinner"
 import { SearchXIcon, UsersIcon } from "@/ui/icons"
 
 import { AdminCollectionToolbar } from "./admin-collection-toolbar"
+import { getAdminGroups } from "./admin-groups-card"
 import { adminLoadError } from "./admin-load-error"
 import { InviteDialog } from "./admin-passkey-link"
 import { useAdminUsers } from "./admin-user-hooks"
@@ -22,6 +31,7 @@ export function AdminUsersCard(props: { currentUserId: string }) {
   // waits on a request.
   const normalizedSearch = useDebouncedValue(() => search().trim(), 250)
   const adminUsers = useAdminUsers(() => props.currentUserId, normalizedSearch)
+  const groups = createMemo(() => getAdminGroups())
   // A new search has no rows yet; the previous ones would answer the wrong
   // question, so a spinner stands in until it lands. Revalidating the same
   // search keeps the rows on screen.
@@ -76,6 +86,7 @@ export function AdminUsersCard(props: { currentUserId: string }) {
                   {(user) => (
                     <UserCard
                       user={user()}
+                      groups={groups()}
                       self={user().id === props.currentUserId}
                       busy={adminUsers.busyId() === user().id}
                       onUpdate={(changes) =>
