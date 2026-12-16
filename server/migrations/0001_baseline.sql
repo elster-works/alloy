@@ -55,6 +55,15 @@ CREATE TABLE clip (
 	failure_reason text,
 	created_at timestamptz DEFAULT now() NOT NULL,
 	updated_at timestamptz DEFAULT now() NOT NULL,
+	upload_dedup_key text,
+	upload_dedup_content_type text,
+	upload_dedup_size_bytes bigint,
+	defer_renditions boolean NOT NULL DEFAULT false,
+	source_hdr boolean,
+	CONSTRAINT clip_upload_dedup_fields_check CHECK (
+		(upload_dedup_key IS NULL AND upload_dedup_content_type IS NULL AND upload_dedup_size_bytes IS NULL)
+		OR (upload_dedup_key IS NOT NULL AND upload_dedup_content_type IS NOT NULL AND upload_dedup_size_bytes IS NOT NULL)
+	),
 	CONSTRAINT clip_media_kind_check CHECK (media_kind in ('video', 'image')),
 	CONSTRAINT clip_image_timeline_check CHECK (media_kind = 'video' or (duration_ms is null and trim_start_ms is null and trim_end_ms is null)),
 	CONSTRAINT clip_privacy_check CHECK (privacy in ('public', 'unlisted', 'private')),
@@ -137,6 +146,7 @@ CREATE TABLE upload_ticket (
 	expires_at timestamptz NOT NULL,
 	used_at timestamptz,
 	created_at timestamptz DEFAULT now() NOT NULL,
+	preview_jpeg bytea CHECK (octet_length(preview_jpeg) <= 24576),
 	CONSTRAINT upload_ticket_storage_key_unique UNIQUE(storage_key),
 	CONSTRAINT upload_ticket_expected_bytes_safe_check CHECK (expected_bytes > 0 and expected_bytes <= 9007199254740991)
 );
@@ -250,6 +260,17 @@ CREATE TABLE auth_session (
 	last_seen_at timestamptz DEFAULT now() NOT NULL,
 	client_kind text DEFAULT 'web' NOT NULL,
 	device_name text,
+	permissions text[] DEFAULT '{}'::text[] NOT NULL,
+	CONSTRAINT auth_session_permissions_valid_check CHECK (
+		permissions <@ ARRAY[
+			'clips:read', 'clips:upload_draft', 'clips:upload', 'clips:write', 'clips:delete',
+			'profile:write', 'clips:moderate', 'games:manage', 'users:manage', 'instance:manage'
+		]::text[]
+	),
+	CONSTRAINT auth_session_device_permissions_check CHECK (
+		(client_kind = 'web' AND cardinality(permissions) = 0)
+		OR (client_kind = 'device' AND cardinality(permissions) > 0)
+	),
 	CONSTRAINT auth_session_token_hash_unique UNIQUE(token_hash),
 	CONSTRAINT auth_session_client_kind_check CHECK (client_kind in ('web', 'device')),
 	CONSTRAINT auth_session_device_name_check CHECK (device_name is null or (client_kind = 'device' and char_length(device_name) between 1 and 64))
@@ -261,7 +282,6 @@ CREATE TABLE "user" (
 	display_name text,
 	image text,
 	banner text,
-	role text DEFAULT 'user' NOT NULL,
 	status text DEFAULT 'active' NOT NULL,
 	disabled_at timestamptz,
 	admin_suspended_at timestamptz,
@@ -271,7 +291,6 @@ CREATE TABLE "user" (
 	theme_preferences jsonb,
 	created_at timestamptz DEFAULT now() NOT NULL,
 	updated_at timestamptz DEFAULT now() NOT NULL,
-	CONSTRAINT user_role_check CHECK (role in ('user', 'admin')),
 	CONSTRAINT user_status_check CHECK (status in ('active', 'disabled')),
 	CONSTRAINT user_deletion_check CHECK (deletion_requested_at is null or status = 'disabled'),
 	CONSTRAINT user_admin_suspension_check CHECK (admin_suspended_at is null or status = 'disabled'),
@@ -301,6 +320,100 @@ CREATE TABLE user_recovery_key (
 	created_at timestamptz DEFAULT now() NOT NULL
 );
 
+CREATE TABLE permission_group (
+	id uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	slug text NOT NULL,
+	name text NOT NULL,
+	permissions text[] DEFAULT '{}'::text[] NOT NULL,
+	is_system boolean DEFAULT false NOT NULL,
+	is_default boolean DEFAULT false NOT NULL,
+	oidc_claim_value text,
+	created_at timestamptz DEFAULT now() NOT NULL,
+	updated_at timestamptz DEFAULT now() NOT NULL,
+	CONSTRAINT permission_group_slug_unique UNIQUE (slug),
+	CONSTRAINT permission_group_slug_check CHECK (slug ~ '^[a-z0-9][a-z0-9_-]{0,63}$'),
+	CONSTRAINT permission_group_name_check CHECK (char_length(btrim(name)) between 1 and 64),
+	CONSTRAINT permission_group_oidc_claim_value_check CHECK (oidc_claim_value is null or char_length(btrim(oidc_claim_value)) between 1 and 128),
+	CONSTRAINT permission_group_permissions_valid_check CHECK (
+		permissions <@ ARRAY[
+			'clips:read', 'clips:upload_draft', 'clips:upload', 'clips:write', 'clips:delete',
+			'profile:write', 'clips:moderate', 'games:manage', 'users:manage', 'instance:manage'
+		]::text[]
+	)
+);
+
+INSERT INTO permission_group (slug, name, permissions, is_system, is_default) VALUES
+	(
+		'admin',
+		'Admin',
+		ARRAY[
+			'clips:read', 'clips:upload_draft', 'clips:upload', 'clips:write', 'clips:delete',
+			'profile:write', 'clips:moderate', 'games:manage', 'users:manage', 'instance:manage'
+		]::text[],
+		true,
+		false
+	),
+	(
+		'moderator',
+		'Moderator',
+		ARRAY[
+			'clips:read', 'clips:upload_draft', 'clips:upload', 'clips:write', 'clips:delete',
+			'profile:write', 'clips:moderate', 'games:manage'
+		]::text[],
+		false,
+		false
+	),
+	(
+		'member',
+		'Member',
+		ARRAY[
+			'clips:read', 'clips:upload_draft', 'clips:upload', 'clips:write', 'clips:delete',
+			'profile:write'
+		]::text[],
+		false,
+		true
+	),
+	(
+		'viewer',
+		'Viewer',
+		ARRAY['clips:read', 'profile:write']::text[],
+		false,
+		false
+	);
+
+CREATE TABLE user_group (
+	user_id uuid NOT NULL REFERENCES public."user"(id) ON DELETE CASCADE,
+	group_id uuid NOT NULL REFERENCES public.permission_group(id) ON DELETE CASCADE,
+	created_at timestamptz DEFAULT now() NOT NULL,
+	CONSTRAINT user_group_pk PRIMARY KEY (user_id, group_id)
+);
+
+CREATE INDEX user_group_group_id_idx ON user_group (group_id);
+
+CREATE TABLE api_token (
+	id uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	user_id uuid NOT NULL REFERENCES public."user"(id) ON DELETE CASCADE,
+	name text NOT NULL,
+	token_prefix text NOT NULL,
+	token_hash text NOT NULL,
+	permissions text[] NOT NULL,
+	expires_at timestamptz,
+	last_used_at timestamptz,
+	created_at timestamptz DEFAULT now() NOT NULL,
+	CONSTRAINT api_token_token_hash_unique UNIQUE (token_hash),
+	CONSTRAINT api_token_name_check CHECK (char_length(btrim(name)) between 1 and 64),
+	CONSTRAINT api_token_prefix_check CHECK (char_length(token_prefix) between 8 and 24),
+	CONSTRAINT api_token_permissions_nonempty_check CHECK (cardinality(permissions) > 0),
+	CONSTRAINT api_token_permissions_valid_check CHECK (
+		permissions <@ ARRAY[
+			'clips:read', 'clips:upload_draft', 'clips:upload', 'clips:write', 'clips:delete',
+			'profile:write', 'clips:moderate', 'games:manage', 'users:manage', 'instance:manage'
+		]::text[]
+	)
+);
+
+CREATE INDEX api_token_user_id_idx ON api_token (user_id, created_at DESC);
+
 ALTER TABLE user_recovery_key ADD CONSTRAINT user_recovery_key_user_id_user_id_fk FOREIGN KEY (user_id) REFERENCES public."user"(id) ON DELETE cascade;
 ALTER TABLE clip ADD CONSTRAINT clip_author_id_user_id_fk FOREIGN KEY (author_id) REFERENCES public."user"(id) ON DELETE cascade;
 ALTER TABLE clip ADD CONSTRAINT clip_game_id_game_id_fk FOREIGN KEY (game_id) REFERENCES public.game(id) ON DELETE set null;
@@ -322,6 +435,9 @@ ALTER TABLE auth_challenge ADD CONSTRAINT auth_challenge_user_id_user_id_fk FORE
 ALTER TABLE auth_session ADD CONSTRAINT auth_session_user_id_user_id_fk FOREIGN KEY (user_id) REFERENCES public."user"(id) ON DELETE cascade;
 ALTER TABLE user_passkey ADD CONSTRAINT user_passkey_user_id_user_id_fk FOREIGN KEY (user_id) REFERENCES public."user"(id) ON DELETE cascade;
 
+CREATE UNIQUE INDEX clip_author_upload_dedup_idx
+	ON clip (author_id, upload_dedup_key)
+	WHERE upload_dedup_key IS NOT NULL AND status IN ('pending', 'processing', 'ready');
 CREATE INDEX clip_author_idx ON clip (author_id);
 CREATE INDEX clip_author_listed_at_idx ON clip (author_id, coalesce(published_at, created_at) DESC, id);
 CREATE INDEX clip_privacy_published_idx ON clip (privacy, published_at);

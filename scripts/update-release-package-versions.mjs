@@ -7,8 +7,13 @@ import { readFileSync, writeFileSync } from "node:fs"
 // that `pnpm fmt:check` checks.
 
 const version = process.argv[2]
-if (!/^\d+\.\d+\.\d+$/.test(version ?? "") || process.argv.length > 3) {
-  console.error("Usage: node scripts/update-release-package-versions.mjs X.Y.Z")
+if (
+  !/^\d+\.\d+\.\d+(-rc\.[1-9]\d*)?$/.test(version ?? "") ||
+  process.argv.length > 3
+) {
+  console.error(
+    "Usage: node scripts/update-release-package-versions.mjs X.Y.Z[-rc.N]",
+  )
   process.exit(1)
 }
 
