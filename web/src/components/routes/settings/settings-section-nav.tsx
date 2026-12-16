@@ -109,9 +109,9 @@ export function SettingsSectionNav(props: {
               onClick={() => jumpTo(section.id, section.element)}
               aria-current={section.id === activeId() ? "location" : undefined}
               class={[
-                "focus-visible:ring-ring relative rounded-md px-3 py-1.5 text-left text-sm leading-5 transition-colors focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset",
+                "focus-visible:ring-ring relative rounded-md px-3 py-1.5 text-left text-sm leading-5 font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset",
                 section.id === activeId()
-                  ? "bg-accent-soft text-foreground before:bg-accent font-medium before:absolute before:inset-y-1 before:-left-2.5 before:w-0.75 before:rounded-full"
+                  ? "bg-accent-soft text-foreground before:bg-accent before:absolute before:inset-y-1 before:-left-2.5 before:w-0.75 before:rounded-full"
                   : "text-foreground-dim hover:bg-surface-raised hover:text-foreground",
               ]}
             >
