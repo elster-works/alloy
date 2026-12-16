@@ -1,7 +1,7 @@
 # Releasing
 
-Alloy has a single long-lived branch (`dev`) and a single release channel.
-Releases are cut on demand by the **publish** workflow, tagged `vX.Y.Z`, and
+Alloy has a single long-lived branch (`dev`) for stable releases and release candidates.
+Releases are cut on demand by the **publish** workflow, tagged `vX.Y.Z` or `vX.Y.Z-rc.N`, and
 named after the tag.
 
 Server distribution is handled by the Nix flake package and NixOS module. We do
@@ -26,6 +26,13 @@ Dispatch the **publish** workflow from the Actions tab (it only runs on
    version, then publishes the GitHub Release with categorized generated notes.
 5. Moves the `latest` container image tag to the new release.
 
+## Release candidates
+
+Set an exact version such as `1.0.0-rc.1`. The workflow marks the GitHub
+Release as a prerelease and publishes the versioned image without moving
+`latest`. After a published candidate, specify the next version explicitly,
+for example `1.0.0-rc.2` or `1.0.0`.
+
 ## Container images
 
 The server image is built from the flake's `dockerImage` output and pushed to
@@ -35,7 +42,7 @@ and stores uploads in the `/data` volume. Three kinds of tag exist:
 | Tag        | Pushed by                | Meaning                                                                                |
 | ---------- | ------------------------ | -------------------------------------------------------------------------------------- |
 | `X.Y.Z`    | **publish**, `image` job | The release `vX.Y.Z` (no `v` prefix). Built from the tagged commit; never overwritten. |
-| `latest`   | **publish**, `promote`   | Points at the newest release. Moves only after the GitHub Release is published.        |
+| `latest`   | **publish**, `promote`   | Points at the newest stable release. Moves only after the GitHub Release is published. |
 | `unstable` | **dev image** workflow   | The head of `dev`. Rebuilt on every merge that touches server inputs.                  |
 
 `unstable` is not a release: it carries the version checked into `dev` (the

@@ -15,7 +15,7 @@ on:
           - minor
           - major
       version:
-        description: "Exact version override (optional, e.g. 1.2.3)"
+        description: "Exact version override (e.g. 1.2.3 or 1.2.3-rc.1)"
         required: false
         type: string
 
@@ -85,7 +85,7 @@ jobs:
           current="$(node -e '
             const { readFileSync } = require("node:fs");
             const version = JSON.parse(readFileSync("package.json", "utf8")).version;
-            if (!/^[0-9]+\.[0-9]+\.[0-9]+$/.test(String(version))) {
+            if (!/^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$/.test(String(version))) {
               console.error(`Invalid package.json version: ${version}`);
               process.exit(1);
             }
@@ -98,8 +98,8 @@ jobs:
           }
 
           if [[ -n "$INPUT_VERSION" ]]; then
-            if [[ ! "$INPUT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-              echo "Version override must be plain semver, got: $INPUT_VERSION" >&2
+            if [[ ! "$INPUT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ ]]; then
+              echo "Version override must be X.Y.Z or X.Y.Z-rc.N, got: $INPUT_VERSION" >&2
               exit 1
             fi
             version="$INPUT_VERSION"
@@ -114,6 +114,9 @@ jobs:
             # failed after tagging. Finish that release instead of bumping.
             echo "Recovering unpublished release v$current."
             version="$current"
+          elif [[ "$current" == *-rc.* ]]; then
+            echo "Set an exact version to publish the next RC or the stable release." >&2
+            exit 1
           else
             # shellcheck disable=SC2016
             version="$(CURRENT="$current" BUMP="$INPUT_BUMP" node -e '
@@ -265,11 +268,12 @@ jobs:
           target_commitish: ${{ needs.preflight.outputs.ref }}
           name: ${{ needs.preflight.outputs.tag }}
           body_path: release-notes.md
-          prerelease: false
-          make_latest: true
+          prerelease: ${{ contains(needs.preflight.outputs.version, '-rc.') }}
+          make_latest: ${{ !contains(needs.preflight.outputs.version, '-rc.') }}
 
   # `latest` moves only once the GitHub Release is published.
   promote:
+    if: ${{ !contains(needs.preflight.outputs.version, '-rc.') }}
     name: promote latest container image
     needs:
       - preflight
