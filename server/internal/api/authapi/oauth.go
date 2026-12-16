@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/zekurio/alloy/server/internal/auth"
@@ -264,9 +265,7 @@ func profileOf(p *oidc.Profile) identity.OAuthProfile {
 		avatar := p.AvatarURL
 		out.AvatarURL = &avatar
 	}
-	if len(p.Groups) > 0 {
-		out.Groups = append([]string(nil), p.Groups...)
-	}
+	out.Groups = slices.Clone(p.Groups)
 	return out
 }
 

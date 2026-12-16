@@ -31,9 +31,9 @@ type OAuthProfile struct {
 	UsernameHint *string `json:"usernameHint"`
 	// AvatarURL is the avatar claim when it is an http(s) URL, or nil.
 	AvatarURL *string `json:"avatarUrl"`
-	// Groups holds the raw values from the groups claim, or nil when the
-	// provider sent no usable groups claim.
-	Groups []string `json:"groups,omitempty"`
+	// A missing claim preserves memberships, while an explicit empty list
+	// selects the default groups. Pending links must retain that distinction.
+	Groups []string `json:"groups,omitzero"`
 	// StorageQuotaBytes is the quota claim converted to bytes, or nil when
 	// the provider sent no usable quota claim.
 	StorageQuotaBytes *int64 `json:"storageQuotaBytes,omitempty"`

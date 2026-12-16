@@ -178,10 +178,36 @@ func TestOAuthAccountStates(t *testing.T) {
 	f.call(browser, "reactivateAccount", "POST", "/api/v1/auth/reactivate", nil).Expect(t, 200)
 }
 
+func TestOAuthSignInEmptyGroups(t *testing.T) {
+	f, idp := oidcFixture(t)
+	f.settings.Update(func(s *identitytest.Values) { s.OIDC.ManageGroups = true })
+	// Another admin can still sign in after Alice loses the admin group.
+	for _, name := range []string{"alice", "bob"} {
+		user := f.user(testutil.UserOptions{Username: name, Groups: []string{"admin"}})
+		identitytest.Link(t, f.Pool, user.ID, "sub-"+name)
+	}
+
+	claims := map[string]any{"sub": "sub-alice"}
+	checkGroup := func(want string) {
+		t.Helper()
+		browser := f.NewBrowser()
+		_, loc := f.oidcSignIn(idp, browser, claims, nil)
+		expectRedirect(t, loc, "/", nil)
+		who := identitytest.CurrentSession(t, browser)
+		if who == nil || len(who.User.Groups) != 1 || who.User.Groups[0].Slug != want {
+			t.Fatalf("want group %s, got session %+v", want, who)
+		}
+	}
+	checkGroup("admin")
+	claims["alloy_groups"] = []string{}
+	checkGroup("member")
+}
+
 func TestOAuthPendingLink(t *testing.T) {
 	f, idp := oidcFixture(t)
-	alice := f.user(testutil.UserOptions{Username: "alice"})
-	claims := map[string]any{"sub": "sub-alice", "preferred_username": "Alice"}
+	f.settings.Update(func(s *identitytest.Values) { s.OIDC.ManageGroups = true })
+	alice := f.user(testutil.UserOptions{Username: "alice", Groups: []string{"moderator"}})
+	claims := map[string]any{"sub": "sub-alice", "preferred_username": "Alice", "alloy_groups": []string{}}
 
 	// No pending link yet.
 	res := f.call(f.Client, "getPendingOAuthLink", "GET", oauthPending, nil).Expect(t, 200)
@@ -221,6 +247,10 @@ func TestOAuthPendingLink(t *testing.T) {
 	}
 	if n := f.Count(`select count(*) from auth_account where user_id = $1 and provider_account_id = 'sub-alice'`, alice.ID); n != 1 {
 		t.Fatal("pending identity not linked")
+	}
+	// The empty claim must survive storage and apply before the next sign-in.
+	if who := identitytest.CurrentSession(t, aliceBrowser); who == nil || len(who.User.Groups) != 1 || who.User.Groups[0].Slug != "member" {
+		t.Fatalf("expected default membership after linking, got %+v", who)
 	}
 	// Used up.
 	f.call(aliceBrowser, "linkPendingOAuth", "POST", oauthLinkSignIn, nil).ExpectError(t, 400, "bad_request")
