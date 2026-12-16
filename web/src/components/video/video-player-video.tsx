@@ -155,12 +155,14 @@ export function VideoFrame(props: VideoFrameProps) {
           opaque background) and fades out once a real frame has decoded, so a
           source swap shows the thumbnail instead of a black box. It only
           becomes visible once decoded so the blurhash isn't replaced by an
-          empty frame mid-load. */}
-      <Show when={props.poster}>
+          empty frame mid-load. Each poster gets its own element: a reused one
+          would fade the next clip's still in from the previous clip's hidden
+          poster, flashing the frame behind it. */}
+      <Show when={props.poster} keyed>
         {(poster) => (
           <img
             ref={posterImage.ref}
-            src={poster()}
+            src={poster}
             alt=""
             aria-hidden="true"
             class={cn(

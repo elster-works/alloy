@@ -83,6 +83,7 @@ function ScreenshotPlayer(props: ClipPlayerProps) {
   // Nothing in a viewer scrolls under a screenshot, so the wheel zooms.
   const view = useImageZoom(undefined, { plainWheel: true })
   const [failed, setFailed] = createSignal(false)
+  const [loaded, setLoaded] = createSignal(false)
   return (
     <div
       class={cn(
@@ -106,6 +107,17 @@ function ScreenshotPlayer(props: ClipPlayerProps) {
           </p>
         }
       >
+        {/* The still stands in until the full screenshot has loaded. */}
+        <Show when={!loaded() && clipThumbnail(props.row)}>
+          {(src) => (
+            <img
+              src={src()}
+              alt=""
+              aria-hidden="true"
+              class="pointer-events-none absolute inset-0 size-full object-contain"
+            />
+          )}
+        </Show>
         <div
           ref={view.viewportRef}
           // Pans of a zoomed screenshot are not swipes between clips.
@@ -133,7 +145,10 @@ function ScreenshotPlayer(props: ClipPlayerProps) {
               alt={t("Screenshot")}
               class="h-full w-full object-contain"
               draggable={false}
-              onLoad={() => recordClipViewBestEffort(props.row.id)}
+              onLoad={() => {
+                setLoaded(true)
+                recordClipViewBestEffort(props.row.id)
+              }}
               onError={() => setFailed(true)}
             />
           </div>

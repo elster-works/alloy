@@ -14,6 +14,7 @@ import { clipThumbnail } from "@/lib/clip-urls"
 import { exitFullscreenBestEffort } from "@/lib/fullscreen"
 import { DialogClose, DialogViewportContent } from "@/ui/components/dialog"
 import { GameIcon } from "@/ui/components/game-icon"
+import { useImageLoaded } from "@/ui/hooks/use-image-loaded"
 import { useMediaQuery } from "@/ui/hooks/use-media-query"
 import { XIcon } from "@/ui/icons"
 import { cn } from "@/ui/lib/utils"
@@ -117,8 +118,13 @@ function MobileClipViewerBody(props: ClipViewerBodyProps & { row: ClipRow }) {
           data-orientation={isLandscape() ? "landscape" : "portrait"}
           class="group/viewer dark relative h-full touch-none overflow-hidden bg-black"
         >
-          {/* ---- Page track: neighbours wait above and below the clip ---- */}
-          <div ref={paging.trackRef} class="absolute inset-0">
+          {/* ---- Page track: neighbours wait above and below the clip ----
+              Kept on its own compositor layer: promoting it only once a drag
+              starts re-rasters the playing video, which shows as a flicker. */}
+          <div
+            ref={paging.trackRef}
+            class="absolute inset-0 will-change-transform"
+          >
             <Show when={props.prev}>
               {(row) => (
                 <NeighbourPage
@@ -146,7 +152,7 @@ function MobileClipViewerBody(props: ClipViewerBodyProps & { row: ClipRow }) {
                     chromeSize="compact"
                     class={cn(
                       // Letterboxing inside the frame is black, as on desktop.
-                      "bg-black data-[fullscreen=true]:rounded-none",
+                      "bg-black shadow-[0_24px_70px_-30px_rgba(0,0,0,0.9)] data-[fullscreen=true]:rounded-none",
                       // Portrait fills the full width, so the player sits
                       // flush against the screen edges; rounded corners would
                       // float off them. Only round when landscape centers it
@@ -288,10 +294,14 @@ function ClipPage(props: {
 }) {
   return (
     <div
-      class={cn("absolute inset-0 flex flex-col", props.class)}
+      class={cn(
+        "absolute inset-0 isolate flex flex-col overflow-hidden",
+        props.class,
+      )}
       inert={props.inert}
       aria-hidden={props.inert ? "true" : undefined}
     >
+      <ClipPageBackdrop row={props.row} />
       <div class="[container-type:size] flex min-h-0 flex-1 items-center justify-center">
         {props.media}
       </div>
@@ -302,12 +312,43 @@ function ClipPage(props: {
   )
 }
 
+/**
+ * A blurred wash of the clip's own still behind its page, as in the desktop
+ * viewer, in place of a flat black screen. It belongs to the page, so it
+ * slides with it. The shade keeps the details below the media readable.
+ */
+function ClipPageBackdrop(props: { row: ClipRow }) {
+  return (
+    <div
+      aria-hidden="true"
+      class="pointer-events-none absolute inset-0 -z-10 overflow-hidden bg-black"
+    >
+      <Show when={clipThumbnail(props.row, 320)}>
+        {(src) => (
+          <img
+            src={src()}
+            alt=""
+            decoding="async"
+            class="absolute inset-0 size-full scale-125 object-cover opacity-70 blur-3xl saturate-150"
+          />
+        )}
+      </Show>
+      {/* Both edges end in black, so two pages meet without a seam while a
+          swipe has them on screen together. */}
+      <div class="absolute inset-0 bg-[linear-gradient(to_bottom,black_0%,transparent_14%,transparent_55%,rgb(0_0_0/0.7)_86%,black_100%)]" />
+    </div>
+  )
+}
+
 /** A neighbouring clip's poster and details, shown while a swipe pulls it in. */
 function NeighbourPage(props: {
   row: ClipRow
   isLandscape: boolean
   class: string
 }) {
+  // Recorded as loaded, so the player that takes this page over shows the
+  // same still at once instead of fading it in from its placeholder.
+  const thumbnail = useImageLoaded(() => clipThumbnail(props.row))
   const frameStyle = (): JSX.CSSProperties => {
     const ratio = clipPageAspectRatio(props.row)
     return {
@@ -327,9 +368,10 @@ function NeighbourPage(props: {
           when={clipThumbnail(props.row)}
           fallback={<div class="bg-black" style={frameStyle()} />}
         >
-          {(thumbnail) => (
+          {(src) => (
             <img
-              src={thumbnail()}
+              ref={thumbnail.ref}
+              src={src()}
               alt=""
               class={cn(
                 "bg-black object-contain",
@@ -337,6 +379,7 @@ function NeighbourPage(props: {
               )}
               style={frameStyle()}
               decoding="async"
+              onLoad={thumbnail.markLoaded}
             />
           )}
         </Show>
