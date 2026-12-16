@@ -43,16 +43,16 @@ export function PermissionChecklist(props: {
   )
 
   return (
-    <div class={cn("flex flex-col gap-3", props.class)}>
+    <div class={cn("flex flex-col gap-4", props.class)}>
       <For each={sections()}>
         {(section) => (
           <fieldset class="border-border bg-surface overflow-hidden rounded-lg border">
             <legend class="sr-only">{t(section.label)}</legend>
-            <div
-              aria-hidden="true"
-              class="border-border bg-surface-sunken flex flex-wrap items-baseline gap-x-2 border-b px-3 py-1.5"
-            >
-              <span class="text-foreground-muted text-xs font-semibold">
+            <div class="border-border bg-foreground/5 flex flex-col gap-1 border-b px-3 py-2.5">
+              <span
+                aria-hidden="true"
+                class="text-foreground text-md font-semibold tracking-[var(--tracking-tight)]"
+              >
                 {t(section.label)}
               </span>
               <Show when={section.id === "admin"}>
