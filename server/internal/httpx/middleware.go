@@ -251,11 +251,7 @@ func CORS(trustedOrigins []string, next http.Handler) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		header := w.Header()
-		if vary := header["Vary"]; len(vary) == 0 {
-			header["Vary"] = varyOrigin
-		} else {
-			header["Vary"] = append(vary, "Origin")
-		}
+		AddVary(header, "Origin")
 		origin := r.Header.Get("Origin")
 		if origin == "" {
 			next.ServeHTTP(w, r)
@@ -270,7 +266,7 @@ func CORS(trustedOrigins []string, next http.Handler) http.Handler {
 				header.Set("Access-Control-Allow-Methods", "GET,HEAD,PUT,POST,DELETE,PATCH")
 				if requested := r.Header.Get("Access-Control-Request-Headers"); requested != "" {
 					header.Set("Access-Control-Allow-Headers", requested)
-					header.Add("Vary", "Access-Control-Request-Headers")
+					AddVary(header, "Access-Control-Request-Headers")
 				}
 			}
 			w.WriteHeader(http.StatusNoContent)
@@ -327,11 +323,7 @@ var secureHeaders = [...]struct {
 	{"Content-Security-Policy", headerValue(BaseCSP)},
 	{"Referrer-Policy", headerValue("same-origin")},
 	{"X-Content-Type-Options", headerValue("nosniff")},
-	{"X-Dns-Prefetch-Control", headerValue("off")},
-	{"X-Download-Options", headerValue("noopen")},
 	{"X-Frame-Options", headerValue("SAMEORIGIN")},
-	{"X-Permitted-Cross-Domain-Policies", headerValue("none")},
-	{"X-Xss-Protection", headerValue("0")},
 }
 
 // headerValue is a shared, immutable header value: assign it into a header
@@ -394,12 +386,63 @@ func PrivateByDefault(next http.Handler) http.Handler {
 	})
 }
 
+var privateNoStore = headerValue("private, no-store")
+
+// Vary lines every response path builds, shared instead of concatenated per
+// request. AddVary replaces the slice and never writes through it.
 var (
-	privateNoStore   = headerValue("private, no-store")
-	varyCookie       = headerValue("Cookie")
-	varyOrigin       = headerValue("Origin")
-	varyOriginCookie = []string{"Origin", "Cookie"}[:2:2]
+	varyOrigin               = headerValue("Origin")
+	varyOriginCookie         = headerValue("Origin, Cookie")
+	varyOriginEncoding       = headerValue("Origin, Accept-Encoding")
+	varyOriginEncodingCookie = headerValue("Origin, Accept-Encoding, Cookie")
 )
+
+// AddVary adds token to the response's Vary header, keeping it one line with
+// every token once (compared case-insensitively). Lines another writer added
+// are merged into it.
+func AddVary(header http.Header, token string) {
+	vary := header["Vary"]
+	switch len(vary) {
+	case 0:
+		if token == "Origin" {
+			header["Vary"] = varyOrigin
+		} else {
+			header["Vary"] = headerValue(token)
+		}
+		return
+	case 1:
+	default:
+		vary = headerValue(strings.Join(vary, ", "))
+	}
+	line := vary[0]
+	if hasToken(line, token) {
+		header["Vary"] = vary
+		return
+	}
+	header["Vary"] = varyLine(line, token)
+}
+
+func varyLine(line, token string) []string {
+	switch {
+	case line == "Origin" && token == "Cookie":
+		return varyOriginCookie
+	case line == "Origin" && token == "Accept-Encoding":
+		return varyOriginEncoding
+	case line == "Origin, Accept-Encoding" && token == "Cookie":
+		return varyOriginEncodingCookie
+	}
+	return headerValue(line + ", " + token)
+}
+
+func hasToken(line, token string) bool {
+	for existing := range strings.SplitSeq(line, ",") {
+		existing = strings.TrimSpace(existing)
+		if existing == "*" || strings.EqualFold(existing, token) {
+			return true
+		}
+	}
+	return false
+}
 
 type cacheDefaultWriter struct {
 	http.ResponseWriter
@@ -414,16 +457,7 @@ func (w *cacheDefaultWriter) apply() {
 	header := w.Header()
 	if len(header["Cache-Control"]) == 0 || header["Cache-Control"][0] == "" {
 		header["Cache-Control"] = privateNoStore
-		switch vary := header["Vary"]; {
-		case len(vary) == 0:
-			header["Vary"] = varyCookie
-		case len(vary) == 1 && &vary[0] == &varyOrigin[0]:
-			// CORS's shared value: swap in the shared pair rather than
-			// copy it on every API response.
-			header["Vary"] = varyOriginCookie
-		default:
-			header["Vary"] = append(vary, "Cookie")
-		}
+		AddVary(header, "Cookie")
 	}
 }
 

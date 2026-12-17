@@ -67,8 +67,8 @@ the API under `/api/v1/assets/users/...` and `/api/v1/assets/games/...`).
 
 - **Precompressed variants.** For paths ending in `.css`, `.js`, `.json`,
   `.svg`, `.txt` or `.webmanifest`:
-  - Always add `Vary: Accept-Encoding`, appended to any existing `Vary`,
-    even when the uncompressed file is sent.
+  - Always add `Accept-Encoding` to `Vary` (section 7), even when the
+    uncompressed file is sent.
   - Parse `Accept-Encoding` as a comma list. Each entry is lower-cased and
     split at `;`. An entry with `q=0` is refused; any other `q` counts as
     accepted, and q-values do not rank. `*` is not expanded.
@@ -311,6 +311,12 @@ static files, media, `/health`, errors and 404s:
   Every response carries `Vary: Origin`, whether or not the request has an
   `Origin` header: public media is cacheable, so a shared cache must not
   reuse a response made without `Origin` for a trusted cross-origin request.
+- `Vary` is a single header line listing each token once, in the order
+  added: `Origin` always, `Access-Control-Request-Headers` on a preflight
+  that echoes it, `Accept-Encoding` on precompressible files and on
+  responses the server may gzip, and `Cookie` on API responses that fall
+  back to `Cache-Control: private, no-store` (for example
+  `Vary: Origin, Accept-Encoding, Cookie`).
 - Client deadlines: a request body on an operation with the default 1 MiB
   limit must arrive within 60 s of the request headers. Upload bodies (part
   uploads, image uploads) must keep making progress: at least 256 KiB every
@@ -322,18 +328,17 @@ static files, media, `/health`, errors and 404s:
   must be written within 10 minutes.
 - Security headers:
 
-  | Header                              | Value         |
-  | ----------------------------------- | ------------- |
-  | `Content-Security-Policy`           | see below     |
-  | `Referrer-Policy`                   | `same-origin` |
-  | `X-Content-Type-Options`            | `nosniff`     |
-  | `X-DNS-Prefetch-Control`            | `off`         |
-  | `X-Download-Options`                | `noopen`      |
-  | `X-Frame-Options`                   | `SAMEORIGIN`  |
-  | `X-Permitted-Cross-Domain-Policies` | `none`        |
-  | `X-XSS-Protection`                  | `0`           |
+  | Header                    | Value         |
+  | ------------------------- | ------------- |
+  | `Content-Security-Policy` | see below     |
+  | `Referrer-Policy`         | `same-origin` |
+  | `X-Content-Type-Options`  | `nosniff`     |
+  | `X-Frame-Options`         | `SAMEORIGIN`  |
 
-  `X-Powered-By` is not sent. Deliberately absent:
+  `X-Powered-By` is not sent. Deliberately absent, because no browser the
+  app supports acts on them: `X-XSS-Protection`, `X-Download-Options`,
+  `X-DNS-Prefetch-Control`, `X-Permitted-Cross-Domain-Policies`. Also
+  absent:
   `Strict-Transport-Security` (the reverse proxy's job),
   `Cross-Origin-Opener-Policy` (OAuth popups), `Cross-Origin-Resource-Policy`
   (cross-origin media embeds), `Origin-Agent-Cluster`,

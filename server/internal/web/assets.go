@@ -245,7 +245,7 @@ func serveFile(w http.ResponseWriter, r *http.Request, f *file) error {
 	if f.precompressible {
 		// Caches must key on Accept-Encoding even when this client gets the
 		// identity file, since the next one may get a variant.
-		header.Add("Vary", "Accept-Encoding")
+		httpx.AddVary(header, "Accept-Encoding")
 	}
 	header["Content-Type"] = f.contentType
 	header["Content-Length"] = v.contentLength

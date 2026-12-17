@@ -161,7 +161,7 @@ func newFixture(t testing.TB) *fixture {
 
 func varyOrigin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Add("Vary", "Origin")
+		httpx.AddVary(w.Header(), "Origin")
 		next.ServeHTTP(w, r)
 	})
 }
@@ -249,7 +249,7 @@ func TestEncodingNegotiation(t *testing.T) {
 		if got := r.header.Get("Content-Length"); got != fmt.Sprint(len(tc.body)) {
 			t.Errorf("%s: Content-Length %s, want %d", label, got, len(tc.body))
 		}
-		if got := r.header.Values("Vary"); strings.Join(got, ",") != "Origin,Accept-Encoding" {
+		if got := r.header.Values("Vary"); strings.Join(got, "|") != "Origin, Accept-Encoding" {
 			t.Errorf("%s: Vary %q", label, got)
 		}
 		// The content type is the requested file's, not the variant's.
@@ -259,10 +259,10 @@ func TestEncodingNegotiation(t *testing.T) {
 	}
 
 	// Precompressible without variants still varies; other types do not.
-	if got := f.do(t, "GET", "/assets/notes.txt", "Accept-Encoding", "br").header.Values("Vary"); strings.Join(got, ",") != "Origin,Accept-Encoding" {
+	if got := f.do(t, "GET", "/assets/notes.txt", "Accept-Encoding", "br").header.Values("Vary"); strings.Join(got, "|") != "Origin, Accept-Encoding" {
 		t.Errorf("notes.txt Vary %q", got)
 	}
-	if got := f.do(t, "GET", "/assets/img.png", "Accept-Encoding", "br").header.Values("Vary"); strings.Join(got, ",") != "Origin" {
+	if got := f.do(t, "GET", "/assets/img.png", "Accept-Encoding", "br").header.Values("Vary"); strings.Join(got, "|") != "Origin" {
 		t.Errorf("img.png Vary %q", got)
 	}
 
@@ -377,7 +377,7 @@ func TestStaticFiles(t *testing.T) {
 		t.Errorf("conditional/range: got %d %q", r.status, r.body)
 	}
 
-	if got := f.do(t, "GET", "/robots.txt").header.Values("Vary"); strings.Join(got, ",") != "Origin,Accept-Encoding" {
+	if got := f.do(t, "GET", "/robots.txt").header.Values("Vary"); strings.Join(got, "|") != "Origin, Accept-Encoding" {
 		t.Errorf("robots.txt Vary %q", got)
 	}
 	assertNotFound(t, "missing apple-touch-icon", f.do(t, "GET", "/apple-touch-icon.png"))

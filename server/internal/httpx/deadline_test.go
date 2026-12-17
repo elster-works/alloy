@@ -491,9 +491,9 @@ func TestVaryOrigin(t *testing.T) {
 		{"/api/v1/public", "", "Origin", false},
 		{"/api/v1/public", "https://trusted.example", "Origin", true},
 		{"/api/v1/public", "https://evil.example", "Origin", false},
-		{"/api/v1/private", "", "Origin,Cookie", false},
-		{"/api/v1/private", "https://trusted.example", "Origin,Cookie", true},
-		{"/api/v1/missing", "", "Origin,Cookie", false},
+		{"/api/v1/private", "", "Origin, Cookie", false},
+		{"/api/v1/private", "https://trusted.example", "Origin, Cookie", true},
+		{"/api/v1/missing", "", "Origin, Cookie", false},
 		{"/app/page", "", "Origin", false},
 		{"/app/page", "https://trusted.example", "Origin", true},
 	}
@@ -505,7 +505,7 @@ func TestVaryOrigin(t *testing.T) {
 		}
 		handler.ServeHTTP(rec, req)
 		h := rec.Header()
-		if got := strings.Join(h.Values("Vary"), ","); got != tc.vary {
+		if got := strings.Join(h.Values("Vary"), "|"); got != tc.vary {
 			t.Errorf("%s origin %q: Vary %q, want %q", tc.path, tc.origin, got, tc.vary)
 		}
 		allowOrigin, allowCreds := h.Get("Access-Control-Allow-Origin"), h.Get("Access-Control-Allow-Credentials")
@@ -520,7 +520,7 @@ func TestVaryOrigin(t *testing.T) {
 	first.Header().Add("Vary", "Accept-Encoding")
 	second := httptest.NewRecorder()
 	handler.ServeHTTP(second, httptest.NewRequest("GET", "/api/v1/private", nil))
-	if got := strings.Join(second.Header().Values("Vary"), ","); got != "Origin,Cookie" {
+	if got := strings.Join(second.Header().Values("Vary"), "|"); got != "Origin, Cookie" {
 		t.Errorf("Vary leaked between responses: %q", got)
 	}
 }

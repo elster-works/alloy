@@ -97,17 +97,6 @@ func responseAcceptsGzip(w http.ResponseWriter) bool {
 	return false
 }
 
-func appendVaryAcceptEncoding(header http.Header) {
-	for _, existing := range header["Vary"] {
-		for token := range strings.SplitSeq(existing, ",") {
-			if strings.EqualFold(strings.TrimSpace(token), "Accept-Encoding") {
-				return
-			}
-		}
-	}
-	header.Add("Vary", "Accept-Encoding")
-}
-
 // writeBody writes body with Content-Type and Content-Length, gzip-compressing
 // into a pooled buffer when the body is at least gzipMinBytes, the client
 // accepts gzip, and Content-Encoding is unset. Compression happens before
@@ -117,7 +106,7 @@ func writeBody(w http.ResponseWriter, status int, contentType []string, body []b
 	header := w.Header()
 	header["Content-Type"] = contentType
 	if allowGzip && len(body) >= gzipMinBytes && len(header["Content-Encoding"]) == 0 {
-		appendVaryAcceptEncoding(header)
+		AddVary(header, "Accept-Encoding")
 		buf := gzipBufferPool.Get().(*bytes.Buffer)
 		buf.Reset()
 		gw := gzipWriterPool.Get().(*gzip.Writer)
