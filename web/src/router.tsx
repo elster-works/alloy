@@ -84,14 +84,17 @@ function preloadPage(load: RoutePreloadFunc<void>): RoutePreloadFunc<void> {
   }
 }
 
+const AppLayout = page(() => import("./routes/(app)/_app"))
+const HomePage = page(() => import("./routes/(app)/_app.index"))
+
 const routes = defineRoutes([
   {
-    component: page(() => import("./routes/(app)/_app")),
+    component: AppLayout,
     info: { guard: browseGate },
     children: [
       {
         path: "/",
-        component: page(() => import("./routes/(app)/_app.index")),
+        component: HomePage,
         preload: preloadPage(({ location }) =>
           preloadHomeFeed(location.search, "video"),
         ),
@@ -283,6 +286,22 @@ const routes = defineRoutes([
     component: page(() => import("./routes/(app)/_app.not-found")),
   },
 ])
+
+/** First path segments under the `(app)` layout ("" is the home feed). */
+const appSections = new Set(
+  routes[0].children.map((child) => child.path.split("/")[1]),
+)
+
+/**
+ * Starts downloading the code of the layout and page that `pathname` opens
+ * on. `main.tsx` calls it before it waits for the session, so the chunks
+ * arrive alongside that read instead of after it.
+ */
+export function preloadRouteCode(pathname: string): void {
+  if (!appSections.has(pathname.split("/")[1] ?? "")) return
+  void AppLayout.preload().catch(() => undefined)
+  if (pathname === "/") void HomePage.preload().catch(() => undefined)
+}
 
 export const Router = createRouter({
   routes,
