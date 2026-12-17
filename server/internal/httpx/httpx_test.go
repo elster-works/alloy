@@ -347,4 +347,26 @@ func TestIfNoneMatch(t *testing.T) {
 			}
 		}
 	}
+
+	// Several field lines are one list, so an asterisk on a line of its own
+	// is no wildcard there, while the tags still match.
+	for _, tc := range []struct {
+		lines []string
+		want  bool
+	}{
+		{[]string{"*", `"other"`}, false},
+		{[]string{`"other"`, "*"}, false},
+		{[]string{"*", "*"}, false},
+		{[]string{"*", `"v1"`}, true},
+		{[]string{`"other"`, `W/"v1"`}, true},
+	} {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Header["If-None-Match"] = tc.lines
+		if got := IfNoneMatch(r, `"v1"`); got != tc.want {
+			t.Errorf("If-None-Match lines %q: %v", tc.lines, got)
+		}
+		if IfNoneMatchAny(r) {
+			t.Errorf("If-None-Match lines %q read as a wildcard", tc.lines)
+		}
+	}
 }

@@ -90,15 +90,11 @@ func IfNoneMatch(r *http.Request, etag string) bool {
 }
 
 // IfNoneMatchAny reports whether r sends If-None-Match: *, which matches
-// whatever representation the client holds. The asterisk is the whole field
-// value; inside a list it means nothing.
+// whatever representation the client holds. The asterisk is the whole
+// field: in a list it means nothing, and several field lines are a list.
 func IfNoneMatchAny(r *http.Request) bool {
-	for _, value := range r.Header["If-None-Match"] {
-		if strings.TrimSpace(value) == "*" {
-			return true
-		}
-	}
-	return false
+	values := r.Header["If-None-Match"]
+	return len(values) == 1 && strings.TrimSpace(values[0]) == "*"
 }
 
 // OKWithETag sets ETag and answers 304 Not Modified when If-None-Match matches,
