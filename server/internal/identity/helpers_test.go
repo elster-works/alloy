@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,6 +27,8 @@ type fixture struct {
 	// avatars records SyncAvatar calls.
 	avatarsMu sync.Mutex
 	avatars   []string
+	// disabledChanges counts OnDisabledChange calls.
+	disabledChanges atomic.Int32
 }
 
 // newFixture builds a service on a fresh database: setup complete,
@@ -52,6 +55,7 @@ func newFixture(t *testing.T) *fixture {
 			defer f.avatarsMu.Unlock()
 			f.avatars = append(f.avatars, userID+" "+avatarURL)
 		},
+		OnDisabledChange: func() { f.disabledChanges.Add(1) },
 	})
 	return f
 }

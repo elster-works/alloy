@@ -189,6 +189,8 @@ func (a *App) build(ctx context.Context) error {
 		Production:          e.Production,
 		SetupToken:          e.SetupToken,
 		WakeChallengeExpiry: a.challengeExpiry.Wake,
+		// The clip counts leave out disabled authors.
+		OnDisabledChange: a.Games.InvalidateClipCounts,
 		// The account service is built later (it needs identity); by the
 		// time anyone signs in it exists.
 		SyncAvatar: func(ctx context.Context, userID, avatarURL string) {

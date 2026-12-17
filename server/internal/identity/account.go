@@ -126,6 +126,14 @@ func (s *Service) InvalidateUserSessions(userID string) {
 	}
 }
 
+// disabledChanged reports a committed change of an account's disabled
+// state (Options.OnDisabledChange).
+func (s *Service) disabledChanged() {
+	if s.onDisabled != nil {
+		s.onDisabled()
+	}
+}
+
 func (s *Service) disable(ctx context.Context, userID string, source DisableSource, deleting bool) (disabledAt time.Time, found bool, err error) {
 	err = s.adminAccessTx(ctx, func(tx pgx.Tx) error {
 		row, err := lockAccountState(ctx, tx, userID)
@@ -156,6 +164,7 @@ func (s *Service) disable(ctx context.Context, userID string, source DisableSour
 	})
 	if err == nil && found {
 		s.InvalidateUserSessions(userID)
+		s.disabledChanged()
 	}
 	return disabledAt, found, err
 }
@@ -309,6 +318,9 @@ func (s *Service) UpdateUserAsAdmin(ctx context.Context, userID string, patch Ad
 		return found, err
 	}
 	s.InvalidateUserSessions(userID)
+	if activating || disabling {
+		s.disabledChanged()
+	}
 	// A disabled account must not keep live sessions.
 	if disabling {
 		return true, auth.DeleteAllForUser(ctx, s.pool, userID)
@@ -358,6 +370,7 @@ func (s *Service) ReactivateSelf(ctx context.Context, userID string) (Reactivati
 	})
 	if err == nil && result == Reactivated {
 		s.InvalidateUserSessions(userID)
+		s.disabledChanged()
 	}
 	return result, err
 }

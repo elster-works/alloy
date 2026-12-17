@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/zekurio/alloy/server/internal/config"
+	"github.com/zekurio/alloy/server/internal/httpx"
 	"github.com/zekurio/alloy/server/internal/identity/identitytest"
 	"github.com/zekurio/alloy/server/internal/testutil"
 )
@@ -233,4 +234,60 @@ func TestBeginDeletionRevokesSessionsAtomically(t *testing.T) {
 		t.Fatalf("begin deletion: %v", err)
 	}
 	check(true, 0)
+}
+
+// TestDisabledChangeIsReported checks that every commit that disables or
+// reactivates an account reports it (the server drops its clip counts then),
+// and that a change of something else, or a refused one, does not.
+func TestDisabledChangeIsReported(t *testing.T) {
+	f := newFixture(t)
+	user := f.user(testutil.UserOptions{})
+	status := func(s string) AdminUserPatch { return AdminUserPatch{Status: &s} }
+	for _, step := range []struct {
+		name string
+		run  func() error
+		want int32
+	}{
+		{"self-disable", func() error {
+			_, err := f.svc.DisableSelf(f.ctx, user.ID)
+			return err
+		}, 1},
+		{"self-reactivate", func() error {
+			_, err := f.svc.ReactivateSelf(f.ctx, user.ID)
+			return err
+		}, 1},
+		{"quota", func() error {
+			_, err := f.svc.UpdateUserAsAdmin(f.ctx, user.ID, AdminUserPatch{
+				StorageQuotaBytes: httpx.Optional[int64]{Set: true, Value: 1 << 30},
+			})
+			return err
+		}, 0},
+		{"suspend", func() error {
+			_, err := f.svc.UpdateUserAsAdmin(f.ctx, user.ID, status(StatusDisabled))
+			return err
+		}, 1},
+		{"self-reactivate while suspended", func() error {
+			result, err := f.svc.ReactivateSelf(f.ctx, user.ID)
+			if err == nil && result != ReactivationSuspended {
+				t.Errorf("reactivating a suspended account: result %d", result)
+			}
+			return err
+		}, 0},
+		{"activate", func() error {
+			_, err := f.svc.UpdateUserAsAdmin(f.ctx, user.ID, status(StatusActive))
+			return err
+		}, 1},
+		{"begin deletion", func() error {
+			_, err := f.svc.BeginDeletion(f.ctx, user.ID, DisabledBySelf)
+			return err
+		}, 1},
+	} {
+		before := f.disabledChanges.Load()
+		if err := step.run(); err != nil {
+			t.Fatalf("%s: %v", step.name, err)
+		}
+		if got := f.disabledChanges.Load() - before; got != step.want {
+			t.Errorf("%s reported %d changes, want %d", step.name, got, step.want)
+		}
+	}
 }
