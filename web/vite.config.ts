@@ -19,7 +19,7 @@ const PRECOMPRESS_MIN_BYTES = 1024
 const brotli = promisify(brotliCompress)
 const gzipAsync = promisify(gzip)
 
-const PRIMARY_FONT_ASSET = /^assets\/mona-sans-latin-standard-normal-.*\.woff2$/
+const PRIMARY_FONT_ASSET = /^assets\/mona-sans-latin-wght-normal-.*\.woff2$/
 
 /**
  * Preloads the primary Latin UI font so the browser fetches it in parallel
