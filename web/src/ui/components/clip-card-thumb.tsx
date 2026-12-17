@@ -273,8 +273,11 @@ export function ClipCardThumb(props: ClipCardThumbProps) {
         </Show>
       }
     >
+      {/* A plain click runs `onClick`, so hover and focus don't preload the
+          link's route; `onIntent` warms what the click needs instead. */}
       <a
         href={props.href}
+        preload="false"
         onClick={(event) => {
           if (!isPlainPrimaryClick(event)) return
           event.preventDefault()

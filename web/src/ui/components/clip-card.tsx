@@ -401,6 +401,8 @@ function ClipCardTitleButton(props: {
         {(href) => (
           <a
             href={href()}
+            // As on the thumbnail: `onIntent` warms, not the link's route.
+            preload="false"
             aria-label={props.label ?? props.title}
             class={TITLE_BUTTON_CLASS}
             onClick={(event) => {

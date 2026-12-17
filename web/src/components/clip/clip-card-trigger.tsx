@@ -12,6 +12,7 @@ import { UNCATEGORISED_GAME_SLUG } from "@/lib/contracts"
 import { ClipCard } from "@/ui/components/clip-card"
 
 import { setActiveClipList, useClipList } from "./clip-list-context"
+import { loadClipViewer } from "./load-clip-viewer"
 
 export type ClipCardHiddenField = "author" | "game"
 
@@ -47,6 +48,8 @@ export function ClipCardTrigger(props: ClipCardTriggerProps) {
 
   const preloadClip = () => {
     warmClipDetailCache(props.row)
+    // The chunk is cached after the first load; a failure surfaces on open.
+    loadClipViewer().catch(() => undefined)
   }
 
   const handleThumbnailClick = () => {
