@@ -1,12 +1,20 @@
 import { useMatch, type RouteProps } from "@solidjs/router"
 import type { JSX } from "@solidjs/web"
-import { createEffect, createMemo, Errored, Loading, Show } from "solid-js"
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  Errored,
+  Loading,
+  Show,
+} from "solid-js"
 
 import { RouteNotFoundState } from "@/components/feedback/route-state"
 import { GameDetailPageInner } from "@/components/routes/game-detail/game-detail-page-inner"
 import { LoadErrorState } from "@/components/routes/load-error"
 import { t } from "@/i18n"
 import { GAME_BANNER_HEIGHT_CLASS } from "@/lib/banner-layout"
+import { GamePageRevealContext } from "@/lib/game-page-reveal"
 import { parseGameSearch } from "@/lib/game-search"
 import { isHttpNotFound } from "@/lib/http-not-found"
 import { useRouteSearch } from "@/lib/route-search"
@@ -21,16 +29,23 @@ import { cn } from "@/ui/lib/utils"
  *
  * Opened at a clip's permalink (a shared link), the page waits under the
  * modal: the viewer covers it, so its reads, grid and thumbnails start only
- * when the viewer closes onto the game's address. Once shown, the page stays.
+ * when the viewer closes. Once shown, a game's page stays; the route is
+ * reused for another game, whose page waits again.
  */
 export default function GameDetailPage(props: RouteProps<"/games/:gameId">) {
   const search = useRouteSearch(parseGameSearch)
   const onClip = useMatch(() => "/games/:gameId/clips/:clipId")
-  const pageShown = createMemo<boolean>((shown) => shown === true || !onClip())
+  // The game whose viewer closed while the address stayed on its clip.
+  const [revealed, setRevealed] = createSignal<string | null>(null)
+  // The game whose page shows, or null while it waits under the viewer.
+  const shownGame = createMemo<string | null>((shown) => {
+    const game = props.params.gameId
+    return !onClip() || shown === game || revealed() === game ? game : null
+  })
 
   return (
     <>
-      <Show when={pageShown()} fallback={<AppMain />}>
+      <Show when={shownGame() !== null} fallback={<AppMain />}>
         <Errored fallback={gameFailure(() => props.params.gameId)}>
           <Loading fallback={<GameLoading />}>
             <GameDetailPageInner
@@ -40,7 +55,9 @@ export default function GameDetailPage(props: RouteProps<"/games/:gameId">) {
           </Loading>
         </Errored>
       </Show>
-      {props.children}
+      <GamePageRevealContext value={() => setRevealed(props.params.gameId)}>
+        {props.children}
+      </GamePageRevealContext>
     </>
   )
 }
