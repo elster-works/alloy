@@ -56,11 +56,7 @@ export function FilterChipRail(props: FilterChipRailProps) {
             </>
           )
           return (
-            <div
-              role="group"
-              aria-roledescription="slide"
-              class="relative min-w-0 shrink-0 grow-0 basis-auto pl-2"
-            >
+            <div class="relative min-w-0 shrink-0 grow-0 basis-auto pl-2">
               <Show
                 when={props.href}
                 fallback={
@@ -230,12 +226,19 @@ function ChipScroller(props: { children: JSX.Element; class?: string }) {
     reveal(item)
   }
 
+  // Tab scrolls a chip only as far as the row's edge, under the fade. Once
+  // the browser has scrolled, bring it clear. Pointer focus is left alone:
+  // moving a chip under a press would lose the click.
+  const onFocusIn = (event: FocusEvent) => {
+    const target = event.target
+    if (!content || !(target instanceof Element)) return
+    if (!target.matches(":focus-visible")) return
+    const item = [...content.children].find((child) => child.contains(target))
+    if (item) requestAnimationFrame(() => reveal(item))
+  }
+
   return (
-    <div
-      role="region"
-      aria-roledescription="carousel"
-      class={cn("group relative", props.class)}
-    >
+    <div class={cn("group relative", props.class)}>
       <div
         ref={viewport}
         class={cn(
@@ -244,14 +247,9 @@ function ChipScroller(props: { children: JSX.Element; class?: string }) {
           edgeFadeClass(edges().previous, edges().next),
         )}
         onKeyDown={onKeyDown}
+        onFocusIn={onFocusIn}
       >
-        <div
-          ref={content}
-          id={contentId}
-          aria-live="polite"
-          aria-atomic="false"
-          class="-ml-2 flex w-max"
-        >
+        <div ref={content} id={contentId} class="-ml-2 flex w-max">
           {props.children}
         </div>
       </div>
