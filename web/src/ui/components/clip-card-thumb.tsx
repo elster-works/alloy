@@ -12,7 +12,43 @@ import {
 } from "@/ui/lib/media-frame"
 import { cn } from "@/ui/lib/utils"
 
-const HOVER_PREVIEW_DELAY_MS = 250
+const HOVER_PREVIEW_DELAY_MS = 500
+/** A preview stops after this much playback and gives its stream back. */
+const HOVER_PREVIEW_MAX_MS = 6000
+/** Pointer events this soon after a scroll come from the page moving. */
+const SCROLL_SETTLE_MS = 150
+
+let lastScrollAt = 0
+let scrollWatched = false
+
+/** Watches scrolling anywhere on the page, from the first hovered card on. */
+function watchScroll(): void {
+  if (scrollWatched) return
+  scrollWatched = true
+  window.addEventListener(
+    "scroll",
+    () => {
+      lastScrollAt = performance.now()
+    },
+    { capture: true, passive: true },
+  )
+}
+
+function scrolledRecently(): boolean {
+  return performance.now() - lastScrollAt < SCROLL_SETTLE_MS
+}
+
+/** The visitor asked browsers to save data (Network Information API). */
+function prefersSavingData(): boolean {
+  if (!("connection" in navigator)) return false
+  const connection = navigator.connection
+  return (
+    typeof connection === "object" &&
+    connection !== null &&
+    "saveData" in connection &&
+    connection.saveData === true
+  )
+}
 
 interface ClipCardThumbProps {
   /** Fills the frame's letterbox bands with a blurred copy of the still. */
@@ -47,6 +83,9 @@ interface ClipCardThumbProps {
 
 export function ClipCardThumb(props: ClipCardThumbProps) {
   let timer: number | undefined
+  // Where the pointer entered; a scroll that slides the card under a still
+  // cursor enters and moves without changing it.
+  let enteredAt: { x: number; y: number } | null = null
   const [dwelled, setDwelled] = createSignal(false)
   const [previewing, setPreviewing] = createSignal(false)
   const [failedThumbnails, setFailedThumbnails] = createSignal<
@@ -69,7 +108,25 @@ export function ClipCardThumb(props: ClipCardThumbProps) {
 
   const cancelPreview = () => {
     window.clearTimeout(timer)
+    timer = undefined
+    enteredAt = null
     setDwelled(false)
+  }
+
+  // Arms the dwell on the first real pointer movement over the card. When
+  // the page scrolled during the dwell, a later movement re-arms it.
+  const armPreview = (event: PointerEvent) => {
+    if (timer !== undefined || dwelled() || !enteredAt) return
+    if (event.clientX === enteredAt.x && event.clientY === enteredAt.y) return
+    if (scrolledRecently()) return
+    timer = window.setTimeout(() => {
+      timer = undefined
+      if (scrolledRecently()) {
+        enteredAt = { x: event.clientX, y: event.clientY }
+        return
+      }
+      setDwelled(true)
+    }, HOVER_PREVIEW_DELAY_MS)
   }
 
   // Mount only after a sustained hover. Each source gets one play request,
@@ -80,8 +137,20 @@ export function ClipCardThumb(props: ClipCardThumbProps) {
       const node = video
       if (!node) return
       let active = true
+      let stopTimer: number | undefined
+      const release = () => {
+        window.clearTimeout(stopTimer)
+        node.pause()
+        teardownVideoElement(node)
+        setPreviewing(false)
+      }
       const reveal = () => {
-        if (active && !node.paused) setPreviewing(true)
+        if (!active || node.paused) return
+        setPreviewing(true)
+        // A short look is enough; the still comes back and the request ends.
+        stopTimer = window.setTimeout(() => {
+          if (active) release()
+        }, HOVER_PREVIEW_MAX_MS)
       }
       node.muted = true
       void node.play().then(
@@ -97,9 +166,7 @@ export function ClipCardThumb(props: ClipCardThumbProps) {
       )
       return () => {
         active = false
-        node.pause()
-        teardownVideoElement(node)
-        setPreviewing(false)
+        release()
       }
     })
     return (
@@ -133,9 +200,12 @@ export function ClipCardThumb(props: ClipCardThumbProps) {
     onPointerEnter: (event: PointerEvent) => {
       intent()
       if (event.pointerType === "touch" || !props.streamUrl) return
-      window.clearTimeout(timer)
-      timer = window.setTimeout(() => setDwelled(true), HOVER_PREVIEW_DELAY_MS)
+      if (prefersSavingData()) return
+      watchScroll()
+      cancelPreview()
+      enteredAt = { x: event.clientX, y: event.clientY }
     },
+    onPointerMove: armPreview,
     onPointerDown: () => {
       setPointerActivated(true)
       intent()

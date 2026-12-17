@@ -2,7 +2,6 @@ import type { Clip, ClipPrivacy, GameRef } from "@/api/schema.gen"
 import { t } from "@/i18n"
 
 import {
-  clipSourceFileUrl,
   clipRenditionFileUrl,
   clipThumbnail,
   clipThumbnailSrcSet,
@@ -32,7 +31,7 @@ interface ClipCardData {
   thumbnailSrcSet?: string
   thumbnailBlurHash: string | null
   fallbackSeed: string | number
-  /** Stream URL used for the hover-to-play preview. */
+  /** Stream URL of the hover preview; empty when the clip has none. */
   streamUrl: string
   /** Stored privacy setting — whether the card surfaces it is up to the caller. */
   privacy: ClipPrivacy
@@ -52,10 +51,9 @@ export function clipAuthor(row: Clip): UserChipData {
 }
 
 /**
- * Hover previews are muted, small, and often several at once — the lowest
- * rendition tier this browser can decode is plenty and a large bandwidth win
- * over the full stream, which stays the fallback for clips without a playable
- * rendition.
+ * Hover previews are muted and small: the lowest rendition tier this browser
+ * can decode is plenty. A clip without a playable rendition gets no preview
+ * (an empty URL) rather than a download of its full source file.
  */
 function previewStreamUrl(row: Clip): string {
   if (row.mediaKind === "image") return ""
@@ -64,10 +62,7 @@ function previewStreamUrl(row: Clip): string {
   )
   const lowest =
     playable.findLast((rendition) => !rendition.hdr) ?? playable.at(-1)
-  if (!lowest) {
-    return clipSourceFileUrl(row.id, row.sourceVersion ?? undefined)
-  }
-  return clipRenditionFileUrl(row.id, lowest.name, lowest.version)
+  return lowest ? clipRenditionFileUrl(row.id, lowest.name, lowest.version) : ""
 }
 
 export function toClipCardData(row: Clip): ClipCardData {
