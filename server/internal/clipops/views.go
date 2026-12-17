@@ -78,7 +78,7 @@ select exists (select 1 from target), exists (select 1 from counted)`
 // Disabled accounts have anonymous access. Repeats by the same viewer
 // succeed without counting. A clip the viewer may not engage with is a 404.
 // A new view reaches the clip's view_count with the next flush of the view
-// batch, within ViewFlushInterval.
+// batch that succeeds, normally within ViewFlushInterval.
 func (s *Service) RecordView(ctx context.Context, clipID string, viewer Viewer) error {
 	var userID, activeID *string
 	isAdmin := false

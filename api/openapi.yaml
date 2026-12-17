@@ -3749,10 +3749,12 @@ paths:
         counting. Counts are applied in batches, so a new view can take a
         few seconds to show in `viewCount`.
 
-        `viewCount` is best effort. A server that stops before it wrote a
-        batch, or a database connection that breaks while a view is
-        recorded, loses those counts, and the views do not count again
-        later. A connection that breaks while a batch is written can add
+        `viewCount` is best effort. A view is recorded first and counted
+        with a later batch, and a recorded view never counts again. So its
+        count is lost when the server stops before writing the batch, when
+        the last write at shutdown fails, or when the database connection
+        breaks after the view was recorded and before the server learned
+        of it. A connection that breaks while a batch is written can add
         that batch twice.
 
         Like `getClip`, this works anonymously even while "require sign-in

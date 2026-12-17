@@ -9,8 +9,9 @@ import (
 	"time"
 )
 
-// ViewFlushInterval is how long a counted view may wait before it shows in
-// view_count. The API promises a few seconds (recordClipView in
+// ViewFlushInterval is how often the counted views are written, so how long
+// a view normally waits before it shows in view_count. A slow or failed
+// flush makes it wait longer. The API says a few seconds (recordClipView in
 // api/openapi.yaml).
 const ViewFlushInterval = 5 * time.Second
 
@@ -43,8 +44,8 @@ const viewFlushTimeout = 10 * time.Second
 // view commits, so an outage cannot grow it past the number of clips.
 //
 // Readers of view_count (the getClip ETag, the top and views sorts and
-// their keyset cursors) see it lag by up to one interval. None of them
-// needs the request's own view: the response to a view carries no count.
+// their keyset cursors) see it lag, normally by up to one interval. None of
+// them needs the request's own view: the response to a view carries no count.
 type viewCounts struct {
 	mu      sync.Mutex
 	pending map[string]int64
