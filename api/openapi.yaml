@@ -4433,7 +4433,7 @@ paths:
         Public. No session is needed, and the route is never browse-gated.
 
         Headers: `Content-Type: image/webp`,
-        `Cache-Control: public, max-age=86400, immutable`,
+        `Cache-Control: public, max-age=31536000, immutable`,
         `ETag: "<base64url of '<key>:<size>:<mtime in ms>'>"` and
         `Last-Modified`. A matching `If-None-Match` (weak comparison, `*`
         matches) answers `304`. No `Range` support. `HEAD` returns headers
