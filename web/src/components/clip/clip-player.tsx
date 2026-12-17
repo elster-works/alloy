@@ -1,12 +1,17 @@
-import { createEffect, createMemo, createSignal, merge, Show } from "solid-js"
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  Errored,
+  lazy,
+  Loading,
+  merge,
+  Show,
+} from "solid-js"
 
 import type { Clip, ClipRendition } from "@/api/schema.gen"
 import { mediaAspectRatio } from "@/components/clip-editor/media-stage"
-import { ImageZoomControls, useImageZoom } from "@/components/media/image-zoom"
-import {
-  encodeStageLabel,
-  QueueProgressBar,
-} from "@/components/upload/queue-progress"
+import { useImageZoom } from "@/components/media/image-zoom"
 import {
   resolvePlayback,
   type RenditionPlayback,
@@ -32,6 +37,15 @@ import { toast } from "@/ui/lib/toast"
 import { cn } from "@/ui/lib/utils"
 
 import type { useClipRetry } from "./use-clip-retry"
+
+// Hidden until the pointer is over a screenshot: a video never loads it.
+const ImageZoomControls = lazy(
+  () => import("@/components/media/image-zoom-controls"),
+  { export: "ImageZoomControls" },
+)
+const ClipEncodeStatus = lazy(() => import("./clip-encode-status"), {
+  export: "ClipEncodeStatus",
+})
 
 // Rendition names are resolution tiers ("1080p60"), so "source" never collides.
 const SOURCE_QUALITY_ID = "source"
@@ -184,11 +198,15 @@ function ScreenshotPlayer(props: ClipPlayerProps) {
                 : "group-hover/shot:pointer-events-auto"
             }
           >
-            <ImageZoomControls
-              zoom={view.zoom()}
-              onChange={view.changeZoom}
-              floating
-            />
+            <Errored fallback={null}>
+              <Loading fallback={null}>
+                <ImageZoomControls
+                  zoom={view.zoom()}
+                  onChange={view.changeZoom}
+                  floating
+                />
+              </Loading>
+            </Errored>
           </div>
         </div>
       </Show>
@@ -382,19 +400,13 @@ function ClipPlayback(
               <Show
                 when={media.status === "failed"}
                 fallback={
-                  <>
-                    <span class="text-sm font-medium text-white/90">
-                      {encodeStageLabel(media)}
-                      {media.encodeProgress > 0
-                        ? ` · ${media.encodeProgress}%`
-                        : ""}
-                    </span>
-                    <QueueProgressBar
-                      value={media.encodeProgress}
-                      indeterminate={media.encodeProgress <= 0}
-                      class="w-full"
-                    />
-                  </>
+                  // Without it the poster still shows; a failed load leaves
+                  // the player usable.
+                  <Errored fallback={null}>
+                    <Loading fallback={null}>
+                      <ClipEncodeStatus media={media} />
+                    </Loading>
+                  </Errored>
                 }
               >
                 <span class="text-sm text-white/85">

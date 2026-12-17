@@ -517,9 +517,14 @@ test("close a shared clip onto its game page, then step through history", async 
     visitor.evaluate((url) => window.open(url, "_blank", "noopener"), link),
   ])
   const dialog = shared.getByRole("dialog")
-  await expect(
-    dialog.getByRole("img", { name: "Screenshot", exact: true }),
-  ).toHaveJSProperty("naturalWidth", 96)
+  const screenshot = dialog.getByRole("img", {
+    name: "Screenshot",
+    exact: true,
+  })
+  await expect(screenshot).toHaveJSProperty("naturalWidth", 96)
+  // The zoom controls load on demand and show on hover.
+  await screenshot.hover()
+  await expect(dialog.getByRole("button", { name: "Zoom in" })).toBeVisible()
   const page = shared.getByRole("main")
   const victory = page.getByRole("link", {
     name: "Open screenshot: Victory screen",

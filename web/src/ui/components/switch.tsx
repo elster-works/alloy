@@ -2,7 +2,7 @@ import type { ComponentProps } from "@solidjs/web"
 import { Switch as SwitchPrimitive, SwitchThumb } from "@ui-sdk/solid/switch"
 import { omit } from "solid-js"
 
-import { useSettingRowLabelId } from "@/ui/components/setting-row"
+import { useSettingRowLabelId } from "@/ui/components/setting-row-label"
 import { cn } from "@/ui/lib/utils"
 
 /**
