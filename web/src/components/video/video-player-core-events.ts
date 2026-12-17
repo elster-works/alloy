@@ -27,7 +27,8 @@ export function usePlaybackEvents(
     store: PlayerStore
     video: () => HTMLVideoElement | undefined
     identity: () => string
-    mediaKey: () => string
+    /** Null while the source is not decided yet. */
+    mediaKey: () => string | null
     isCoarsePointer: () => boolean
     flags: PlaybackFlags
     setPlayingState: (playing: boolean) => void
@@ -130,11 +131,14 @@ export function usePlaybackEvents(
   createEffect(
     () => ({ identity: options.identity(), mediaKey: options.mediaKey() }),
     (next) => {
+      // An undecided source has nothing to reset to. The first decided one
+      // then starts the media as new, autoplay included.
+      if (next.mediaKey === null) return
       const previous = prevSource
       const isNewMedia = !previous || previous.identity !== next.identity
       const isElementReload = !previous || previous.mediaKey !== next.mediaKey
       if (!isNewMedia && !isElementReload) return
-      prevSource = next
+      prevSource = { identity: next.identity, mediaKey: next.mediaKey }
       queueMicrotask(() => {
         if (!disposed) resetForSource(isNewMedia, isElementReload)
       })

@@ -1,4 +1,11 @@
-import { createEffect, createMemo, createSignal, merge, Show } from "solid-js"
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  merge,
+  onSettled,
+  Show,
+} from "solid-js"
 
 import { t } from "@/i18n"
 import { errorMessage, isAbortError } from "@/lib/error-message"
@@ -200,6 +207,19 @@ export function VideoPlayer(input: VideoPlayerProps) {
 
   useFrameLoop(() => state.playing, syncClock)
 
+  // The rendition pick waits for the size the video is shown at. It is
+  // measured once the player has laid out, for each source it waits on, and
+  // again on entering fullscreen, where a larger tier may be worth it.
+  const reportDisplayHeight = (fullscreen: boolean) => {
+    props.renditionPlayback?.onDisplayHeight?.(
+      displayDeviceHeight(container, props.aspectRatio, fullscreen),
+      fullscreen,
+    )
+  }
+  let disposed = false
+  onSettled(() => () => {
+    disposed = true
+  })
   const {
     keyCommand,
     setPlaybackRate,
@@ -221,7 +241,23 @@ export function VideoPlayer(input: VideoPlayerProps) {
     seekInternal,
     setChromeVisible: chrome.setChromeVisible,
     video: getVideo,
+    onFullscreenChange: (fullscreen) => {
+      if (fullscreen) reportDisplayHeight(true)
+    },
   })
+
+  createEffect(
+    () => props.renditionPlayback?.pending ?? false,
+    (pending) => {
+      if (!pending) return
+      // Handler work: it reads the current props and lays out the page.
+      queueMicrotask(() => {
+        if (!disposed && props.renditionPlayback?.pending) {
+          reportDisplayHeight(false)
+        }
+      })
+    },
+  )
 
   const { activatePlayer, focusPlayerContainer } = useActiveVideoPlayer({
     autoPlay: () => props.autoPlay,
@@ -392,4 +428,24 @@ export function VideoPlayer(input: VideoPlayerProps) {
       </PlayerStoreProvider>
     </Show>
   )
+}
+
+/**
+ * Device pixels of the height the video fills: the player box (or the
+ * screen in fullscreen) letterboxed to the media's aspect ratio. Before the
+ * box has a size, the viewport stands in for it.
+ */
+function displayDeviceHeight(
+  container: HTMLElement | undefined,
+  aspectRatio = 16 / 9,
+  fullscreen: boolean,
+): number {
+  // Layout sizes, not the bounding box: an opening dialog may be scaled.
+  const box = fullscreen
+    ? { width: screen.width, height: screen.height }
+    : container && container.clientHeight > 0
+      ? { width: container.clientWidth, height: container.clientHeight }
+      : { width: window.innerWidth, height: window.innerHeight }
+  const height = Math.min(box.height, box.width / aspectRatio)
+  return Math.round(height * (window.devicePixelRatio || 1))
 }

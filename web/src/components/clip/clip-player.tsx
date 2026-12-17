@@ -224,6 +224,18 @@ function ClipPlayback(
       ? current
       : { clipId: media.id, name: "", pinned: false }
   })
+  // The automatic pick's target, measured by the player once per clip and
+  // raised on entering fullscreen. Never lowered: a resize doesn't reload.
+  const [display, setDisplay] = createSignal({ clipId: "", height: 0 })
+  const targetHeight = () => {
+    const current = display()
+    return current.clipId === media.id ? current.height : null
+  }
+  const reportDisplayHeight = (height: number, fullscreen: boolean) => {
+    const current = targetHeight()
+    if (current !== null && (!fullscreen || height <= current)) return
+    setDisplay({ clipId: media.id, height })
+  }
   const hdrDisplay = useMediaQuery("(dynamic-range: high)")
   const selectedQualityId = () => scopedSelection().name
   const pinQuality = (name: string) =>
@@ -239,7 +251,9 @@ function ClipPlayback(
     (Boolean(media.playbackContentType) && media.sourceVersion !== null)
 
   // Renditions follow the admin ladder's order, which both the quality menu
-  // and stall fallback (one step down the list) rely on.
+  // and stall fallback (one step down the list) rely on. Only renditions
+  // carry a height: the source plays when picked from the menu, or when no
+  // rendition can play.
   const sources = createMemo((): RenditionSource[] => [
     {
       name: SOURCE_QUALITY_ID,
@@ -257,14 +271,19 @@ function ClipPlayback(
         url: clipRenditionFileUrl(media.id, rendition.name, rendition.version),
         codecs: rendition.codecs,
         hdr: rendition.hdr,
+        height: rendition.height,
         contentType: "video/mp4",
       })),
   ])
 
   const playback = createMemo((): RenditionPlayback => ({
-    ...resolvePlayback(sources(), selectedQualityId(), hdrDisplay()),
+    ...resolvePlayback(sources(), selectedQualityId(), hdrDisplay(), {
+      targetHeight: targetHeight(),
+      saveData: prefersSavingData(),
+    }),
     pinned: scopedSelection().pinned,
     onFallback: fallbackQuality,
+    onDisplayHeight: reportDisplayHeight,
   }))
 
   const qualityOptions = createMemo(() =>
@@ -402,6 +421,13 @@ function ClipPlayback(
       />
     </Show>
   )
+}
+
+/** The viewer turned on the browser's data saver. */
+function prefersSavingData(): boolean {
+  // `navigator.connection` is Chromium-only and missing from the DOM typings.
+  const browser: Navigator & { connection?: { saveData?: boolean } } = navigator
+  return browser.connection?.saveData === true
 }
 
 function renditionQualityLabel(

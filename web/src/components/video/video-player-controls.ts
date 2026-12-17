@@ -29,6 +29,8 @@ interface VideoPlayerControlsOptions {
   seekInternal: (targetSec: number, keepPlaying?: boolean) => void
   setChromeVisible: (visible: boolean) => void
   video: () => HTMLVideoElement | undefined
+  /** This player entered or left fullscreen. */
+  onFullscreenChange?: (fullscreen: boolean) => void
 }
 
 export function useVideoPlayerControls(options: VideoPlayerControlsOptions) {
@@ -119,6 +121,7 @@ export function useVideoPlayerControls(options: VideoPlayerControlsOptions) {
     setFullscreenContainer(fullscreen && element ? element : null)
     if (fullscreen && options.isCoarsePointer()) unlockOrientation()
     options.setChromeVisible(true)
+    options.onFullscreenChange?.(fullscreen)
   })
 
   const keyCommand: VideoKeyCommand = {
