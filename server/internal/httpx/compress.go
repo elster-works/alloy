@@ -146,6 +146,17 @@ func newGzipWriters(n int) chan *gzip.Writer {
 // gzipInto compresses body into buf while holding one of gzipWriters.
 func gzipInto(buf *bytes.Buffer, body []byte) error {
 	gw := <-gzipWriters
+	// The slot goes back whatever happens: one lost to a panic would leave
+	// later responses waiting for it. A writer that did not finish is
+	// dropped with it, not reused.
+	var finished *gzip.Writer
+	defer func() {
+		gzipWriters <- finished
+		gzipUsed.Store(true)
+		if gzipTrimArmed.CompareAndSwap(false, true) {
+			time.AfterFunc(gzipIdle, trimGzipWriters)
+		}
+	}()
 	if gw == nil {
 		// BestSpeed (level 1) cuts JSON/HTML wire size ~75% at a fraction of default CPU cost.
 		gw, _ = gzip.NewWriterLevel(buf, gzip.BestSpeed)
@@ -158,11 +169,7 @@ func gzipInto(buf *bytes.Buffer, body []byte) error {
 	}
 	// Do not pin buf, which may outgrow the buffer pool.
 	gw.Reset(io.Discard)
-	gzipWriters <- gw
-	gzipUsed.Store(true)
-	if gzipTrimArmed.CompareAndSwap(false, true) {
-		time.AfterFunc(gzipIdle, trimGzipWriters)
-	}
+	finished = gw
 	return err
 }
 
@@ -184,6 +191,11 @@ func trimGzipWriters() {
 		}
 	}
 	gzipTrimArmed.Store(false)
+	// A response compressed while the writers were being dropped saw the
+	// timer armed and started none. Start it for that response.
+	if gzipUsed.Load() && gzipTrimArmed.CompareAndSwap(false, true) {
+		time.AfterFunc(gzipIdle, trimGzipWriters)
+	}
 }
 
 // WriteCompressed writes a buffered response body, gzip-compressing it when r

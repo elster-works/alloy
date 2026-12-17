@@ -67,6 +67,28 @@ func TestGzipWritersBounded(t *testing.T) {
 	}
 }
 
+// A compression that panics still gives its slot back, without the writer
+// it left half used.
+func TestGzipSlotSurvivesPanic(t *testing.T) {
+	for range cap(gzipWriters) + 1 {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Fatal("compressing into a nil buffer did not panic")
+				}
+			}()
+			gzipInto(nil, []byte("body")) //nolint:errcheck
+		}()
+	}
+	if len(gzipWriters) != cap(gzipWriters) {
+		t.Fatalf("%d of %d slots lost", cap(gzipWriters)-len(gzipWriters), cap(gzipWriters))
+	}
+	var buf bytes.Buffer
+	if err := gzipInto(&buf, []byte("still works")); err != nil || gunzip(t, buf.Bytes()) != "still works" {
+		t.Fatalf("after the panics: %v", err)
+	}
+}
+
 // Many more concurrent responses than slots all complete with intact
 // bodies, and every slot is released.
 func TestGzipConcurrentResponses(t *testing.T) {
