@@ -662,8 +662,11 @@ test("a session refresh arriving after sign-out cannot restore the account", asy
     document.dispatchEvent(new Event("visibilitychange")),
   )
   await started
-  await page.getByRole("button", { name: /alice/ }).click()
-  await page.getByRole("menuitem", { name: "Sign out", exact: true }).click()
+  await page.getByRole("button", { name: "Settings", exact: true }).click()
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Sign out", exact: true })
+    .click()
   await expect(page).toHaveURL(/\/login$/)
   const refreshed = page.waitForResponse(
     (response) =>
@@ -672,7 +675,7 @@ test("a session refresh arriving after sign-out cannot restore the account", asy
   )
   release()
   await (await refreshed).finished()
-  await expect(page.getByRole("button", { name: /alice/ })).toHaveCount(0)
+  await expect(page.getByRole("link", { name: /alice/ })).toHaveCount(0)
   await expect(page).toHaveURL(/\/login$/)
 })
 

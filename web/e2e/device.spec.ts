@@ -160,7 +160,10 @@ test("a device token honors toggled permissions until the user revokes it", asyn
     page.getByText("Read clips & library", { exact: true }),
   ).toBeVisible()
   await page.getByRole("button", { name: "Sign out this session" }).click()
-  await page.getByRole("button", { name: "Sign out", exact: true }).click()
+  await page
+    .getByRole("alertdialog")
+    .getByRole("button", { name: "Sign out", exact: true })
+    .click()
   await expect(device).toHaveCount(0)
   expect((await request.get("/api/v1/me", { headers })).status()).toBe(401)
   await page.goto("/library")
@@ -285,7 +288,10 @@ test("a clips:upload_draft device token is restricted to private resumable uploa
     page.getByText("Upload private drafts", { exact: true }),
   ).toBeVisible()
   await page.getByRole("button", { name: "Sign out this session" }).click()
-  await page.getByRole("button", { name: "Sign out", exact: true }).click()
+  await page
+    .getByRole("alertdialog")
+    .getByRole("button", { name: "Sign out", exact: true })
+    .click()
   await expect(device).toHaveCount(0)
   expect((await request.get("/api/v1/auth/token", { headers })).status()).toBe(
     401,
