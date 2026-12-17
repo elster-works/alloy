@@ -20,6 +20,7 @@ import {
   usePlaybackEvents,
 } from "./video-player-core-events"
 import { useFrameLoop, useVideoChromeVisibility } from "./video-player-hooks"
+import { createScrubSeek } from "./video-player-scrub"
 import {
   BareShell,
   ChromeBar,
@@ -84,14 +85,16 @@ export function VideoPlayer(input: VideoPlayerProps) {
   const readCurrentTime = () => (video ? readClock(video).currentTime : 0)
 
   const trackPlayback = createPlayThresholdTracker()
+  // Declared before the clock syncs, which leave the playhead to a drag.
+  let scrubbing = () => false
   const syncClock = () => {
-    if (!video) return
+    if (!video || scrubbing()) return
     const clock = readClock(video)
     store.set({ currentTime: clock.currentTime, duration: clock.duration })
     props.onTimeUpdate?.(clock.currentTime)
   }
   const syncTime = () => {
-    if (!video) return
+    if (!video || scrubbing()) return
     const clock = readClock(video)
     store.set({ currentTime: clock.currentTime, duration: clock.duration })
     props.onTimeUpdate?.(clock.currentTime)
@@ -103,16 +106,24 @@ export function VideoPlayer(input: VideoPlayerProps) {
     }
   }
 
+  // The buffered range around the playhead: after a seek the last range is
+  // often somewhere else entirely.
   const syncBuffered = () => {
-    if (!video || video.buffered.length === 0) {
-      store.set({ bufferedEnd: 0 })
+    if (!video) return
+    const { buffered, currentTime } = video
+    for (let i = 0; i < buffered.length; i++) {
+      const start = buffered.start(i)
+      const end = buffered.end(i)
+      // A playhead parked on a range's end still reads as inside it.
+      if (currentTime < start || currentTime > end + 0.1) continue
+      const clock = readClock(video)
+      store.set({
+        bufferedStart: clock.clamp(start),
+        bufferedEnd: clock.clamp(end),
+      })
       return
     }
-    store.set({
-      bufferedEnd: readClock(video).clamp(
-        video.buffered.end(video.buffered.length - 1),
-      ),
-    })
+    store.set({ bufferedStart: 0, bufferedEnd: 0 })
   }
 
   const clearBuffering = () => {
@@ -198,6 +209,21 @@ export function VideoPlayer(input: VideoPlayerProps) {
     props.onTimeUpdate?.(clamped)
     if (keepPlaying ?? !video.paused) void playInternal()
   }
+
+  const scrub = createScrubSeek({
+    video: getVideo,
+    clamp: (seconds) =>
+      video
+        ? readClock(video).clamp(Number.isFinite(seconds) ? seconds : 0)
+        : 0,
+    show: (seconds) => {
+      store.set({ posterHeld: false, currentTime: seconds })
+      props.onTimeUpdate?.(seconds)
+    },
+    pause: pauseInternal,
+    seek: seekInternal,
+  })
+  scrubbing = scrub.active
 
   // Volume changes from other players or tabs land through the shared store.
   // `muted` and `volume` are element properties; the markup can't set them.
@@ -405,6 +431,7 @@ export function VideoPlayer(input: VideoPlayerProps) {
               onVolumeChange={setVolume}
               onVolumeChangeEnd={finishVolumeChange}
               onSeek={(seconds) => seekInternal(seconds)}
+              scrub={scrub}
               onToggleFullscreen={toggleFullscreen}
               qualityOptions={props.qualityOptions}
               selectedQualityId={props.selectedQualityId}

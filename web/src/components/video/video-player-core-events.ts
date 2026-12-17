@@ -58,6 +58,7 @@ export function usePlaybackEvents(
     element.playbackRate = store.get().playbackRate
     store.set({
       duration: nextDuration,
+      bufferedStart: 0,
       bufferedEnd: 0,
       status: { kind: "ready" },
     })
@@ -91,6 +92,7 @@ export function usePlaybackEvents(
       flags.playRequestId += 1
       store.set({
         status: { kind: "loading" },
+        bufferedStart: 0,
         bufferedEnd: 0,
         hasRenderedFrame: false,
       })
