@@ -68,7 +68,11 @@ export function VideoPlayer(input: VideoPlayerProps) {
     () => props.renditionPlayback,
   )
   const volumeState = usePlayerVolume()
-  const flags: PlaybackFlags = { playRequestId: 0, ended: false }
+  const flags: PlaybackFlags = {
+    playRequestId: 0,
+    ended: false,
+    wantsPlay: false,
+  }
   let bufferingTimer: number | null = null
 
   const isCoarsePointer = useMediaQuery("(pointer: coarse)")
@@ -181,14 +185,17 @@ export function VideoPlayer(input: VideoPlayerProps) {
       store.set({ currentTime: 0 })
     }
     flags.ended = false
+    flags.wantsPlay = true
     const requestId = flags.playRequestId + 1
     flags.playRequestId = requestId
     try {
       await element.play()
     } catch (err) {
+      // A source switch aborts the request, and the new source resumes it.
       if (requestId !== flags.playRequestId || isAbortError(err)) {
         return
       }
+      flags.wantsPlay = false
       if (!reportBlocked) return
       showPlaybackError(errorMessage(err, t("Playback failed")))
     }
@@ -196,6 +203,7 @@ export function VideoPlayer(input: VideoPlayerProps) {
 
   const pauseInternal = () => {
     flags.playRequestId += 1
+    flags.wantsPlay = false
     video?.pause()
   }
 
@@ -372,8 +380,12 @@ export function VideoPlayer(input: VideoPlayerProps) {
       onDurationChange={syncTime}
       onTimeUpdate={handleTimeUpdate}
       onProgress={syncBuffered}
-      onPlay={() => setPlayingState(true)}
+      onPlay={() => {
+        flags.wantsPlay = true
+        setPlayingState(true)
+      }}
       onPause={() => {
+        flags.wantsPlay = false
         setPlayingState(false)
         clearBuffering()
         syncTime()

@@ -14,6 +14,8 @@ export type PlaybackFlags = {
   /** Bumped to drop the result of an outdated `play()` request. */
   playRequestId: number
   ended: boolean
+  /** Playback was asked for, and nothing has paused or refused it since. */
+  wantsPlay: boolean
 }
 
 /**
@@ -42,6 +44,9 @@ export function usePlaybackEvents(
   const { store, flags } = options
   let resume: ResumeState | null = null
   let prevSource: SourceState | null = null
+  // Set from a reload until its metadata arrives, which is where a start
+  // (the position and autoplay) is applied.
+  let awaitingMetadata = false
 
   const markFrameRendered = () => {
     if (store.get().hasRenderedFrame) return
@@ -52,6 +57,7 @@ export function usePlaybackEvents(
   const handleLoadedMetadata = () => {
     const element = options.video()
     if (!element) return
+    awaitingMetadata = false
     const clock = readPlaybackClock(element, props.durationHint)
     const nextDuration = clock.duration
     applyPlayerVolume(element)
@@ -108,12 +114,17 @@ export function usePlaybackEvents(
       store.set({ duration: 0, currentTime: 0, posterHeld: true })
       options.setPlayingState(false)
       flags.ended = false
-    } else {
-      const { currentTime, playing } = store.get()
-      resume = { time: currentTime, play: playing }
+      flags.wantsPlay = false
+    } else if (!awaitingMetadata) {
+      resume = { time: store.get().currentTime, play: flags.wantsPlay }
     }
+    // A switch that lands before the media loaded keeps the start that was
+    // pending: an earlier switch's position, or a first start with autoplay.
+    // A clip opened from its list row switches like that when the full
+    // detail names a rendition the row did not have yet.
 
     if (!isElementReload) return
+    awaitingMetadata = true
     const element = options.video()
     if (!element) return
     if (element.readyState >= HTMLMediaElement.HAVE_METADATA)
