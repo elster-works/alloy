@@ -1,4 +1,4 @@
-import { createMemo, createSignal, merge, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, merge, Show } from "solid-js"
 
 import type { Clip, ClipRendition } from "@/api/schema.gen"
 import { mediaAspectRatio } from "@/components/clip-editor/media-stage"
@@ -47,6 +47,11 @@ interface ClipPlayerProps extends PlayerFrame {
   row: Clip
   maxDisplayHeight: string
   retry: ReturnType<typeof useClipRetry>
+  /**
+   * The first frame (a screenshot: the image) is on screen, or there is
+   * nothing to wait for: the clip has no playable media yet.
+   */
+  onFrameReady?: () => void
 }
 
 /** Only screenshots size the viewing frame to the source. */
@@ -156,6 +161,7 @@ function ScreenshotPlayer(props: ClipPlayerProps) {
               draggable={false}
               onLoad={() => {
                 setLoaded(true)
+                props.onFrameReady?.()
                 recordClipViewBestEffort(props.row.id)
               }}
               onError={() => setFailed(true)}
@@ -205,6 +211,7 @@ function ClipPlayback(
     posterSrcSet?: string
     retry?: ClipPlayerProps["retry"]
     onPlayThreshold?: () => void
+    onFrameReady?: () => void
     autoPlay?: boolean
     enableHorizontalSeekShortcuts?: boolean
   },
@@ -316,6 +323,12 @@ function ClipPlayback(
           : source.name,
       }
     }),
+  )
+
+  // Without playable media there is no frame to wait for.
+  createEffect(
+    () => (remotelyPlayable() ? undefined : props.onFrameReady),
+    (frameReady) => frameReady?.(),
   )
 
   const handlePlaybackError = (message: string) => {
@@ -431,6 +444,7 @@ function ClipPlayback(
         selectedQualityId={playback().active?.name ?? selectedQualityId()}
         onSelectQuality={pinQuality}
         onPlayThreshold={props.onPlayThreshold}
+        onFrameReady={props.onFrameReady}
         onPlaybackError={handlePlaybackError}
         autoPlay={props.autoPlay}
         enableHorizontalSeekShortcuts={props.enableHorizontalSeekShortcuts}
