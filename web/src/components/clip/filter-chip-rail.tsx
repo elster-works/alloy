@@ -28,9 +28,9 @@ const responsiveChipClass = cn(
  */
 const linkChipClass = cn(
   responsiveChipClass,
-  "data-active:border-border data-active:bg-surface data-active:text-foreground-muted",
-  "data-active:hover:border-border-strong data-active:hover:bg-surface-raised data-active:hover:text-foreground",
-  "aria-[current=page]:border-transparent! aria-[current=page]:bg-border-strong! aria-[current=page]:text-foreground!",
+  "data-active:bg-transparent data-active:text-foreground-muted",
+  "data-active:hover:bg-surface-raised data-active:hover:text-foreground",
+  "aria-[current=page]:bg-input! aria-[current=page]:text-foreground!",
 )
 
 type FilterChipRailProps = {
@@ -47,20 +47,27 @@ export function FilterChipRail(props: FilterChipRailProps) {
       <For each={props.options} keyed={(option) => option.key}>
         {(option) => {
           const active = () => option().key === props.activeKey
+          // Phones show idle chips as their icon alone; a chip without one
+          // keeps its label, or it would be an empty, invisible target.
           const content = () => (
             <>
               {option().icon}
-              <span class={active() ? undefined : "max-md:sr-only"}>
+              <span
+                class={
+                  active() || !option().icon ? undefined : "max-md:sr-only"
+                }
+              >
                 {option().label}
               </span>
             </>
           )
           return (
-            <div class="relative min-w-0 shrink-0 grow-0 basis-auto pl-2">
+            <div class="relative min-w-0 shrink-0 grow-0 basis-auto pl-0.5">
               <Show
                 when={props.href}
                 fallback={
                   <Chip
+                    variant="ghost"
                     class={responsiveChipClass}
                     data-active={active() ? "true" : undefined}
                     onClick={() => props.onSelect?.(option().key)}
@@ -71,6 +78,7 @@ export function FilterChipRail(props: FilterChipRailProps) {
               >
                 {(href) => (
                   <ChipLink
+                    variant="ghost"
                     class={linkChipClass}
                     aria-current={active() ? "page" : undefined}
                     href={href()(option().key)}
@@ -249,7 +257,7 @@ function ChipScroller(props: { children: JSX.Element; class?: string }) {
         onKeyDown={onKeyDown}
         onFocusIn={onFocusIn}
       >
-        <div ref={content} id={contentId} class="-ml-2 flex w-max">
+        <div ref={content} id={contentId} class="-ml-0.5 flex w-max">
           {props.children}
         </div>
       </div>

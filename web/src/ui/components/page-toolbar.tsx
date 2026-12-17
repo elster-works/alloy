@@ -47,11 +47,10 @@ function PageToolbar(
       <div
         class={cn(
           // Fixed row height so every route's toolbar matches regardless of
-          // whether it holds 32px chips or 28px dropdown triggers.
-          "flex min-h-14 min-w-0 items-center gap-1.5 px-[var(--app-content-padding)] pt-3 pb-5",
-          // A pinned toolbar opens the page, so it takes the content's top
-          // inset; the sidebar or bottom bar already says where you are.
-          props.pinned && "pt-[var(--app-content-padding)]",
+          // whether it holds 32px chips or 28px dropdown triggers. Pinned or
+          // not, it pads tighter than the page content does, so the controls
+          // don't sit in a band taller than the app header above them.
+          "flex min-h-14 min-w-0 items-center gap-1.5 px-[var(--app-content-padding)] pt-3 pb-4",
           rail() &&
             "no-scrollbar overflow-x-auto overflow-y-hidden [&>*]:shrink-0",
         )}
