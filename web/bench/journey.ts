@@ -128,8 +128,14 @@ interface ScrubResult {
   settleMs: number
 }
 
+/** Which clip's first frame to time, and what starts the clock. */
+interface FrameClock {
+  clipId: string
+  from: "click" | "navigation"
+}
+
 interface FirstFrame {
-  /** Click until the frame was on screen. */
+  /** Click, or the start of the navigation, until the frame was on screen. */
   ms: number
   /** The frame's position in the video. */
   mediaTime: number
@@ -473,10 +479,12 @@ function firstScreenReady(): Promise<number> {
 /**
  * Starts the clock for the viewer's video of one clip. The clock runs from
  * the next click, as the page sees it, so the automation that leads up to
- * the click is not in the figure. The promise resolves once a frame of that
+ * the click is not in the figure. For a page opened on the clip's own
+ * address it runs from the start of the navigation, and the function has to
+ * run before the page's scripts. The promise resolves once a frame of that
  * clip is on screen in the viewer.
  */
-function armFirstFrame(clipId: string) {
+function armFirstFrame({ clipId, from }: FrameClock) {
   /** The viewer's videos that have the clip's media as their source. */
   const candidates = () =>
     [
@@ -485,8 +493,7 @@ function armFirstFrame(clipId: string) {
       (video.src || video.currentSrc).includes(`/clips/${clipId}/media/`),
     )
   window.__benchFirstFrame = new Promise((resolve, reject) => {
-    const onClick = () => {
-      const started = performance.now()
+    const watch = (started: number) => {
       const asked = new Set<HTMLVideoElement>()
       const stop = () => {
         clearTimeout(timeout)
@@ -494,7 +501,7 @@ function armFirstFrame(clipId: string) {
       }
       const timeout = setTimeout(() => {
         stop()
-        reject(new Error("no first frame within 20 s of the click"))
+        reject(new Error(`no first frame within 20 s of the ${from}`))
       }, 20_000)
       // Ask for the frame the moment a video in the viewer has the clip as
       // its source. Asking a frame later could miss the first one.
@@ -528,7 +535,13 @@ function armFirstFrame(clipId: string) {
       })
       look()
     }
-    document.addEventListener("click", onClick, { capture: true, once: true })
+    // The page's clock starts at zero with the navigation.
+    if (from === "navigation") watch(0)
+    else
+      document.addEventListener("click", () => watch(performance.now()), {
+        capture: true,
+        once: true,
+      })
   })
 }
 
@@ -750,16 +763,24 @@ function median(values: number[]): number {
     : (sorted[middle - 1] + sorted[middle]) / 2
 }
 
-/** One journey's steps, and the browser that took it. */
+/** One visit's steps, and the browser that made it. */
 interface Visit {
   steps: StepSample[]
   browser: string
+  /** The first showcase clip's own address, as its card links to it. */
+  clipPath: string
 }
 
+/**
+ * One visit in a fresh profile. Without `sharedPath` it is the journey
+ * through the feed. With it, it is somebody opening that clip's address
+ * from a link, having never been here.
+ */
 async function journey(
   baseUrl: string,
   clipIds: string[],
   serverLog: string | undefined,
+  sharedPath?: string,
 ): Promise<Visit> {
   // A fresh profile on disk, so the HTTP cache starts empty and then
   // behaves as it does for a person. The cache of an incognito context
@@ -775,7 +796,7 @@ async function journey(
   })
   let driven: Awaited<ReturnType<typeof drive>>
   try {
-    driven = await drive(context, baseUrl, clipIds)
+    driven = await drive(context, baseUrl, clipIds, sharedPath)
   } finally {
     await context.close()
     rmSync(profile, { recursive: true, force: true })
@@ -796,6 +817,7 @@ async function journey(
   return {
     steps: driven.steps,
     browser: context.browser()?.version() ?? "",
+    clipPath: driven.clipPath,
   }
 }
 
@@ -803,6 +825,7 @@ async function drive(
   context: BrowserContext,
   baseUrl: string,
   clipIds: string[],
+  sharedPath?: string,
 ) {
   await context.addInitScript(() => {
     new PerformanceObserver((list) => {
@@ -865,9 +888,9 @@ async function drive(
     mark = settled
   }
 
-  const loadFeed = async (name: string) => {
+  const navigate = async (path: string) => {
     const before = await rendererMetrics(cdp, false)
-    await page.goto(`${baseUrl}/`, { waitUntil: "commit" })
+    await page.goto(`${baseUrl}${path}`, { waitUntil: "commit" })
     const after = await rendererMetrics(cdp, false)
     // A navigation may hand the page to a new renderer process, whose
     // counters start at zero, or keep the process and its counters. Only a
@@ -875,17 +898,68 @@ async function drive(
     if (after.taskSeconds < before.taskSeconds) mark.taskSeconds = 0
     if (after.scriptSeconds < before.scriptSeconds) mark.scriptSeconds = 0
     if (after.layoutSeconds < before.layoutSeconds) mark.layoutSeconds = 0
-    const ready = await page.evaluate(firstScreenReady)
-    await recorder.idle()
-    const paint = await page.evaluate(() => ({
+  }
+
+  const paint = () =>
+    page.evaluate(() => ({
       fcp:
         performance.getEntriesByName("first-contentful-paint")[0]?.startTime ??
         0,
       lcp: window.__benchLcp ?? 0,
     }))
+
+  /** The steps so far, each with the traffic that is final by now. */
+  const collect = () =>
+    closed.map(({ sample, step }) => ({
+      ...sample,
+      metrics: {
+        ...sample.metrics,
+        ...trafficMetrics(recorder.traffic(step), recorder.doubt(step)),
+      },
+    }))
+
+  if (sharedPath !== undefined) {
+    // A link somebody was sent: the first visit to the app is the clip's
+    // own address. No click starts the video, so the browser decides
+    // whether it plays; the frame counts either way.
+    const clipId = clipIds[0]
+    const clock: FrameClock = { clipId, from: "navigation" }
+    await context.addInitScript(armFirstFrame, clock)
+    await navigate(sharedPath)
+    const firstFrame = await page.evaluate(() => window.__benchFirstFrame)
+    if (!firstFrame) throw new Error("shared_link: no first frame was timed")
+    await page.waitForTimeout(WATCH_MS)
+    await recorder.idle()
+    const state = await page.evaluate(videoState)
+    if (!state || state.clipId !== clipId)
+      throw new Error(
+        `shared_link: the viewer plays ${state?.clipId}, not ${clipId}`,
+      )
+    const painted = await paint()
+    await finish(
+      "shared_link",
+      {
+        first_contentful_paint_ms: round(painted.fcp),
+        first_frame_ms: round(firstFrame.ms),
+        first_frame_presented: firstFrame.presentedFrames,
+        video_height: state.height,
+        buffered_s: Math.round(state.bufferedSeconds * 10) / 10,
+        played_s:
+          Math.round((state.playedSeconds - firstFrame.mediaTime) * 10) / 10,
+      },
+      { file: state.file },
+    )
+    return { steps: collect(), boundaries, clipPath: sharedPath }
+  }
+
+  const loadFeed = async (name: string) => {
+    await navigate("/")
+    const ready = await page.evaluate(firstScreenReady)
+    await recorder.idle()
+    const painted = await paint()
     await finish(name, {
-      first_contentful_paint_ms: round(paint.fcp),
-      largest_contentful_paint_ms: round(paint.lcp),
+      first_contentful_paint_ms: round(painted.fcp),
+      largest_contentful_paint_ms: round(painted.lcp),
       first_screen_ready_ms: round(ready),
     })
   }
@@ -905,7 +979,8 @@ async function drive(
     clipId: string,
     open: () => Promise<void>,
   ) => {
-    await page.evaluate(armFirstFrame, clipId)
+    const clock: FrameClock = { clipId, from: "click" }
+    await page.evaluate(armFirstFrame, clock)
     await open()
     const firstFrame = await page.evaluate(() => window.__benchFirstFrame)
     if (!firstFrame) throw new Error(`${name}: the first frame was not timed`)
@@ -941,6 +1016,9 @@ async function drive(
   }
 
   await loadFeed("cold_feed")
+  const clipPath = await card(clipIds[0]).getAttribute("href")
+  if (!clipPath?.startsWith("/"))
+    throw new Error(`the first card links to ${clipPath}, not to a path`)
 
   const opened = await watchClip("open_clip", clipIds[0], () =>
     card(clipIds[0]).click(),
@@ -1032,14 +1110,7 @@ async function drive(
 
   // Every request has ended or is about to be cut off with the browser, so
   // the traffic of each step is final.
-  const steps = closed.map(({ sample, step }) => ({
-    ...sample,
-    metrics: {
-      ...sample.metrics,
-      ...trafficMetrics(recorder.traffic(step), recorder.doubt(step)),
-    },
-  }))
-  return { steps, boundaries }
+  return { steps: collect(), boundaries, clipPath }
 }
 
 /** User plus system time of a process, in milliseconds. */
@@ -1212,7 +1283,19 @@ async function run(args: string[]) {
       databaseEnd >= databaseStart
     )
       cost.database_cpu_ms = databaseEnd - databaseStart
-    all.push([...visit.steps, { name: "server", metrics: cost, info: {} }])
+    // A second visitor, outside the cost figures above so they stay those
+    // of one journey: the clip opened from a link, in a profile of its own.
+    const shared = await journey(
+      baseUrl,
+      clipIds,
+      values["server-log"],
+      visit.clipPath,
+    )
+    all.push([
+      ...visit.steps,
+      ...shared.steps,
+      { name: "server", metrics: cost, info: {} },
+    ])
     process.stdout.write(`journey ${i + 1}/${runs} done\n`)
   }
 

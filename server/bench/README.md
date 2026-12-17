@@ -110,7 +110,8 @@ Each journey starts with an empty browser profile on a 25 Mbit/s link with a
 | `warm_feed`   | Load `/` again, now with a warm HTTP cache.                                                                                                           |
 | `reopen_clip` | Open the second clip again, watch for five seconds, close. It was watched and never scrubbed, so what the cache holds of it is the same in every run. |
 | `scroll_feed` | Scroll six screens down the feed, the pointer at the edge of the list.                                                                                |
-| `server`      | Server and database CPU time for the whole journey.                                                                                                   |
+| `shared_link` | A second visitor with an empty profile of their own opens the first clip's address, as from a link somebody sent, and stays for five seconds.         |
+| `server`      | Server and database CPU time for the journey through the feed, without the `shared_link` visit.                                                       |
 
 What each step reports:
 
@@ -149,6 +150,10 @@ What each step reports:
   under the pointer, averaged over the drag) and `drag_settle_ms` (release
   to the frame at the released position; zero when it was already shown).
 - `hover_card`: `preview_played_s`, how far a hover preview got.
+- `shared_link`: `first_contentful_paint_ms`, and the clip figures with
+  `first_frame_ms` counted from the start of the navigation. No click
+  starts this video, so the browser decides whether it plays: `played_s`
+  may be zero, and a video that does not play does not fail the step.
 
 Server and database CPU are measured around each journey. A figure that
 could not be read in one journey is left out of it, and the median is over
