@@ -13,9 +13,10 @@ import { ownsKeyboardInput } from "@/components/video/video-keyboard"
 import { t } from "@/i18n"
 import {
   getClip,
+  primeClipDetail,
+  refreshShownClip,
   seedClipDetailInCache,
   useClipEncodePolling,
-  warmClipDetailCache,
   type ClipRow,
 } from "@/lib/clip-queries"
 import { clipThumbnail } from "@/lib/clip-urls"
@@ -113,7 +114,7 @@ export function ClipViewerDialog(props: ClipViewerDialogProps) {
   })
 
   const navigateTo = (row: ClipRow) => {
-    seedClipDetailInCache(row)
+    primeClipDetail(row)
     props.onNavigate(row.id, row.gameRef?.slug ?? null)
   }
 
@@ -132,7 +133,8 @@ export function ClipViewerDialog(props: ClipViewerDialogProps) {
   }
   useEventListener(window, "keydown", onKey, true, open)
 
-  // Neighbours load ahead, so stepping to one renders at once. Compared by
+  // Neighbours' list rows stand in for their details, so stepping to one
+  // renders at once; its detail is fetched when it is shown. Compared by
   // id: a list refresh hands out new entry objects for the same clips.
   const neighbours = createMemo<(ClipRow | null)[]>(
     () => (open() ? [prev(), next()] : []),
@@ -143,7 +145,7 @@ export function ClipViewerDialog(props: ClipViewerDialogProps) {
   )
   createEffect(neighbours, (rows) => {
     for (const row of rows) {
-      if (row) warmClipDetailCache(row)
+      if (row) seedClipDetailInCache(row)
     }
   })
 
@@ -246,6 +248,15 @@ function ClipViewerContent(
     props.open || previous === undefined ? getClip(props.clipId) : previous,
   )
   useClipEncodePolling(clip)
+  // Keyed on the clip read, so it runs once a clip is on screen and a
+  // stand-in (the card's list row) stays there while the full detail, with
+  // `mentions`, is fetched.
+  createEffect(
+    () => (props.open ? clip().id : null),
+    (clipId) => {
+      if (clipId) refreshShownClip(clipId)
+    },
+  )
   return (
     <Show
       when={props.isDesktop}

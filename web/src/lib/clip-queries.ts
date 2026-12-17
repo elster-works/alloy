@@ -70,11 +70,18 @@ export function createClipList(
 // ---------------------------------------------------------------------------
 // Detail
 
+/**
+ * Clips whose detail entry holds a stand-in for the server's read: a list
+ * row (which lacks `mentions`) or an earlier read stamped fresh so the
+ * viewer renders it at once. `refreshShownClip` replaces it.
+ */
+const standInDetails = new Set<string>()
+
 /** One clip by id, with `mentions`. 401/403/404 reject with `ApiError`. */
-export const getClip = query(
-  (clipId: string): Promise<Clip> => api.getClip({ path: { clipId } }),
-  `${queryPrefix.clips}detail`,
-)
+export const getClip = query((clipId: string): Promise<Clip> => {
+  standInDetails.delete(clipId)
+  return api.getClip({ path: { clipId } })
+}, `${queryPrefix.clips}detail`)
 
 /** How often a clip that is still encoding re-polls. */
 const CLIP_ENCODE_POLL_MS = 2500
@@ -112,6 +119,33 @@ export function useClipEncodePolling(
 export function seedClipDetailInCache(row: Clip): void {
   if (hasQueryEntry(getClip, row.id)) return
   setQueryValue(getClip, [row.id], row)
+  standInDetails.add(row.id)
+}
+
+/**
+ * Readies a clip the viewer is about to show, without a request: its cached
+ * read, or else the list row, is stamped fresh so the viewer renders it at
+ * once instead of waiting on a refetch. Call it from the handler that opens
+ * or steps to the clip; the viewer then calls `refreshShownClip`.
+ */
+export function primeClipDetail(row: Clip): void {
+  const cached = cachedQueryValue(getClip, row.id)
+  // An entry without a value is a read in flight (or a failed one, which
+  // the viewer's read retries); leave it be.
+  if (cached === undefined && hasQueryEntry(getClip, row.id)) return
+  setQueryValue(getClip, [row.id], cached ?? row)
+  standInDetails.add(row.id)
+}
+
+/**
+ * Fetches the full detail of the clip the viewer shows, once, when its
+ * entry is a stand-in. The viewer keeps the stand-in on screen meanwhile.
+ * Call it after the viewer has read the clip: a stand-in dropped before
+ * the first read would make the viewer wait for the request.
+ */
+export function refreshShownClip(clipId: string): void {
+  if (!standInDetails.delete(clipId)) return
+  revalidate(getClip.keyFor(clipId))
 }
 
 const warming = new Set<string>()
@@ -121,7 +155,8 @@ const WARM_DETAIL_TTL_MS = 30_000
 /**
  * Seeds the detail cache from a list row and fetches the full clip in the
  * background, replacing the seed when it lands. Deduplicates repeated
- * hover/focus/click events within WARM_DETAIL_TTL_MS.
+ * hover/focus/click events within WARM_DETAIL_TTL_MS. For the library
+ * editor; cards and the viewer seed and use `refreshShownClip` instead.
  */
 export function warmClipDetailCache(row: Clip): void {
   seedClipDetailInCache(row)
@@ -138,6 +173,7 @@ export function warmClipDetailCache(row: Clip): void {
     .getClip({ path: { clipId: row.id } })
     .then((fresh) => {
       warmedAt.set(row.id, Date.now())
+      standInDetails.delete(row.id)
       setQueryValue(getClip, [row.id], fresh)
     })
     .catch((cause: unknown) => {
@@ -150,6 +186,7 @@ export function warmClipDetailCache(row: Clip): void {
 /** Shows a server-returned clip everywhere it is loaded. */
 function applyClipRow(row: Clip): void {
   warmedAt.delete(row.id)
+  standInDetails.delete(row.id)
   clipListEdits.emit({ id: row.id, patch: row })
   if (hasQueryEntry(getClip, row.id)) setQueryValue(getClip, [row.id], row)
 }

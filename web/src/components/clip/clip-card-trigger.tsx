@@ -7,7 +7,11 @@ import { clientLogger } from "@/lib/client-log"
 import { PRIVACY_BY_VALUE } from "@/lib/clip-fields"
 import { clipCardDuration, toClipCardData } from "@/lib/clip-format"
 import { useOpenClipDialog } from "@/lib/clip-navigation"
-import { warmClipDetailCache, type ClipRow } from "@/lib/clip-queries"
+import {
+  primeClipDetail,
+  seedClipDetailInCache,
+  type ClipRow,
+} from "@/lib/clip-queries"
 import { UNCATEGORISED_GAME_SLUG } from "@/lib/contracts"
 import { ClipCard } from "@/ui/components/clip-card"
 
@@ -46,14 +50,16 @@ export function ClipCardTrigger(props: ClipCardTriggerProps) {
     return username ? userProfileHref(username) : null
   }
 
+  // Hover, focus and press warm what opening needs without an API request:
+  // the list row stands in for the detail, which the viewer fetches once.
   const preloadClip = () => {
-    warmClipDetailCache(props.row)
+    seedClipDetailInCache(props.row)
     // The chunk is cached after the first load; a failure surfaces on open.
     loadClipViewer().catch(() => undefined)
   }
 
   const handleThumbnailClick = () => {
-    preloadClip()
+    primeClipDetail(props.row)
     setActiveClipList(list)
     if (props.onOpen) {
       props.onOpen(props.row)
