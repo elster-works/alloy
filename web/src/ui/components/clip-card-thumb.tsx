@@ -15,16 +15,21 @@ import { cn } from "@/ui/lib/utils"
 const HOVER_PREVIEW_DELAY_MS = 500
 /** A preview stops after this much playback and gives its stream back. */
 const HOVER_PREVIEW_MAX_MS = 6000
-/** Pointer events this soon after a scroll come from the page moving. */
+/** While the page scrolled this recently, hover state may be out of date. */
 const SCROLL_SETTLE_MS = 150
 
-let lastScrollAt = 0
-let scrollWatched = false
+let lastScrollAt = Number.NEGATIVE_INFINITY
+let lastPointer: { x: number; y: number } | null = null
+let pageWatched = false
 
-/** Watches scrolling anywhere on the page, from the first hovered card on. */
-function watchScroll(): void {
-  if (scrollWatched) return
-  scrollWatched = true
+/**
+ * Watches scrolling and the pointer anywhere on the page, from the first
+ * card on. A card needs both to tell a pointer that came to it from a page
+ * that moved under a pointer at rest.
+ */
+function watchPage(): void {
+  if (pageWatched) return
+  pageWatched = true
   window.addEventListener(
     "scroll",
     () => {
@@ -32,10 +37,31 @@ function watchScroll(): void {
     },
     { capture: true, passive: true },
   )
+  window.addEventListener(
+    "pointermove",
+    (event) => {
+      lastPointer = { x: event.clientX, y: event.clientY }
+    },
+    { capture: true, passive: true },
+  )
 }
 
 function scrolledRecently(): boolean {
   return performance.now() - lastScrollAt < SCROLL_SETTLE_MS
+}
+
+/**
+ * Whether the pointer is somewhere other than where its last move left it.
+ * Enter events run before the move that caused them, so on a real approach
+ * the two differ. When a scroll or a closing dialog puts a card under a
+ * pointer at rest, the browser reports the old position again.
+ */
+function pointerCame(event: PointerEvent): boolean {
+  return (
+    !lastPointer ||
+    lastPointer.x !== event.clientX ||
+    lastPointer.y !== event.clientY
+  )
 }
 
 /** The visitor asked browsers to save data (Network Information API). */
@@ -83,9 +109,10 @@ interface ClipCardThumbProps {
 
 export function ClipCardThumb(props: ClipCardThumbProps) {
   let timer: number | undefined
-  // Where the pointer entered; a scroll that slides the card under a still
-  // cursor enters and moves without changing it.
-  let enteredAt: { x: number; y: number } | null = null
+  // Where a pointer at rest found itself over the card. The dwell waits for
+  // it to move from there.
+  let restingAt: { x: number; y: number } | null = null
+  watchPage()
   const [dwelled, setDwelled] = createSignal(false)
   const [previewing, setPreviewing] = createSignal(false)
   const [failedThumbnails, setFailedThumbnails] = createSignal<
@@ -109,24 +136,30 @@ export function ClipCardThumb(props: ClipCardThumbProps) {
   const cancelPreview = () => {
     window.clearTimeout(timer)
     timer = undefined
-    enteredAt = null
+    restingAt = null
     setDwelled(false)
   }
 
-  // Arms the dwell on the first real pointer movement over the card. When
-  // the page scrolled during the dwell, a later movement re-arms it.
-  const armPreview = (event: PointerEvent) => {
-    if (timer !== undefined || dwelled() || !enteredAt) return
-    if (event.clientX === enteredAt.x && event.clientY === enteredAt.y) return
-    if (scrolledRecently()) return
+  // The dwell runs from a pointer movement onto or over the card. While the
+  // page scrolls the card may have left the pointer without an event yet,
+  // so the dwell waits the scroll out: the leave cancels it, or it ends on
+  // a page at rest.
+  const startDwell = () => {
+    restingAt = null
     timer = window.setTimeout(() => {
-      timer = undefined
       if (scrolledRecently()) {
-        enteredAt = { x: event.clientX, y: event.clientY }
+        startDwell()
         return
       }
+      timer = undefined
       setDwelled(true)
     }, HOVER_PREVIEW_DELAY_MS)
+  }
+
+  const armPreview = (event: PointerEvent) => {
+    if (timer !== undefined || dwelled() || !restingAt) return
+    if (event.clientX === restingAt.x && event.clientY === restingAt.y) return
+    startDwell()
   }
 
   // Mount only after a sustained hover. Each source gets one play request,
@@ -201,9 +234,12 @@ export function ClipCardThumb(props: ClipCardThumbProps) {
       intent()
       if (event.pointerType === "touch" || !props.streamUrl) return
       if (prefersSavingData()) return
-      watchScroll()
       cancelPreview()
-      enteredAt = { x: event.clientX, y: event.clientY }
+      if (pointerCame(event)) {
+        startDwell()
+      } else {
+        restingAt = { x: event.clientX, y: event.clientY }
+      }
     },
     onPointerMove: armPreview,
     onPointerDown: () => {

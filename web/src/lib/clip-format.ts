@@ -3,6 +3,7 @@ import { t } from "@/i18n"
 
 import {
   clipRenditionFileUrl,
+  clipSourceFileUrl,
   clipThumbnail,
   clipThumbnailSrcSet,
 } from "./clip-urls"
@@ -51,9 +52,17 @@ export function clipAuthor(row: Clip): UserChipData {
 }
 
 /**
+ * The most a source file may average to stand in for a missing rendition in
+ * a hover preview: about what the smallest built-in tier is capped at.
+ */
+const PREVIEW_SOURCE_MAX_BITS_PER_SECOND = 3_000_000
+
+/**
  * Hover previews are muted and small: the lowest rendition tier this browser
- * can decode is plenty. A clip without a playable rendition gets no preview
- * (an empty URL) rather than a download of its full source file.
+ * can decode is plenty. A clip without one (its source is smaller than every
+ * tier, or it is still encoding) previews its source only when that is a
+ * light file itself. Otherwise it gets no preview, an empty URL, rather
+ * than a download of a raw upload.
  */
 function previewStreamUrl(row: Clip): string {
   if (row.mediaKind === "image") return ""
@@ -62,7 +71,15 @@ function previewStreamUrl(row: Clip): string {
   )
   const lowest =
     playable.findLast((rendition) => !rendition.hdr) ?? playable.at(-1)
-  return lowest ? clipRenditionFileUrl(row.id, lowest.name, lowest.version) : ""
+  if (lowest) return clipRenditionFileUrl(row.id, lowest.name, lowest.version)
+  // The probed source duration is missing on some clips; the playback
+  // duration is close enough for an average.
+  const durationMs = row.sourceDurationMs ?? row.durationMs
+  if (!row.sourceVersion || !row.sourceSizeBytes || !durationMs) return ""
+  const bitsPerSecond = (row.sourceSizeBytes * 8 * 1000) / durationMs
+  return bitsPerSecond <= PREVIEW_SOURCE_MAX_BITS_PER_SECOND
+    ? clipSourceFileUrl(row.id, row.sourceVersion)
+    : ""
 }
 
 export function toClipCardData(row: Clip): ClipCardData {
