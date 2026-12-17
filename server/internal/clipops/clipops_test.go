@@ -99,6 +99,37 @@ func TestViewCountBatch(t *testing.T) {
 	}
 }
 
+// TestViewCountStopsAtMaximum: a clip whose integer counter is full keeps
+// its value, and the flush still writes the other clips' views.
+func TestViewCountStopsAtMaximum(t *testing.T) {
+	pool := testutil.DB(t)
+	ops := &clipops.Service{Pool: pool}
+	ctx := context.Background()
+	author := testutil.CreateUser(t, pool, testutil.UserOptions{})
+	newClip := func(views int) string {
+		return testutil.Value[string](t, pool, `
+			insert into clip (author_id, title, status, privacy, source_key, source_content_type, view_count)
+			values ($1, 'c', 'ready', 'public', 'x/source.mp4', 'video/mp4', $2) returning id`, author.ID, views)
+	}
+	const maxViews = 1<<31 - 1
+	full, almost, fresh := newClip(maxViews), newClip(maxViews-1), newClip(0)
+	viewers := []auth.User{
+		testutil.CreateUser(t, pool, testutil.UserOptions{}),
+		testutil.CreateUser(t, pool, testutil.UserOptions{}),
+	}
+	for _, id := range []string{full, almost, fresh} {
+		for i := range viewers {
+			testutil.NoError(t, ops.RecordView(ctx, id, clipops.ResolveViewer(&viewers[i], "")))
+		}
+	}
+	testutil.NoError(t, ops.FlushViews(ctx))
+	for id, want := range map[string]int{full: maxViews, almost: maxViews, fresh: 2} {
+		if n := testutil.Value[int](t, pool, `select view_count from clip where id = $1`, id); n != want {
+			t.Errorf("view_count %d, want %d", n, want)
+		}
+	}
+}
+
 // TestStopViewFlushWritesPending: shutdown writes the counts the timer has
 // not flushed yet.
 func TestStopViewFlushWritesPending(t *testing.T) {

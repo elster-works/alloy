@@ -3747,7 +3747,9 @@ paths:
         signed-in viewer once per user, an anonymous one once per viewer
         cookie. When the view is new, `viewCount` goes up by 1. Repeats
         succeed without counting. Counts are applied in batches, so a new
-        view can take a few seconds to show in `viewCount`.
+        view can take a few seconds to show in `viewCount`. A server that
+        stops without a clean shutdown loses the counts it had not written
+        yet.
 
         Like `getClip`, this works anonymously even while "require sign-in
         to browse" is on, and is never browse-gated. Unlike `getClip`, the

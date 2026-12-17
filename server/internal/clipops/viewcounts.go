@@ -28,12 +28,16 @@ const viewFlushTimeout = 10 * time.Second
 // The deltas are relative (view_count + n), so several server processes on
 // one database each flush their own counts and the sums still add up.
 //
-// A crash loses at most one interval of counts; the clip_view rows survive,
-// so a view is never counted twice, only possibly not at all. A failed
-// flush puts its batch back for the next tick. The map holds at most one
-// entry per clip (an entry needs a committed clip_view row, which needs the
-// clip), and while the database is down no view commits, so an outage cannot
-// grow it past the number of clips.
+// A view is never counted twice, but two things can lose its count, because
+// the clip_view row then exists without it and a repeat no longer counts:
+// a crash loses up to one interval of counts, and a view whose insert
+// commits while the answer is lost (the database connection breaks, or the
+// request is cancelled, before the server reads it) never reaches the batch.
+//
+// A failed flush puts its batch back for the next tick. The map holds at
+// most one entry per clip (an entry needs a committed clip_view row, which
+// needs the clip), and while the database is down no view commits, so an
+// outage cannot grow it past the number of clips.
 //
 // Readers of view_count (the getClip ETag, the top and views sorts and
 // their keyset cursors) see it lag by up to one interval. None of them
@@ -84,8 +88,11 @@ func (v *viewCounts) restore(batch map[string]int64) {
 }
 
 // A clip deleted since its view matches no row, and its count is dropped.
+// view_count is an integer column: a count stops at its maximum, so one
+// full counter cannot fail the statement and with it every other clip's
+// views on each tick.
 const flushViewsSQL = `
-update clip c set view_count = c.view_count + v.n
+update clip c set view_count = least(c.view_count::int8 + v.n, 2147483647)::int4
 from unnest($1::uuid[], $2::int8[]) v(id, n)
 where c.id = v.id`
 
@@ -100,8 +107,10 @@ func (s *Service) FlushViews(ctx context.Context) error {
 	if len(batch) == 0 {
 		return nil
 	}
-	// Ids in order, so two processes flushing overlapping clips lock the
-	// rows in the same order.
+	// Ids in order, which makes two processes flushing overlapping clips
+	// likely to lock the rows in the same order. Postgres picks the join
+	// order, so that is no guarantee: a flush it aborts as a deadlock
+	// fails like any other and runs again on the next tick.
 	ids := make([]string, 0, len(batch))
 	for id := range batch {
 		ids = append(ids, id)
