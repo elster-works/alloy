@@ -1,5 +1,5 @@
 import type { JSX } from "@solidjs/web"
-import { lazy, Loading, onSettled, Show } from "solid-js"
+import { Errored, lazy, Loading, onSettled, Show } from "solid-js"
 
 import { OAuthErrorToast } from "@/components/auth/oauth-error-toast"
 import { removeBootSplash } from "@/lib/boot-splash"
@@ -38,9 +38,13 @@ export function RootLayout(props: { children?: JSX.Element }) {
       <ThemeAccountSync />
       <OAuthErrorToast />
       <Show when={currentUser()?.disabledAt}>
-        <Loading fallback={null}>
-          <ReactivateAccountPrompt />
-        </Loading>
+        {/* Outside the route boundary: if its code can't be fetched the
+            page stays up, and deployment recovery handles a stale build. */}
+        <Errored fallback={null}>
+          <Loading fallback={null}>
+            <ReactivateAccountPrompt />
+          </Loading>
+        </Errored>
       </Show>
       {/* Global toast portal, rendered once so every route can call
           `toast.*` without mounting its own. */}

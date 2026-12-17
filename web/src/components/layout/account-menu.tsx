@@ -1,4 +1,4 @@
-import { lazy, Loading, Show } from "solid-js"
+import { Errored, lazy, Loading, Show } from "solid-js"
 
 import { t } from "@/i18n"
 import { userProfileHref } from "@/lib/app-paths"
@@ -17,24 +17,25 @@ const StorageQuota = lazy(() => import("@/components/storage-quota"), {
 })
 
 /**
- * The compact storage meter. Until its code arrives it shows what the meter
- * shows before the usage read answers, the label over an empty bar, at the
- * same height.
+ * The compact storage meter. Until its code arrives, and if it never does,
+ * it shows what the meter shows before the usage read answers, the label
+ * over an empty bar, at the same height.
  */
 function AccountStorageQuota(props: { class?: string }) {
+  const empty = () => (
+    <div class={cn("flex flex-col gap-1.5", props.class)}>
+      <span class="text-foreground-muted text-xs font-medium max-md:text-sm">
+        {t("Storage")}
+      </span>
+      <div class="h-[3px] w-full rounded-full bg-neutral-200" />
+    </div>
+  )
   return (
-    <Loading
-      fallback={
-        <div class={cn("flex flex-col gap-1.5", props.class)}>
-          <span class="text-foreground-muted text-xs font-medium max-md:text-sm">
-            {t("Storage")}
-          </span>
-          <div class="h-[3px] w-full rounded-full bg-neutral-200" />
-        </div>
-      }
-    >
-      <StorageQuota compact class={props.class} />
-    </Loading>
+    <Errored fallback={empty()}>
+      <Loading fallback={empty()}>
+        <StorageQuota compact class={props.class} />
+      </Loading>
+    </Errored>
   )
 }
 

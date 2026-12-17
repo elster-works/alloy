@@ -1,11 +1,12 @@
 import { useLocation } from "@solidjs/router"
 import type { JSX } from "@solidjs/web"
-import { createEffect, Errored, Show } from "solid-js"
+import { createEffect, Errored, onSettled, Show } from "solid-js"
 
 import {
   RouteErrorState,
   RouteNotFoundState,
 } from "@/components/feedback/route-state"
+import { removeBootSplash } from "@/lib/boot-splash"
 import { isHttpNotFound } from "@/lib/http-not-found"
 import { AppMain } from "@/ui/components/app-shell"
 
@@ -50,6 +51,9 @@ function RouteFailure(props: {
   reset: () => void
   variant: "screen" | "panel"
 }) {
+  // A failure before the first page rendered replaces the subtree that would
+  // have ended the boot splash, which would then cover this screen.
+  onSettled(() => removeBootSplash())
   return (
     <Show
       when={isHttpNotFound(props.error)}
