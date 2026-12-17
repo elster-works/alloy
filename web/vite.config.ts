@@ -35,7 +35,14 @@ const APP_CORE =
  * list, or the first paint fetches this chunk too.
  */
 const LAZY_HELPERS =
-  /[\\/]web[\\/]src[\\/](?:lib[\\/](?:banner-layout|browser-download|browser-share|clip-queue-dismissal-queries|clip-view-tracking|form|form-validators|fullscreen|media-waveform|passkey-support|refresh-after-write|use-debounced-value|use-search-results)|ui[\\/]lib[\\/]field-control)\.tsx?$/
+  /[\\/]web[\\/]src[\\/](?:lib[\\/](?:banner-layout|browser-download|browser-share|clip-queue-dismissal-queries|clip-view-tracking|form|form-validators|fullscreen|passkey-support|refresh-after-write|use-debounced-value|use-search-results)|ui[\\/]lib[\\/]field-control)\.tsx?$/
+
+/**
+ * Helpers only the editors use (the trim timeline's waveform). Out of both
+ * groups above, they go with the editor code that imports them instead of
+ * riding in app-lazy, which the clip viewer and the sign-in pages load too.
+ */
+const EDITOR_HELPERS = /[\\/]web[\\/]src[\\/]lib[\\/]media-waveform\.ts$/
 
 const PRIMARY_FONT_ASSET = /^assets\/mona-sans-latin-wght-normal-.*\.woff2$/
 
@@ -218,7 +225,10 @@ export default defineConfig(({ mode }) => ({
             },
             {
               name: "app-core",
-              test: (id: string) => APP_CORE.test(id) && !LAZY_HELPERS.test(id),
+              test: (id: string) =>
+                APP_CORE.test(id) &&
+                !LAZY_HELPERS.test(id) &&
+                !EDITOR_HELPERS.test(id),
               minShareCount: 2,
               priority: 20,
             },
