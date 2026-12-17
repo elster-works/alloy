@@ -22,6 +22,8 @@ type VideoFrameProps = {
   videoRef: (element: HTMLVideoElement) => void
   mediaUrl: string | null
   poster?: string
+  posterSrcSet?: string
+  posterSizes?: string
   posterBlurHash?: string | null
   fallbackSeed: string | number
   aspectRatio?: number
@@ -163,6 +165,8 @@ export function VideoFrame(props: VideoFrameProps) {
           <img
             ref={posterImage.ref}
             src={poster}
+            srcset={props.posterSrcSet}
+            sizes={props.posterSrcSet ? props.posterSizes : undefined}
             alt=""
             aria-hidden="true"
             class={cn(

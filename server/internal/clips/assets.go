@@ -27,24 +27,68 @@ func assetVersion(key []byte) [16]byte {
 	return out
 }
 
-// MediaCacheControl is the Cache-Control of clip media bytes. Access can
-// change without the bytes changing, so caches may keep them but must
-// revalidate every reuse, letting the route apply the current policy.
-func MediaCacheControl(privacy string) string {
-	if privacy == PrivacyPublic {
-		return "public, no-cache, must-revalidate"
+// Cache-Control values of clip media. Revalidating responses let the route
+// apply the current access policy on every reuse. Fresh ones are sent only
+// for a URL whose v names the current bytes of a ready, non-private clip by
+// an active author: a browser may then reuse them for max-age without asking,
+// even after a later privacy change or deletion, while shared caches
+// (s-maxage=0, or private) still revalidate.
+const (
+	CacheRevalidatePublic  = "public, no-cache, must-revalidate"
+	CacheRevalidatePrivate = "private, no-cache, must-revalidate"
+	cacheVideoPublic       = "public, max-age=3600, s-maxage=0, immutable"
+	cacheVideoPrivate      = "private, max-age=3600, immutable"
+	cacheThumbPublic       = "public, max-age=86400, s-maxage=0, immutable"
+	cacheThumbPrivate      = "private, max-age=86400, immutable"
+)
+
+// MediaCacheControl is the revalidating Cache-Control of clip media bytes:
+// shared-cacheable only for a public clip whose author is not disabled.
+func MediaCacheControl(s Subject) string {
+	if s.Privacy == PrivacyPublic && !s.AuthorDisabled {
+		return CacheRevalidatePublic
 	}
-	return "private, no-cache, must-revalidate"
+	return CacheRevalidatePrivate
 }
 
-// ThumbnailCacheControl is the Cache-Control of a thumbnail. Unlike other
-// media it is shared-cacheable only while the clip is both public and ready,
-// since the thumbnail route also serves owners their in-flight uploads.
-func ThumbnailCacheControl(privacy, status string) string {
-	if privacy == PrivacyPublic && status == StatusReady {
-		return MediaCacheControl(PrivacyPublic)
+// VideoCacheControl is the Cache-Control of playback bytes (source or a
+// rendition) stored under key, requested with version token requested.
+func VideoCacheControl(s Subject, requested, key string) string {
+	if !freshCacheable(s, requested, key) {
+		return MediaCacheControl(s)
 	}
-	return MediaCacheControl(PrivacyPrivate)
+	if s.Privacy == PrivacyPublic {
+		return cacheVideoPublic
+	}
+	return cacheVideoPrivate
+}
+
+// ThumbnailCacheControl is the Cache-Control of a thumbnail whose poster is
+// stored under thumbKey. The thumbnail route also serves owners their
+// in-flight uploads, so it is shared-cacheable only while the clip is ready.
+// requested matches against the poster's version (Clip.thumbVersion), which
+// clients send for every width.
+func ThumbnailCacheControl(s Subject, requested, thumbKey string) string {
+	if freshCacheable(s, requested, thumbKey) {
+		if s.Privacy == PrivacyPublic {
+			return cacheThumbPublic
+		}
+		return cacheThumbPrivate
+	}
+	if s.Status != StatusReady {
+		return CacheRevalidatePrivate
+	}
+	return MediaCacheControl(s)
+}
+
+// freshCacheable reports whether requested is the current version of key on
+// a ready, non-private clip by an active author.
+func freshCacheable(s Subject, requested, key string) bool {
+	if len(requested) != 16 || s.Status != StatusReady || s.Privacy == PrivacyPrivate || s.AuthorDisabled {
+		return false
+	}
+	v := assetVersion([]byte(key))
+	return string(v[:]) == requested
 }
 
 // ThumbnailETag is the validator for a served thumbnail object key.

@@ -5,9 +5,8 @@ import {
   useSearchParams,
 } from "@solidjs/router"
 import type { JSX } from "@solidjs/web"
-import { createMemo, Show } from "solid-js"
+import { createMemo, lazy, Show } from "solid-js"
 
-import { NoAccessScreen } from "@/components/auth/no-access-screen"
 import { parseAppSearch } from "@/lib/app-search"
 import { hasNoAccess, hasPermission } from "@/lib/auth-access"
 import { useOpenClipDialog } from "@/lib/clip-navigation"
@@ -33,6 +32,15 @@ import {
   WelcomeDialogSlot,
 } from "../layout-slots"
 import { RouteBoundary } from "../route-boundary"
+
+// Only a signed-in account without permissions sees it. While it loads, the
+// root `<Loading>` keeps the boot splash (or the previous page) up.
+const NoAccessScreen = lazy(
+  () => import("@/components/auth/no-access-screen"),
+  {
+    export: "NoAccessScreen",
+  },
+)
 
 /**
  * The `(app)` layout: the shell (sidebar, header, bottom nav, upload flow)

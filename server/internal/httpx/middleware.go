@@ -327,11 +327,7 @@ var secureHeaders = [...]struct {
 	{"Content-Security-Policy", headerValue(BaseCSP)},
 	{"Referrer-Policy", headerValue("same-origin")},
 	{"X-Content-Type-Options", headerValue("nosniff")},
-	{"X-Dns-Prefetch-Control", headerValue("off")},
-	{"X-Download-Options", headerValue("noopen")},
 	{"X-Frame-Options", headerValue("SAMEORIGIN")},
-	{"X-Permitted-Cross-Domain-Policies", headerValue("none")},
-	{"X-Xss-Protection", headerValue("0")},
 }
 
 // headerValue is a shared, immutable header value: assign it into a header

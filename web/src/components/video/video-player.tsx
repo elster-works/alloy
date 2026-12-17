@@ -1,4 +1,11 @@
-import { createEffect, createMemo, createSignal, merge, Show } from "solid-js"
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  merge,
+  onSettled,
+  Show,
+} from "solid-js"
 
 import { t } from "@/i18n"
 import { errorMessage, isAbortError } from "@/lib/error-message"
@@ -13,6 +20,7 @@ import {
   usePlaybackEvents,
 } from "./video-player-core-events"
 import { useFrameLoop, useVideoChromeVisibility } from "./video-player-hooks"
+import { createScrubSeek } from "./video-player-scrub"
 import {
   BareShell,
   ChromeBar,
@@ -60,7 +68,11 @@ export function VideoPlayer(input: VideoPlayerProps) {
     () => props.renditionPlayback,
   )
   const volumeState = usePlayerVolume()
-  const flags: PlaybackFlags = { playRequestId: 0, ended: false }
+  const flags: PlaybackFlags = {
+    playRequestId: 0,
+    ended: false,
+    wantsPlay: false,
+  }
   let bufferingTimer: number | null = null
 
   const isCoarsePointer = useMediaQuery("(pointer: coarse)")
@@ -77,14 +89,16 @@ export function VideoPlayer(input: VideoPlayerProps) {
   const readCurrentTime = () => (video ? readClock(video).currentTime : 0)
 
   const trackPlayback = createPlayThresholdTracker()
+  // Declared before the clock syncs, which leave the playhead to a drag.
+  let scrubbing = () => false
   const syncClock = () => {
-    if (!video) return
+    if (!video || scrubbing()) return
     const clock = readClock(video)
     store.set({ currentTime: clock.currentTime, duration: clock.duration })
     props.onTimeUpdate?.(clock.currentTime)
   }
   const syncTime = () => {
-    if (!video) return
+    if (!video || scrubbing()) return
     const clock = readClock(video)
     store.set({ currentTime: clock.currentTime, duration: clock.duration })
     props.onTimeUpdate?.(clock.currentTime)
@@ -96,16 +110,24 @@ export function VideoPlayer(input: VideoPlayerProps) {
     }
   }
 
+  // The buffered range around the playhead: after a seek the last range is
+  // often somewhere else entirely.
   const syncBuffered = () => {
-    if (!video || video.buffered.length === 0) {
-      store.set({ bufferedEnd: 0 })
+    if (!video) return
+    const { buffered, currentTime } = video
+    for (let i = 0; i < buffered.length; i++) {
+      const start = buffered.start(i)
+      const end = buffered.end(i)
+      // A playhead parked on a range's end still reads as inside it.
+      if (currentTime < start || currentTime > end + 0.1) continue
+      const clock = readClock(video)
+      store.set({
+        bufferedStart: clock.clamp(start),
+        bufferedEnd: clock.clamp(end),
+      })
       return
     }
-    store.set({
-      bufferedEnd: readClock(video).clamp(
-        video.buffered.end(video.buffered.length - 1),
-      ),
-    })
+    store.set({ bufferedStart: 0, bufferedEnd: 0 })
   }
 
   const clearBuffering = () => {
@@ -163,14 +185,17 @@ export function VideoPlayer(input: VideoPlayerProps) {
       store.set({ currentTime: 0 })
     }
     flags.ended = false
+    flags.wantsPlay = true
     const requestId = flags.playRequestId + 1
     flags.playRequestId = requestId
     try {
       await element.play()
     } catch (err) {
+      // A source switch aborts the request, and the new source resumes it.
       if (requestId !== flags.playRequestId || isAbortError(err)) {
         return
       }
+      flags.wantsPlay = false
       if (!reportBlocked) return
       showPlaybackError(errorMessage(err, t("Playback failed")))
     }
@@ -178,6 +203,7 @@ export function VideoPlayer(input: VideoPlayerProps) {
 
   const pauseInternal = () => {
     flags.playRequestId += 1
+    flags.wantsPlay = false
     video?.pause()
   }
 
@@ -192,6 +218,21 @@ export function VideoPlayer(input: VideoPlayerProps) {
     if (keepPlaying ?? !video.paused) void playInternal()
   }
 
+  const scrub = createScrubSeek({
+    video: getVideo,
+    clamp: (seconds) =>
+      video
+        ? readClock(video).clamp(Number.isFinite(seconds) ? seconds : 0)
+        : 0,
+    show: (seconds) => {
+      store.set({ posterHeld: false, currentTime: seconds })
+      props.onTimeUpdate?.(seconds)
+    },
+    pause: pauseInternal,
+    seek: seekInternal,
+  })
+  scrubbing = scrub.active
+
   // Volume changes from other players or tabs land through the shared store.
   // `muted` and `volume` are element properties; the markup can't set them.
   createEffect(volumeState, (value) => {
@@ -200,6 +241,19 @@ export function VideoPlayer(input: VideoPlayerProps) {
 
   useFrameLoop(() => state.playing, syncClock)
 
+  // The rendition pick waits for the size the video is shown at. It is
+  // measured once the player has laid out, for each source it waits on, and
+  // again on entering fullscreen, where a larger tier may be worth it.
+  const reportDisplayHeight = (fullscreen: boolean) => {
+    props.renditionPlayback?.onDisplayHeight?.(
+      displayDeviceHeight(container, props.aspectRatio, fullscreen),
+      fullscreen,
+    )
+  }
+  let disposed = false
+  onSettled(() => () => {
+    disposed = true
+  })
   const {
     keyCommand,
     setPlaybackRate,
@@ -221,7 +275,24 @@ export function VideoPlayer(input: VideoPlayerProps) {
     seekInternal,
     setChromeVisible: chrome.setChromeVisible,
     video: getVideo,
+    wantsPlay: () => flags.wantsPlay,
+    onFullscreenChange: (fullscreen) => {
+      if (fullscreen) reportDisplayHeight(true)
+    },
   })
+
+  createEffect(
+    () => props.renditionPlayback?.pending ?? false,
+    (pending) => {
+      if (!pending) return
+      // Handler work: it reads the current props and lays out the page.
+      queueMicrotask(() => {
+        if (!disposed && props.renditionPlayback?.pending) {
+          reportDisplayHeight(false)
+        }
+      })
+    },
+  )
 
   const { activatePlayer, focusPlayerContainer } = useActiveVideoPlayer({
     autoPlay: () => props.autoPlay,
@@ -249,6 +320,8 @@ export function VideoPlayer(input: VideoPlayerProps) {
     syncTime,
     syncBuffered,
     playInternal,
+    // A drag belongs to the media it started on.
+    onSourceChange: scrub.cancel,
   })
 
   const handleControlledVideoClick = (event: VideoMouseEvent) => {
@@ -281,6 +354,8 @@ export function VideoPlayer(input: VideoPlayerProps) {
       videoRef={setVideo}
       mediaUrl={engine.src()}
       poster={props.poster}
+      posterSrcSet={props.posterSrcSet}
+      posterSizes={props.posterSizes}
       posterBlurHash={props.posterBlurHash}
       fallbackSeed={props.fallbackSeed ?? identity()}
       aspectRatio={props.aspectRatio}
@@ -308,8 +383,15 @@ export function VideoPlayer(input: VideoPlayerProps) {
       onDurationChange={syncTime}
       onTimeUpdate={handleTimeUpdate}
       onProgress={syncBuffered}
-      onPlay={() => setPlayingState(true)}
-      onPause={() => {
+      onPlay={() => {
+        flags.wantsPlay = true
+        setPlayingState(true)
+      }}
+      onPause={(event) => {
+        // Someone paused loaded media. An element that pauses itself to
+        // load another source has not been asked to stop.
+        if (event.currentTarget.readyState >= HTMLMediaElement.HAVE_METADATA)
+          flags.wantsPlay = false
         setPlayingState(false)
         clearBuffering()
         syncTime()
@@ -369,6 +451,7 @@ export function VideoPlayer(input: VideoPlayerProps) {
               onVolumeChange={setVolume}
               onVolumeChangeEnd={finishVolumeChange}
               onSeek={(seconds) => seekInternal(seconds)}
+              scrub={scrub}
               onToggleFullscreen={toggleFullscreen}
               qualityOptions={props.qualityOptions}
               selectedQualityId={props.selectedQualityId}
@@ -392,4 +475,24 @@ export function VideoPlayer(input: VideoPlayerProps) {
       </PlayerStoreProvider>
     </Show>
   )
+}
+
+/**
+ * Device pixels of the height the video fills: the player box (or the
+ * screen in fullscreen) letterboxed to the media's aspect ratio. Before the
+ * box has a size, the viewport stands in for it.
+ */
+function displayDeviceHeight(
+  container: HTMLElement | undefined,
+  aspectRatio = 16 / 9,
+  fullscreen: boolean,
+): number {
+  // Layout sizes, not the bounding box: an opening dialog may be scaled.
+  const box = fullscreen
+    ? { width: screen.width, height: screen.height }
+    : container && container.clientHeight > 0
+      ? { width: container.clientWidth, height: container.clientHeight }
+      : { width: window.innerWidth, height: window.innerHeight }
+  const height = Math.min(box.height, box.width / aspectRatio)
+  return Math.round(height * (window.devicePixelRatio || 1))
 }

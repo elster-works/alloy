@@ -18,6 +18,11 @@ import { ClipMeta } from "./clip-meta"
 
 export function ClipDetailsPanel(props: {
   row: ClipRow
+  /**
+   * Whether "More clips" may load. The viewer holds it back until the
+   * clip's first frame shows, so it doesn't compete with the video.
+   */
+  loadSecondary: boolean
   onRequestDelete: () => void
   deletePending: boolean
   onNavigate: (row: ClipRow) => void
@@ -73,25 +78,29 @@ export function ClipDetailsPanel(props: {
                 retryMoreClips,
               )}
             >
-              <Loading
-                fallback={
-                  <div role="status" aria-label={t("Loading")}>
-                    <Spinner class="size-5" />
-                  </div>
-                }
-              >
-                <MoreClips
-                  clipId={props.row.id}
-                  gameId={props.row.gameId}
-                  mediaKind={props.row.mediaKind}
-                  viewerId={viewerId()}
-                  onOpen={props.onNavigate}
-                />
+              <Loading fallback={moreClipsPending()}>
+                <Show when={props.loadSecondary} fallback={moreClipsPending()}>
+                  <MoreClips
+                    clipId={props.row.id}
+                    gameId={props.row.gameId}
+                    mediaKind={props.row.mediaKind}
+                    viewerId={viewerId()}
+                    onOpen={props.onNavigate}
+                  />
+                </Show>
               </Loading>
             </Errored>
           </div>
         </section>
       </aside>
+    </div>
+  )
+}
+
+function moreClipsPending() {
+  return (
+    <div role="status" aria-label={t("Loading")}>
+      <Spinner class="size-5" />
     </div>
   )
 }

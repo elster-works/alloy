@@ -10,7 +10,7 @@ import { loadPublicConfig } from "@/lib/public-config"
 import { installSessionRecheck, loadSession } from "@/lib/session"
 import { initTheme } from "@/ui/lib/theme"
 
-import { Router } from "./router"
+import { preloadRouteCode, Router } from "./router"
 import { RootLayout } from "./routes/__root"
 
 const root = document.getElementById("root")
@@ -27,6 +27,7 @@ initTheme()
 installSessionRecheck()
 
 async function boot() {
+  preloadRouteCode(window.location.pathname)
   try {
     // Locale catalog (no-op for en), public config, and session run in parallel
     // so the boot splash covers all three without serialising them.

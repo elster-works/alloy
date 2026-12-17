@@ -19,7 +19,20 @@ const PRECOMPRESS_MIN_BYTES = 1024
 const brotli = promisify(brotliCompress)
 const gzipAsync = promisify(gzip)
 
-const PRIMARY_FONT_ASSET = /^assets\/mona-sans-latin-standard-normal-.*\.woff2$/
+/**
+ * Shared non-visual code. The header's search state and option hook are
+ * named too: on their own they made two sub-1 KB requests on every page.
+ */
+const APP_CORE =
+  /[\\/]web[\\/]src[\\/](?:(?:api|i18n[\\/](?:index|locales)|lib|ui[\\/](?:hooks|icons|lib))[\\/]|hooks[\\/]use-active-option\.ts$|components[\\/]search[\\/]app-search\.ts$)/
+/**
+ * Hover-preview MP4 transmuxer and MSE streamer. Loaded on demand on the first
+ * desktop card hover so first paint, mobile, and direct links never pay for it.
+ */
+const PREVIEW_STREAM =
+  /[\\/]web[\\/]src[\\/]lib[\\/](?:mp4-fragment|preview-stream)\.ts$/
+
+const PRIMARY_FONT_ASSET = /^assets\/mona-sans-latin-wght-normal-.*\.woff2$/
 
 /**
  * Preloads the primary Latin UI font so the browser fetches it in parallel
@@ -168,6 +181,12 @@ export default defineConfig(({ mode }) => ({
     // The server serves hashed files from /assets/* only (web-serving.md).
     assetsDir: "assets",
     target: "es2023",
+    // The floor Tailwind 4 itself needs. At this floor the CSS keeps no
+    // fallbacks for older engines (-0.8 KB brotli).
+    cssTarget: ["chrome111", "safari16.4", "firefox128"],
+    // Every browser above that floor but Safari 16 preloads modules natively,
+    // and Safari 16 only loses the head start, not the modules.
+    modulePreload: { polyfill: false },
     rolldownOptions: {
       treeshake: {
         // Icon factories in src/ui/icons/index.tsx are side-effect-free.
@@ -194,7 +213,8 @@ export default defineConfig(({ mode }) => ({
             },
             {
               name: "app-core",
-              test: /[\\/]web[\\/]src[\\/](?:api|i18n[\\/](?:index|locales)|lib|ui[\\/](?:hooks|icons|lib))[\\/]/,
+              test: (id: string) =>
+                APP_CORE.test(id) && !PREVIEW_STREAM.test(id),
               minShareCount: 2,
               priority: 20,
             },

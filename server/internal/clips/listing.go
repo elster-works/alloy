@@ -40,6 +40,15 @@ func PublicListing(w *Where, media string) {
 	w.And("u.disabled_at is null")
 }
 
+// InGame restricts a listing to clips of the game with this slug. It
+// compares c.game_id with the slug's id rather than filtering the joined
+// g.slug, so the planner can use the listing indexes that lead with
+// game_id. An unknown slug yields null, which matches no clip, and clips
+// without a game never match.
+func InGame(w *Where, slug string) {
+	w.And("c.game_id = (select gg.id from game gg where gg.slug = " + w.Arg(slug) + ")")
+}
+
 // LoginBackdrop is the thumbnail reference shown on the sign-in page.
 type LoginBackdrop struct {
 	ID           string `json:"id"`
@@ -258,25 +267,32 @@ func (c *ListCursor) Encode() string {
 }
 
 // apply resumes after the exact sort tuple, even if its row has gone.
+//
+// The leading column's bound (view_count <= v, or stamp <= t, >= t when
+// oldest first) is implied by the OR after it, and is added for the
+// planner: an OR is only a filter, read from the start of the index, while
+// the plain bound is an index condition that starts the scan at the cursor.
 func (c *ListCursor) apply(q *Query) {
 	if c == nil {
 		return
 	}
 	w := &q.Where
-	column, op := "c.published_at", " < "
+	column, op, bound := "c.published_at", " < ", " <= "
 	if c.Sort.profile() {
 		column = ListingTime
 	}
 	if c.Sort == profileOldest {
-		op = " > "
+		op, bound = " > ", " >= "
 	}
 	stamp := w.Arg(c.ListedAt)
 	afterTime := column + op + stamp + " or (" + column + " = " + stamp + " and c.id > " + w.Arg(c.ID) + "::uuid)"
 	if c.Sort.byViews() {
 		views := w.Arg(c.ViewCount)
+		w.And("c.view_count <= " + views)
 		w.And("c.view_count < " + views + " or (c.view_count = " + views + " and (" + afterTime + "))")
 		return
 	}
+	w.And(column + bound + stamp)
 	w.And(afterTime)
 }
 

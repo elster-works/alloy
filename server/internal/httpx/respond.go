@@ -51,26 +51,50 @@ func IfNoneMatch(r *http.Request, etag string) bool {
 	if etag == "" {
 		return false
 	}
-	values := r.Header["If-None-Match"]
-	if len(values) == 0 {
-		return false
+	if IfNoneMatchAny(r) {
+		return true
 	}
 	current := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(etag), "W/"))
-	for _, raw := range values {
-		for candidate := range strings.SplitSeq(raw, ",") {
-			token := strings.TrimSpace(candidate)
-			if token == "" {
+	for _, rest := range r.Header["If-None-Match"] {
+		// A list of entity-tags: W/"..." or "...", separated by commas. A
+		// tag may itself contain commas and asterisks, so it is read up to
+		// its closing quote instead of being split.
+		for {
+			rest = strings.TrimLeft(rest, " \t,")
+			if rest == "" {
+				break
+			}
+			tag := strings.TrimPrefix(rest, "W/")
+			end := -1
+			if strings.HasPrefix(tag, `"`) {
+				end = strings.IndexByte(tag[1:], '"')
+			}
+			if end < 0 {
+				// Not an entity-tag. Skip to the next list item.
+				_, rest, _ = strings.Cut(rest, ",")
 				continue
 			}
-			if token == "*" {
+			after := strings.TrimLeft(tag[end+2:], " \t")
+			if after != "" && after[0] != ',' {
+				// Something follows the closing quote: not an entity-tag.
+				_, rest, _ = strings.Cut(after, ",")
+				continue
+			}
+			if tag[:end+2] == current {
 				return true
 			}
-			if strings.TrimSpace(strings.TrimPrefix(token, "W/")) == current {
-				return true
-			}
+			rest = after
 		}
 	}
 	return false
+}
+
+// IfNoneMatchAny reports whether r sends If-None-Match: *, which matches
+// whatever representation the client holds. The asterisk is the whole
+// field: in a list it means nothing, and several field lines are a list.
+func IfNoneMatchAny(r *http.Request) bool {
+	values := r.Header["If-None-Match"]
+	return len(values) == 1 && strings.TrimSpace(values[0]) == "*"
 }
 
 // OKWithETag sets ETag and answers 304 Not Modified when If-None-Match matches,

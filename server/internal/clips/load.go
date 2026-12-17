@@ -246,6 +246,10 @@ func (q *Query) sql() string {
 		b.WriteString("\norder by ")
 		b.WriteString(q.OrderBy)
 	}
+	// The limit is part of the text, not a parameter: a generic plan assumes
+	// a bound LIMIT keeps a tenth of the rows, which turns the tag listing
+	// into a walk of the whole view-count index probing each clip's tags.
+	// db.Open caps the statement cache that the page sizes multiply.
 	if q.Limit > 0 {
 		b.WriteString("\nlimit ")
 		b.WriteString(strconv.Itoa(q.Limit))

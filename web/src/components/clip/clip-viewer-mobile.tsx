@@ -10,11 +10,14 @@ import {
 } from "@/lib/browser-storage"
 import { clipGameLabel } from "@/lib/clip-format"
 import { reannounceClip, type ClipRow } from "@/lib/clip-queries"
-import { clipThumbnail } from "@/lib/clip-urls"
+import {
+  CLIP_GRID_THUMBNAIL_SIZES,
+  clipThumbnail,
+  clipThumbnailSrcSet,
+} from "@/lib/clip-urls"
 import { exitFullscreenBestEffort } from "@/lib/fullscreen"
 import { DialogClose, DialogViewportContent } from "@/ui/components/dialog"
 import { GameIcon } from "@/ui/components/game-icon"
-import { useImageLoaded } from "@/ui/hooks/use-image-loaded"
 import { useMediaQuery } from "@/ui/hooks/use-media-query"
 import { XIcon } from "@/ui/icons"
 import { cn } from "@/ui/lib/utils"
@@ -328,6 +331,8 @@ function ClipPageBackdrop(props: { row: ClipRow }) {
         {(src) => (
           <img
             src={src()}
+            srcset={clipThumbnailSrcSet(props.row.id, props.row.thumbVersion)}
+            sizes={CLIP_GRID_THUMBNAIL_SIZES}
             alt=""
             decoding="async"
             class="absolute inset-0 size-full scale-125 object-cover opacity-70 blur-3xl saturate-150"
@@ -347,9 +352,6 @@ function NeighbourPage(props: {
   isLandscape: boolean
   class: string
 }) {
-  // Recorded as loaded, so the player that takes this page over shows the
-  // same still at once instead of fading it in from its placeholder.
-  const thumbnail = useImageLoaded(() => clipThumbnail(props.row))
   const frameStyle = (): JSX.CSSProperties => {
     const ratio = clipPageAspectRatio(props.row)
     return {
@@ -369,10 +371,13 @@ function NeighbourPage(props: {
           when={clipThumbnail(props.row)}
           fallback={<div class="bg-black" style={frameStyle()} />}
         >
+          {/* The card's `srcset` and `sizes`, so the browser reuses the
+              still the card loaded instead of fetching the full image. */}
           {(src) => (
             <img
-              ref={thumbnail.ref}
               src={src()}
+              srcset={clipThumbnailSrcSet(props.row.id, props.row.thumbVersion)}
+              sizes={CLIP_GRID_THUMBNAIL_SIZES}
               alt=""
               class={cn(
                 "bg-black object-contain",
@@ -380,7 +385,6 @@ function NeighbourPage(props: {
               )}
               style={frameStyle()}
               decoding="async"
-              onLoad={thumbnail.markLoaded}
             />
           )}
         </Show>

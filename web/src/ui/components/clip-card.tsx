@@ -2,6 +2,7 @@ import type { ComponentProps, JSX } from "@solidjs/web"
 import { omit, Show } from "solid-js"
 
 import { tp } from "@/i18n"
+import { CLIP_GRID_THUMBNAIL_SIZES } from "@/lib/clip-urls"
 import type { UserChipData } from "@/lib/user-display"
 import { TintedAvatar } from "@/ui/components/avatar"
 import { ClipCardThumb } from "@/ui/components/clip-card-thumb"
@@ -12,8 +13,7 @@ import { cn } from "@/ui/lib/utils"
 // `auto` sizes a lazy image from its laid-out width where browsers support
 // it; the others use the list after it. Grid columns are 300-600 px wide from
 // md up and span the screen below; the compact row's thumbnail is 7rem.
-const GRID_THUMBNAIL_SIZES = "auto, (min-width: 768px) 480px, 100vw"
-const EAGER_GRID_THUMBNAIL_SIZES = "(min-width: 768px) 480px, 100vw"
+const GRID_THUMBNAIL_SIZES = `auto, ${CLIP_GRID_THUMBNAIL_SIZES}`
 const COMPACT_THUMBNAIL_SIZES = "auto, 112px"
 const EAGER_COMPACT_THUMBNAIL_SIZES = "112px"
 
@@ -53,6 +53,7 @@ type ClipCardProps = ComponentProps<"article"> &
     thumbnailBlurHash?: string | null
     fallbackSeed?: string | number
     streamUrl?: string
+    streamMime?: string
     /** When set, the thumbnail becomes a button that fires this handler. */
     onThumbnailClick?: () => void
     /** When set, the title becomes a button that fires this handler. */
@@ -81,13 +82,14 @@ type ClipCardLabelLinkProps = {
   href?: string
   class: string
   children: JSX.Element
-  onClick: (event: MouseEvent) => void
   ariaLabel?: string
 }
 
 /**
  * Renders an author or game label as a link. Plain `<a href>` already goes
  * through the router, so this is only for links that need more than that.
+ * The link must let its click bubble: the router navigates in place from a
+ * document-level listener, and a stopped click becomes a full page load.
  */
 type ClipCardLabelLinkRenderer = (props: ClipCardLabelLinkProps) => JSX.Element
 
@@ -112,6 +114,7 @@ const OWN_PROPS = [
   "thumbnailBlurHash",
   "fallbackSeed",
   "streamUrl",
+  "streamMime",
   "onThumbnailClick",
   "onTitleClick",
   "href",
@@ -213,13 +216,14 @@ function ClipCard(props: ClipCardProps) {
                 ? EAGER_COMPACT_THUMBNAIL_SIZES
                 : COMPACT_THUMBNAIL_SIZES
               : props.priority
-                ? EAGER_GRID_THUMBNAIL_SIZES
+                ? CLIP_GRID_THUMBNAIL_SIZES
                 : GRID_THUMBNAIL_SIZES
           }
           priority={props.priority}
           thumbnailBlurHash={props.thumbnailBlurHash}
           fallbackSeed={props.fallbackSeed ?? props.game}
           streamUrl={props.streamUrl}
+          streamMime={props.streamMime}
           onClick={props.onThumbnailClick}
           href={props.href}
           onIntent={props.onThumbnailIntent}
@@ -282,10 +286,6 @@ function MetaSeparator(props: { class?: string }) {
   )
 }
 
-function stopLabelLinkPropagation(event: MouseEvent) {
-  event.stopPropagation()
-}
-
 /**
  * Renders a label through the caller's link renderer, a plain anchor, or
  * `fallback` when the label has no destination.
@@ -304,12 +304,7 @@ function LabelLink(props: {
       fallback={
         <Show when={props.href} fallback={props.fallback}>
           {(href) => (
-            <a
-              href={href()}
-              aria-label={props.ariaLabel}
-              onClick={stopLabelLinkPropagation}
-              class={props.class}
-            >
+            <a href={href()} aria-label={props.ariaLabel} class={props.class}>
               {props.children}
             </a>
           )}
@@ -331,7 +326,6 @@ function LabelLink(props: {
             get children() {
               return props.children
             },
-            onClick: stopLabelLinkPropagation,
           })}
         </>
       )}
@@ -410,6 +404,8 @@ function ClipCardTitleButton(props: {
         {(href) => (
           <a
             href={href()}
+            // As on the thumbnail: `onIntent` warms, not the link's route.
+            preload="false"
             aria-label={props.label ?? props.title}
             class={TITLE_BUTTON_CLASS}
             onClick={(event) => {

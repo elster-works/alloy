@@ -438,12 +438,10 @@ ALTER TABLE user_passkey ADD CONSTRAINT user_passkey_user_id_user_id_fk FOREIGN 
 CREATE UNIQUE INDEX clip_author_upload_dedup_idx
 	ON clip (author_id, upload_dedup_key)
 	WHERE upload_dedup_key IS NOT NULL AND status IN ('pending', 'processing', 'ready');
-CREATE INDEX clip_author_idx ON clip (author_id);
 CREATE INDEX clip_author_listed_at_idx ON clip (author_id, coalesce(published_at, created_at) DESC, id);
 CREATE INDEX clip_privacy_published_idx ON clip (privacy, published_at);
 CREATE INDEX clip_ready_visible_recent_idx ON clip (media_kind, published_at DESC, id) WHERE status = 'ready' and privacy = 'public';
 CREATE INDEX clip_ready_visible_top_idx ON clip (media_kind, view_count DESC NULLS LAST, published_at DESC NULLS LAST, id) WHERE status = 'ready' and privacy = 'public';
-CREATE INDEX clip_status_idx ON clip (status);
 CREATE INDEX clip_pending_upload_cleanup_idx ON clip (upload_cleanup_at, id) WHERE status = 'pending' and upload_cleanup_at is not null;
 CREATE INDEX clip_ready_fingerprint_idx ON clip (id) WHERE status = 'ready' and source_key is not null;
 CREATE INDEX clip_thumbnail_sweep_idx ON clip (id) WHERE status = 'ready' and source_key is not null and thumb_key is null and thumb_failed_at is null;

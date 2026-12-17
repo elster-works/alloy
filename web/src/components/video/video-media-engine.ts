@@ -6,6 +6,12 @@ import { createObjectUrl, revokeObjectUrl } from "@/lib/object-url"
 export interface RenditionSource {
   name: string
   hdr?: boolean
+  /**
+   * Encoded frame height. Tiers that carry one are the renditions the
+   * automatic pick chooses from; the raw upload leaves it unset and plays
+   * only when chosen from the menu or when no rendition can play.
+   */
+  height?: number
   url: string
   /**
    * RFC 6381 codec string. Null for a local file, whose codecs are unknown:
@@ -24,7 +30,26 @@ export type RenditionPlayback = ReturnType<typeof resolvePlayback> & {
   pinned: boolean
   /** Called when the active tier fails and a lower playable tier exists. */
   onFallback: (name: string) => void
+  /**
+   * Receives the height, in device pixels, the video is shown at: once the
+   * player has laid out (while `pending`), and again on entering fullscreen.
+   */
+  onDisplayHeight?: (deviceHeight: number, fullscreen: boolean) => void
 }
+
+/** Inputs to the automatic tier pick. */
+export interface AutoPick {
+  /** Device pixels the video is shown at; null until the player measured. */
+  targetHeight: number | null
+  /** The viewer asked browsers to save data: take the lowest tier. */
+  saveData: boolean
+}
+
+/**
+ * A tier a few percent short of the target still counts as sharp enough, so
+ * a box that rounds to 726 device pixels does not pull in 1080p.
+ */
+const AUTO_PICK_SLACK = 1.05
 
 /** Consecutive `waiting` events within the window that trigger a downgrade. */
 const STALL_EVENT_LIMIT = 4
@@ -37,25 +62,42 @@ const SEEK_GRACE_MS = 1_000
 
 /**
  * Capability-filtered tiers plus the effective active tier: the selected
- * name when playable, else the best playable tier matching the display range,
- * else null. Shared by the engine and the player's quality menu so the
- * highlight always matches what actually plays.
+ * name when playable, else the automatic pick, else null. Shared by the
+ * engine and the player's quality menu so the highlight always matches what
+ * actually plays.
+ *
+ * With `auto`, the automatic pick is the smallest rendition (a tier with a
+ * height) of the display's dynamic range that is tall enough for the target,
+ * or the tallest when none is. It is `pending` until the target is known.
+ * Without renditions, or without `auto`, it is the first playable tier of
+ * the display's range.
  */
 export function resolvePlayback(
   sources: RenditionSource[],
   selected: string,
   preferHDR: boolean,
+  auto?: AutoPick,
 ) {
   const playable = sources.filter((source) =>
     source.codecs === null
       ? canPlayContainer(source.contentType)
       : canPlaySource(source.contentType, source.codecs),
   )
-  const active =
-    playable.find((source) => source.name === selected) ??
-    playable.find((source) => Boolean(source.hdr) === preferHDR) ??
-    playable[0] ??
-    null
+  const chosen = playable.find((source) => source.name === selected)
+  const renditions = playable.filter((source) => source.height !== undefined)
+  const pending =
+    !chosen &&
+    auto !== undefined &&
+    renditions.length > 0 &&
+    auto.targetHeight === null &&
+    !auto.saveData
+  const active = pending
+    ? null
+    : (chosen ??
+      (auto ? autoPick(renditions, preferHDR, auto) : undefined) ??
+      playable.find((source) => Boolean(source.hdr) === preferHDR) ??
+      playable[0] ??
+      null)
   // Prefer a same-quality SDR fallback when HDR decoding fails. Never
   // automatically switch an SDR selection back to an HDR file.
   const fallback = active
@@ -63,7 +105,29 @@ export function resolvePlayback(
         .slice(playable.indexOf(active) + 1)
         .find((source) => active.hdr || !source.hdr)
     : undefined
-  return { playable, active, fallback }
+  return { playable, active, fallback, pending }
+}
+
+function autoPick(
+  renditions: RenditionSource[],
+  preferHDR: boolean,
+  { targetHeight, saveData }: AutoPick,
+): RenditionSource | undefined {
+  const inRange = renditions.filter(
+    (source) => Boolean(source.hdr) === preferHDR,
+  )
+  const pool = inRange.length > 0 ? inRange : renditions
+  const heights = pool.map((source) => source.height ?? 0)
+  const sharpEnough = heights.filter(
+    (height) => height * AUTO_PICK_SLACK >= (targetHeight ?? 0),
+  )
+  const height = saveData
+    ? Math.min(...heights)
+    : sharpEnough.length > 0
+      ? Math.min(...sharpEnough)
+      : Math.max(...heights)
+  // Ties (two codecs of one height) keep the ladder's order.
+  return pool.find((source) => source.height === height)
 }
 
 /**
@@ -75,7 +139,7 @@ export function resolvePlayback(
  * pinned a tier — repeated buffering or a multi-second freeze during
  * playback. `mediaKey` identifies the element's effective media: it changes
  * exactly when the element will reload, so the player can capture resume
- * state.
+ * state. It is null while the automatic pick waits for the display size.
  */
 export function useMediaEngine(
   source: () => string | File,
@@ -211,12 +275,18 @@ export function useMediaEngine(
     },
   )
 
+  // While the automatic pick waits for the display size the element gets no
+  // source at all, so it fetches nothing it would drop a moment later.
+  const pending = createMemo(() => playback()?.pending ?? false)
   const src = createMemo(() => {
     const current = source()
-    return typeof current === "string" ? (activeUrl() ?? current) : objectUrl()
+    if (typeof current !== "string") return objectUrl()
+    return pending() ? null : (activeUrl() ?? current)
   })
 
+  /** Null while the pick is pending: there is no media to key yet. */
   const mediaKey = createMemo(() => {
+    if (pending()) return null
     const url = src()
     if (url === null) return "file"
     const kind = typeof source() === "string" ? "url" : "file"

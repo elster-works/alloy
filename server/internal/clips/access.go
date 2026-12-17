@@ -120,12 +120,8 @@ func (m *Media) Waveform() (Asset, bool) {
 	return Asset{Key: *m.WaveformKey, ContentType: "audio/mp4"}, true
 }
 
-// CacheControl is the Cache-Control for this clip's playback bytes,
-// downloads and renditions.
-func (m *Media) CacheControl() string { return MediaCacheControl(m.Privacy) }
-
-// ThumbnailCacheControl is the Cache-Control for this clip's thumbnail.
-func (m *Media) ThumbnailCacheControl() string { return ThumbnailCacheControl(m.Privacy, m.Status) }
+// CacheControl is the revalidating Cache-Control for this clip's downloads.
+func (m *Media) CacheControl() string { return MediaCacheControl(m.Subject) }
 
 // DownloadFilename is the attachment name for this clip's download.
 func (m *Media) DownloadFilename() string {
@@ -159,11 +155,11 @@ func (s *Store) Access(ctx context.Context, clipID string, viewer *auth.User, po
 	return &m, nil
 }
 
-// AccessRendition returns a playback asset and its Cache-Control. Check
+// AccessRendition returns a playback asset and the clip's policy inputs. Check
 // access to the clip before revealing whether the rendition exists.
-func (s *Store) AccessRendition(ctx context.Context, clipID, name string, viewer *auth.User) (Asset, string, error) {
+func (s *Store) AccessRendition(ctx context.Context, clipID, name string, viewer *auth.User) (Asset, Subject, error) {
 	if !httpx.IsUUID(clipID) {
-		return Asset{}, "", httpx.NotFound()
+		return Asset{}, Subject{}, httpx.NotFound()
 	}
 	var subject Subject
 	var key *string
@@ -174,16 +170,16 @@ func (s *Store) AccessRendition(ctx context.Context, clipID, name string, viewer
 		where c.id = $1`, clipID, name,
 	).Scan(&subject.AuthorID, &subject.Privacy, &subject.Status, &subject.AuthorDisabled, &key)
 	if db.IsNoRows(err) {
-		return Asset{}, "", httpx.NotFound()
+		return Asset{}, Subject{}, httpx.NotFound()
 	}
 	if err != nil {
-		return Asset{}, "", fmt.Errorf("load clip rendition %s/%s: %w", clipID, name, err)
+		return Asset{}, Subject{}, fmt.Errorf("load clip rendition %s/%s: %w", clipID, name, err)
 	}
 	if _, err := Evaluate(PolicyStream, viewer, subject); err != nil {
-		return Asset{}, "", err
+		return Asset{}, Subject{}, err
 	}
 	if key == nil {
-		return Asset{}, "", httpx.NotFound("Rendition unavailable")
+		return Asset{}, Subject{}, httpx.NotFound("Rendition unavailable")
 	}
-	return Asset{Key: *key, ContentType: "video/mp4"}, MediaCacheControl(subject.Privacy), nil
+	return Asset{Key: *key, ContentType: "video/mp4"}, subject, nil
 }

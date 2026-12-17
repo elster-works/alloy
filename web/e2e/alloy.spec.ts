@@ -419,9 +419,66 @@ async function checkHoverPreview(page: Page, title: string) {
   await preview.dispatchEvent("canplay")
   expect(await preview.evaluate((v: HTMLVideoElement) => v.paused)).toBe(true)
   await page.mouse.move(1, 1)
+  const rangeRequests: string[] = []
+  const onRequest = (req: {
+    url(): string
+    headers(): Record<string, string>
+  }) => {
+    if (req.url().includes("/media/")) {
+      rangeRequests.push(req.headers().range ?? "")
+    }
+  }
+  page.on("request", onRequest)
   await card.hover()
   await expect(preview).toHaveJSProperty("paused", false)
   await expect(preview).toHaveJSProperty("muted", true)
+  await expect(preview).toHaveAttribute("src", /^blob:/)
+  expect(rangeRequests.length).toBeGreaterThan(0)
+  for (const range of rangeRequests) {
+    expect(range).toMatch(/^bytes=\d+-\d+$/)
+  }
+  await page.mouse.move(1, 1)
+  await expect(preview).toHaveCount(0)
+  const countAfterLeave = rangeRequests.length
+  await page.waitForTimeout(200)
+  expect(rangeRequests.length).toBe(countAfterLeave)
+  page.off("request", onRequest)
+
+  // When MediaSource is unavailable, hover falls back to progressive playback.
+  await page.evaluate(() => {
+    const saved = window.MediaSource
+    Object.defineProperty(window, "__savedMediaSource", {
+      value: saved,
+      configurable: true,
+    })
+    Object.defineProperty(window, "MediaSource", {
+      value: undefined,
+      configurable: true,
+    })
+  })
+  try {
+    await card.hover()
+    await expect(preview).toHaveJSProperty("paused", false)
+    await expect(preview).toHaveAttribute(
+      "src",
+      /\/api\/v1\/clips\/.+\/media\//,
+    )
+    await page.mouse.move(1, 1)
+  } finally {
+    await page.evaluate(() => {
+      interface SavedWindow extends Window {
+        __savedMediaSource?: typeof MediaSource
+      }
+      // SAFETY: __savedMediaSource was set by this test right above.
+      const saved = (window as SavedWindow).__savedMediaSource
+      if (saved) {
+        Object.defineProperty(window, "MediaSource", {
+          value: saved,
+          configurable: true,
+        })
+      }
+    })
+  }
 }
 
 for (const { kind, file, title, feed } of [
@@ -499,6 +556,85 @@ test("show same-game clips in the viewer sidebar and navigate between them", asy
     more.getByRole("link", { name: "Open screenshot: Victory screen" }),
   ).toBeVisible()
   await expect(openingRound).toHaveCount(0)
+})
+
+test("close a shared clip onto its game page, then step through history", async ({
+  visitor,
+}) => {
+  await visitor.goto("/screenshots")
+  const link = await visitor
+    .getByRole("link", { name: "Open screenshot: Opening round" })
+    .getAttribute("href")
+  if (!link) throw new Error("Missing screenshot permalink")
+
+  // A link opened in a new tab: the permalink is its first and only entry,
+  // and the game page waits under the viewer.
+  const [shared] = await Promise.all([
+    visitor.context().waitForEvent("page"),
+    visitor.evaluate((url) => window.open(url, "_blank", "noopener"), link),
+  ])
+  const dialog = shared.getByRole("dialog")
+  const screenshot = dialog.getByRole("img", {
+    name: "Screenshot",
+    exact: true,
+  })
+  await expect(screenshot).toHaveJSProperty("naturalWidth", 96)
+  // The zoom controls show on hover.
+  await screenshot.hover()
+  await expect(dialog.getByRole("button", { name: "Zoom in" })).toBeVisible()
+  const page = shared.getByRole("main")
+  const victory = page.getByRole("link", {
+    name: "Open screenshot: Victory screen",
+  })
+  await expect(page.getByRole("link")).toHaveCount(0)
+
+  await shared.keyboard.press("Escape")
+  await expect(dialog).toHaveCount(0)
+  await expect(shared).toHaveURL(/\/games\/[^/]+$/)
+  await expect(victory).toBeVisible()
+
+  await victory.click()
+  await expect(shared).toHaveURL(/\/clips\//)
+  await expect(dialog).toBeVisible()
+  await shared.goBack()
+  await expect(dialog).toHaveCount(0)
+  await expect(shared).toHaveURL(/\/games\/[^/]+$/)
+  await shared.goForward()
+  await expect(dialog).toBeVisible()
+  await shared.close()
+})
+
+test("close a shared clip that has only later history entries", async ({
+  visitor,
+}) => {
+  await visitor.goto("/screenshots")
+  const link = await visitor
+    .getByRole("link", { name: "Open screenshot: Opening round" })
+    .getAttribute("href")
+  if (!link) throw new Error("Missing screenshot permalink")
+  const [shared] = await Promise.all([
+    visitor.context().waitForEvent("page"),
+    visitor.evaluate((url) => window.open(url, "_blank", "noopener"), link),
+  ])
+  const dialog = shared.getByRole("dialog")
+  await expect(
+    dialog.getByRole("img", { name: "Screenshot", exact: true }),
+  ).toHaveJSProperty("naturalWidth", 96)
+
+  // Leave and come back: the permalink is the first entry with one ahead of
+  // it, so closing cannot go back and the address stays on the clip. The
+  // game page must show all the same.
+  await shared.goto("/screenshots")
+  await shared.goBack()
+  await expect(dialog).toBeVisible()
+  await shared.keyboard.press("Escape")
+  await expect(dialog).toHaveCount(0)
+  await expect(
+    shared
+      .getByRole("main")
+      .getByRole("link", { name: "Open screenshot: Victory screen" }),
+  ).toBeVisible()
+  await shared.close()
 })
 
 test("a session refresh arriving after sign-out cannot restore the account", async ({

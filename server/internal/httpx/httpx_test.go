@@ -272,3 +272,63 @@ func TestWriteErrorClientGone(t *testing.T) {
 		t.Errorf("got %d %q", rec.Code, rec.Body)
 	}
 }
+
+func TestIfNoneMatch(t *testing.T) {
+	for _, tc := range []struct {
+		header string
+		want   bool
+	}{
+		{`"v1"`, true},
+		{`W/"v1"`, true},
+		{`"other", W/"v1"`, true},
+		{`"other","v1"`, true},
+		{"*", true},
+		{`"other"`, false},
+		{"", false},
+		// A tag is opaque: commas and asterisks inside it mean nothing.
+		{`"a,*,b"`, false},
+		{`"a,"v1",b"`, false},
+		{`"v1`, false},
+		{`v1`, false},
+		{`junk, "v1"`, true},
+		// The asterisk is a whole value, and a tag ends at its quote.
+		{"*junk", false},
+		{`*, "other"`, false},
+		{`"v1"junk`, false},
+		{`"v1"junk, "other"`, false},
+		{`"other"junk, "v1"`, true},
+		{`"v1" , "other"`, true},
+	} {
+		r := httptest.NewRequest("GET", "/", nil)
+		if tc.header != "" {
+			r.Header.Set("If-None-Match", tc.header)
+		}
+		for _, etag := range []string{`"v1"`, `W/"v1"`} {
+			if got := IfNoneMatch(r, etag); got != tc.want {
+				t.Errorf("If-None-Match %q against %s: %v", tc.header, etag, got)
+			}
+		}
+	}
+
+	// Several field lines are one list, so an asterisk on a line of its own
+	// is no wildcard there, while the tags still match.
+	for _, tc := range []struct {
+		lines []string
+		want  bool
+	}{
+		{[]string{"*", `"other"`}, false},
+		{[]string{`"other"`, "*"}, false},
+		{[]string{"*", "*"}, false},
+		{[]string{"*", `"v1"`}, true},
+		{[]string{`"other"`, `W/"v1"`}, true},
+	} {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Header["If-None-Match"] = tc.lines
+		if got := IfNoneMatch(r, `"v1"`); got != tc.want {
+			t.Errorf("If-None-Match lines %q: %v", tc.lines, got)
+		}
+		if IfNoneMatchAny(r) {
+			t.Errorf("If-None-Match lines %q read as a wildcard", tc.lines)
+		}
+	}
+}

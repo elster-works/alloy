@@ -10,6 +10,7 @@ import {
   type Accessor,
 } from "solid-js"
 
+import { loadClipViewer } from "@/components/clip/load-clip-viewer"
 import { HomeHeader } from "@/components/layout/home-header"
 import { HomeSidebar } from "@/components/layout/home-sidebar"
 import { MobileBottomNav } from "@/components/layout/mobile-bottom-nav"
@@ -171,11 +172,7 @@ export function ClipViewerSlot(props: {
   )
 }
 
-const ClipViewerDialog = lazy(() =>
-  import("@/components/clip/clip-viewer-dialog").then((module) => ({
-    default: module.ClipViewerDialog,
-  })),
-)
+const ClipViewerDialog = lazy(loadClipViewer)
 
 /**
  * The settings dialog: `SettingsDialog`

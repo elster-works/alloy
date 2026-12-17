@@ -29,6 +29,10 @@ interface VideoPlayerControlsOptions {
   seekInternal: (targetSec: number, keepPlaying?: boolean) => void
   setChromeVisible: (visible: boolean) => void
   video: () => HTMLVideoElement | undefined
+  /** Playback was asked for and not taken back, whatever the element does. */
+  wantsPlay: () => boolean
+  /** This player entered or left fullscreen. */
+  onFullscreenChange?: (fullscreen: boolean) => void
 }
 
 export function useVideoPlayerControls(options: VideoPlayerControlsOptions) {
@@ -79,7 +83,12 @@ export function useVideoPlayerControls(options: VideoPlayerControlsOptions) {
   const togglePlay = () => {
     const element = video()
     if (!element) return
-    if (element.paused || element.ended) {
+    // An element loading another source is paused whatever was asked of
+    // it, and the button still shows Pause. The toggle then takes the
+    // request back instead of making it again.
+    const waitingToPlay =
+      options.wantsPlay() && element.paused && !element.ended
+    if (!waitingToPlay && (element.paused || element.ended)) {
       void playInternal()
       return
     }
@@ -119,6 +128,7 @@ export function useVideoPlayerControls(options: VideoPlayerControlsOptions) {
     setFullscreenContainer(fullscreen && element ? element : null)
     if (fullscreen && options.isCoarsePointer()) unlockOrientation()
     options.setChromeVisible(true)
+    options.onFullscreenChange?.(fullscreen)
   })
 
   const keyCommand: VideoKeyCommand = {

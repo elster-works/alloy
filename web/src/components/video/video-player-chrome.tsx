@@ -7,6 +7,7 @@ import { Button } from "@/ui/components/button"
 import { MaximizeIcon, PauseIcon, PlayIcon } from "@/ui/icons"
 import { cn } from "@/ui/lib/utils"
 
+import type { ScrubHandlers } from "./video-player-scrub"
 import { usePlayerState } from "./video-player-store"
 import type { QualityOption } from "./video-player-types"
 import { VideoScrubber } from "./video-scrubber"
@@ -44,6 +45,8 @@ export function ChromeBar(props: {
   onVolumeChange: (v: number) => void
   onVolumeChangeEnd: () => void
   onSeek: (sec: number) => void
+  /** Timeline drags; without it a drag seeks on every move. */
+  scrub?: ScrubHandlers
   onToggleFullscreen: () => void
   qualityOptions?: QualityOption[]
   selectedQualityId?: string
@@ -63,7 +66,11 @@ export function ChromeBar(props: {
           bar has faded out, so the two timelines never show together. */}
       <Show when={!state.chromeVisible}>
         <div class="animate-in fade-in-0 fill-mode-backwards pointer-events-auto absolute inset-x-0 bottom-0 z-30 delay-[var(--duration-fast)] duration-[var(--duration-fast)]">
-          <ChromeTimeline onSeek={props.onSeek} variant="edge" />
+          <ChromeTimeline
+            onSeek={props.onSeek}
+            scrub={props.scrub}
+            variant="edge"
+          />
         </div>
       </Show>
 
@@ -120,6 +127,7 @@ export function ChromeBar(props: {
 
           <ChromeTimeline
             onSeek={props.onSeek}
+            scrub={props.scrub}
             variant="translucent"
             expandHitArea={props.isCoarsePointer}
           />
@@ -178,6 +186,7 @@ function ChromeTimeReadout() {
 /** The scrubber, which follows the playback clock. */
 function ChromeTimeline(props: {
   onSeek: (sec: number) => void
+  scrub?: ScrubHandlers
   variant: "translucent" | "edge"
   expandHitArea?: boolean
 }) {
@@ -192,8 +201,10 @@ function ChromeTimeline(props: {
     <VideoScrubber
       currentTime={activeTime()}
       duration={state.duration}
+      bufferedStart={state.bufferedStart}
       bufferedEnd={state.bufferedEnd}
       onSeek={props.onSeek}
+      scrub={props.scrub}
       variant={props.variant}
       expandHitArea={props.expandHitArea}
     />

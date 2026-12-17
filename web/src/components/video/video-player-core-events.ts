@@ -6,7 +6,6 @@ import type { PlayerStore } from "./video-player-store"
 import { readPlaybackClock } from "./video-player-timeline"
 import type { VideoPlayerProps } from "./video-player-types"
 
-type ResumeState = { time: number; play: boolean }
 type SourceState = { identity: string; mediaKey: string }
 
 /** Mutable flags the player's handlers share. */
@@ -14,6 +13,12 @@ export type PlaybackFlags = {
   /** Bumped to drop the result of an outdated `play()` request. */
   playRequestId: number
   ended: boolean
+  /**
+   * Whether the media should be playing: asked for by the viewer or by
+   * autoplay, and not paused, ended or refused since. Media that is still
+   * loading starts, or stays paused, by this.
+   */
+  wantsPlay: boolean
 }
 
 /**
@@ -27,7 +32,8 @@ export function usePlaybackEvents(
     store: PlayerStore
     video: () => HTMLVideoElement | undefined
     identity: () => string
-    mediaKey: () => string
+    /** Null while the source is not decided yet. */
+    mediaKey: () => string | null
     isCoarsePointer: () => boolean
     flags: PlaybackFlags
     setPlayingState: (playing: boolean) => void
@@ -36,11 +42,17 @@ export function usePlaybackEvents(
     syncBuffered: () => void
     playInternal: (reportBlocked?: boolean) => Promise<void>
     syncTime: () => void
+    /** A new source is loading: whatever acted on the old one is void. */
+    onSourceChange: () => void
   },
 ) {
   const { store, flags } = options
-  let resume: ResumeState | null = null
+  /** Where a reload of the same media picks up again. */
+  let resume: number | null = null
   let prevSource: SourceState | null = null
+  // Set from a reload until its metadata arrives, which is where a start
+  // (the position and autoplay) is applied.
+  let awaitingMetadata = false
 
   const markFrameRendered = () => {
     if (store.get().hasRenderedFrame) return
@@ -51,12 +63,14 @@ export function usePlaybackEvents(
   const handleLoadedMetadata = () => {
     const element = options.video()
     if (!element) return
+    awaitingMetadata = false
     const clock = readPlaybackClock(element, props.durationHint)
     const nextDuration = clock.duration
     applyPlayerVolume(element)
     element.playbackRate = store.get().playbackRate
     store.set({
       duration: nextDuration,
+      bufferedStart: 0,
       bufferedEnd: 0,
       status: { kind: "ready" },
     })
@@ -64,13 +78,14 @@ export function usePlaybackEvents(
 
     const pending = resume
     resume = null
-    const target = pending
-      ? nextDuration > 0
-        ? Math.min(pending.time, nextDuration)
-        : pending.time
-      : clock.clamp(props.initialTime ?? 0)
+    const target =
+      pending !== null
+        ? nextDuration > 0
+          ? Math.min(pending, nextDuration)
+          : pending
+        : clock.clamp(props.initialTime ?? 0)
     const mediaTarget = clock.clamp(target)
-    if (pending) {
+    if (pending !== null) {
       try {
         element.currentTime = mediaTarget
       } catch {
@@ -80,16 +95,19 @@ export function usePlaybackEvents(
       element.currentTime = mediaTarget
     }
     store.set({ currentTime: target })
-    // A native autoplay attribute would also start paused quality switches.
-    if (pending?.play ?? props.autoPlay) void options.playInternal(false)
+    // A native autoplay attribute would also start paused quality switches,
+    // and media the viewer paused while it was loading.
+    if (flags.wantsPlay) void options.playInternal(false)
     options.syncBuffered()
   }
 
   const resetForSource = (isNewMedia: boolean, isElementReload: boolean) => {
+    options.onSourceChange()
     if (isElementReload) {
       flags.playRequestId += 1
       store.set({
         status: { kind: "loading" },
+        bufferedStart: 0,
         bufferedEnd: 0,
         hasRenderedFrame: false,
       })
@@ -105,12 +123,18 @@ export function usePlaybackEvents(
       store.set({ duration: 0, currentTime: 0, posterHeld: true })
       options.setPlayingState(false)
       flags.ended = false
-    } else {
-      const { currentTime, playing } = store.get()
-      resume = { time: currentTime, play: playing }
+      flags.wantsPlay = Boolean(props.autoPlay)
+    } else if (!awaitingMetadata) {
+      resume = store.get().currentTime
     }
+    // A switch that lands before the media loaded keeps the position that
+    // was pending: an earlier switch's, or the start. A clip opened from
+    // its list row switches like that when the full detail names a
+    // rendition the row did not have yet. Whether it then plays is
+    // `wantsPlay` in every case, which a reload leaves alone.
 
     if (!isElementReload) return
+    awaitingMetadata = true
     const element = options.video()
     if (!element) return
     if (element.readyState >= HTMLMediaElement.HAVE_METADATA)
@@ -130,11 +154,14 @@ export function usePlaybackEvents(
   createEffect(
     () => ({ identity: options.identity(), mediaKey: options.mediaKey() }),
     (next) => {
+      // An undecided source has nothing to reset to. The first decided one
+      // then starts the media as new, autoplay included.
+      if (next.mediaKey === null) return
       const previous = prevSource
       const isNewMedia = !previous || previous.identity !== next.identity
       const isElementReload = !previous || previous.mediaKey !== next.mediaKey
       if (!isNewMedia && !isElementReload) return
-      prevSource = next
+      prevSource = { identity: next.identity, mediaKey: next.mediaKey }
       queueMicrotask(() => {
         if (!disposed) resetForSource(isNewMedia, isElementReload)
       })

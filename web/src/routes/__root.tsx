@@ -31,6 +31,8 @@ export function RootLayout(props: { children?: JSX.Element }) {
       </RouteBoundary>
       <ThemeAccountSync />
       <OAuthErrorToast />
+      {/* Part of the entry code on purpose: it is a disabled account's one
+          way back, so it must not depend on a fetch that can fail. */}
       <ReactivateAccountPrompt />
       {/* Global toast portal, rendered once so every route can call
           `toast.*` without mounting its own. */}

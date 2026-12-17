@@ -51,6 +51,8 @@ function GameIcon(props: GameIconProps) {
             ref={image.ref}
             src={src()}
             alt=""
+            loading="lazy"
+            decoding="async"
             class="block size-full rounded-[3px] object-contain"
             onLoad={image.markLoaded}
             onError={image.markError}

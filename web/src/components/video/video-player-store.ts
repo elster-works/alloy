@@ -14,6 +14,8 @@ type PlayerState = {
   buffering: boolean
   duration: number
   currentTime: number
+  /** The buffered range around the playhead. */
+  bufferedStart: number
   bufferedEnd: number
   playing: boolean
   playbackRate: number
@@ -48,6 +50,7 @@ function initialPlayerState(): PlayerState {
     buffering: false,
     duration: 0,
     currentTime: 0,
+    bufferedStart: 0,
     bufferedEnd: 0,
     playing: false,
     playbackRate: 1,

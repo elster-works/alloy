@@ -1,4 +1,4 @@
-import { createMemo, createSignal, merge, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, merge, Show } from "solid-js"
 
 import type { Clip, ClipRendition } from "@/api/schema.gen"
 import { mediaAspectRatio } from "@/components/clip-editor/media-stage"
@@ -15,9 +15,11 @@ import {
 import { VideoPlayer } from "@/components/video/video-player"
 import { t } from "@/i18n"
 import {
+  CLIP_GRID_THUMBNAIL_SIZES,
   clipSourceFileUrl,
   clipRenditionFileUrl,
   clipThumbnail,
+  clipThumbnailSrcSet,
 } from "@/lib/clip-urls"
 import { recordClipViewBestEffort } from "@/lib/clip-view-tracking"
 import { compareRenditions } from "@/lib/contracts"
@@ -45,6 +47,11 @@ interface ClipPlayerProps extends PlayerFrame {
   row: Clip
   maxDisplayHeight: string
   retry: ReturnType<typeof useClipRetry>
+  /**
+   * The first frame (a screenshot: the image) is on screen, or there is
+   * nothing to wait for: the clip has no playable media yet.
+   */
+  onFrameReady?: () => void
 }
 
 /** Only screenshots size the viewing frame to the source. */
@@ -68,6 +75,13 @@ function ClipPlayer(props: ClipPlayerProps) {
         <ClipPlayback
           {...props}
           poster={clipThumbnail(props.row)}
+          // The feed card's own candidate, already in the cache: the poster
+          // only bridges the wait for the first frame.
+          posterSrcSet={
+            props.row.thumbKey
+              ? clipThumbnailSrcSet(props.row.id, props.row.thumbVersion)
+              : undefined
+          }
           onPlayThreshold={() => recordClipViewBestEffort(props.row.id)}
           autoPlay
           enableHorizontalSeekShortcuts={false}
@@ -147,6 +161,7 @@ function ScreenshotPlayer(props: ClipPlayerProps) {
               draggable={false}
               onLoad={() => {
                 setLoaded(true)
+                props.onFrameReady?.()
                 recordClipViewBestEffort(props.row.id)
               }}
               onError={() => setFailed(true)}
@@ -193,8 +208,10 @@ function ClipPlayback(
   props: PlayerFrame & {
     row: PlaybackMedia
     poster?: string
+    posterSrcSet?: string
     retry?: ClipPlayerProps["retry"]
     onPlayThreshold?: () => void
+    onFrameReady?: () => void
     autoPlay?: boolean
     enableHorizontalSeekShortcuts?: boolean
   },
@@ -204,6 +221,8 @@ function ClipPlayback(
     () => props.row,
   )
   const poster = () => props.poster
+  const posterSizes = () =>
+    props.posterSrcSet ? CLIP_GRID_THUMBNAIL_SIZES : undefined
   const seed = () => media.gameId ?? media.id
 
   // Poster shown while the clip has no playable media yet (processing/failed).
@@ -224,6 +243,18 @@ function ClipPlayback(
       ? current
       : { clipId: media.id, name: "", pinned: false }
   })
+  // The automatic pick's target, measured by the player once per clip and
+  // raised on entering fullscreen. Never lowered: a resize doesn't reload.
+  const [display, setDisplay] = createSignal({ clipId: "", height: 0 })
+  const targetHeight = () => {
+    const current = display()
+    return current.clipId === media.id ? current.height : null
+  }
+  const reportDisplayHeight = (height: number, fullscreen: boolean) => {
+    const current = targetHeight()
+    if (current !== null && (!fullscreen || height <= current)) return
+    setDisplay({ clipId: media.id, height })
+  }
   const hdrDisplay = useMediaQuery("(dynamic-range: high)")
   const selectedQualityId = () => scopedSelection().name
   const pinQuality = (name: string) =>
@@ -239,7 +270,9 @@ function ClipPlayback(
     (Boolean(media.playbackContentType) && media.sourceVersion !== null)
 
   // Renditions follow the admin ladder's order, which both the quality menu
-  // and stall fallback (one step down the list) rely on.
+  // and stall fallback (one step down the list) rely on. Only renditions
+  // carry a height: the source plays when picked from the menu, or when no
+  // rendition can play.
   const sources = createMemo((): RenditionSource[] => [
     {
       name: SOURCE_QUALITY_ID,
@@ -257,14 +290,19 @@ function ClipPlayback(
         url: clipRenditionFileUrl(media.id, rendition.name, rendition.version),
         codecs: rendition.codecs,
         hdr: rendition.hdr,
+        height: rendition.height,
         contentType: "video/mp4",
       })),
   ])
 
   const playback = createMemo((): RenditionPlayback => ({
-    ...resolvePlayback(sources(), selectedQualityId(), hdrDisplay()),
+    ...resolvePlayback(sources(), selectedQualityId(), hdrDisplay(), {
+      targetHeight: targetHeight(),
+      saveData: prefersSavingData(),
+    }),
     pinned: scopedSelection().pinned,
     onFallback: fallbackQuality,
+    onDisplayHeight: reportDisplayHeight,
   }))
 
   const qualityOptions = createMemo(() =>
@@ -285,6 +323,12 @@ function ClipPlayback(
           : source.name,
       }
     }),
+  )
+
+  // Without playable media there is no frame to wait for.
+  createEffect(
+    () => (remotelyPlayable() ? undefined : props.onFrameReady),
+    (frameReady) => frameReady?.(),
   )
 
   const handlePlaybackError = (message: string) => {
@@ -323,6 +367,8 @@ function ClipPlayback(
                 <img
                   ref={pendingPoster.ref}
                   src={src()}
+                  srcset={props.posterSrcSet}
+                  sizes={posterSizes()}
                   alt=""
                   aria-hidden="true"
                   class="absolute inset-0 size-full object-contain"
@@ -376,6 +422,8 @@ function ClipPlayback(
         src={sources()[0]?.url ?? ""}
         renditionPlayback={playback()}
         poster={poster()}
+        posterSrcSet={props.posterSrcSet}
+        posterSizes={posterSizes()}
         posterBlurHash={media.thumbBlurHash}
         fallbackSeed={seed()}
         aspectRatio={props.aspectRatio}
@@ -396,12 +444,20 @@ function ClipPlayback(
         selectedQualityId={playback().active?.name ?? selectedQualityId()}
         onSelectQuality={pinQuality}
         onPlayThreshold={props.onPlayThreshold}
+        onFrameReady={props.onFrameReady}
         onPlaybackError={handlePlaybackError}
         autoPlay={props.autoPlay}
         enableHorizontalSeekShortcuts={props.enableHorizontalSeekShortcuts}
       />
     </Show>
   )
+}
+
+/** The viewer turned on the browser's data saver. */
+function prefersSavingData(): boolean {
+  // `navigator.connection` is Chromium-only and missing from the DOM typings.
+  const browser: Navigator & { connection?: { saveData?: boolean } } = navigator
+  return browser.connection?.saveData === true
 }
 
 function renditionQualityLabel(

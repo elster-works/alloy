@@ -12,7 +12,71 @@ import {
 } from "@/ui/lib/media-frame"
 import { cn } from "@/ui/lib/utils"
 
-const HOVER_PREVIEW_DELAY_MS = 250
+const HOVER_PREVIEW_DELAY_MS = 500
+/** A preview stops after this much playback and gives its stream back. */
+const HOVER_PREVIEW_MAX_MS = 6000
+/** While the page scrolled this recently, hover state may be out of date. */
+const SCROLL_SETTLE_MS = 150
+
+let lastScrollAt = Number.NEGATIVE_INFINITY
+// Where the pointer last moved to; NaN until it has.
+let lastPointerX = Number.NaN
+let lastPointerY = Number.NaN
+let pageWatched = false
+
+/**
+ * Watches scrolling and the pointer anywhere on the page, from the first
+ * card on. A card needs both to tell a pointer that came to it from a page
+ * that moved under a pointer at rest. The listeners stay for the life of
+ * the page: a card on the next page needs to know where the pointer went
+ * while there were none, and each call only stores two numbers.
+ */
+function watchPage(): void {
+  if (pageWatched) return
+  pageWatched = true
+  window.addEventListener(
+    "scroll",
+    () => {
+      lastScrollAt = performance.now()
+    },
+    { capture: true, passive: true },
+  )
+  window.addEventListener(
+    "pointermove",
+    (event) => {
+      lastPointerX = event.clientX
+      lastPointerY = event.clientY
+    },
+    { capture: true, passive: true },
+  )
+}
+
+function scrolledRecently(): boolean {
+  return performance.now() - lastScrollAt < SCROLL_SETTLE_MS
+}
+
+/**
+ * Whether the pointer is somewhere other than where its last move left it.
+ * Enter events run before the move that caused them, so on a real approach
+ * the two differ. When a scroll or a closing dialog puts a card under a
+ * pointer at rest, the browser reports the old position again.
+ */
+function pointerCame(event: PointerEvent): boolean {
+  // NaN equals nothing, so a pointer never seen before has come.
+  return lastPointerX !== event.clientX || lastPointerY !== event.clientY
+}
+
+/** The visitor asked browsers to save data (Network Information API). */
+function prefersSavingData(): boolean {
+  if (!("connection" in navigator)) return false
+  const connection = navigator.connection
+  return (
+    typeof connection === "object" &&
+    connection !== null &&
+    "saveData" in connection &&
+    connection.saveData === true
+  )
+}
 
 interface ClipCardThumbProps {
   /** Fills the frame's letterbox bands with a blurred copy of the still. */
@@ -30,6 +94,7 @@ interface ClipCardThumbProps {
   thumbnailBlurHash: string | null | undefined
   fallbackSeed: string | number
   streamUrl: string | undefined
+  streamMime?: string | undefined
   onClick?: () => void
   /**
    * With `onClick`, renders the surface as a link to this URL. Plain primary
@@ -47,6 +112,10 @@ interface ClipCardThumbProps {
 
 export function ClipCardThumb(props: ClipCardThumbProps) {
   let timer: number | undefined
+  // Where a pointer at rest found itself over the card. The dwell waits for
+  // it to move from there.
+  let restingAt: { x: number; y: number } | null = null
+  watchPage()
   const [dwelled, setDwelled] = createSignal(false)
   const [previewing, setPreviewing] = createSignal(false)
   const [failedThumbnails, setFailedThumbnails] = createSignal<
@@ -69,7 +138,31 @@ export function ClipCardThumb(props: ClipCardThumbProps) {
 
   const cancelPreview = () => {
     window.clearTimeout(timer)
+    timer = undefined
+    restingAt = null
     setDwelled(false)
+  }
+
+  // The dwell runs from a pointer movement onto or over the card. While the
+  // page scrolls the card may have left the pointer without an event yet,
+  // so the dwell waits the scroll out: the leave cancels it, or it ends on
+  // a page at rest.
+  const startDwell = () => {
+    restingAt = null
+    timer = window.setTimeout(() => {
+      if (scrolledRecently()) {
+        startDwell()
+        return
+      }
+      timer = undefined
+      setDwelled(true)
+    }, HOVER_PREVIEW_DELAY_MS)
+  }
+
+  const armPreview = (event: PointerEvent) => {
+    if (timer !== undefined || dwelled() || !restingAt) return
+    if (event.clientX === restingAt.x && event.clientY === restingAt.y) return
+    startDwell()
   }
 
   // Mount only after a sustained hover. Each source gets one play request,
@@ -80,32 +173,67 @@ export function ClipCardThumb(props: ClipCardThumbProps) {
       const node = video
       if (!node) return
       let active = true
-      const reveal = () => {
-        if (active && !node.paused) setPreviewing(true)
+      let stopTimer: number | undefined
+      let stopStream: (() => void) | undefined
+      const release = () => {
+        window.clearTimeout(stopTimer)
+        stopTimer = undefined
+        const stop = stopStream
+        stopStream = undefined
+        if (stop) {
+          stop()
+        } else {
+          node.pause()
+          teardownVideoElement(node)
+        }
+        setPreviewing(false)
       }
+      const reveal = () => {
+        if (!active || node.paused) return
+        setPreviewing(true)
+        // A short look is enough; the still comes back and the request ends.
+        window.clearTimeout(stopTimer)
+        stopTimer = window.setTimeout(() => {
+          if (active) release()
+        }, HOVER_PREVIEW_MAX_MS)
+      }
+      const onReady = () => {
+        if (!active) return
+        if ("requestVideoFrameCallback" in node)
+          node.requestVideoFrameCallback(reveal)
+        else reveal()
+      }
+      const onError = (cause: unknown) => {
+        if (active) props.onPreviewError?.(cause)
+      }
+      const mimeHint = props.streamMime
       node.muted = true
-      void node.play().then(
+      void import("@/lib/preview-stream").then(
+        ({ startPreviewStream }) => {
+          if (!active) return
+          stopStream = startPreviewStream({
+            video: node,
+            src,
+            mimeHint,
+            maxDurationMs: HOVER_PREVIEW_MAX_MS,
+            onReady,
+            onError,
+          })
+        },
         () => {
           if (!active) return
-          if ("requestVideoFrameCallback" in node)
-            node.requestVideoFrameCallback(reveal)
-          else reveal()
-        },
-        (cause: unknown) => {
-          if (active) props.onPreviewError?.(cause)
+          node.src = src
+          void node.play().then(onReady, onError)
         },
       )
       return () => {
         active = false
-        node.pause()
-        teardownVideoElement(node)
-        setPreviewing(false)
+        release()
       }
     })
     return (
       <video
         ref={(el) => (video = el)}
-        src={src}
         muted
         loop
         playsinline
@@ -133,9 +261,15 @@ export function ClipCardThumb(props: ClipCardThumbProps) {
     onPointerEnter: (event: PointerEvent) => {
       intent()
       if (event.pointerType === "touch" || !props.streamUrl) return
-      window.clearTimeout(timer)
-      timer = window.setTimeout(() => setDwelled(true), HOVER_PREVIEW_DELAY_MS)
+      if (prefersSavingData()) return
+      cancelPreview()
+      if (pointerCame(event)) {
+        startDwell()
+      } else {
+        restingAt = { x: event.clientX, y: event.clientY }
+      }
     },
+    onPointerMove: armPreview,
     onPointerDown: () => {
       setPointerActivated(true)
       intent()
@@ -273,8 +407,11 @@ export function ClipCardThumb(props: ClipCardThumbProps) {
         </Show>
       }
     >
+      {/* A plain click runs `onClick`, so hover and focus don't preload the
+          link's route; `onIntent` warms what the click needs instead. */}
       <a
         href={props.href}
+        preload="false"
         onClick={(event) => {
           if (!isPlainPrimaryClick(event)) return
           event.preventDefault()

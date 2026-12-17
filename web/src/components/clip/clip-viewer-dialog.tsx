@@ -13,12 +13,17 @@ import { ownsKeyboardInput } from "@/components/video/video-keyboard"
 import { t } from "@/i18n"
 import {
   getClip,
+  primeClipDetail,
+  refreshShownClip,
   seedClipDetailInCache,
   useClipEncodePolling,
-  warmClipDetailCache,
   type ClipRow,
 } from "@/lib/clip-queries"
-import { clipThumbnail } from "@/lib/clip-urls"
+import {
+  CLIP_GRID_THUMBNAIL_SIZES,
+  clipThumbnail,
+  clipThumbnailSrcSet,
+} from "@/lib/clip-urls"
 import { errorMessage } from "@/lib/error-message"
 import { Button } from "@/ui/components/button"
 import {
@@ -67,6 +72,12 @@ interface ClipViewerDialogProps {
 // Prev/next sit on the dimmed backdrop beside the sheet as bare chevrons,
 // like the library editor's. h/w carry the lg: prefix so they beat the
 // icon-size default; the buttons only render at lg+.
+/**
+ * How long the panel's own requests ("More clips") wait for the video's
+ * first frame before they start anyway, for media that never plays.
+ */
+const SECONDARY_REQUESTS_FALLBACK_MS = 1500
+
 const BACKDROP_ARROW_CLASS =
   "lg:h-12 lg:w-10 rounded-none border-transparent bg-transparent text-white/70 shadow-none drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)] hover:border-transparent hover:bg-transparent hover:text-white [&_svg]:!size-8 [&_svg]:stroke-[2.5]"
 
@@ -113,7 +124,7 @@ export function ClipViewerDialog(props: ClipViewerDialogProps) {
   })
 
   const navigateTo = (row: ClipRow) => {
-    seedClipDetailInCache(row)
+    primeClipDetail(row)
     props.onNavigate(row.id, row.gameRef?.slug ?? null)
   }
 
@@ -132,7 +143,8 @@ export function ClipViewerDialog(props: ClipViewerDialogProps) {
   }
   useEventListener(window, "keydown", onKey, true, open)
 
-  // Neighbours load ahead, so stepping to one renders at once. Compared by
+  // Neighbours' list rows stand in for their details, so stepping to one
+  // renders at once; its detail is fetched when it is shown. Compared by
   // id: a list refresh hands out new entry objects for the same clips.
   const neighbours = createMemo<(ClipRow | null)[]>(
     () => (open() ? [prev(), next()] : []),
@@ -143,7 +155,7 @@ export function ClipViewerDialog(props: ClipViewerDialogProps) {
   )
   createEffect(neighbours, (rows) => {
     for (const row of rows) {
-      if (row) warmClipDetailCache(row)
+      if (row) seedClipDetailInCache(row)
     }
   })
 
@@ -246,6 +258,15 @@ function ClipViewerContent(
     props.open || previous === undefined ? getClip(props.clipId) : previous,
   )
   useClipEncodePolling(clip)
+  // Keyed on the clip read, so it runs once a clip is on screen and a
+  // stand-in (the card's list row) stays there while the full detail, with
+  // `mentions`, is fetched.
+  createEffect(
+    () => (props.open ? clip().id : null),
+    (clipId) => {
+      if (clipId) refreshShownClip(clipId)
+    },
+  )
   return (
     <Show
       when={props.isDesktop}
@@ -263,6 +284,23 @@ function ClipViewerDialogBody(props: ClipViewerBodyProps & { row: ClipRow }) {
     onDeleted: () => props.onDeleted(),
   })
   const retry = useClipRetry(() => props.row)
+
+  // The panel's own requests wait for the clip's first frame, so they don't
+  // compete with the video on the link, or for a fallback timer when it
+  // cannot play. Holds the id of the clip they may start for.
+  const [secondaryFor, setSecondaryFor] = createSignal<string | null>(null)
+  createEffect(
+    () => props.row.id,
+    (clipId) => {
+      // A clip stepped away from and back to waits for its frame again.
+      setSecondaryFor(null)
+      const timer = window.setTimeout(
+        () => setSecondaryFor(clipId),
+        SECONDARY_REQUESTS_FALLBACK_MS,
+      )
+      return () => window.clearTimeout(timer)
+    },
+  )
 
   const aspectRatio = () => clipPageAspectRatio(props.row)
   const arrow = (direction: "prev" | "next") => {
@@ -326,11 +364,17 @@ function ClipViewerDialogBody(props: ClipViewerBodyProps & { row: ClipRow }) {
               <div class="relative isolate flex items-center justify-center overflow-hidden bg-black">
                 {/* A blurred wash of the clip's own still fills the bands a
                     taller dialog leaves around the video, instead of flat
-                    black. */}
+                    black. The card's `srcset` and `sizes` reuse the still
+                    the card loaded. */}
                 <Show when={clipThumbnail(props.row, 320)}>
                   {(src) => (
                     <img
                       src={src()}
+                      srcset={clipThumbnailSrcSet(
+                        props.row.id,
+                        props.row.thumbVersion,
+                      )}
+                      sizes={CLIP_GRID_THUMBNAIL_SIZES}
                       alt=""
                       aria-hidden="true"
                       decoding="async"
@@ -351,6 +395,7 @@ function ClipViewerDialogBody(props: ClipViewerBodyProps & { row: ClipRow }) {
                   <ClipPlayer
                     row={props.row}
                     retry={retry}
+                    onFrameReady={() => setSecondaryFor(props.row.id)}
                     aspectRatio={aspectRatio()}
                     maxDisplayHeight={
                       props.row.mediaKind === "image"
@@ -363,6 +408,7 @@ function ClipViewerDialogBody(props: ClipViewerBodyProps & { row: ClipRow }) {
               </div>
             }
             row={props.row}
+            loadSecondary={secondaryFor() === props.row.id}
             onRequestDelete={deleteFlow.openDialog}
             deletePending={deleteFlow.pending()}
             onNavigate={props.onNavigate}

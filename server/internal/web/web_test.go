@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -358,7 +360,14 @@ func TestStaticFiles(t *testing.T) {
 		if got := r.header.Get("Content-Length"); got != fmt.Sprint(len(want.body)) {
 			t.Errorf("%s: Content-Length %q, want %d", path, got, len(want.body))
 		}
-		for _, absent := range []string{"ETag", "Last-Modified", "Accept-Ranges", "Content-Encoding"} {
+		absent := []string{"Last-Modified", "Accept-Ranges", "Content-Encoding"}
+		if strings.HasPrefix(path, "/assets/") {
+			// Hashed names never need a validator.
+			absent = append(absent, "ETag")
+		} else if got, want := r.header.Get("ETag"), contentETag(want.body); got != want {
+			t.Errorf("%s: ETag %q, want %q", path, got, want)
+		}
+		for _, absent := range absent {
 			if v := r.header.Get(absent); v != "" {
 				t.Errorf("%s: unexpected %s: %q", path, absent, v)
 			}
@@ -371,7 +380,7 @@ func TestStaticFiles(t *testing.T) {
 	}
 	check("/favicon.ico", "/logo.png")
 
-	// Range and conditional headers are ignored.
+	// Range and conditional headers are ignored on hashed assets.
 	r := f.do(t, "GET", "/assets/img.png", "Range", "bytes=0-1", "If-Modified-Since", "Mon, 01 Jan 2124 00:00:00 GMT", "If-None-Match", "*")
 	if r.status != 200 || r.body != "PNG" {
 		t.Errorf("conditional/range: got %d %q", r.status, r.body)
@@ -698,5 +707,75 @@ func TestDeviceContentPolicies(t *testing.T) {
 	}
 	if r.header.Get("Cache-Control") != "private, no-store" || r.header.Get("X-Frame-Options") != "DENY" {
 		t.Errorf("unexpected consent headers: %v", r.header)
+	}
+}
+
+// contentETag is the strong ETag the server derives from a file's bytes.
+func contentETag(body string) string {
+	sum := sha256.Sum256([]byte(body))
+	return `"` + hex.EncodeToString(sum[:8]) + `"`
+}
+
+func TestStaticFileRevalidation(t *testing.T) {
+	f := newFixture(t)
+	png := contentETag(distFiles["/logo.png"].body)
+	svg := contentETag(distFiles["/logo.svg"].body)
+	svgBR := contentETag(distFiles["/logo.svg.br"].body)
+	if svg == svgBR {
+		t.Fatal("variants share an ETag")
+	}
+
+	check304 := func(label string, r response, etag, vary string) {
+		t.Helper()
+		if r.status != http.StatusNotModified || r.body != "" {
+			t.Errorf("%s: got %d %q, want an empty 304", label, r.status, r.body)
+		}
+		if got := r.header.Get("ETag"); got != etag {
+			t.Errorf("%s: ETag %q, want %q", label, got, etag)
+		}
+		if got := r.header.Get("Cache-Control"); got != "public, max-age=86400" {
+			t.Errorf("%s: Cache-Control %q", label, got)
+		}
+		if got := strings.Join(r.header.Values("Vary"), ","); got != vary {
+			t.Errorf("%s: Vary %q, want %q", label, got, vary)
+		}
+		for _, absent := range []string{"Content-Length", "Content-Type", "Content-Encoding", "Last-Modified"} {
+			if v := r.header.Get(absent); v != "" {
+				t.Errorf("%s: unexpected %s %q", label, absent, v)
+			}
+		}
+	}
+	for _, inm := range []string{png, "W/" + png, "*", `"other", ` + png, ` W/"x" ,` + png + ` `} {
+		check304("logo.png "+inm, f.do(t, "GET", "/logo.png", "If-None-Match", inm), png, "Origin")
+	}
+	check304("favicon", f.do(t, "GET", "/favicon.ico", "If-None-Match", png), png, "Origin")
+	check304("HEAD logo.png", f.do(t, "HEAD", "/logo.png", "If-None-Match", png), png, "Origin")
+
+	// Each precompressed variant is its own entity.
+	check304("svg identity", f.do(t, "GET", "/logo.svg", "If-None-Match", svg), svg, "Origin,Accept-Encoding")
+	check304("svg br", f.do(t, "GET", "/logo.svg", "Accept-Encoding", "br", "If-None-Match", svgBR), svgBR, "Origin,Accept-Encoding")
+	check304("HEAD svg br", f.do(t, "HEAD", "/logo.svg", "Accept-Encoding", "br", "If-None-Match", svgBR), svgBR, "Origin,Accept-Encoding")
+	r := f.do(t, "GET", "/logo.svg", "Accept-Encoding", "br", "If-None-Match", svg)
+	if r.status != 200 || r.body != distFiles["/logo.svg.br"].body || r.header.Get("ETag") != svgBR || r.header.Get("Content-Encoding") != "br" {
+		t.Errorf("svg br with identity validator: %d %q %q", r.status, r.body, r.header.Get("ETag"))
+	}
+	head := f.do(t, "HEAD", "/logo.svg", "Accept-Encoding", "br")
+	if head.status != 200 || head.header.Get("ETag") != svgBR || head.header.Get("Content-Length") != fmt.Sprint(len(distFiles["/logo.svg.br"].body)) {
+		t.Errorf("HEAD svg br: %d %q %q", head.status, head.header.Get("ETag"), head.header.Get("Content-Length"))
+	}
+
+	// A stale validator gets the body.
+	r = f.do(t, "GET", "/logo.png", "If-None-Match", `"stale"`)
+	if r.status != 200 || r.body != distFiles["/logo.png"].body {
+		t.Errorf("stale validator: %d %q", r.status, r.body)
+	}
+
+	// Revalidation answers from the startup index without opening the file;
+	// a full GET of a file removed since then is the plain 404.
+	testutil.NoError(t, os.Remove(filepath.Join(f.dist, "logo.png")))
+	check304("removed logo.png", f.do(t, "GET", "/logo.png", "If-None-Match", png), png, "Origin")
+	assertNotFound(t, "removed logo.png", f.do(t, "GET", "/logo.png"))
+	if r := f.do(t, "GET", "/logo.png"); r.header.Get("ETag") != "" || r.header.Get("Cache-Control") == "public, max-age=86400" {
+		t.Errorf("404 carried the file's validators: %q %q", r.header.Get("ETag"), r.header.Get("Cache-Control"))
 	}
 }

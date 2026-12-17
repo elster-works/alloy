@@ -60,7 +60,7 @@ func (s *Service) Feed(ctx context.Context, opts FeedOptions) (httpx.Page[clips.
 			if games.IsUncategorised(opts.GameSlug) {
 				w.And("c.game_id is null")
 			} else {
-				w.And("g.slug = " + w.Arg(opts.GameSlug))
+				clips.InGame(&w, opts.GameSlug)
 			}
 		}
 		if opts.AuthorID != "" {

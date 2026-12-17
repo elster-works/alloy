@@ -1,8 +1,10 @@
 import type { JSX } from "@solidjs/web"
-import { For, Show } from "solid-js"
+import { createSignal, createUniqueId, For, onSettled, Show } from "solid-js"
 
-import { FilterCarousel, FilterCarouselItem } from "@/ui/components/carousel"
+import { t } from "@/i18n"
 import { Chip, ChipLink } from "@/ui/components/chip"
+import { ChevronLeftIcon, ChevronRightIcon } from "@/ui/icons"
+import { buttonVariants } from "@/ui/lib/button-variants"
 import { cn } from "@/ui/lib/utils"
 
 export type FilterChipOption = {
@@ -41,7 +43,7 @@ type FilterChipRailProps = {
 
 export function FilterChipRail(props: FilterChipRailProps) {
   return (
-    <FilterCarousel class="min-w-0 flex-1">
+    <ChipScroller class="min-w-0 flex-1">
       <For each={props.options} keyed={(option) => option.key}>
         {(option) => {
           const active = () => option().key === props.activeKey
@@ -54,7 +56,7 @@ export function FilterChipRail(props: FilterChipRailProps) {
             </>
           )
           return (
-            <FilterCarouselItem>
+            <div class="relative min-w-0 shrink-0 grow-0 basis-auto pl-2">
               <Show
                 when={props.href}
                 fallback={
@@ -77,10 +79,204 @@ export function FilterChipRail(props: FilterChipRailProps) {
                   </ChipLink>
                 )}
               </Show>
-            </FilterCarouselItem>
+            </div>
           )
         }}
       </For>
-    </FilterCarousel>
+    </ChipScroller>
+  )
+}
+
+const controlClass = cn(
+  buttonVariants({ variant: "ghost", size: "icon" }),
+  "absolute top-1/2 -translate-y-1/2 touch-manipulation",
+  "data-disabled:pointer-events-none data-disabled:hidden",
+  "z-10 max-md:hidden rounded-none border-transparent bg-transparent",
+  "text-foreground-muted shadow-none",
+  "drop-shadow-[0_1px_2px_rgba(0,0,0,0.5)] transition-opacity",
+  "hover:border-transparent hover:bg-transparent hover:text-foreground",
+  "hover:shadow-none hover:drop-shadow-[0_1px_2px_rgba(0,0,0,0.5)]",
+  "focus-visible:text-foreground",
+  "md:pointer-events-none md:opacity-0",
+  "md:group-hover:pointer-events-auto md:group-hover:opacity-100",
+  "md:focus-visible:pointer-events-auto md:focus-visible:opacity-100",
+  "[&_svg]:!size-4 [&_svg]:stroke-[2]",
+)
+
+/** Width of the edge fades; a page step keeps that much of the last view. */
+const FADE_PX = 32
+
+/** Edge fade masks: soften clipped chips at whichever edges can scroll. */
+const FADE_BOTH =
+  "[mask-image:linear-gradient(to_right,transparent,black_2rem,black_calc(100%-2rem),transparent)]"
+const FADE_LEFT =
+  "[mask-image:linear-gradient(to_right,transparent,black_2rem)]"
+const FADE_RIGHT =
+  "[mask-image:linear-gradient(to_right,black_calc(100%-2rem),transparent)]"
+
+function edgeFadeClass(canScrollPrev: boolean, canScrollNext: boolean) {
+  if (canScrollPrev && canScrollNext) return FADE_BOTH
+  if (canScrollPrev) return FADE_LEFT
+  if (canScrollNext) return FADE_RIGHT
+  return undefined
+}
+
+type Edges = { previous: boolean; next: boolean }
+
+/**
+ * A free-scrolling row of chips: the browser's own horizontal scroller (touch,
+ * wheel and trackpad), edge fades and, on wider screens, previous and next
+ * buttons that page by a view. Left and right arrows move focus between
+ * chips, Home and End jump to the ends. The scroll position is read at most
+ * once a frame, and from a ResizeObserver when the row or its chips resize.
+ */
+function ChipScroller(props: { children: JSX.Element; class?: string }) {
+  const contentId = createUniqueId()
+  const [edges, setEdges] = createSignal<Edges>(
+    { previous: false, next: false },
+    { equals: (a, b) => a.previous === b.previous && a.next === b.next },
+  )
+  let viewport: HTMLDivElement | undefined
+  let content: HTMLDivElement | undefined
+
+  onSettled(() => {
+    const scroller = viewport
+    const row = content
+    if (!scroller || !row) return
+    let frame = 0
+    const read = () => {
+      frame = 0
+      const end = scroller.scrollWidth - scroller.clientWidth
+      setEdges({
+        previous: scroller.scrollLeft > 1,
+        next: scroller.scrollLeft < end - 1,
+      })
+    }
+    const onScroll = () => {
+      if (!frame) frame = requestAnimationFrame(read)
+    }
+    // Delivered after layout and before paint, so the first fade and buttons
+    // show without a frame's delay and without forcing a layout.
+    const observer = new ResizeObserver(read)
+    observer.observe(scroller)
+    observer.observe(row)
+    scroller.addEventListener("scroll", onScroll, { passive: true })
+    return () => {
+      observer.disconnect()
+      scroller.removeEventListener("scroll", onScroll)
+      cancelAnimationFrame(frame)
+    }
+  })
+
+  const scrollBy = (left: number) => {
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    viewport?.scrollBy({ left, behavior: reduce ? "auto" : "smooth" })
+  }
+
+  const page = (direction: 1 | -1) => {
+    if (!viewport) return
+    const width = viewport.clientWidth
+    scrollBy(direction * Math.max(width - 2 * FADE_PX, width / 2))
+  }
+
+  // The browser leaves a chip that is partly in view where it is, which can
+  // be under an edge fade; bring it clear of the fades.
+  const reveal = (item: Element) => {
+    if (!viewport) return
+    const view = viewport.getBoundingClientRect()
+    const box = item.getBoundingClientRect()
+    if (box.left < view.left + FADE_PX) {
+      scrollBy(box.left - view.left - FADE_PX)
+    } else if (box.right > view.right - FADE_PX) {
+      scrollBy(box.right - view.right + FADE_PX)
+    }
+  }
+
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (
+      event.defaultPrevented ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey
+    ) {
+      return
+    }
+    const target = event.target
+    if (!content || !(target instanceof Node)) return
+    const items = [...content.children]
+    const index = items.findIndex((item) => item.contains(target))
+    if (index === -1) return
+    const next =
+      event.key === "ArrowLeft"
+        ? index - 1
+        : event.key === "ArrowRight"
+          ? index + 1
+          : event.key === "Home"
+            ? 0
+            : event.key === "End"
+              ? items.length - 1
+              : null
+    if (next === null) return
+    const item = items[next]
+    const chip = item?.querySelector<HTMLElement>("a, button")
+    if (!item || !chip) return
+    event.preventDefault()
+    chip.focus({ preventScroll: true })
+    reveal(item)
+  }
+
+  // Tab scrolls a chip only as far as the row's edge, under the fade. Once
+  // the browser has scrolled, bring it clear. Pointer focus is left alone:
+  // moving a chip under a press would lose the click.
+  const onFocusIn = (event: FocusEvent) => {
+    const target = event.target
+    if (!content || !(target instanceof Element)) return
+    if (!target.matches(":focus-visible")) return
+    const item = [...content.children].find((child) => child.contains(target))
+    if (item) requestAnimationFrame(() => reveal(item))
+  }
+
+  return (
+    <div class={cn("group relative", props.class)}>
+      <div
+        ref={viewport}
+        class={cn(
+          "relative overflow-x-auto overflow-y-hidden overscroll-x-contain",
+          "[contain:paint] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+          edgeFadeClass(edges().previous, edges().next),
+        )}
+        onKeyDown={onKeyDown}
+        onFocusIn={onFocusIn}
+      >
+        <div ref={content} id={contentId} class="-ml-2 flex w-max">
+          {props.children}
+        </div>
+      </div>
+      <button
+        type="button"
+        aria-controls={contentId}
+        aria-disabled={edges().previous ? undefined : "true"}
+        data-disabled={edges().previous ? undefined : ""}
+        data-variant="ghost"
+        class={cn(controlClass, "left-2")}
+        onClick={() => page(-1)}
+      >
+        <ChevronLeftIcon />
+        <span class="sr-only">{t("Previous slide")}</span>
+      </button>
+      <button
+        type="button"
+        aria-controls={contentId}
+        aria-disabled={edges().next ? undefined : "true"}
+        data-disabled={edges().next ? undefined : ""}
+        data-variant="ghost"
+        class={cn(controlClass, "right-2")}
+        onClick={() => page(1)}
+      >
+        <ChevronRightIcon />
+        <span class="sr-only">{t("Next slide")}</span>
+      </button>
+    </div>
   )
 }

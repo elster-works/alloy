@@ -88,6 +88,7 @@ export function UploadedClipCard(props: {
       }
       fallbackSeed={card().fallbackSeed}
       streamUrl={card().streamUrl}
+      streamMime={card().streamMime}
       thumbnailLabel={t("Edit {title}", { title: card().title })}
       onThumbnailClick={() => props.onOpen()}
       onThumbnailIntent={() => props.onIntent?.()}
