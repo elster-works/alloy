@@ -570,32 +570,62 @@ const searchGamesSQL = `select x.id, x.snapshot from (
 	 ) x
 	 order by x.name, x.id, x.snapshot`
 
+// searchGamesByClipsSQL is searchGamesSQL for when games.ClipCounts kept no
+// snapshots (more than it caps): the second part counts the listed clips of
+// the media kind whose snapshot matches, per game whose name does not. Rows
+// are game id and that count (-1 for a name match), in the same order.
+func searchGamesByClipsSQL(media string) string {
+	return `select x.id, x.n from (
+		select g.id, g.name, -1 as n
+		from game g where g.name ilike $1 or g.slug ilike $1
+		union all
+		select g.id, g.name, count(*)::int
+		from clip c
+		join game g on g.id = c.game_id
+		where ` + games.CountedClipConditions(media) + `
+		  and c.game ilike $1 and not (g.name ilike $1 or g.slug ilike $1)
+		group by g.id, g.name
+	 ) x
+	 order by x.name, x.id`
+}
+
 type gameCandidate struct {
 	id    string
 	count int
 }
 
-// queueLocalGames queues searchGamesSQL and, when it has run, sets *out to
-// the matches by count desc, then name and id, at most limit. A game
-// matched by name counts all its listed clips of the media kind, one
-// matched only by snapshots the clips carrying those. Games without such
-// clips drop out.
+// queueLocalGames queues searchGamesSQL (or searchGamesByClipsSQL when the
+// counts kept no snapshots) and, when it has run, sets *out to the matches
+// by count desc, then name and id, at most limit. A game matched by name
+// counts all its listed clips of the media kind, one matched only by
+// snapshots the clips carrying those. Games without such clips drop out.
 func queueLocalGames(batch *pgx.Batch, counts *games.ClipCounts, pattern, media string, limit int, out *[]gameCandidate) {
-	renamed := counts.Renamed()
-	ids, names := make([]string, len(renamed)), make([]string, len(renamed))
-	for i := range renamed {
-		ids[i], names[i] = renamed[i].GameID, renamed[i].Name
+	renamed, kept := counts.Renamed()
+	var queued *pgx.QueuedQuery
+	if kept {
+		ids, names := make([]string, len(renamed)), make([]string, len(renamed))
+		for i := range renamed {
+			ids[i], names[i] = renamed[i].GameID, renamed[i].Name
+		}
+		queued = batch.Queue(searchGamesSQL, pattern, ids, names)
+	} else {
+		queued = batch.Queue(searchGamesByClipsSQL(media), pattern)
 	}
-	batch.Queue(searchGamesSQL, pattern, ids, names).Query(func(rows pgx.Rows) error {
+	queued.Query(func(rows pgx.Rows) error {
 		var found []gameCandidate
 		var id string
-		var snapshot int
-		_, err := pgx.ForEachRow(rows, []any{&id, &snapshot}, func() error {
-			count := 0
-			if snapshot < 0 {
+		// The second column: a snapshot's index, or without kept snapshots
+		// a count. Negative for a game matched by name.
+		var n int
+		_, err := pgx.ForEachRow(rows, []any{&id, &n}, func() error {
+			count := n
+			switch {
+			case n < 0:
 				count = counts.Game(id, media)
-			} else if snapshot < len(renamed) {
-				count = renamed[snapshot].Count(media)
+			case kept && n < len(renamed):
+				count = renamed[n].Count(media)
+			case kept:
+				count = 0
 			}
 			// A game's rows are adjacent: its snapshots add up.
 			if n := len(found); n > 0 && found[n-1].id == id {

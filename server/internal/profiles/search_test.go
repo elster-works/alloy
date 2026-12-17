@@ -42,13 +42,13 @@ func legacySearchClips(ctx context.Context, s *Service, pattern string, limit in
 
 // legacySearchLocalGames is the local game search the two-part statement
 // replaced, kept as its reference.
-func legacySearchLocalGames(ctx context.Context, s *Service, pattern string, limit int) ([]games.ListItem, error) {
+func legacySearchLocalGames(ctx context.Context, s *Service, pattern, media string, limit int) ([]games.ListItem, error) {
 	rows, err := s.pool.Query(ctx,
 		`select `+games.RefColumns+`, count(*)::int as clip_count
 		 from clip c
 		 join "user" u on u.id = c.author_id
 		 join game g on g.id = c.game_id
-		 where `+visibleClipsSQL(clips.MediaVideo)+`
+		 where `+visibleClipsSQL(media)+`
 		   and (g.name ilike $1 or g.slug ilike $1 or c.game ilike $1)
 		 group by g.id
 		 order by clip_count desc, g.name, g.id
@@ -311,7 +311,7 @@ func TestSearchMatchesLegacy(t *testing.T) {
 				nonEmpty++
 			}
 
-			wantGames, err := legacySearchLocalGames(ctx, f.svc, pattern, limit)
+			wantGames, err := legacySearchLocalGames(ctx, f.svc, pattern, clips.MediaVideo, limit)
 			testutil.NoError(t, err)
 			gotGames, err := f.searchLocalGames(ctx, pattern, clips.MediaVideo, limit)
 			testutil.NoError(t, err)
@@ -323,6 +323,68 @@ func TestSearchMatchesLegacy(t *testing.T) {
 	// Guard against a fixture that tests nothing.
 	if nonEmpty < 400 {
 		t.Fatalf("only %d of 1200 searches found clips", nonEmpty)
+	}
+}
+
+// TestSearchGamesWithManySnapshots gives the games more renamed snapshots
+// than the clip counts keep. The local game search then matches snapshots
+// in the clips, and must still equal the single statement it replaced.
+func TestSearchGamesWithManySnapshots(t *testing.T) {
+	ctx := context.Background()
+	f := newSearchFixture(t, 5)
+	r := rand.New(rand.NewPCG(13, 3))
+	gameIDs := testutil.Value[[]string](t, f.pool, `select array_agg(id::text) from (select id from game order by slug limit 9) g`)
+	authors := testutil.Value[[]string](t, f.pool, `select array_agg(id::text) from (
+		(select id from "user" where disabled_at is null order by username limit 3)
+		union all
+		(select id from "user" where disabled_at is not null order by username limit 1)) u`)
+	var rows [][]any
+	for i := range 3 * 128 {
+		snapshot := fmt.Sprintf("%s r%d", wordsFrom(r, nonTitleCorpus, 1), i)
+		f.text = append(f.text, snapshot)
+		kind, privacy := "video", "public"
+		if r.IntN(4) == 0 {
+			kind = "image"
+		}
+		if r.IntN(10) == 0 {
+			privacy = "private"
+		}
+		rows = append(rows, []any{authors[r.IntN(len(authors))], "renamed", snapshot,
+			gameIDs[r.IntN(len(gameIDs))], kind, "ready", privacy, time.Date(2025, 2, 1, 0, 0, 0, 0, time.UTC)})
+	}
+	if _, err := f.pool.CopyFrom(ctx, pgx.Identifier{"clip"},
+		[]string{"author_id", "title", "game", "game_id", "media_kind", "status", "privacy", "published_at"},
+		pgx.CopyFromRows(rows)); err != nil {
+		t.Fatal(err)
+	}
+	testutil.Exec(t, f.pool, `analyze`)
+	f.svc.games.InvalidateClipCounts()
+	counts, err := f.svc.games.ClipCounts(ctx)
+	testutil.NoError(t, err)
+	if kept, ok := counts.Renamed(); ok || len(kept) != 0 {
+		t.Fatalf("the counts kept %d snapshots (ok %v), want none past the cap", len(kept), ok)
+	}
+
+	nonEmpty := 0
+	for _, q := range append(f.queries(r, 120), "r1", "R12", "renamed") {
+		pattern := "%" + games.EscapeLike(q) + "%"
+		for _, media := range []string{clips.MediaVideo, clips.MediaImage, clips.MediaAll} {
+			for _, limit := range []int{1, 8, 20} {
+				want, err := legacySearchLocalGames(ctx, f.svc, pattern, media, limit)
+				testutil.NoError(t, err)
+				got, err := f.searchLocalGames(ctx, pattern, media, limit)
+				testutil.NoError(t, err)
+				if !reflect.DeepEqual(got, want) {
+					t.Errorf("searchLocalGames(%q, %s, %d) = %v, want %v", q, media, limit, got, want)
+				}
+				if len(want) > 0 {
+					nonEmpty++
+				}
+			}
+		}
+	}
+	if nonEmpty < 300 {
+		t.Fatalf("only %d searches found games", nonEmpty)
 	}
 }
 

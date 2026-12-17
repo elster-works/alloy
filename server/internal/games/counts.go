@@ -27,11 +27,18 @@ const (
 	kindCount
 )
 
+// renamedSnapshotLimit caps the name snapshots a ClipCounts keeps. They are
+// its one part that can grow with clips instead of games (a game renamed
+// again and again, with clips uploaded under each name), and a search sends
+// them all to Postgres. Past the cap it keeps none, and search matches
+// snapshots in the database.
+const renamedSnapshotLimit = 128
+
 // ClipCounts is one snapshot of the publicly listed clips (CountedClipConditions)
 // counted by game, game-name snapshot and media kind. It holds a few integers
-// per game and nothing per clip, and no game row: callers read the rows they
-// show, so a game deleted or renamed since the snapshot is never shown from
-// it. Immutable once built.
+// per game, at most renamedSnapshotLimit name snapshots and nothing per
+// clip, and no game row: callers read the rows they show, so a game deleted
+// or renamed since the snapshot is never shown from it. Immutable once built.
 //
 // Only the operations whose spec allows counts about 30 seconds old read it:
 // the games directory, the feed chips, the game page and global search.
@@ -48,8 +55,10 @@ type ClipCounts struct {
 	// order holds, per media filter (see mediaSlot), the indexes into games
 	// with at least one clip of that kind, by count desc, name asc, id asc.
 	order [3][]int32
-	// renamed are the snapshots Renamed returns.
-	renamed []RenamedSnapshot
+	// renamed are the snapshots Renamed returns; manyRenamed is set, and
+	// renamed empty, when there were more than renamedSnapshotLimit.
+	renamed     []RenamedSnapshot
+	manyRenamed bool
 }
 
 type gameCounts struct {
@@ -137,8 +146,11 @@ func (r *RenamedSnapshot) Count(media string) int { return countFor(r.counts, me
 // Renamed lists the snapshots that differ from their game's current name,
 // case-insensitively, in the game's name order. A snapshot equal to the name
 // matches a search exactly when the name does, so only these need their own
-// check. Usually there are none.
-func (c *ClipCounts) Renamed() []RenamedSnapshot { return c.renamed }
+// check. Usually there are none. ok is false when there were more than
+// renamedSnapshotLimit: then none are kept, and the caller reads the clips.
+func (c *ClipCounts) Renamed() (snapshots []RenamedSnapshot, ok bool) {
+	return c.renamed, !c.manyRenamed
+}
 
 // countsCache keeps the current snapshot. gen moves on every invalidation; a
 // snapshot built under an older generation is never stored or reused.
@@ -215,9 +227,13 @@ func (s *Service) countClips(ctx context.Context, gen uint64) (*ClipCounts, erro
 			out.games = append(out.games, gameCounts{id: *gameID})
 		}
 		out.games[i].counts[k] += count
-		if renamed {
+		if renamed && !out.manyRenamed {
 			n := len(out.renamed)
 			if n == 0 || out.renamed[n-1].GameID != *gameID || out.renamed[n-1].Name != *snapshot {
+				if n == renamedSnapshotLimit {
+					out.renamed, out.manyRenamed = nil, true
+					return
+				}
 				out.renamed = append(out.renamed, RenamedSnapshot{GameID: *gameID, Name: *snapshot})
 				n++
 			}
