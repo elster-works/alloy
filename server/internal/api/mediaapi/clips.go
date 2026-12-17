@@ -145,7 +145,7 @@ func (a *API) getClipThumbnail(w http.ResponseWriter, r *http.Request, id string
 	header := w.Header()
 	version := requestVersion(r)
 	// "*" matches whatever the client holds, which may be the fallback.
-	anyTag := strings.TrimSpace(r.Header.Get("If-None-Match")) == "*"
+	anyTag := httpx.IfNoneMatchAny(r)
 
 	// Variants are immutable. Each candidate is checked against its own
 	// validator before it is opened, falling back to the JPEG for a missing
@@ -159,8 +159,11 @@ func (a *API) getClipThumbnail(w http.ResponseWriter, r *http.Request, id string
 		}
 		etag := clips.ThumbnailETag(key)
 		if httpx.IfNoneMatch(r, etag) {
-			// The client holds this very file, so storage is not asked.
-			// Under "*" that is not known, and the answer revalidates.
+			// The client holds this very file: the validator names the
+			// poster's version and the width, so what it has is the right
+			// picture even if storage has since lost the variant. Storage
+			// is not asked. Under "*" that is not known, and the answer
+			// revalidates.
 			fresh := version
 			if anyTag {
 				fresh = ""

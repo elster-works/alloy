@@ -329,6 +329,13 @@ func TestIfNoneMatch(t *testing.T) {
 		{`"v1`, false},
 		{`v1`, false},
 		{`junk, "v1"`, true},
+		// The asterisk is a whole value, and a tag ends at its quote.
+		{"*junk", false},
+		{`*, "other"`, false},
+		{`"v1"junk`, false},
+		{`"v1"junk, "other"`, false},
+		{`"other"junk, "v1"`, true},
+		{`"v1" , "other"`, true},
 	} {
 		r := httptest.NewRequest("GET", "/", nil)
 		if tc.header != "" {
