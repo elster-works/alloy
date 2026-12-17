@@ -43,27 +43,37 @@ func (s *Service) SearchSteamGridDB(ctx context.Context, query string) ([]Search
 	return rankSearchResults(results, trimmed), nil
 }
 
-// ListedBySteamGridDBIDs finds catalogue hits with public videos. Read the
-// count and refresh metadata together so no second lookup is needed.
-func (s *Service) ListedBySteamGridDBIDs(ctx context.Context, ids []int32) (map[int32]ListItem, error) {
+// SearchRows reads, in one statement through q (the connection a search
+// runs on), the games global search shows: refs for the local matches by
+// id, and the SteamGridDB hits that have public videos, keyed by
+// SteamGridDB id, with a due refresh started for those. Counts come from
+// counts. It reads nothing when both lists are empty.
+func (s *Service) SearchRows(ctx context.Context, q db.Querier, counts *ClipCounts, ids []string, steamGridDBIDs []int32) (map[string]Ref, map[int32]ListItem, error) {
+	refs := make(map[string]Ref, len(ids))
 	hits := make(map[int32]ListItem)
-	var c cachedRow
-	var count int
-	err := db.ForEach(ctx, s.pool, append(c.scanTargets(), &count), func() {
-		s.maybeRefresh(&c)
-		hits[*c.row.SteamGridDBID] = ListItem{Ref: *c.row.Ref(), ClipCount: count}
-	},
-		`select `+cachedColumns+`, k.n
-		 from game g
-		 cross join lateral (
-			select count(*)::int as n from clip c
-			where c.game_id = g.id and `+CountedClipConditions(MediaVideo)+`
-		 ) k
-		 where g.steamgriddb_id = any($1) and k.n > 0`, ids)
-	if err != nil {
-		return nil, fmt.Errorf("load SteamGridDB search games: %w", err)
+	if len(ids) == 0 && len(steamGridDBIDs) == 0 {
+		return refs, hits, nil
 	}
-	return hits, nil
+	var c cachedRow
+	err := db.ForEach(ctx, q, c.scanTargets(), func() {
+		ref := c.row.Ref()
+		if slices.Contains(ids, ref.ID) {
+			refs[ref.ID] = *ref
+		}
+		if c.row.SteamGridDBID == nil || !slices.Contains(steamGridDBIDs, *c.row.SteamGridDBID) {
+			return
+		}
+		if n := counts.Game(ref.ID, MediaVideo); n > 0 {
+			s.maybeRefresh(&c)
+			hits[*c.row.SteamGridDBID] = ListItem{Ref: *ref, ClipCount: n}
+		}
+	},
+		`select `+cachedColumns+` from game g
+		 where g.id = any($1::uuid[]) or g.steamgriddb_id = any($2)`, ids, steamGridDBIDs)
+	if err != nil {
+		return nil, nil, fmt.Errorf("load search games: %w", err)
+	}
+	return refs, hits, nil
 }
 
 // SearchCatalog is the game picker autocomplete (searchGameCatalog): ranked

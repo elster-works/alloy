@@ -122,10 +122,11 @@ func TestStatementsPerRead(t *testing.T) {
 			g, err := svc.TagGames(ctx, "ace", clips.MediaVideo)
 			return len(g.Items), err
 		}},
-		// Clips (here all four ranks, as three hits leave the page of eight
-		// short, then the page load), users and local games, plus the
-		// SteamGridDB matches with their counts.
-		{"search", 8, func() (int, error) {
+		// Clips (here all four ranks, as three title hits leave the page of
+		// eight short; the title rank reads whole clips, and the later ranks
+		// found nothing to load), users and local game matches in one
+		// batch, then the rows of local and SteamGridDB games together.
+		{"search", 7, func() (int, error) {
 			r, err := svc.Search(ctx, SearchOptions{
 				Query: "alpha", Media: clips.MediaVideo, Limit: 8,
 				WantClips: true, WantGames: true, WantUsers: true,
@@ -176,6 +177,11 @@ func TestStatementsPerRead(t *testing.T) {
 		}
 		if n := counter.n.Load(); n != tc.want {
 			t.Errorf("%s: %d statements, want %d", tc.name, n, tc.want)
+		}
+		if tc.name == "search" {
+			if trips := counter.trips.Load(); trips != 6 {
+				t.Errorf("search: %d round trips, want 6", trips)
+			}
 		}
 	}
 }

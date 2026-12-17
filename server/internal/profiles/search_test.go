@@ -240,6 +240,22 @@ func newSearchFixture(t *testing.T, seed uint64) *searchFixture {
 	return f
 }
 
+// searchLocalGames is the local half of Search's games: the match
+// statement, then the rows of the games shown.
+func (f *searchFixture) searchLocalGames(ctx context.Context, pattern, media string, limit int) ([]games.ListItem, error) {
+	counts, err := f.svc.games.ClipCounts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var local []gameCandidate
+	batch := &pgx.Batch{}
+	queueLocalGames(batch, counts, pattern, media, limit, &local)
+	if err := f.pool.SendBatch(ctx, batch).Close(); err != nil {
+		return nil, err
+	}
+	return f.svc.searchGames(ctx, f.pool, counts, local, nil, limit)
+}
+
 // queries returns n search strings: substrings of the generated text (one
 // to six characters, case flipped at random), corpus words, LIKE
 // metacharacters alone, and strings that match nothing.
@@ -282,7 +298,7 @@ func TestSearchMatchesLegacy(t *testing.T) {
 		for _, limit := range []int{1, 3, 8, 20} {
 			want, err := legacySearchClips(ctx, f.svc, pattern, limit)
 			testutil.NoError(t, err)
-			got, err := f.svc.searchClips(ctx, pattern, clips.MediaVideo, limit)
+			got, err := f.svc.searchClips(ctx, f.pool, pattern, clips.MediaVideo, limit)
 			testutil.NoError(t, err)
 			if !reflect.DeepEqual(got, want) {
 				t.Errorf("searchClips(%q, %d) = %v, want %v", q, limit, clipIDs(got), clipIDs(want))
@@ -293,7 +309,7 @@ func TestSearchMatchesLegacy(t *testing.T) {
 
 			wantGames, err := legacySearchLocalGames(ctx, f.svc, pattern, limit)
 			testutil.NoError(t, err)
-			gotGames, err := f.svc.searchLocalGames(ctx, pattern, clips.MediaVideo, limit)
+			gotGames, err := f.searchLocalGames(ctx, pattern, clips.MediaVideo, limit)
 			testutil.NoError(t, err)
 			if !reflect.DeepEqual(gotGames, wantGames) {
 				t.Errorf("searchLocalGames(%q, %d) = %v, want %v", q, limit, gotGames, wantGames)

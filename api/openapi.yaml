@@ -4708,7 +4708,7 @@ paths:
           asc. The two lists are concatenated, de-duplicated by id and capped
           at `limit`. A SteamGridDB failure is logged and silently yields only
           local matches; it never fails the request. `clipCount` counts
-          publicly listed video clips.
+          publicly listed video clips and may be up to about 30 seconds old.
         - **users**: enabled users whose username matches, ordered by their
           count of ready public clips (videos and screenshots) desc, then
           username asc. Users with no clips are included. Blocks are **not**
