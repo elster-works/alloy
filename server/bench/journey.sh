@@ -18,6 +18,9 @@ set +e
   --pid "$server_pid" \
   --postgres-pid "$postgres_pid" \
   --storage "$storage" \
+  --server-log "$log" \
+  --revision "$revision" \
+  --web-build "$web_build" \
   --out "$results" \
   "$@" )
 status=$?

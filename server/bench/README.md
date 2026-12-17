@@ -10,15 +10,21 @@ each:
   memory, and the waits a person feels: first paint, first video frame,
   seeks.
 
-Everything runs in `nix develop`. Both workloads need the web build
-(`pnpm build:web`): the app shell is part of the HTTP workload.
+Everything runs in `nix develop`. Both workloads build the web app from the
+working tree first (the app shell is part of the HTTP workload), so a run
+never measures an older bundle. `BENCH_SKIP_WEB_BUILD=1` keeps the build
+that is there.
+
+Run on a quiet machine. Requests per second, latencies and the browser
+timings all move when something else uses the CPU; bytes, request counts
+and CPU time per request hold up better.
 
 ## Seed
 
-From `server/`:
+From the repository root:
 
 ```sh
-nix develop -c go run ./bench seed --database-url "$DATABASE_URL" --name alloy_bench_seed --storage ../data/bench/storage
+nix develop -c bash -c 'cd server && go run ./bench seed --database-url "$DATABASE_URL" --name alloy_bench_seed --storage ../data/bench/storage'
 ```
 
 Recreates `alloy_bench_seed`, applies the embedded migrations and inserts
@@ -28,10 +34,12 @@ generated MP4, JPEG and WebP files. `data/bench/` is git-ignored.
 
 Almost every clip shares one two-second test pattern, which keeps the seed
 small. Three showcase clips lead both feed orders with production-shaped
-media: a 30-second 1080p60 source at 12 Mbit/s, and the poster, poster
-variants and rendition ladder that `internal/media` makes from it with the
-built-in settings. Re-seed after a change to the media pipeline so the
-journey plays what the pipeline now produces.
+media: a 30-second 1080p60 source at 12 Mbit/s with a long GOP, and the
+poster, poster variants and rendition ladder that `internal/media` makes
+from it with the built-in settings. Re-seed after a change to the media
+pipeline. The journey plays whichever file the player picks and reports it
+(`file`), so a pipeline change shows up only in the steps that play the
+file it changed.
 
 ## HTTP workload
 
@@ -51,12 +59,23 @@ next run recreates the database.
 
 Requests carry a browser's `Accept-Encoding` by default, so the run takes
 the path real traffic takes; pass `--accept-encoding ""` to measure
-identity responses. `wire B/req` is the response as sent: the encoded body
-plus the status line and headers. `db cpu ms/req` is the CPU time of every
-Postgres process over the scenario, so it includes work other databases on
-the same instance did meanwhile; run on a quiet machine.
+identity responses. The figures:
 
-Scenarios that fail the one-request verify pass are reported and skipped with the failing status and body.
+- `rps` and the latencies count answers that succeeded. A scenario with a
+  failed request, or one that fails its one-request check first, is
+  reported as failed with the status or error, has no figures, and makes
+  the run exit non-zero. Redirects are not followed and count as failures.
+- `wire B/req` is what the client read off its connections per answer:
+  status line, headers, chunk framing and the encoded body.
+- `cpu ms/req` is the server process. `db cpu ms/req` is every Postgres
+  process of the instance, so it includes work other databases on the same
+  instance did meanwhile. It shows `-` when the backends' times could not
+  be read.
+
+`view` posts a view that the same account has already recorded, which the
+server only looks up. `view_first` posts views that are new, the write
+path. It stops when the seeded accounts have seen every clip, has no
+warmup, and fails unless a clip's view count went up.
 
 ## Browser journey
 
@@ -69,32 +88,57 @@ nix shell nixpkgs#chromium -c bash -c 'CHROMIUM_PATH="$(command -v chromium)" se
 
 Without `CHROMIUM_PATH` it uses Google Chrome. The run starts the server the
 same way as the HTTP workload and writes `data/bench/journey-<label>.json`.
-`--runs 3` sets how many journeys the medians come from.
+`--runs 5` sets how many journeys the medians come from; every sample is in
+the file too.
 
 Each journey starts with an empty browser profile on a 25 Mbit/s link with a
 40 ms round trip, and takes these steps as an anonymous visitor:
 
-| Step          | What happens                                                       |
-| ------------- | ------------------------------------------------------------------ |
-| `cold_feed`   | Load `/` and wait for the first screen of thumbnails.              |
-| `open_clip`   | Click the first card (a showcase clip) and watch for five seconds. |
-| `scrub`       | Pause, seek to six positions, then drag the timeline end to end.   |
-| `next_clip`   | Step to the next clip and watch for five seconds.                  |
-| `close_clip`  | Close the viewer.                                                  |
-| `warm_feed`   | Load `/` again, now with a warm HTTP cache.                        |
-| `reopen_clip` | Open the first clip again.                                         |
-| `scroll_feed` | Close it and scroll three screens down the feed.                   |
-| `server`      | Server and database CPU time for the whole journey.                |
+| Step          | What happens                                                                                                                                          |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cold_feed`   | Load `/` and wait for the first screen of thumbnails.                                                                                                 |
+| `open_clip`   | Click the first card (a showcase clip) and watch for five seconds.                                                                                    |
+| `scrub`       | Pause, seek to six positions, then drag the timeline end to end.                                                                                      |
+| `next_clip`   | Step to the next clip and watch for five seconds.                                                                                                     |
+| `close_clip`  | Move the pointer out of the way and close the viewer with Escape.                                                                                     |
+| `hover_card`  | Move onto the third showcase card, rest there for three seconds, leave.                                                                               |
+| `warm_feed`   | Load `/` again, now with a warm HTTP cache.                                                                                                           |
+| `reopen_clip` | Open the second clip again, watch for five seconds, close. It was watched and never scrubbed, so what the cache holds of it is the same in every run. |
+| `scroll_feed` | Scroll six screens down the feed, the pointer at the edge of the list.                                                                                |
+| `server`      | Server and database CPU time for the whole journey.                                                                                                   |
 
-Every step reports the requests and kilobytes that reached the network (by
-kind: document, script, style, font, image, api, media), the main-thread
-time, and the heap and DOM size it leaves behind. Cache hits cost nothing
-and are not counted. The timings are `first_contentful_paint_ms`,
-`largest_contentful_paint_ms`, `first_screen_ready_ms` (the thumbnails in
-view have loaded), `first_frame_ms` (click to the first video frame on
-screen), `seek_median_ms` and `seek_max_ms` (seek to its frame on screen),
-and `drag_frames_shown` (distinct frames presented during the drag: more
-means the picture follows the pointer more closely).
+What each step reports:
+
+- `requests` and `wire_kb` (KiB), in total and by kind (document, script,
+  style, font, image, api, media): what reached the network, as the page
+  sees it. Cache hits cost nothing and are not counted. Bytes belong to
+  the step in which they arrived, so a video still downloading shows up in
+  the following step.
+- `http_requests`, `http_media_requests` and `http_not_modified`: HTTP
+  exchanges the server answered, from its access log, by the step that
+  started them. The page counts one request where the browser's cache
+  makes several: a revalidation, then each range of a video it lacks. Use
+  these for round trips.
+- `main_thread_ms`: time the renderer's main thread spent in tasks of any
+  kind. `script_ms` and `layout_ms` (layout plus style) are parts of it.
+- `heap_mb` after a forced garbage collection, and `dom_nodes`.
+- Feed steps: `first_contentful_paint_ms`, `largest_contentful_paint_ms`
+  and `first_screen_ready_ms` (the thumbnails in view have loaded).
+- Clip steps: `first_frame_ms` (the click, as the page receives it, to the
+  first frame of the viewer's video), `video_height`, `played_s` and
+  `buffered_s` after the five seconds, and `file`: `source`, or the
+  rendition, such as `renditions/720p`. A video that does not play fails
+  the journey.
+- `scrub`: `seek_median_ms` and `seek_max_ms` (a seek to the frame at its
+  target on screen; a seek that never shows it fails the journey). For the
+  drag: `drag_ms`, `drag_frames_shown` (distinct frames while the pointer
+  was down), `drag_lag_s` (how far the frame on screen was from the spot
+  under the pointer, averaged over the drag) and `drag_settle_ms` (release
+  to the frame at the released position).
+- `hover_card`: `preview_played_s`, how far a hover preview got.
+
+Server and database CPU are measured around each journey; a figure that
+could not be read is left out.
 
 ## Compare
 
@@ -104,3 +148,8 @@ Run once before a change and once after it, with different labels, then:
 (cd server && go run ./bench compare ../data/bench/results-baseline.json ../data/bench/results-change.json)
 (cd web && node bench/journey.ts compare ../data/bench/journey-baseline.json ../data/bench/journey-change.json)
 ```
+
+Both refuse runs that did not measure the same thing: a different seed,
+different settings, or a different version of the journey. Each results
+file records the commit (`+changes` for a modified tree) and a hash of the
+web build it measured.

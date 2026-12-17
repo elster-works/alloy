@@ -4,8 +4,8 @@
 # starts it with the seeded storage and the web build, then stops it and
 # removes the binary when the caller exits.
 #
-# Sets: root, bench_dir, storage, label, port, base_url, server_pid,
-# postgres_pid.
+# Sets: root, bench_dir, storage, label, log, port, base_url, server_pid,
+# postgres_pid, revision, web_build.
 
 bench_usage() {
   echo "usage: $0 <label> [extra args]" >&2
@@ -30,12 +30,29 @@ if [[ ! -f "$storage/seed.json" ]]; then
   echo "run: nix develop -c bash -c 'cd server && go run ./bench seed --database-url \"\$DATABASE_URL\" --name alloy_bench_seed --storage ../data/bench/storage'" >&2
   exit 2
 fi
+mkdir -p "$bench_dir"
+
 # The app shell is part of the workload, and the journey needs the app.
+# Build it from the working tree, so a run never measures an older bundle.
+if [[ -z "${BENCH_SKIP_WEB_BUILD:-}" ]]; then
+  echo "building the web app"
+  if ! ( cd "$root" && pnpm build:web ) >"$bench_dir/web-build-$label.log" 2>&1; then
+    echo "web build failed; see $bench_dir/web-build-$label.log" >&2
+    exit 2
+  fi
+fi
 if [[ ! -f "$root/web/dist/index.html" ]]; then
   echo "missing web build at $root/web/dist; run: pnpm build:web" >&2
   exit 2
 fi
-mkdir -p "$bench_dir"
+
+# What is being measured: the commit, whether the tree differs from it, and
+# the web build (index.html names every hashed chunk).
+revision="$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+if [[ -n "$(git -C "$root" status --porcelain 2>/dev/null)" ]]; then
+  revision="$revision+changes"
+fi
+web_build="$(sha256sum "$root/web/dist/index.html" | cut -c1-12)"
 
 # Swap the database name in the admin URL but keep its query string, which in
 # the dev shell carries the checkout-local Postgres socket path.

@@ -20,6 +20,10 @@ func runCompare(args []string) error {
 	if err != nil {
 		return err
 	}
+	if !before.Settings.comparable(after.Settings) {
+		return fmt.Errorf("the runs measured different workloads:\n  %s: %+v\n  %s: %+v",
+			before.Label, before.Settings, after.Label, after.Settings)
+	}
 	beforeByName := scenariosByName(before)
 	afterByName := scenariosByName(after)
 
@@ -36,14 +40,16 @@ func runCompare(args []string) error {
 
 	a, b := before.Label, after.Label
 	fmt.Printf("### %s vs %s\n\n", a, b)
+	fmt.Printf("%s: %s, web build %s\n%s: %s, web build %s\n\n",
+		a, before.Revision, before.WebBuild, b, after.Revision, after.WebBuild)
 	skipped := func(name string) (left, right scenarioResult, reason string) {
 		left, hasLeft := beforeByName[name]
 		right, hasRight := afterByName[name]
 		switch {
 		case hasLeft && left.Skipped:
-			reason = a + " skipped"
+			reason = a + " failed"
 		case hasRight && right.Skipped:
-			reason = b + " skipped"
+			reason = b + " failed"
 		case !hasLeft || !hasRight:
 			reason = "missing"
 		}
@@ -77,12 +83,17 @@ func runCompare(args []string) error {
 			fmt.Printf("| %s | - | - | - | - | - | - | - | - | %s |\n", name, reason)
 			continue
 		}
-		fmt.Printf("| %s | %.3f | %.3f | %s | %.3f | %.3f | %s | %.0f | %.0f | %s |\n",
+		dbLeft, dbRight, dbRatio := "-", "-", "-"
+		if left.DBCPUMeasured && right.DBCPUMeasured {
+			dbLeft = fmt.Sprintf("%.3f", left.DBCPUMillisecondsPerRequest)
+			dbRight = fmt.Sprintf("%.3f", right.DBCPUMillisecondsPerRequest)
+			dbRatio = ratio(right.DBCPUMillisecondsPerRequest, left.DBCPUMillisecondsPerRequest)
+		}
+		fmt.Printf("| %s | %.3f | %.3f | %s | %s | %s | %s | %.0f | %.0f | %s |\n",
 			name,
 			left.CPUMillisecondsPerRequest, right.CPUMillisecondsPerRequest,
 			ratio(right.CPUMillisecondsPerRequest, left.CPUMillisecondsPerRequest),
-			left.DBCPUMillisecondsPerRequest, right.DBCPUMillisecondsPerRequest,
-			ratio(right.DBCPUMillisecondsPerRequest, left.DBCPUMillisecondsPerRequest),
+			dbLeft, dbRight, dbRatio,
 			left.WireBytesPerRequest, right.WireBytesPerRequest,
 			ratio(right.WireBytesPerRequest, left.WireBytesPerRequest),
 		)

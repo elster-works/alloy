@@ -1,13 +1,18 @@
 package main
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"math"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -41,6 +46,16 @@ type scenario struct {
 	Verify         verifyKind
 	// Status is the one status that counts as success; zero accepts any 2xx.
 	Status int
+	// FirstViews makes every request a (clip, account) pair the seed has no
+	// view for, so each one takes the write path. The scenario ends when
+	// the pairs run out, and it has no warmup, which would use them up.
+	FirstViews bool
+}
+
+// firstViewPairs is how many requests of a FirstViews scenario are first
+// views. The first account is left out: the seed gives it a view history.
+func (sc scenario) firstViewPairs(tokens []string) int {
+	return len(sc.Values) * (len(tokens) - 1)
 }
 
 func (sc scenario) ok(status int) bool {
@@ -89,7 +104,11 @@ func scenarios(data seedData) []scenario {
 		{Name: "showcase_seek", Method: "GET", Path: "/api/v1/clips/{}/media/renditions/" + data.ShowcaseRenditions[0], Headers: seekHeader, Values: data.ShowcaseClipIDs, Status: http.StatusPartialContent},
 		// Authenticated on purpose: anonymous views are rate limited to 60 per
 		// address per 10 minutes, which would make the scenario measure 429s.
+		// Each clip always meets the same account here, so after the first
+		// pass every request is a repeat that the server only looks up.
 		{Name: "view", Method: "POST", Path: "/api/v1/clips/{}/views", Auth: true, RotateSessions: true, Values: data.ClipIDs},
+		// The write path: a view the clip has not had yet.
+		{Name: "view_first", Method: "POST", Path: "/api/v1/clips/{}/views", Auth: true, FirstViews: true, Values: data.ClipIDs},
 	}
 }
 
@@ -100,6 +119,15 @@ type settings struct {
 	Only        string `json:"only,omitempty"`
 	// AcceptEncoding is sent with every request; empty asks for identity.
 	AcceptEncoding string `json:"accept_encoding"`
+	// Seed is a hash of seed.json: the rows and files the run reads.
+	Seed string `json:"seed"`
+}
+
+// comparable reports whether two runs measured the same workload.
+func (s settings) comparable(other settings) bool {
+	return s.DurationMS == other.DurationMS && s.WarmupMS == other.WarmupMS &&
+		s.Concurrency == other.Concurrency && s.AcceptEncoding == other.AcceptEncoding &&
+		s.Seed == other.Seed
 }
 
 type latencyStats struct {
@@ -110,28 +138,35 @@ type latencyStats struct {
 }
 
 type scenarioResult struct {
-	Name                   string       `json:"name"`
-	Method                 string       `json:"method"`
-	Path                   string       `json:"path"`
+	Name   string `json:"name"`
+	Method string `json:"method"`
+	Path   string `json:"path"`
+	// Requests are the answers that succeeded. Every figure below is over
+	// these; a scenario with any error is failed and not compared.
 	Requests               int64        `json:"requests"`
 	Errors                 int64        `json:"errors"`
 	RequestsPerSecond      float64      `json:"requests_per_second"`
 	LatencyMS              latencyStats `json:"latency_ms"`
 	ResponseBytes          int64        `json:"response_bytes"`
 	ResponseBytesPerSecond float64      `json:"response_bytes_per_second"`
-	// WireBytesPerRequest is the response as sent: the encoded body plus the
-	// status line and headers.
+	// WireBytesPerRequest is what the client read off its connections per
+	// answer: status line, headers, chunk framing and the encoded body.
 	WireBytesPerRequest       float64 `json:"wire_bytes_per_request"`
 	CPUSeconds                float64 `json:"cpu_seconds"`
 	CPUMillisecondsPerRequest float64 `json:"cpu_milliseconds_per_request"`
-	// The database figures are zero when the run had no --postgres-pid.
+	// DBCPUMeasured is false when the run had no --postgres-pid or the
+	// backends' times could not be read consistently; the figures are then
+	// zero and mean nothing.
+	DBCPUMeasured               bool    `json:"db_cpu_measured"`
 	DBCPUSeconds                float64 `json:"db_cpu_seconds"`
 	DBCPUMillisecondsPerRequest float64 `json:"db_cpu_milliseconds_per_request"`
 	PeakRSSBytes                int64   `json:"peak_rss_bytes"`
 	ErrorSample                 string  `json:"error_sample,omitempty"`
 	Verified                    bool    `json:"verified"`
-	Skipped                     bool    `json:"skipped"`
-	SkipReason                  string  `json:"skip_reason,omitempty"`
+	// Skipped scenarios have no figures: the verify request failed, or
+	// requests failed while measuring. SkipReason says which.
+	Skipped    bool   `json:"skipped"`
+	SkipReason string `json:"skip_reason,omitempty"`
 }
 
 type memorySummary struct {
@@ -143,23 +178,40 @@ type memorySummary struct {
 }
 
 type resultsFile struct {
-	Label       string           `json:"label"`
-	GeneratedAt string           `json:"generated_at"`
-	BaseURL     string           `json:"base_url"`
-	PID         int              `json:"pid"`
-	Settings    settings         `json:"settings"`
-	Scenarios   []scenarioResult `json:"scenarios"`
-	Memory      memorySummary    `json:"memory"`
+	Label       string `json:"label"`
+	GeneratedAt string `json:"generated_at"`
+	BaseURL     string `json:"base_url"`
+	PID         int    `json:"pid"`
+	// Revision and WebBuild say what was measured: the commit (with
+	// "+changes" for a modified tree) and a hash of the web build's index.
+	Revision  string           `json:"revision,omitempty"`
+	WebBuild  string           `json:"web_build,omitempty"`
+	Settings  settings         `json:"settings"`
+	Scenarios []scenarioResult `json:"scenarios"`
+	Memory    memorySummary    `json:"memory"`
 }
 
 type driveResult struct {
+	// Requests are the answers that succeeded; Latency has one entry each.
 	Requests    int64
 	Errors      int64
 	Bytes       int64
-	HeaderBytes int64
 	Latency     []time.Duration
 	Elapsed     time.Duration
 	ErrorSample string
+}
+
+// countingConn adds up what the client reads, so a response's size on the
+// wire includes the framing net/http hides.
+type countingConn struct {
+	net.Conn
+	read *atomic.Int64
+}
+
+func (c countingConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	c.read.Add(int64(n))
+	return n, err
 }
 
 func runBench(_ context.Context, args []string) error {
@@ -175,6 +227,8 @@ func runBench(_ context.Context, args []string) error {
 	only := fl.String("only", "", "comma-separated scenario names")
 	acceptEncoding := fl.String("accept-encoding", browserAcceptEncoding, "Accept-Encoding of every request; empty asks for identity")
 	postgresPID := fl.Int("postgres-pid", 0, "postmaster process id, to measure database CPU")
+	revision := fl.String("revision", "", "what is being measured, recorded in the results")
+	webBuild := fl.String("web-build", "", "hash of the web build, recorded in the results")
 	if err := fl.Parse(args); err != nil {
 		return err
 	}
@@ -186,12 +240,12 @@ func runBench(_ context.Context, args []string) error {
 	}
 	*baseURL = strings.TrimRight(*baseURL, "/")
 
-	data, sessions, err := loadRunInputs(*storage)
+	data, sessions, seedHash, err := loadRunInputs(*storage)
 	if err != nil {
 		return err
 	}
-	if len(sessions.Tokens) == 0 {
-		return errors.New("sessions.json has no tokens; re-run seed")
+	if len(sessions.Tokens) < 2 {
+		return errors.New("sessions.json has too few tokens; re-run seed")
 	}
 
 	all := scenarios(data)
@@ -210,15 +264,28 @@ func runBench(_ context.Context, args []string) error {
 		return err
 	}
 
+	var wireRead atomic.Int64
+	dialer := &net.Dialer{Timeout: 10 * time.Second}
 	transport := &http.Transport{
-		Proxy:               nil,
+		Proxy: nil,
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			conn, err := dialer.DialContext(ctx, network, addr)
+			if err != nil {
+				return nil, err
+			}
+			return countingConn{Conn: conn, read: &wireRead}, nil
+		},
 		MaxIdleConns:        *concurrency * 2,
 		MaxIdleConnsPerHost: *concurrency,
 		IdleConnTimeout:     90 * time.Second,
 		DisableCompression:  true,
 		ForceAttemptHTTP2:   false,
 	}
-	client := &http.Client{Transport: transport}
+	client := &http.Client{
+		Transport: transport,
+		// A redirect is an answer of its own, and none is expected.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 	defer client.CloseIdleConnections()
 
 	if _, _, err := readStatus(*pid); err != nil {
@@ -235,12 +302,15 @@ func runBench(_ context.Context, args []string) error {
 		GeneratedAt: time.Now().UTC().Format(time.RFC3339),
 		BaseURL:     *baseURL,
 		PID:         *pid,
+		Revision:    *revision,
+		WebBuild:    *webBuild,
 		Settings: settings{
 			DurationMS:     duration.Milliseconds(),
 			WarmupMS:       warmup.Milliseconds(),
 			Concurrency:    *concurrency,
 			Only:           *only,
 			AcceptEncoding: *acceptEncoding,
+			Seed:           seedHash,
 		},
 		Memory: memorySummary{IdleRSSBytes: idleRSS, IdleHWMBytes: idleHWM},
 	}
@@ -263,7 +333,12 @@ func runBench(_ context.Context, args []string) error {
 		}
 		fmt.Printf("verify ok   %-22s %s %s\n", sc.Name, sc.Method, path)
 
-		if *warmup > 0 {
+		var viewsBefore int64
+		if sc.FirstViews {
+			if viewsBefore, err = clipViewCount(client, *baseURL, sc.Values[0]); err != nil {
+				return err
+			}
+		} else if *warmup > 0 {
 			warmCtx, cancel := context.WithTimeout(context.Background(), *warmup)
 			_ = drive(warmCtx, client, *baseURL, sc, *concurrency, sessions.Tokens)
 			cancel()
@@ -273,45 +348,66 @@ func runBench(_ context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		dbStart, err := readPostgresCPU(*postgresPID)
-		if err != nil {
-			return err
-		}
+		dbStart, dbMeasured := readPostgresCPU(*postgresPID)
+		wireStart := wireRead.Load()
 		stopSampling := samplePeakRSS(*pid)
 		ctx, cancel := context.WithTimeout(context.Background(), *duration)
 		dr := drive(ctx, client, *baseURL, sc, *concurrency, sessions.Tokens)
 		cancel()
 		peak := stopSampling()
+		wire := wireRead.Load() - wireStart
 		cpuEnd, err := readCPU(*pid)
 		if err != nil {
 			return err
 		}
-		dbEnd, err := readPostgresCPU(*postgresPID)
-		if err != nil {
-			return err
-		}
+		dbEnd, dbEndMeasured := readPostgresCPU(*postgresPID)
 		cpu := max(0, cpuEnd-cpuStart)
-		dbCPU := max(0, dbEnd-dbStart)
+		// A total that went backwards was not read consistently.
+		dbMeasured = dbMeasured && dbEndMeasured && dbEnd >= dbStart
+		var dbCPU time.Duration
+		if dbMeasured {
+			dbCPU = dbEnd - dbStart
+		}
 
 		res := scenarioResult{
-			Name:                        sc.Name,
-			Method:                      sc.Method,
-			Path:                        path,
-			Requests:                    dr.Requests,
-			Errors:                      dr.Errors,
-			RequestsPerSecond:           perSecond(dr.Requests, dr.Elapsed),
-			LatencyMS:                   percentileStats(dr.Latency),
-			ResponseBytes:               dr.Bytes,
-			ResponseBytesPerSecond:      perSecond(dr.Bytes, dr.Elapsed),
-			WireBytesPerRequest:         float64(dr.Bytes+dr.HeaderBytes) / float64(max(1, dr.Requests-dr.Errors)),
-			CPUSeconds:                  cpu.Seconds(),
-			CPUMillisecondsPerRequest:   millisecondsPerRequest(cpu, dr.Requests),
-			DBCPUSeconds:                dbCPU.Seconds(),
-			DBCPUMillisecondsPerRequest: millisecondsPerRequest(dbCPU, dr.Requests),
-			PeakRSSBytes:                peak,
-			ErrorSample:                 dr.ErrorSample,
-			Verified:                    true,
+			Name:        sc.Name,
+			Method:      sc.Method,
+			Path:        path,
+			Requests:    dr.Requests,
+			Errors:      dr.Errors,
+			ErrorSample: dr.ErrorSample,
+			Verified:    true,
 		}
+		if dr.Errors == 0 && dr.Requests > 0 && sc.FirstViews {
+			// The count may trail the requests by a few seconds.
+			if err := waitForViews(client, *baseURL, sc.Values[0], viewsBefore); err != nil {
+				dr.Errors, dr.ErrorSample = 1, err.Error()
+				res.Errors, res.ErrorSample = dr.Errors, dr.ErrorSample
+			}
+		}
+		if dr.Errors > 0 || dr.Requests == 0 {
+			// Failing fast is cheap. Figures from a run with failures would
+			// flatter whatever broke.
+			failures++
+			res.Skipped = true
+			res.SkipReason = fmt.Sprintf("%d of %d requests failed: %s", dr.Errors, dr.Errors+dr.Requests, dr.ErrorSample)
+			fmt.Fprintf(os.Stderr, "run FAIL    %-22s %s\n", sc.Name, res.SkipReason)
+			results.Scenarios = append(results.Scenarios, res)
+			continue
+		}
+		res.RequestsPerSecond = perSecond(dr.Requests, dr.Elapsed)
+		res.LatencyMS = percentileStats(dr.Latency)
+		res.ResponseBytes = dr.Bytes
+		res.ResponseBytesPerSecond = perSecond(dr.Bytes, dr.Elapsed)
+		// Requests cut off when the time ran out add part of an answer to
+		// the bytes and nothing to the count: at most one per connection.
+		res.WireBytesPerRequest = float64(wire) / float64(dr.Requests)
+		res.CPUSeconds = cpu.Seconds()
+		res.CPUMillisecondsPerRequest = millisecondsPerRequest(cpu, dr.Requests)
+		res.DBCPUMeasured = dbMeasured
+		res.DBCPUSeconds = dbCPU.Seconds()
+		res.DBCPUMillisecondsPerRequest = millisecondsPerRequest(dbCPU, dr.Requests)
+		res.PeakRSSBytes = peak
 		results.Scenarios = append(results.Scenarios, res)
 		if peak > results.Memory.PeakRSSBytes {
 			results.Memory.PeakRSSBytes = peak
@@ -332,32 +428,74 @@ func runBench(_ context.Context, args []string) error {
 	fmt.Printf("wrote %s\n\n", *out)
 	printTable(results)
 	if failures > 0 {
-		return fmt.Errorf("%d scenario(s) failed verification and were skipped", failures)
+		return fmt.Errorf("%d scenario(s) failed and have no figures", failures)
 	}
 	return nil
 }
 
-func loadRunInputs(storage string) (seedData, sessionsData, error) {
-	var data seedData
-	var sessions sessionsData
+func loadRunInputs(storage string) (data seedData, sessions sessionsData, seedHash string, err error) {
 	raw, err := os.ReadFile(storage + "/seed.json")
 	if err != nil {
-		return data, sessions, fmt.Errorf("read seed.json (run seed first): %w", err)
+		return data, sessions, "", fmt.Errorf("read seed.json (run seed first): %w", err)
 	}
 	if err := json.Unmarshal(raw, &data); err != nil {
-		return data, sessions, fmt.Errorf("parse seed.json: %w", err)
+		return data, sessions, "", fmt.Errorf("parse seed.json: %w", err)
 	}
-	if len(data.ClipIDs) == 0 || len(data.Usernames) == 0 || len(data.GameSlugs) == 0 || len(data.Tags) == 0 || len(data.SearchTerms) == 0 {
-		return data, sessions, errors.New("seed.json is missing scenario data; re-run seed")
+	if len(data.ClipIDs) == 0 || len(data.Usernames) == 0 || len(data.GameSlugs) == 0 || len(data.Tags) == 0 || len(data.SearchTerms) == 0 ||
+		len(data.ShowcaseClipIDs) == 0 || len(data.ShowcaseRenditions) == 0 {
+		return data, sessions, "", errors.New("seed.json is missing scenario data; re-run seed")
 	}
+	sum := sha256.Sum256(raw)
+	seedHash = hex.EncodeToString(sum[:6])
 	raw, err = os.ReadFile(storage + "/sessions.json")
 	if err != nil {
-		return data, sessions, fmt.Errorf("read sessions.json (run seed first): %w", err)
+		return data, sessions, "", fmt.Errorf("read sessions.json (run seed first): %w", err)
 	}
 	if err := json.Unmarshal(raw, &sessions); err != nil {
-		return data, sessions, fmt.Errorf("parse sessions.json: %w", err)
+		return data, sessions, "", fmt.Errorf("parse sessions.json: %w", err)
 	}
-	return data, sessions, nil
+	return data, sessions, seedHash, nil
+}
+
+// clipViewCount reads a clip's view count as the API reports it.
+func clipViewCount(client *http.Client, baseURL, clipID string) (int64, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/api/v1/clips/"+clipID, nil)
+	if err != nil {
+		return 0, err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	var clip struct {
+		ViewCount *int64 `json:"viewCount"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&clip); err != nil || clip.ViewCount == nil {
+		return 0, fmt.Errorf("read the view count of %s: status %d", clipID, resp.StatusCode)
+	}
+	return *clip.ViewCount, nil
+}
+
+// waitForViews confirms the first-view requests were counted: the clip's
+// count went up. The server may apply counts a few seconds late.
+func waitForViews(client *http.Client, baseURL, clipID string, before int64) error {
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		now, err := clipViewCount(client, baseURL, clipID)
+		if err != nil {
+			return err
+		}
+		if now > before {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("first views were not counted: %s still has %d", clipID, now)
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
 }
 
 func selectScenarios(all []scenario, only string) ([]scenario, error) {
@@ -401,10 +539,15 @@ func (sc scenario) request(ctx context.Context, baseURL string, tokens []string,
 	}
 	req.Header.Set("User-Agent", "alloy-bench/1")
 	if sc.Auth {
-		if !sc.RotateSessions {
-			n = 0
+		token := tokens[0]
+		switch {
+		case sc.FirstViews:
+			// One account after the other goes through every clip.
+			token = tokens[1+(n/len(sc.Values))%(len(tokens)-1)]
+		case sc.RotateSessions:
+			token = tokens[n%len(tokens)]
 		}
-		req.Header.Set("Cookie", "alloy_session="+tokens[n%len(tokens)])
+		req.Header.Set("Cookie", "alloy_session="+token)
 	}
 	for key, value := range sc.Headers {
 		req.Header.Set(key, value)
@@ -434,16 +577,22 @@ func verifyScenario(client *http.Client, baseURL string, sc scenario, tokens []s
 	if !sc.ok(resp.StatusCode) {
 		return fmt.Errorf("status %d: %s", resp.StatusCode, truncate(string(body), 2000))
 	}
-	if sc.Verify != verifyNone && resp.Header.Get("Content-Encoding") != "" {
-		// The shape check wants the JSON itself; ask again without an encoding.
-		plain := sc
-		plain.Headers = map[string]string{}
-		for key, value := range sc.Headers {
-			if key != "Accept-Encoding" {
-				plain.Headers[key] = value
-			}
+	if sc.Verify == verifyNone {
+		return nil
+	}
+	// Check the body the measured requests get, in the encoding they get.
+	switch encoding := resp.Header.Get("Content-Encoding"); encoding {
+	case "":
+	case "gzip":
+		zr, err := gzip.NewReader(bytes.NewReader(body))
+		if err != nil {
+			return fmt.Errorf("gzip body: %w", err)
 		}
-		return verifyScenario(client, baseURL, plain, tokens)
+		if body, err = io.ReadAll(zr); err != nil {
+			return fmt.Errorf("gzip body: %w", err)
+		}
+	default:
+		return fmt.Errorf("cannot check a %q body", encoding)
 	}
 	return checkVerify(body, sc.Verify)
 }
@@ -492,18 +641,30 @@ func checkVerify(body []byte, kind verifyKind) error {
 
 func drive(ctx context.Context, client *http.Client, baseURL string, sc scenario, concurrency int, tokens []string) driveResult {
 	var seq atomic.Int64
+	limit := math.MaxInt
+	if sc.FirstViews {
+		limit = sc.firstViewPairs(tokens)
+	}
 	start := time.Now()
 	var wg sync.WaitGroup
 	results := make([]driveResult, concurrency)
 	for slot := range results {
 		wg.Go(func() {
 			var local driveResult
+			fail := func(sample string) {
+				local.Errors++
+				if local.ErrorSample == "" {
+					local.ErrorSample = sample
+				}
+			}
 			for ctx.Err() == nil {
 				n := int(seq.Add(1) - 1)
+				if n >= limit {
+					break
+				}
 				req, err := sc.request(ctx, baseURL, tokens, n)
 				if err != nil {
-					local.Errors++
-					local.Requests++
+					fail(err.Error())
 					continue
 				}
 				began := time.Now()
@@ -512,11 +673,7 @@ func drive(ctx context.Context, client *http.Client, baseURL string, sc scenario
 					if ctx.Err() != nil {
 						break
 					}
-					local.Errors++
-					local.Requests++
-					if local.ErrorSample == "" {
-						local.ErrorSample = err.Error()
-					}
+					fail(err.Error())
 					continue
 				}
 				written, readErr := io.Copy(io.Discard, resp.Body)
@@ -524,22 +681,15 @@ func drive(ctx context.Context, client *http.Client, baseURL string, sc scenario
 				if readErr != nil && ctx.Err() != nil {
 					break
 				}
-				latency := time.Since(began)
-				local.Requests++
-				local.Latency = append(local.Latency, latency)
-				if readErr == nil && sc.ok(resp.StatusCode) {
+				switch {
+				case readErr != nil:
+					fail(readErr.Error())
+				case !sc.ok(resp.StatusCode):
+					fail(fmt.Sprintf("status %d", resp.StatusCode))
+				default:
+					local.Requests++
+					local.Latency = append(local.Latency, time.Since(began))
 					local.Bytes += written
-					local.HeaderBytes += headerBytes(resp)
-				}
-				if readErr != nil || !sc.ok(resp.StatusCode) {
-					local.Errors++
-					if local.ErrorSample == "" {
-						if readErr != nil {
-							local.ErrorSample = readErr.Error()
-						} else {
-							local.ErrorSample = fmt.Sprintf("status %d", resp.StatusCode)
-						}
-					}
 				}
 			}
 			results[slot] = local
@@ -552,7 +702,6 @@ func drive(ctx context.Context, client *http.Client, baseURL string, sc scenario
 		out.Requests += r.Requests
 		out.Errors += r.Errors
 		out.Bytes += r.Bytes
-		out.HeaderBytes += r.HeaderBytes
 		out.Latency = append(out.Latency, r.Latency...)
 		if out.ErrorSample == "" {
 			out.ErrorSample = r.ErrorSample
@@ -633,48 +782,43 @@ func readCPU(pid int) (time.Duration, error) {
 // Measuring with it exercises the path real traffic takes.
 const browserAcceptEncoding = "gzip, deflate, br, zstd"
 
-// headerBytes is the size of the status line and header block as HTTP/1.1
-// sends them. net/http keeps the parsed form only, so this rebuilds the
-// length from it.
-func headerBytes(resp *http.Response) int64 {
-	n := len(resp.Proto) + 1 + len(resp.Status) + 2 + 2
-	for key, values := range resp.Header {
-		for _, value := range values {
-			n += len(key) + 2 + len(value) + 2
-		}
-	}
-	return int64(n)
-}
-
 // readPostgresCPU is the CPU time of the Postgres instance: every live
 // child of the postmaster, plus what the postmaster has reaped. Backends
-// are forked per connection, so no single process carries the total.
-func readPostgresCPU(postmaster int) (time.Duration, error) {
+// are forked per connection, so no single process carries the total. It
+// reports false when there is no postmaster to read or its backends kept
+// exiting while they were being added up.
+func readPostgresCPU(postmaster int) (time.Duration, bool) {
 	if postmaster <= 0 {
-		return 0, nil
+		return 0, false
 	}
-	total, _, err := readProcessCPU(postmaster, true)
-	if err != nil {
-		return 0, fmt.Errorf("read postmaster %d: %w", postmaster, err)
-	}
-	entries, err := os.ReadDir("/proc")
-	if err != nil {
-		return 0, err
-	}
-	for _, entry := range entries {
-		pid, err := strconv.Atoi(entry.Name())
+	for range 5 {
+		reaped, _, err := readProcessCPU(postmaster, true)
 		if err != nil {
-			continue
+			return 0, false
 		}
-		// A process that exits between ReadDir and the read moves its time
-		// into the postmaster's reaped total, so skipping it loses nothing
-		// beyond one sample.
-		cpu, parent, err := readProcessCPU(pid, false)
-		if err == nil && parent == postmaster {
-			total += cpu
+		entries, err := os.ReadDir("/proc")
+		if err != nil {
+			return 0, false
+		}
+		var live time.Duration
+		for _, entry := range entries {
+			pid, err := strconv.Atoi(entry.Name())
+			if err != nil {
+				continue
+			}
+			cpu, parent, err := readProcessCPU(pid, false)
+			if err == nil && parent == postmaster {
+				live += cpu
+			}
+		}
+		// A backend the postmaster reaped meanwhile is in neither sum or
+		// in both. An unchanged reaped total rules that out.
+		again, _, err := readProcessCPU(postmaster, true)
+		if err == nil && again == reaped {
+			return reaped + live, true
 		}
 	}
-	return total, nil
+	return 0, false
 }
 
 // readProcessCPU returns a process's user and system time and its parent.
@@ -756,15 +900,19 @@ func printTable(results resultsFile) {
 	fmt.Fprintln(w, "scenario\trequests\terrors\trps\tp50 ms\tp90 ms\tp99 ms\tmax ms\twire B/req\tcpu ms/req\tdb cpu ms/req\tpeak RSS MiB")
 	for _, sc := range results.Scenarios {
 		if sc.Skipped {
-			fmt.Fprintf(w, "%s\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t%s\n", sc.Name, "skipped: "+truncate(sc.SkipReason, 80))
+			fmt.Fprintf(w, "%s\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t%s\n", sc.Name, "failed: "+truncate(sc.SkipReason, 80))
 			continue
 		}
-		fmt.Fprintf(w, "%s\t%d\t%d\t%.0f\t%.2f\t%.2f\t%.2f\t%.2f\t%.0f\t%.3f\t%.3f\t%.1f\n",
+		dbCPU := "-"
+		if sc.DBCPUMeasured {
+			dbCPU = fmt.Sprintf("%.3f", sc.DBCPUMillisecondsPerRequest)
+		}
+		fmt.Fprintf(w, "%s\t%d\t%d\t%.0f\t%.2f\t%.2f\t%.2f\t%.2f\t%.0f\t%.3f\t%s\t%.1f\n",
 			sc.Name, sc.Requests, sc.Errors, sc.RequestsPerSecond,
 			sc.LatencyMS.P50MS, sc.LatencyMS.P90MS, sc.LatencyMS.P99MS, sc.LatencyMS.MaxMS,
 			sc.WireBytesPerRequest,
 			sc.CPUMillisecondsPerRequest,
-			sc.DBCPUMillisecondsPerRequest,
+			dbCPU,
 			float64(sc.PeakRSSBytes)/(1024*1024),
 		)
 	}
