@@ -809,6 +809,8 @@ func TestEndToEnd(t *testing.T) {
 		before := getClip(t, bob.c, clip.ID).ViewCount
 		spectest.Check(t, bob.c.Do("POST", "/api/v1/clips/"+clip.ID+"/views", nil).Expect(t, 204), "recordClipView")
 		spectest.Check(t, bob.c.Do("POST", "/api/v1/clips/"+clip.ID+"/views", nil).Expect(t, 204), "recordClipView")
+		// Counts reach the clip with the next flush of the view batch.
+		testutil.NoError(t, x.app.ClipOps.FlushViews(t.Context()))
 		if got := getClip(t, bob.c, clip.ID).ViewCount; got != before+1 {
 			t.Fatalf("view count after bob's views: %d, want %d", got, before+1)
 		}
@@ -823,6 +825,7 @@ func TestEndToEnd(t *testing.T) {
 		if res.Cookie("alloy_viewer") != nil {
 			t.Errorf("viewer cookie re-issued to a viewer that has one")
 		}
+		testutil.NoError(t, x.app.ClipOps.FlushViews(t.Context()))
 		if got := getClip(t, anon, clip.ID).ViewCount; got != before+2 {
 			t.Fatalf("view count after the anonymous views: %d, want %d", got, before+2)
 		}

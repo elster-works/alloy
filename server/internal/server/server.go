@@ -364,6 +364,7 @@ func (a *App) Start(ctx context.Context) error {
 	a.challengeExpiry.Start()
 	a.sessionExpiry.Start()
 	a.accountDeletions.Start()
+	a.ClipOps.StartViewFlush(a.scoped("views"))
 	a.Identity.AnnounceSetup()
 	return nil
 }
@@ -384,6 +385,9 @@ func (a *App) Close() {
 		a.Storage.Deletions.Stop()
 	}
 	a.Games.Close()
+	// Last before the pool closes: Run has drained the requests that count
+	// views by now.
+	a.ClipOps.StopViewFlush(a.scoped("views"))
 	a.DB.Close()
 	a.owner.close()
 }

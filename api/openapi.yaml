@@ -3746,7 +3746,8 @@ paths:
         Counts one view of a clip. Each viewer counts once per clip, ever: a
         signed-in viewer once per user, an anonymous one once per viewer
         cookie. When the view is new, `viewCount` goes up by 1. Repeats
-        succeed without counting.
+        succeed without counting. Counts are applied in batches, so a new
+        view can take a few seconds to show in `viewCount`.
 
         Like `getClip`, this works anonymously even while "require sign-in
         to browse" is on, and is never browse-gated. Unlike `getClip`, the
@@ -9017,6 +9018,7 @@ components:
         viewCount:
           type: integer
           minimum: 0
+          description: Counted views. A new view can take a few seconds to show here.
         trimStartMs:
           type: [integer, "null"]
           description: Start of the kept range in source time; `null` when untrimmed.

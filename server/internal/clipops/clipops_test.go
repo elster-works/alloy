@@ -7,6 +7,7 @@ import (
 	"github.com/zekurio/alloy/server/internal/auth"
 	"github.com/zekurio/alloy/server/internal/clipops"
 	"github.com/zekurio/alloy/server/internal/clips"
+	"github.com/zekurio/alloy/server/internal/logx"
 	"github.com/zekurio/alloy/server/internal/testutil"
 )
 
@@ -44,5 +45,73 @@ func TestRecordViewMatchesEvaluate(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// TestViewCountBatch: a new view reaches view_count only with a flush, a
+// failed flush keeps its counts for the next one, and a clip deleted before
+// the flush is skipped.
+func TestViewCountBatch(t *testing.T) {
+	pool := testutil.DB(t)
+	ops := &clipops.Service{Pool: pool}
+	ctx := context.Background()
+	author := testutil.CreateUser(t, pool, testutil.UserOptions{})
+	newClip := func() string {
+		return testutil.Value[string](t, pool, `
+			insert into clip (author_id, title, status, privacy, source_key, source_content_type)
+			values ($1, 'c', 'ready', 'public', 'x/source.mp4', 'video/mp4') returning id`, author.ID)
+	}
+	count := func(id string) int {
+		return testutil.Value[int](t, pool, `select view_count from clip where id = $1`, id)
+	}
+	view := func(id string, viewer *auth.User) {
+		t.Helper()
+		testutil.NoError(t, ops.RecordView(ctx, id, clipops.ResolveViewer(viewer, "")))
+	}
+	kept, deleted := newClip(), newClip()
+	viewers := []auth.User{
+		testutil.CreateUser(t, pool, testutil.UserOptions{}),
+		testutil.CreateUser(t, pool, testutil.UserOptions{}),
+	}
+	for i := range viewers {
+		view(kept, &viewers[i])
+		view(kept, &viewers[i])
+		view(deleted, &viewers[i])
+	}
+	view(kept, nil)
+	if n := count(kept); n != 0 {
+		t.Fatalf("view_count %d before the flush", n)
+	}
+
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := ops.FlushViews(canceled); err == nil {
+		t.Fatal("flush on a canceled context succeeded")
+	}
+	testutil.Exec(t, pool, `delete from clip where id = $1`, deleted)
+	testutil.NoError(t, ops.FlushViews(ctx))
+	if n := count(kept); n != 3 {
+		t.Fatalf("view_count %d after the retried flush, want 3", n)
+	}
+	testutil.NoError(t, ops.FlushViews(ctx))
+	if n := count(kept); n != 3 {
+		t.Fatalf("view_count %d after an empty flush, want 3", n)
+	}
+}
+
+// TestStopViewFlushWritesPending: shutdown writes the counts the timer has
+// not flushed yet.
+func TestStopViewFlushWritesPending(t *testing.T) {
+	pool := testutil.DB(t)
+	ops := &clipops.Service{Pool: pool}
+	author := testutil.CreateUser(t, pool, testutil.UserOptions{})
+	id := testutil.Value[string](t, pool, `
+		insert into clip (author_id, title, status, privacy, source_key, source_content_type)
+		values ($1, 'c', 'ready', 'public', 'x/source.mp4', 'video/mp4') returning id`, author.ID)
+	ops.StartViewFlush(logx.Discard())
+	testutil.NoError(t, ops.RecordView(t.Context(), id, clipops.ResolveViewer(nil, "")))
+	ops.StopViewFlush(logx.Discard())
+	if n := testutil.Value[int](t, pool, `select view_count from clip where id = $1`, id); n != 1 {
+		t.Fatalf("view_count %d after shutdown, want 1", n)
 	}
 }

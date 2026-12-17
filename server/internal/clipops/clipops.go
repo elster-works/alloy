@@ -29,6 +29,9 @@ type Service struct {
 	Media    uploads.MediaQueue
 	Uploads  *uploads.Service
 	Webhooks webhooks.Publisher
+
+	// views gathers counted views until the next flush (viewcounts.go).
+	views viewCounts
 }
 
 // publishUpsert sends the clip to its author's queue streams. Callers fire
