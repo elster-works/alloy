@@ -292,6 +292,8 @@ function ClipViewerDialogBody(props: ClipViewerBodyProps & { row: ClipRow }) {
   createEffect(
     () => props.row.id,
     (clipId) => {
+      // A clip stepped away from and back to waits for its frame again.
+      setSecondaryFor(null)
       const timer = window.setTimeout(
         () => setSecondaryFor(clipId),
         SECONDARY_REQUESTS_FALLBACK_MS,

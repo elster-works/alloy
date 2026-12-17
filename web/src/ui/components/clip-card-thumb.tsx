@@ -19,13 +19,17 @@ const HOVER_PREVIEW_MAX_MS = 6000
 const SCROLL_SETTLE_MS = 150
 
 let lastScrollAt = Number.NEGATIVE_INFINITY
-let lastPointer: { x: number; y: number } | null = null
+// Where the pointer last moved to; NaN until it has.
+let lastPointerX = Number.NaN
+let lastPointerY = Number.NaN
 let pageWatched = false
 
 /**
  * Watches scrolling and the pointer anywhere on the page, from the first
  * card on. A card needs both to tell a pointer that came to it from a page
- * that moved under a pointer at rest.
+ * that moved under a pointer at rest. The listeners stay for the life of
+ * the page: a card on the next page needs to know where the pointer went
+ * while there were none, and each call only stores two numbers.
  */
 function watchPage(): void {
   if (pageWatched) return
@@ -40,7 +44,8 @@ function watchPage(): void {
   window.addEventListener(
     "pointermove",
     (event) => {
-      lastPointer = { x: event.clientX, y: event.clientY }
+      lastPointerX = event.clientX
+      lastPointerY = event.clientY
     },
     { capture: true, passive: true },
   )
@@ -57,11 +62,8 @@ function scrolledRecently(): boolean {
  * pointer at rest, the browser reports the old position again.
  */
 function pointerCame(event: PointerEvent): boolean {
-  return (
-    !lastPointer ||
-    lastPointer.x !== event.clientX ||
-    lastPointer.y !== event.clientY
-  )
+  // NaN equals nothing, so a pointer never seen before has come.
+  return lastPointerX !== event.clientX || lastPointerY !== event.clientY
 }
 
 /** The visitor asked browsers to save data (Network Information API). */

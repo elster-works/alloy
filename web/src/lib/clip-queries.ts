@@ -71,17 +71,19 @@ export function createClipList(
 // Detail
 
 /**
- * Clips whose detail entry holds a stand-in for the server's read: a list
- * row (which lacks `mentions`) or an earlier read stamped fresh so the
- * viewer renders it at once. `refreshShownClip` replaces it.
+ * Detail values that stand in for the server's read, and what each is: a
+ * list row (which lacks `mentions`), or an earlier read stamped fresh so
+ * the viewer renders it at once. `refreshShownClip` replaces a stand-in.
+ * The note hangs on the value itself, so it goes when the cache lets the
+ * value go, and a fetched clip never carries one.
  */
-const standInDetails = new Set<string>()
+const standIns = new WeakMap<Clip, "row" | "read">()
 
 /** One clip by id, with `mentions`. 401/403/404 reject with `ApiError`. */
-export const getClip = query((clipId: string): Promise<Clip> => {
-  standInDetails.delete(clipId)
-  return api.getClip({ path: { clipId } })
-}, `${queryPrefix.clips}detail`)
+export const getClip = query(
+  (clipId: string): Promise<Clip> => api.getClip({ path: { clipId } }),
+  `${queryPrefix.clips}detail`,
+)
 
 /** How often a clip that is still encoding re-polls. */
 const CLIP_ENCODE_POLL_MS = 2500
@@ -119,7 +121,7 @@ export function useClipEncodePolling(
 export function seedClipDetailInCache(row: Clip): void {
   if (hasQueryEntry(getClip, row.id)) return
   setQueryValue(getClip, [row.id], row)
-  standInDetails.add(row.id)
+  standIns.set(row, "row")
 }
 
 /**
@@ -133,8 +135,12 @@ export function primeClipDetail(row: Clip): void {
   // An entry without a value is a read in flight (or a failed one, which
   // the viewer's read retries); leave it be.
   if (cached === undefined && hasQueryEntry(getClip, row.id)) return
-  setQueryValue(getClip, [row.id], cached ?? row)
-  standInDetails.add(row.id)
+  // A cached list row is no better than the one the card holds now, and
+  // may be older: seeded while the clip was still encoding, say.
+  const value =
+    cached === undefined || standIns.get(cached) === "row" ? row : cached
+  setQueryValue(getClip, [row.id], value)
+  standIns.set(value, value === row ? "row" : "read")
 }
 
 /**
@@ -144,7 +150,8 @@ export function primeClipDetail(row: Clip): void {
  * the first read would make the viewer wait for the request.
  */
 export function refreshShownClip(clipId: string): void {
-  if (!standInDetails.delete(clipId)) return
+  const cached = cachedQueryValue(getClip, clipId)
+  if (cached === undefined || !standIns.delete(cached)) return
   revalidate(getClip.keyFor(clipId))
 }
 
@@ -173,7 +180,6 @@ export function warmClipDetailCache(row: Clip): void {
     .getClip({ path: { clipId: row.id } })
     .then((fresh) => {
       warmedAt.set(row.id, Date.now())
-      standInDetails.delete(row.id)
       setQueryValue(getClip, [row.id], fresh)
     })
     .catch((cause: unknown) => {
@@ -186,7 +192,6 @@ export function warmClipDetailCache(row: Clip): void {
 /** Shows a server-returned clip everywhere it is loaded. */
 function applyClipRow(row: Clip): void {
   warmedAt.delete(row.id)
-  standInDetails.delete(row.id)
   clipListEdits.emit({ id: row.id, patch: row })
   if (hasQueryEntry(getClip, row.id)) setQueryValue(getClip, [row.id], row)
 }
