@@ -26,7 +26,7 @@ import {
 import { cn } from "@/ui/lib/utils"
 
 const TOOLBAR_CHIP_CLASS = cn(
-  // Same pill as the filter chips beside it, so both ends of the
+  // Same ghost chip as the filter rail beside it, so both ends of the
   // toolbar read as one set of controls.
   "h-9 w-auto max-w-[10rem] min-w-0 justify-start gap-2 px-3 text-sm leading-4 font-medium text-foreground-muted hover:text-foreground",
   "max-md:gap-1 max-md:px-2.5",
@@ -45,7 +45,7 @@ type ToolbarChipProps = ComponentProps<typeof Chip> & {
 export function ToolbarChipButton(props: ToolbarChipProps) {
   const rest = omit(props, "icon", "label", "menu", "class")
   return (
-    <Chip class={cn(TOOLBAR_CHIP_CLASS, props.class)} {...rest}>
+    <Chip variant="ghost" class={cn(TOOLBAR_CHIP_CLASS, props.class)} {...rest}>
       {props.icon}
       <span class="min-w-0 flex-1 truncate text-left max-md:sr-only">
         {props.label}

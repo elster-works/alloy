@@ -467,7 +467,9 @@ function SettingsSectionView(props: {
       {/* Sign-out and the build line sit under the scrolling menu, so a long
           menu can't push them out of view. */}
       <div class="border-border bg-surface hidden min-h-0 w-60 shrink-0 flex-col border-r md:flex lg:w-72">
-        <div class="flex shrink-0 items-center px-4 py-6">
+        {/* As tall as the section header, so the search field and the
+            section title share a line. */}
+        <div class="flex h-14 shrink-0 items-center px-4">
           <SettingsSearchField
             value={search.query()}
             onChange={search.setQuery}
@@ -555,15 +557,10 @@ function SettingsSectionView(props: {
         <Show
           when={props.isMobile}
           fallback={
-            <header class="border-border bg-background flex min-h-20 shrink-0 items-center justify-between gap-4 border-b px-6 py-4 lg:px-10">
-              <div class="min-w-0">
-                <h2 class="text-foreground text-xl leading-7 font-semibold tracking-[-0.02em]">
-                  {title()}
-                </h2>
-                <p class="text-foreground-dim mt-1 text-sm leading-5">
-                  {props.active.description}
-                </p>
-              </div>
+            <header class="border-border bg-background flex h-14 shrink-0 items-center justify-between gap-4 border-b pr-4 pl-6 lg:pl-10">
+              <h2 class="text-foreground min-w-0 truncate text-lg leading-6 font-semibold tracking-[var(--tracking-tight)]">
+                {title()}
+              </h2>
               <DialogClose
                 aria-label={t("Close settings")}
                 class="text-foreground-dim hover:bg-surface-raised hover:text-foreground focus-visible:ring-ring grid size-9 shrink-0 place-items-center rounded-full transition-colors focus-visible:ring-2 focus-visible:outline-none"
@@ -594,13 +591,20 @@ function SettingsSectionView(props: {
         <ScrollArea
           class="flex-1"
           viewportRef={setScroller}
-          viewportClass="overscroll-contain px-4 py-5 md:px-6 md:py-7 lg:px-10 lg:py-8 max-md:pb-[max(1.5rem,env(safe-area-inset-bottom))]"
+          viewportClass="overscroll-contain px-4 py-5 md:px-6 md:pt-6 md:pb-7 lg:px-10 lg:pb-8 max-md:pb-[max(1.5rem,env(safe-area-inset-bottom))]"
         >
           {/* Keyed so each section fades in rather than snapping over the
               last one. */}
           <Show when={props.active} keyed>
             {(category) => (
               <div class="animate-in fade-in-0 animation-duration-[var(--duration-base)] @container/panel motion-reduce:animate-none">
+                {/* Opens the panel rather than sitting in the header, so the
+                    header stays one slim row and this scrolls away. */}
+                <Show when={!props.isMobile}>
+                  <p class="text-foreground-dim mb-5 text-sm leading-5">
+                    {category.description}
+                  </p>
+                </Show>
                 <Errored fallback={panelErrorFallback}>
                   <Loading fallback={<LoadingState variant="panel" />}>
                     <category.Panel />
