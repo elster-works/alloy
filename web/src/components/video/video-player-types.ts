@@ -26,6 +26,10 @@ export interface VideoPlayerProps {
   /** Rendition config for sources with committed tiers; src stays the fallback. */
   renditionPlayback?: RenditionPlayback | null
   poster?: string
+  /** Width candidates of the poster; `poster` stays the fallback. */
+  posterSrcSet?: string
+  /** Layout width hint for `posterSrcSet`. */
+  posterSizes?: string
   posterBlurHash?: string | null
   fallbackSeed?: string | number
   aspectRatio?: number

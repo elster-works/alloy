@@ -3,6 +3,13 @@ import type { Clip } from "@/api/schema.gen"
 
 const THUMBNAIL_WIDTHS = [320, 640, 1280] as const
 
+/**
+ * `sizes` of an eagerly loaded feed-grid thumbnail. Grid columns are 300-600
+ * px wide from md up and span the screen below. The player's poster uses it
+ * too, so it picks the candidate the card already downloaded.
+ */
+export const CLIP_GRID_THUMBNAIL_SIZES = "(min-width: 768px) 480px, 100vw"
+
 // The v1 client builds asset URLs itself, so these stay relative to the page.
 export function clipSourceFileUrl(clipId: string, version?: string): string {
   return apiUrl("getClipSource", { path: { clipId }, query: { v: version } })

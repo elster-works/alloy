@@ -343,6 +343,8 @@ export function VideoPlayer(input: VideoPlayerProps) {
       videoRef={setVideo}
       mediaUrl={engine.src()}
       poster={props.poster}
+      posterSrcSet={props.posterSrcSet}
+      posterSizes={props.posterSizes}
       posterBlurHash={props.posterBlurHash}
       fallbackSeed={props.fallbackSeed ?? identity()}
       aspectRatio={props.aspectRatio}

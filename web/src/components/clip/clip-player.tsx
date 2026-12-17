@@ -15,9 +15,11 @@ import {
 import { VideoPlayer } from "@/components/video/video-player"
 import { t } from "@/i18n"
 import {
+  CLIP_GRID_THUMBNAIL_SIZES,
   clipSourceFileUrl,
   clipRenditionFileUrl,
   clipThumbnail,
+  clipThumbnailSrcSet,
 } from "@/lib/clip-urls"
 import { recordClipViewBestEffort } from "@/lib/clip-view-tracking"
 import { compareRenditions } from "@/lib/contracts"
@@ -68,6 +70,13 @@ function ClipPlayer(props: ClipPlayerProps) {
         <ClipPlayback
           {...props}
           poster={clipThumbnail(props.row)}
+          // The feed card's own candidate, already in the cache: the poster
+          // only bridges the wait for the first frame.
+          posterSrcSet={
+            props.row.thumbKey
+              ? clipThumbnailSrcSet(props.row.id, props.row.thumbVersion)
+              : undefined
+          }
           onPlayThreshold={() => recordClipViewBestEffort(props.row.id)}
           autoPlay
           enableHorizontalSeekShortcuts={false}
@@ -193,6 +202,7 @@ function ClipPlayback(
   props: PlayerFrame & {
     row: PlaybackMedia
     poster?: string
+    posterSrcSet?: string
     retry?: ClipPlayerProps["retry"]
     onPlayThreshold?: () => void
     autoPlay?: boolean
@@ -204,6 +214,8 @@ function ClipPlayback(
     () => props.row,
   )
   const poster = () => props.poster
+  const posterSizes = () =>
+    props.posterSrcSet ? CLIP_GRID_THUMBNAIL_SIZES : undefined
   const seed = () => media.gameId ?? media.id
 
   // Poster shown while the clip has no playable media yet (processing/failed).
@@ -342,6 +354,8 @@ function ClipPlayback(
                 <img
                   ref={pendingPoster.ref}
                   src={src()}
+                  srcset={props.posterSrcSet}
+                  sizes={posterSizes()}
                   alt=""
                   aria-hidden="true"
                   class="absolute inset-0 size-full object-contain"
@@ -395,6 +409,8 @@ function ClipPlayback(
         src={sources()[0]?.url ?? ""}
         renditionPlayback={playback()}
         poster={poster()}
+        posterSrcSet={props.posterSrcSet}
+        posterSizes={posterSizes()}
         posterBlurHash={media.thumbBlurHash}
         fallbackSeed={seed()}
         aspectRatio={props.aspectRatio}
