@@ -483,6 +483,88 @@ func TestTagFilter(t *testing.T) {
 	}
 }
 
+// TestKeysetPagingMatchesUnpaged pages every order through clips that tie
+// on each sort column (publish time, listing time, view count) and checks
+// the pages concatenate to the unpaged order, so the cursor's index bound
+// never drops or repeats a row.
+func TestKeysetPagingMatchesUnpaged(t *testing.T) {
+	pool := testutil.DB(t)
+	ctx := t.Context()
+	store := NewStore(pool)
+	author := testutil.CreateUser(t, pool, testutil.UserOptions{})
+	base := time.Date(2026, 5, 1, 10, 0, 0, 123456000, time.UTC)
+	for i := range 24 {
+		// Four distinct times and three view counts over 24 clips: every
+		// page boundary falls inside a run of equal sort values.
+		at := base.Add(time.Duration(i%4) * time.Minute)
+		c := seedClip{Author: author.ID, Title: fmt.Sprintf("c%02d", i), ViewCount: i % 3, PublishedAt: &at}
+		if i%5 == 0 {
+			// An unpublished upload lists at its creation time, which ties
+			// the published clips' times.
+			c.Unpublished, c.Status, c.CreatedAt = true, StatusProcessing, &at
+		}
+		insertClip(t, pool, c)
+	}
+
+	type listing struct {
+		sort  Sort
+		where func(*Where)
+		page  func(Where, string, int) (httpx.Page[Clip], error)
+	}
+	public := func(w *Where) { PublicListing(w, MediaVideo) }
+	owned := func(w *Where) { w.And("c.author_id = " + w.Arg(author.ID) + "::uuid") }
+	profile := func(order string) func(Where, string, int) (httpx.Page[Clip], error) {
+		return func(w Where, raw string, limit int) (httpx.Page[Clip], error) {
+			return store.ListProfilePage(ctx, w, order, raw, limit)
+		}
+	}
+	listed := func(sort Sort) func(Where, string, int) (httpx.Page[Clip], error) {
+		return func(w Where, raw string, limit int) (httpx.Page[Clip], error) {
+			return store.ListPage(ctx, w, sort, raw, limit)
+		}
+	}
+	for _, l := range []listing{
+		{SortRecent, public, listed(SortRecent)},
+		{SortTop, public, listed(SortTop)},
+		{profileRecent, owned, profile(ProfileSortRecent)},
+		{profileOldest, owned, profile(ProfileSortOldest)},
+		{profileViews, owned, profile(ProfileSortViews)},
+	} {
+		var w Where
+		l.where(&w)
+		all, err := store.List(ctx, &Query{Where: w.Clone(), OrderBy: l.sort.OrderBy()})
+		testutil.NoError(t, err)
+		want := make([]string, len(all))
+		for i, c := range all {
+			want[i] = c.Title
+		}
+		if len(want) < 19 {
+			t.Fatalf("%s: fixture lists only %d clips", l.sort, len(want))
+		}
+		for _, limit := range []int{1, 2, 3, 5, 7} {
+			var got []string
+			raw := ""
+			for pages := 0; ; pages++ {
+				if pages > len(want) {
+					t.Fatalf("%s limit %d: cursor does not advance", l.sort, limit)
+				}
+				page, err := l.page(w, raw, limit)
+				testutil.NoError(t, err)
+				for _, c := range page.Items {
+					got = append(got, c.Title)
+				}
+				if page.NextCursor == nil {
+					break
+				}
+				raw = *page.NextCursor
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("%s limit %d:\n got %v\nwant %v", l.sort, limit, got, want)
+			}
+		}
+	}
+}
+
 func TestProfilePagingAcrossChanges(t *testing.T) {
 	pool := testutil.DB(t)
 	ctx := t.Context()

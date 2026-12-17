@@ -45,6 +45,10 @@ type scenario struct {
 	Verify  verifyKind
 	// Status is the one status that counts as success; zero accepts any 2xx.
 	Status int
+	// Depth, when set, measures a page that many clips into the listing:
+	// setup follows nextCursor from Path until it is that deep, then the
+	// scenario requests the page at that cursor.
+	Depth int
 	// Prime sends one request for every value before the warmup, so each
 	// measured request repeats one the server has already answered.
 	Prime bool
@@ -100,6 +104,9 @@ func scenarios(data seedData) []scenario {
 		{Name: "feed_chips", Method: "GET", Path: "/api/v1/feed/chips?media=video", Verify: verifyItems},
 		{Name: "feed_recent", Method: "GET", Path: "/api/v1/feed?sort=recent&limit=24", Verify: verifyItems},
 		{Name: "feed_top", Method: "GET", Path: "/api/v1/feed?sort=top&limit=24", Verify: verifyItems},
+		// A page about 4000 clips into the recent feed, where the keyset
+		// cursor decides how much of the index a page reads.
+		{Name: "feed_recent_deep", Method: "GET", Path: "/api/v1/feed?sort=recent&limit=24", Verify: verifyItems, Depth: 4000},
 		{Name: "clip_detail", Method: "GET", Path: "/api/v1/clips/{}", Values: data.ClipIDs, Verify: verifyObject},
 		{Name: "clip_detail_auth", Method: "GET", Path: "/api/v1/clips/{}", Auth: true, Values: data.ClipIDs, Verify: verifyObject},
 		{Name: "session", Method: "GET", Path: "/api/v1/auth/session", Auth: true, Verify: verifyObject},
@@ -344,10 +351,16 @@ func runBench(_ context.Context, args []string) error {
 
 	failures := 0
 	for _, sc := range selected {
-		path := sc.path(0)
 		// Everything before the measurement has to work too: figures taken
 		// after a failed verify, prime or warmup describe something else.
-		prepareErr := verifyScenario(client, *baseURL, sc, sessions.Tokens)
+		var prepareErr error
+		if sc.Depth > 0 {
+			sc, prepareErr = followCursor(client, *baseURL, sc, sessions.Tokens)
+		}
+		path := sc.path(0)
+		if prepareErr == nil {
+			prepareErr = verifyScenario(client, *baseURL, sc, sessions.Tokens)
+		}
 		var viewsBefore []int64
 		if prepareErr == nil {
 			viewsBefore, prepareErr = prepareScenario(client, *baseURL, sc, *concurrency, *warmup, sessions.Tokens)
@@ -674,6 +687,44 @@ func verifyScenario(client *http.Client, baseURL string, sc scenario, tokens []s
 		return fmt.Errorf("cannot check a %q body", encoding)
 	}
 	return checkVerify(body, sc.Verify)
+}
+
+// followCursor pages through sc's listing until sc.Depth clips are behind
+// it and returns sc fixed on the page at that cursor. It asks for identity
+// responses, since it reads the JSON.
+func followCursor(client *http.Client, baseURL string, sc scenario, tokens []string) (scenario, error) {
+	plain := sc
+	plain.Headers = map[string]string{}
+	base := sc.Path
+	seen := 0
+	for seen < sc.Depth {
+		var page struct {
+			Items      []json.RawMessage `json:"items"`
+			NextCursor *string           `json:"nextCursor"`
+		}
+		req, err := plain.request(baseURL, tokens, 0)
+		if err == nil {
+			var resp *http.Response
+			if resp, err = client.Do(req); err == nil {
+				if resp.StatusCode != http.StatusOK {
+					err = fmt.Errorf("status %d after %d clips", resp.StatusCode, seen)
+				} else {
+					err = json.NewDecoder(resp.Body).Decode(&page)
+				}
+				resp.Body.Close()
+			}
+		}
+		if err != nil {
+			return sc, fmt.Errorf("follow cursor: %w", err)
+		}
+		if page.NextCursor == nil {
+			return sc, fmt.Errorf("listing ends after %d clips, before depth %d", seen+len(page.Items), sc.Depth)
+		}
+		seen += len(page.Items)
+		plain.Path = base + "&cursor=" + url.QueryEscape(*page.NextCursor)
+	}
+	sc.Path = plain.Path
+	return sc, nil
 }
 
 func checkVerify(body []byte, kind verifyKind) error {
