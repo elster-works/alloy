@@ -310,3 +310,34 @@ func TestAddVary(t *testing.T) {
 		t.Errorf("shared Vary changed: %q", got)
 	}
 }
+
+func TestIfNoneMatch(t *testing.T) {
+	for _, tc := range []struct {
+		header string
+		want   bool
+	}{
+		{`"v1"`, true},
+		{`W/"v1"`, true},
+		{`"other", W/"v1"`, true},
+		{`"other","v1"`, true},
+		{"*", true},
+		{`"other"`, false},
+		{"", false},
+		// A tag is opaque: commas and asterisks inside it mean nothing.
+		{`"a,*,b"`, false},
+		{`"a,"v1",b"`, false},
+		{`"v1`, false},
+		{`v1`, false},
+		{`junk, "v1"`, true},
+	} {
+		r := httptest.NewRequest("GET", "/", nil)
+		if tc.header != "" {
+			r.Header.Set("If-None-Match", tc.header)
+		}
+		for _, etag := range []string{`"v1"`, `W/"v1"`} {
+			if got := IfNoneMatch(r, etag); got != tc.want {
+				t.Errorf("If-None-Match %q against %s: %v", tc.header, etag, got)
+			}
+		}
+	}
+}

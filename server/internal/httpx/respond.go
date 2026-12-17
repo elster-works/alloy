@@ -56,18 +56,32 @@ func IfNoneMatch(r *http.Request, etag string) bool {
 		return false
 	}
 	current := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(etag), "W/"))
-	for _, raw := range values {
-		for candidate := range strings.SplitSeq(raw, ",") {
-			token := strings.TrimSpace(candidate)
-			if token == "" {
+	for _, rest := range values {
+		// A list of entity-tags: W/"..." or "...", separated by commas. A
+		// tag may itself contain commas and asterisks, so it is read up to
+		// its closing quote instead of being split.
+		for {
+			rest = strings.TrimLeft(rest, " \t,")
+			if rest == "" {
+				break
+			}
+			if rest[0] == '*' {
+				return true
+			}
+			tag := strings.TrimPrefix(rest, "W/")
+			end := -1
+			if strings.HasPrefix(tag, `"`) {
+				end = strings.IndexByte(tag[1:], '"')
+			}
+			if end < 0 {
+				// Not an entity-tag. Skip to the next list item.
+				_, rest, _ = strings.Cut(rest, ",")
 				continue
 			}
-			if token == "*" {
+			if tag[:end+2] == current {
 				return true
 			}
-			if strings.TrimSpace(strings.TrimPrefix(token, "W/")) == current {
-				return true
-			}
+			rest = tag[end+2:]
 		}
 	}
 	return false

@@ -585,6 +585,18 @@ func TestClipMediaCacheMatrix(t *testing.T) {
 	header(t, res, "Cache-Control", revalidatePublic)
 	header(t, expect(t, f.Client.Get(fallback, "If-None-Match", res.Header.Get("ETag")), 304, "getClipThumbnail"),
 		"Cache-Control", revalidatePublic)
+	// "*" does not say which file the client holds, so its 304 revalidates
+	// too, for the variant as for the fallback.
+	for _, width := range []string{"320", "1280"} {
+		wildcard := "/api/v1/clips/" + c.ID + "/media/thumbnail?w=" + width + "&v=" + clips.AssetVersion(c.ThumbKey)
+		header(t, expect(t, f.Client.Get(wildcard, "If-None-Match", "*"), 304, "getClipThumbnail"), "Cache-Control", revalidatePublic)
+	}
+	// A poster that storage lost is an error, and no error is kept as fresh.
+	lost := f.clip(clipRow{Thumb: true})
+	gone := expect(t, f.Client.Get("/api/v1/clips/"+lost.ID+"/media/thumbnail?v="+clips.AssetVersion(lost.ThumbKey)), 404, "getClipThumbnail")
+	if cache := gone.Header.Get("Cache-Control"); strings.Contains(cache, "max-age") || strings.Contains(cache, "immutable") {
+		t.Errorf("a missing thumbnail is cached: %q", cache)
+	}
 
 	// A pending upload preview always revalidates privately.
 	pending := f.clip(clipRow{Status: clips.StatusPending, NoSource: true})

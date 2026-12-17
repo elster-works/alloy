@@ -143,11 +143,15 @@ func (a *API) getClipThumbnail(w http.ResponseWriter, r *http.Request, id string
 		return httpx.NotFound("No thumbnail")
 	}
 	header := w.Header()
-	header["Cache-Control"] = headerValue(clips.ThumbnailCacheControl(m.Subject, requestVersion(r), *m.ThumbKey))
+	version := requestVersion(r)
+	// "*" matches whatever the client holds, which may be the fallback.
+	anyTag := strings.TrimSpace(r.Header.Get("If-None-Match")) == "*"
 
-	// Variants are immutable. Revalidate each candidate before opening it,
-	// falling back to the JPEG under its own validator for a missing WebP.
-	// The fallback always revalidates, so the WebP replaces it once made.
+	// Variants are immutable. Each candidate is checked against its own
+	// validator before it is opened, falling back to the JPEG for a missing
+	// WebP. The cache header is set once it is known which file answers:
+	// the fallback always revalidates, so the WebP replaces it once made,
+	// and an error is never kept as fresh.
 	for {
 		key := *m.ThumbKey
 		if width != 0 {
@@ -155,20 +159,22 @@ func (a *API) getClipThumbnail(w http.ResponseWriter, r *http.Request, id string
 		}
 		etag := clips.ThumbnailETag(key)
 		if httpx.IfNoneMatch(r, etag) {
+			// The client holds this very file, so storage is not asked.
+			// Under "*" that is not known, and the answer revalidates.
+			fresh := version
+			if anyTag {
+				fresh = ""
+			}
+			header["Cache-Control"] = headerValue(clips.ThumbnailCacheControl(m.Subject, fresh, *m.ThumbKey))
 			header["Etag"] = headerValue(etag)
 			w.WriteHeader(http.StatusNotModified)
 			return nil
 		}
 		obj, err := openMedia(r, a.Storage.Thumbnails, key)
-		if width != 0 && err != nil {
-			if !missingObject(err) {
-				return err
-			}
-			width = 0
-			header["Cache-Control"] = headerValue(clips.ThumbnailCacheControl(m.Subject, "", *m.ThumbKey))
+		if width != 0 && missingObject(err) {
+			width, version = 0, ""
 			continue
 		}
-		header["Etag"] = headerValue(etag)
 		if missingObject(err) {
 			return httpx.NotFound("No thumbnail")
 		}
@@ -176,6 +182,8 @@ func (a *API) getClipThumbnail(w http.ResponseWriter, r *http.Request, id string
 			return err
 		}
 		defer closeMedia(obj)
+		header["Cache-Control"] = headerValue(clips.ThumbnailCacheControl(m.Subject, version, *m.ThumbKey))
+		header["Etag"] = headerValue(etag)
 		sendWhole(w, r, obj, obj.ContentType)
 		return nil
 	}
