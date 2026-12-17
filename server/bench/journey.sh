@@ -10,6 +10,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/server.sh"
 shift
 
 results="${BENCH_RESULTS:-$bench_dir/journey-$label.json}"
+# The same hash of the seeded media the HTTP run records.
+media="$(cd "$root/server" && go run ./bench fingerprint --storage "$storage")"
 
 set +e
 ( cd "$root/web" && node bench/journey.ts run \
@@ -21,6 +23,7 @@ set +e
   --server-log "$log" \
   --revision "$revision" \
   --web-build "$web_build" \
+  --media "$media" \
   --out "$results" \
   "$@" )
 status=$?

@@ -62,9 +62,11 @@ the path real traffic takes; pass `--accept-encoding ""` to measure
 identity responses. The figures:
 
 - `rps` and the latencies count answers that succeeded. A scenario with a
-  failed request, or one that fails its one-request check first, is
+  failed request, also one during its one-request check or its warmup, is
   reported as failed with the status or error, has no figures, and makes
   the run exit non-zero. Redirects are not followed and count as failures.
+- No request starts after the measured time, and those in flight run to
+  their end. `rps` is over the time until the last answer.
 - `wire B/req` is what the client read off its connections per answer:
   status line, headers, chunk framing and the encoded body.
 - `cpu ms/req` is the server process. `db cpu ms/req` is every Postgres
@@ -72,10 +74,13 @@ identity responses. The figures:
   instance did meanwhile. It shows `-` when the backends' times could not
   be read.
 
-`view` posts a view that the same account has already recorded, which the
-server only looks up. `view_first` posts views that are new, the write
-path. It stops when the seeded accounts have seen every clip, has no
-warmup, and fails unless a clip's view count went up.
+The two view scenarios use different accounts, so neither changes what
+the other measures. In `view` one account views every clip once before the
+warmup; every measured request is then a repeat, which the server only
+looks up. `view_first` posts views that are new, the write path. It stops
+when its accounts have seen every clip, has no warmup, and fails unless the
+view counts of four clips went up by exactly the number of accounts that
+viewed them.
 
 ## Browser journey
 
@@ -110,10 +115,17 @@ Each journey starts with an empty browser profile on a 25 Mbit/s link with a
 What each step reports:
 
 - `requests` and `wire_kb` (KiB), in total and by kind (document, script,
-  style, font, image, api, media): what reached the network, as the page
-  sees it. Cache hits cost nothing and are not counted. Bytes belong to
-  the step in which they arrived, so a video still downloading shows up in
-  the following step.
+  style, font, image, api, media): what Chromium's DevTools protocol
+  reports as received from the network, as the page sees it. It is not a
+  packet capture. A request counts once it has received bytes, so cache
+  hits that needed no revalidation are not counted. Bytes belong to the
+  step in which they arrived, so a video still downloading shows up in the
+  following step.
+- `corrected_kb` and `unsettled_kb` say how firm `wire_kb` is. A finished
+  request reports its total, and `corrected_kb` is how much that moved
+  into or out of the step. `unsettled_kb` was charged by requests that
+  never reported a total: canceled ones, such as a video the page let go
+  of, and those open when the browser closed.
 - `http_requests`, `http_media_requests` and `http_not_modified`: HTTP
   exchanges the server answered, from its access log, by the step that
   started them. The page counts one request where the browser's cache
@@ -125,20 +137,22 @@ What each step reports:
 - Feed steps: `first_contentful_paint_ms`, `largest_contentful_paint_ms`
   and `first_screen_ready_ms` (the thumbnails in view have loaded).
 - Clip steps: `first_frame_ms` (the click, as the page receives it, to the
-  first frame of the viewer's video), `video_height`, `played_s` and
-  `buffered_s` after the five seconds, and `file`: `source`, or the
-  rendition, such as `renditions/720p`. A video that does not play fails
-  the journey.
+  first frame of the viewer's video) and `first_frame_presented` (frames
+  the video had shown by then; 1 means the timing caught the first).
+  After the five seconds: `video_height`, `buffered_s`, `played_s`
+  (progress since the first frame) and `file`: `source`, or the rendition,
+  such as `renditions/720p`. A video that does not play fails the journey.
 - `scrub`: `seek_median_ms` and `seek_max_ms` (a seek to the frame at its
   target on screen; a seek that never shows it fails the journey). For the
   drag: `drag_ms`, `drag_frames_shown` (distinct frames while the pointer
   was down), `drag_lag_s` (how far the frame on screen was from the spot
   under the pointer, averaged over the drag) and `drag_settle_ms` (release
-  to the frame at the released position).
+  to the frame at the released position; zero when it was already shown).
 - `hover_card`: `preview_played_s`, how far a hover preview got.
 
-Server and database CPU are measured around each journey; a figure that
-could not be read is left out.
+Server and database CPU are measured around each journey. A figure that
+could not be read in one journey is left out of it, and the median is over
+the journeys that have it.
 
 ## Compare
 
@@ -149,7 +163,8 @@ Run once before a change and once after it, with different labels, then:
 (cd web && node bench/journey.ts compare ../data/bench/journey-baseline.json ../data/bench/journey-change.json)
 ```
 
-Both refuse runs that did not measure the same thing: a different seed,
-different settings, or a different version of the journey. Each results
-file records the commit (`+changes` for a modified tree) and a hash of the
-web build it measured.
+Both refuse runs that did not measure the same thing: different seed rows
+or media files, different settings (also `--only`), or a different browser
+or version of the journey. Each results file records the commit
+(`+changes` for a modified tree) and a hash of every file of the web build
+it measured.

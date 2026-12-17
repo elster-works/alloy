@@ -47,12 +47,12 @@ if [[ ! -f "$root/web/dist/index.html" ]]; then
 fi
 
 # What is being measured: the commit, whether the tree differs from it, and
-# the web build (index.html names every hashed chunk).
+# the web build (a hash over every file in it, by name).
 revision="$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 if [[ -n "$(git -C "$root" status --porcelain 2>/dev/null)" ]]; then
   revision="$revision+changes"
 fi
-web_build="$(sha256sum "$root/web/dist/index.html" | cut -c1-12)"
+web_build="$(cd "$root/web/dist" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c1-12)"
 
 # Swap the database name in the admin URL but keep its query string, which in
 # the dev shell carries the checkout-local Postgres socket path.

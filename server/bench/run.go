@@ -36,26 +36,39 @@ const (
 )
 
 type scenario struct {
-	Name           string
-	Method         string
-	Path           string
-	Auth           bool
-	RotateSessions bool
-	Headers        map[string]string
-	Values         []string // replace {} in Path, cycling through the seed
-	Verify         verifyKind
+	Name    string
+	Method  string
+	Path    string
+	Auth    bool
+	Headers map[string]string
+	Values  []string // replace {} in Path, cycling through the seed
+	Verify  verifyKind
 	// Status is the one status that counts as success; zero accepts any 2xx.
 	Status int
-	// FirstViews makes every request a (clip, account) pair the seed has no
-	// view for, so each one takes the write path. The scenario ends when
-	// the pairs run out, and it has no warmup, which would use them up.
+	// Prime sends one request for every value before the warmup, so each
+	// measured request repeats one the server has already answered.
+	Prime bool
+	// FirstViews makes every request a (clip, account) pair nothing else
+	// in the run touches, so each one takes the write path. The scenario
+	// ends when the pairs run out, and it has no warmup, which would use
+	// them up.
 	FirstViews bool
+	// VerifyValue replaces {} in the verify request, for a scenario whose
+	// measured values must stay untouched until they are measured.
+	VerifyValue string
 }
 
+// The view scenarios keep to their own accounts so that neither changes
+// what the other measures. tokens[0] has the view history the seed wrote.
+const (
+	repeatViewAccount = 1
+	firstViewAccounts = 2 // the first of them; every later token is one too
+)
+
 // firstViewPairs is how many requests of a FirstViews scenario are first
-// views. The first account is left out: the seed gives it a view history.
+// views.
 func (sc scenario) firstViewPairs(tokens []string) int {
-	return len(sc.Values) * (len(tokens) - 1)
+	return len(sc.Values) * (len(tokens) - firstViewAccounts)
 }
 
 func (sc scenario) ok(status int) bool {
@@ -104,11 +117,14 @@ func scenarios(data seedData) []scenario {
 		{Name: "showcase_seek", Method: "GET", Path: "/api/v1/clips/{}/media/renditions/" + data.ShowcaseRenditions[0], Headers: seekHeader, Values: data.ShowcaseClipIDs, Status: http.StatusPartialContent},
 		// Authenticated on purpose: anonymous views are rate limited to 60 per
 		// address per 10 minutes, which would make the scenario measure 429s.
-		// Each clip always meets the same account here, so after the first
-		// pass every request is a repeat that the server only looks up.
-		{Name: "view", Method: "POST", Path: "/api/v1/clips/{}/views", Auth: true, RotateSessions: true, Values: data.ClipIDs},
-		// The write path: a view the clip has not had yet.
-		{Name: "view_first", Method: "POST", Path: "/api/v1/clips/{}/views", Auth: true, FirstViews: true, Values: data.ClipIDs},
+		// One account views every clip once before the warmup, so every
+		// measured request is a repeat that the server only looks up.
+		{Name: "view", Method: "POST", Path: "/api/v1/clips/{}/views", Auth: true, Prime: true, Values: data.ClipIDs},
+		// The write path: a view the clip has not had yet, by accounts the
+		// scenario above does not use. The last clip is kept for the verify
+		// request.
+		{Name: "view_first", Method: "POST", Path: "/api/v1/clips/{}/views", Auth: true, FirstViews: true,
+			Values: data.ClipIDs[:len(data.ClipIDs)-1], VerifyValue: data.ClipIDs[len(data.ClipIDs)-1]},
 	}
 }
 
@@ -119,15 +135,18 @@ type settings struct {
 	Only        string `json:"only,omitempty"`
 	// AcceptEncoding is sent with every request; empty asks for identity.
 	AcceptEncoding string `json:"accept_encoding"`
-	// Seed is a hash of seed.json: the rows and files the run reads.
-	Seed string `json:"seed"`
+	// Seed is a hash of seed.json, the rows the run reads, and Media a hash
+	// of the files under the storage root.
+	Seed  string `json:"seed"`
+	Media string `json:"media"`
 }
 
 // comparable reports whether two runs measured the same workload.
 func (s settings) comparable(other settings) bool {
 	return s.DurationMS == other.DurationMS && s.WarmupMS == other.WarmupMS &&
-		s.Concurrency == other.Concurrency && s.AcceptEncoding == other.AcceptEncoding &&
-		s.Seed == other.Seed
+		s.Concurrency == other.Concurrency && s.Only == other.Only &&
+		s.AcceptEncoding == other.AcceptEncoding &&
+		s.Seed == other.Seed && s.Media == other.Media
 }
 
 type latencyStats struct {
@@ -183,7 +202,7 @@ type resultsFile struct {
 	BaseURL     string `json:"base_url"`
 	PID         int    `json:"pid"`
 	// Revision and WebBuild say what was measured: the commit (with
-	// "+changes" for a modified tree) and a hash of the web build's index.
+	// "+changes" for a modified tree) and a hash of the web build's files.
 	Revision  string           `json:"revision,omitempty"`
 	WebBuild  string           `json:"web_build,omitempty"`
 	Settings  settings         `json:"settings"`
@@ -244,8 +263,12 @@ func runBench(_ context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if len(sessions.Tokens) < 2 {
-		return errors.New("sessions.json has too few tokens; re-run seed")
+	if len(sessions.Tokens) <= firstViewAccounts || len(data.ClipIDs) < 2 {
+		return errors.New("the seed has too few sessions or clips; re-run seed")
+	}
+	media, err := mediaFingerprint(*storage)
+	if err != nil {
+		return err
 	}
 
 	all := scenarios(data)
@@ -283,6 +306,9 @@ func runBench(_ context.Context, args []string) error {
 	}
 	client := &http.Client{
 		Transport: transport,
+		// Requests run to their end, also past the measured time. This
+		// bounds one that hangs.
+		Timeout: time.Minute,
 		// A redirect is an answer of its own, and none is expected.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
@@ -311,6 +337,7 @@ func runBench(_ context.Context, args []string) error {
 			Only:           *only,
 			AcceptEncoding: *acceptEncoding,
 			Seed:           seedHash,
+			Media:          media,
 		},
 		Memory: memorySummary{IdleRSSBytes: idleRSS, IdleHWMBytes: idleHWM},
 	}
@@ -318,31 +345,26 @@ func runBench(_ context.Context, args []string) error {
 	failures := 0
 	for _, sc := range selected {
 		path := sc.path(0)
-		verifyErr := verifyScenario(client, *baseURL, sc, sessions.Tokens)
-		if verifyErr != nil {
+		// Everything before the measurement has to work too: figures taken
+		// after a failed verify, prime or warmup describe something else.
+		prepareErr := verifyScenario(client, *baseURL, sc, sessions.Tokens)
+		var viewsBefore []int64
+		if prepareErr == nil {
+			viewsBefore, prepareErr = prepareScenario(client, *baseURL, sc, *concurrency, *warmup, sessions.Tokens)
+		}
+		if prepareErr != nil {
 			failures++
-			fmt.Fprintf(os.Stderr, "verify FAIL %-22s %s %s\n  %v\n", sc.Name, sc.Method, path, verifyErr)
+			fmt.Fprintf(os.Stderr, "verify FAIL %-22s %s %s\n  %v\n", sc.Name, sc.Method, path, prepareErr)
 			results.Scenarios = append(results.Scenarios, scenarioResult{
 				Name:       sc.Name,
 				Method:     sc.Method,
 				Path:       path,
 				Skipped:    true,
-				SkipReason: verifyErr.Error(),
+				SkipReason: prepareErr.Error(),
 			})
 			continue
 		}
 		fmt.Printf("verify ok   %-22s %s %s\n", sc.Name, sc.Method, path)
-
-		var viewsBefore int64
-		if sc.FirstViews {
-			if viewsBefore, err = clipViewCount(client, *baseURL, sc.Values[0]); err != nil {
-				return err
-			}
-		} else if *warmup > 0 {
-			warmCtx, cancel := context.WithTimeout(context.Background(), *warmup)
-			_ = drive(warmCtx, client, *baseURL, sc, *concurrency, sessions.Tokens)
-			cancel()
-		}
 
 		cpuStart, err := readCPU(*pid)
 		if err != nil {
@@ -351,9 +373,7 @@ func runBench(_ context.Context, args []string) error {
 		dbStart, dbMeasured := readPostgresCPU(*postgresPID)
 		wireStart := wireRead.Load()
 		stopSampling := samplePeakRSS(*pid)
-		ctx, cancel := context.WithTimeout(context.Background(), *duration)
-		dr := drive(ctx, client, *baseURL, sc, *concurrency, sessions.Tokens)
-		cancel()
+		dr := drive(client, *baseURL, sc, *concurrency, sessions.Tokens, *duration, sc.limit(sessions.Tokens))
 		peak := stopSampling()
 		wire := wireRead.Load() - wireStart
 		cpuEnd, err := readCPU(*pid)
@@ -380,7 +400,7 @@ func runBench(_ context.Context, args []string) error {
 		}
 		if dr.Errors == 0 && dr.Requests > 0 && sc.FirstViews {
 			// The count may trail the requests by a few seconds.
-			if err := waitForViews(client, *baseURL, sc.Values[0], viewsBefore); err != nil {
+			if err := waitForViews(client, *baseURL, sc, viewsBefore, dr.Requests); err != nil {
 				dr.Errors, dr.ErrorSample = 1, err.Error()
 				res.Errors, res.ErrorSample = dr.Errors, dr.ErrorSample
 			}
@@ -399,8 +419,7 @@ func runBench(_ context.Context, args []string) error {
 		res.LatencyMS = percentileStats(dr.Latency)
 		res.ResponseBytes = dr.Bytes
 		res.ResponseBytesPerSecond = perSecond(dr.Bytes, dr.Elapsed)
-		// Requests cut off when the time ran out add part of an answer to
-		// the bytes and nothing to the count: at most one per connection.
+		// Every request ran to its end, so the bytes are whole answers.
 		res.WireBytesPerRequest = float64(wire) / float64(dr.Requests)
 		res.CPUSeconds = cpu.Seconds()
 		res.CPUMillisecondsPerRequest = millisecondsPerRequest(cpu, dr.Requests)
@@ -479,20 +498,68 @@ func clipViewCount(client *http.Client, baseURL, clipID string) (int64, error) {
 	return *clip.ViewCount, nil
 }
 
-// waitForViews confirms the first-view requests were counted: the clip's
-// count went up. The server may apply counts a few seconds late.
-func waitForViews(client *http.Client, baseURL, clipID string, before int64) error {
+// viewSamples are the clips of a FirstViews scenario whose counts are
+// checked: the two ends of the list and its middle.
+func (sc scenario) viewSamples() []int {
+	last := len(sc.Values) - 1
+	return slices.Compact([]int{0, min(1, last), last / 2, last})
+}
+
+// prepareScenario brings the server to the state the measurement starts
+// from. For a FirstViews scenario that is only reading the counts it will
+// check afterwards, which it returns.
+func prepareScenario(client *http.Client, baseURL string, sc scenario, concurrency int, warmup time.Duration, tokens []string) ([]int64, error) {
+	if sc.FirstViews {
+		var counts []int64
+		for _, index := range sc.viewSamples() {
+			count, err := clipViewCount(client, baseURL, sc.Values[index])
+			if err != nil {
+				return nil, err
+			}
+			counts = append(counts, count)
+		}
+		return counts, nil
+	}
+	if sc.Prime {
+		if dr := drive(client, baseURL, sc, concurrency, tokens, time.Minute, len(sc.Values)); dr.Errors > 0 || dr.Requests != int64(len(sc.Values)) {
+			return nil, fmt.Errorf("prime: %d of %d requests succeeded: %s", dr.Requests, len(sc.Values), dr.ErrorSample)
+		}
+	}
+	if warmup > 0 {
+		if dr := drive(client, baseURL, sc, concurrency, tokens, warmup, math.MaxInt); dr.Errors > 0 {
+			return nil, fmt.Errorf("warmup: %d of %d requests failed: %s", dr.Errors, dr.Errors+dr.Requests, dr.ErrorSample)
+		}
+	}
+	return nil, nil
+}
+
+// waitForViews confirms the first-view requests were counted: each sampled
+// clip's count went up by the number of accounts that viewed it, which
+// follows from how many requests were sent. The server may apply counts a
+// few seconds late.
+func waitForViews(client *http.Client, baseURL string, sc scenario, before []int64, requests int64) error {
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		now, err := clipViewCount(client, baseURL, clipID)
-		if err != nil {
-			return err
+		var behind string
+		for i, index := range sc.viewSamples() {
+			// Request n views clip n mod len(Values).
+			want := before[i] + (requests-int64(index)+int64(len(sc.Values))-1)/int64(len(sc.Values))
+			now, err := clipViewCount(client, baseURL, sc.Values[index])
+			if err != nil {
+				return err
+			}
+			if now > want {
+				return fmt.Errorf("first views were counted twice: %s has %d views, expected %d", sc.Values[index], now, want)
+			}
+			if now < want && behind == "" {
+				behind = fmt.Sprintf("%s has %d views, expected %d", sc.Values[index], now, want)
+			}
 		}
-		if now > before {
+		if behind == "" {
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("first views were not counted: %s still has %d", clipID, now)
+			return errors.New("first views were not all counted: " + behind)
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
@@ -532,8 +599,21 @@ func (sc scenario) path(n int) string {
 	return strings.Replace(sc.Path, "{}", sc.Values[n%len(sc.Values)], 1)
 }
 
-func (sc scenario) request(ctx context.Context, baseURL string, tokens []string, n int) (*http.Request, error) {
-	req, err := http.NewRequestWithContext(ctx, sc.Method, baseURL+sc.path(n), nil)
+// limit is how many requests the scenario has to give.
+func (sc scenario) limit(tokens []string) int {
+	if sc.FirstViews {
+		return sc.firstViewPairs(tokens)
+	}
+	return math.MaxInt
+}
+
+// request builds request n of the scenario. The verify request is n = -1.
+func (sc scenario) request(baseURL string, tokens []string, n int) (*http.Request, error) {
+	path := sc.path(max(n, 0))
+	if n < 0 && sc.VerifyValue != "" {
+		path = strings.Replace(sc.Path, "{}", sc.VerifyValue, 1)
+	}
+	req, err := http.NewRequest(sc.Method, baseURL+path, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -543,9 +623,10 @@ func (sc scenario) request(ctx context.Context, baseURL string, tokens []string,
 		switch {
 		case sc.FirstViews:
 			// One account after the other goes through every clip.
-			token = tokens[1+(n/len(sc.Values))%(len(tokens)-1)]
-		case sc.RotateSessions:
-			token = tokens[n%len(tokens)]
+			accounts := len(tokens) - firstViewAccounts
+			token = tokens[firstViewAccounts+(max(n, 0)/len(sc.Values))%accounts]
+		case sc.Prime:
+			token = tokens[repeatViewAccount]
 		}
 		req.Header.Set("Cookie", "alloy_session="+token)
 	}
@@ -559,9 +640,7 @@ func (sc scenario) request(ctx context.Context, baseURL string, tokens []string,
 }
 
 func verifyScenario(client *http.Client, baseURL string, sc scenario, tokens []string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	req, err := sc.request(ctx, baseURL, tokens, 0)
+	req, err := sc.request(baseURL, tokens, -1)
 	if err != nil {
 		return err
 	}
@@ -639,13 +718,15 @@ func checkVerify(body []byte, kind verifyKind) error {
 	return nil
 }
 
-func drive(ctx context.Context, client *http.Client, baseURL string, sc scenario, concurrency int, tokens []string) driveResult {
+// drive sends requests on every connection until the time is up or the
+// scenario has no more to give. No request starts after that, and those in
+// flight run to their end: a request cut off would leave part of an answer
+// in the byte counts, and work in the server, that no figure accounts for.
+// Elapsed runs until the last answer.
+func drive(client *http.Client, baseURL string, sc scenario, concurrency int, tokens []string, duration time.Duration, limit int) driveResult {
 	var seq atomic.Int64
-	limit := math.MaxInt
-	if sc.FirstViews {
-		limit = sc.firstViewPairs(tokens)
-	}
 	start := time.Now()
+	deadline := start.Add(duration)
 	var wg sync.WaitGroup
 	results := make([]driveResult, concurrency)
 	for slot := range results {
@@ -657,12 +738,12 @@ func drive(ctx context.Context, client *http.Client, baseURL string, sc scenario
 					local.ErrorSample = sample
 				}
 			}
-			for ctx.Err() == nil {
+			for time.Now().Before(deadline) {
 				n := int(seq.Add(1) - 1)
 				if n >= limit {
 					break
 				}
-				req, err := sc.request(ctx, baseURL, tokens, n)
+				req, err := sc.request(baseURL, tokens, n)
 				if err != nil {
 					fail(err.Error())
 					continue
@@ -670,17 +751,11 @@ func drive(ctx context.Context, client *http.Client, baseURL string, sc scenario
 				began := time.Now()
 				resp, err := client.Do(req)
 				if err != nil {
-					if ctx.Err() != nil {
-						break
-					}
 					fail(err.Error())
 					continue
 				}
 				written, readErr := io.Copy(io.Discard, resp.Body)
 				resp.Body.Close()
-				if readErr != nil && ctx.Err() != nil {
-					break
-				}
 				switch {
 				case readErr != nil:
 					fail(readErr.Error())

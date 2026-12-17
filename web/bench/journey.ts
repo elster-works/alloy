@@ -38,7 +38,7 @@ const HOVER_MS = 3000
  * Bumped whenever a step changes what it does. Runs of different journeys
  * do not compare.
  */
-const WORKLOAD = 2
+const WORKLOAD = 3
 
 interface Tally {
   requests: number
@@ -57,6 +57,14 @@ interface Traffic {
   other: Tally
 }
 type Kind = keyof Traffic
+
+/** How far a step's bytes are from confirmed, in bytes. */
+interface Doubt {
+  /** Moved in or out when a request reported its total. */
+  corrected: number
+  /** Charged by requests that never reported one. */
+  unsettled: number
+}
 const KINDS: readonly Kind[] = [
   "document",
   "script",
@@ -90,18 +98,21 @@ interface Fingerprint {
   workload: number
   network: typeof NETWORK
   viewport: typeof VIEWPORT
-  /** Hash of seed.json: the rows and media the journey sees. */
+  /** Hash of seed.json: the rows the journey sees. */
   seed: string
+  /** Hash of the seeded media files, from `bench fingerprint`. */
+  media: string
+  /** The browser's version: another Chromium loads and caches differently. */
+  browser: string
 }
 
 interface JourneyResults extends Fingerprint {
   label: string
   generatedAt: string
   runs: number
-  /** The commit and web build measured, and the browser that measured. */
+  /** The commit and web build measured. */
   revision: string
   webBuild: string
-  browser: string
   steps: StepResult[]
 }
 
@@ -117,10 +128,19 @@ interface ScrubResult {
   settleMs: number
 }
 
+interface FirstFrame {
+  /** Click until the frame was on screen. */
+  ms: number
+  /** The frame's position in the video. */
+  mediaTime: number
+  /** Frames the video had shown by then; 1 is the first. */
+  presentedFrames: number
+}
+
 declare global {
   interface Window {
     __benchLcp?: number
-    __benchFirstFrame?: Promise<number>
+    __benchFirstFrame?: Promise<FirstFrame>
     __benchScrub?: Promise<ScrubResult>
     __benchScroller?: Element
   }
@@ -157,6 +177,12 @@ function classify(url: string, resourceType: string): Kind {
  * video response outlives the step that started it, so bytes are counted as
  * they come in rather than when the request ends.
  *
+ * The figures are what Chromium's DevTools protocol reports as received from
+ * the network, not a capture of the wire. A response replayed from the
+ * memory cache is free. One from the HTTP cache costs what its revalidation
+ * and the ranges the cache lacked took, and nothing when it needed neither.
+ * A request counts once it has received bytes.
+ *
  * This is the page's view. One request of the page can be several HTTP
  * exchanges underneath (a revalidation, then the ranges the cache lacks);
  * their bytes are all in the figures here, their number is not. The server's
@@ -164,6 +190,8 @@ function classify(url: string, resourceType: string): Kind {
  */
 class Recorder {
   private readonly steps: Traffic[] = [emptyTraffic()]
+  /** Bytes moved into or out of each step when a request's total came in. */
+  private readonly corrected: number[] = [0]
   private readonly requests = new Map<
     string,
     {
@@ -171,8 +199,12 @@ class Recorder {
       counted: number
       /** Bytes charged so far, by step. */
       shares: Map<number, number>
+      /** The step charged with the request, once it has received bytes. */
+      countedIn: number | null
       pending: boolean
-      cached: boolean
+      /** The request ended and reported its total. */
+      settled: boolean
+      replayed: boolean
     }
   >()
   private lastActivity = Date.now()
@@ -183,9 +215,11 @@ class Recorder {
       const known = this.requests.get(event.requestId)
       if (known) {
         // A redirect reuses the id: the hop before this one was answered.
-        if (event.redirectResponse && !known.cached) {
+        // Its bytes are not part of the total the request reports later.
+        const bytes = event.redirectResponse?.encodedDataLength ?? 0
+        if (bytes > 0 && !known.replayed) {
           this.current[known.kind].requests++
-          this.add(event.requestId, event.redirectResponse.encodedDataLength)
+          this.current[known.kind].bytes += bytes
         }
         return
       }
@@ -195,23 +229,18 @@ class Recorder {
         kind,
         counted: 0,
         shares: new Map(),
+        countedIn: null,
         pending: true,
-        cached: false,
+        settled: false,
+        replayed: false,
       })
     })
     // Memory-cache hits replay the stored response, sizes included.
     cdp.on("Network.requestServedFromCache", (event) => {
       const request = this.requests.get(event.requestId)
-      if (request) request.cached = true
+      if (request) request.replayed = true
     })
     cdp.on("Network.responseReceived", (event) => {
-      const request = this.requests.get(event.requestId)
-      if (!request) return
-      // Answers from the HTTP cache cost nothing on the wire.
-      if (event.response.fromDiskCache || event.response.fromPrefetchCache)
-        request.cached = true
-      if (request.cached) return
-      this.current[request.kind].requests++
       this.add(event.requestId, event.response.encodedDataLength)
     })
     cdp.on("Network.dataReceived", (event) => {
@@ -222,7 +251,10 @@ class Recorder {
       if (!request) return
       this.settle(event.requestId, event.encodedDataLength)
       request.pending = false
+      request.settled = true
     })
+    // A canceled request (a video the page let go of) reports no total. What
+    // it was charged stays, and shows as unsettled.
     cdp.on("Network.loadingFailed", (event) => {
       const request = this.requests.get(event.requestId)
       if (request) request.pending = false
@@ -235,11 +267,15 @@ class Recorder {
 
   private add(requestId: string, bytes: number) {
     const request = this.requests.get(requestId)
-    if (!request || request.cached || bytes === 0) return
+    if (!request || request.replayed || bytes <= 0) return
     const step = this.steps.length - 1
     request.counted += bytes
     request.shares.set(step, (request.shares.get(step) ?? 0) + bytes)
     this.steps[step][request.kind].bytes += bytes
+    if (request.countedIn === null) {
+      request.countedIn = step
+      this.steps[step][request.kind].requests++
+    }
     // A playing video receives bytes for as long as it plays.
     if (request.kind !== "media") this.lastActivity = Date.now()
   }
@@ -248,13 +284,15 @@ class Recorder {
    * The total a finished request reports is authoritative. More than was
    * counted arrived just now. Less means the chunks carried a cached body
    * (a revalidated response), and those bytes go back to the steps that
-   * were charged for them, latest first.
+   * were charged for them, latest first. A request left with nothing was
+   * answered by the cache alone and is not counted.
    */
   private settle(requestId: string, total: number) {
     const request = this.requests.get(requestId)
-    if (!request || request.cached) return
+    if (!request || request.replayed) return
     let excess = request.counted - total
     if (excess <= 0) {
+      this.corrected[this.steps.length - 1] -= excess
       this.add(requestId, -excess)
       return
     }
@@ -262,21 +300,38 @@ class Recorder {
       const back = Math.min(request.shares.get(step) ?? 0, excess)
       request.shares.set(step, (request.shares.get(step) ?? 0) - back)
       this.steps[step][request.kind].bytes -= back
+      this.corrected[step] += back
       excess -= back
       if (excess === 0) break
     }
     request.counted = total
+    if (total === 0 && request.countedIn !== null) {
+      this.steps[request.countedIn][request.kind].requests--
+      request.countedIn = null
+    }
   }
 
   /** Ends the current step and returns its index. */
   next(): number {
     this.steps.push(emptyTraffic())
+    this.corrected.push(0)
     return this.steps.length - 2
   }
 
   /** A step's traffic. Final once every request that touched it has ended. */
   traffic(step: number): Traffic {
     return this.steps[step]
+  }
+
+  /**
+   * What is not confirmed about a step's bytes. Unsettled requests were
+   * canceled, or still open when the browser closed.
+   */
+  doubt(step: number): Doubt {
+    let unsettled = 0
+    for (const request of this.requests.values())
+      if (!request.settled) unsettled += request.shares.get(step) ?? 0
+    return { corrected: this.corrected[step], unsettled }
   }
 
   /**
@@ -364,7 +419,7 @@ async function rendererMetrics(cdp: CDPSession, collect: boolean) {
 const kb = (bytes: number) => Math.round(bytes / 102.4) / 10
 const round = (value: number) => Math.round(value)
 
-function trafficMetrics(traffic: Traffic) {
+function trafficMetrics(traffic: Traffic, doubt: Doubt) {
   let requests = 0
   let bytes = 0
   const byKind: [string, number][] = []
@@ -380,6 +435,8 @@ function trafficMetrics(traffic: Traffic) {
     ["requests", requests],
     ["wire_kb", kb(bytes)],
     ...byKind,
+    ["corrected_kb", kb(doubt.corrected)],
+    ["unsettled_kb", kb(doubt.unsettled)],
   ])
 }
 
@@ -409,37 +466,51 @@ function firstScreenReady(): Promise<number> {
 /**
  * Starts the clock for the next video in the viewer. The clock runs from
  * the next click, as the page sees it, so the automation that leads up to
- * the click is not in the figure. The promise resolves with the
- * milliseconds until a frame of a video other than the current one is on
- * screen.
+ * the click is not in the figure. The promise resolves once a frame of a
+ * video other than the current one is on screen.
  */
 function armFirstFrame() {
-  const viewer = () =>
-    [...document.querySelectorAll("video")].find(
-      (video) =>
-        video.closest('[role="dialog"]') &&
-        video.getBoundingClientRect().width > 0,
-    )
-  const previous = viewer()?.currentSrc ?? ""
+  const videos = () => [
+    ...document.querySelectorAll<HTMLVideoElement>('[role="dialog"] video'),
+  ]
+  const previous = videos().find((video) => video.currentSrc)?.currentSrc ?? ""
   window.__benchFirstFrame = new Promise((resolve, reject) => {
-    const timeout = setTimeout(
-      () => reject(new Error("no first frame within 20 s of the click")),
-      20_000,
-    )
     const onClick = () => {
       const started = performance.now()
-      const wait = () => {
-        const video = viewer()
-        if (!video || !video.currentSrc || video.currentSrc === previous) {
-          requestAnimationFrame(wait)
-          return
-        }
-        video.requestVideoFrameCallback(() => {
-          clearTimeout(timeout)
-          resolve(performance.now() - started)
-        })
+      const asked = new Map<HTMLVideoElement, string>()
+      const stop = () => {
+        clearTimeout(timeout)
+        observer.disconnect()
       }
-      wait()
+      const timeout = setTimeout(() => {
+        stop()
+        reject(new Error("no first frame within 20 s of the click"))
+      }, 20_000)
+      // Ask for the frame the moment a video in the viewer has its new
+      // source. Asking a frame later could miss the first one.
+      const look = () => {
+        for (const video of videos()) {
+          const src = video.src || video.currentSrc
+          if (!src || src === previous || asked.get(video) === src) continue
+          asked.set(video, src)
+          video.requestVideoFrameCallback((_now, frame) => {
+            stop()
+            resolve({
+              ms: performance.now() - started,
+              mediaTime: frame.mediaTime,
+              presentedFrames: frame.presentedFrames,
+            })
+          })
+        }
+      }
+      const observer = new MutationObserver(look)
+      observer.observe(document, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        attributeFilter: ["src"],
+      })
+      look()
     }
     document.addEventListener("click", onClick, { capture: true, once: true })
   })
@@ -494,7 +565,8 @@ async function timeSeeks(fractions: number[]): Promise<number[]> {
  * - frames: distinct frames shown while the pointer was down;
  * - lagSeconds: how far the frame on screen was from the spot under the
  *   pointer, averaged over the drag (less is a picture that follows);
- * - settleMs: release until the frame at the released position is shown.
+ * - settleMs: release until the frame at the released position is shown,
+ *   zero when it already was.
  */
 function armScrub() {
   const video = [...document.querySelectorAll("video")].find((candidate) =>
@@ -504,6 +576,8 @@ function armScrub() {
     ...document.querySelectorAll('[role="dialog"] [role="slider"]'),
   ].find((candidate) => candidate.getBoundingClientRect().width > 100)
   if (!video || !slider) throw new Error("no video timeline to scrub")
+  /** A frame this close to the pointer's spot is the one asked for. */
+  const tolerance = 0.25
   window.__benchScrub = new Promise((resolve, reject) => {
     const frames = new Set<number>()
     let shown = video.currentTime
@@ -511,15 +585,51 @@ function armScrub() {
     let seeks = 0
     let downAt = 0
     let upAt = 0
+    // Seconds off the pointer's spot, times the milliseconds it lasted.
     let lag = 0
-    let lastTick = 0
+    let since = 0
     const done = new AbortController()
     const options = { capture: true, signal: done.signal }
+    let watchdog = 0
+    const watch = (ms: number, message: string) => {
+      clearTimeout(watchdog)
+      watchdog = window.setTimeout(() => {
+        done.abort()
+        reject(new Error(message))
+      }, ms)
+    }
+    watch(20_000, "the drag did not start")
+
+    // The distance between picture and pointer changes only when a frame
+    // arrives or the pointer moves. Each of those first adds up the stretch
+    // that just ended, all on the one clock.
+    const flush = () => {
+      const now = performance.now()
+      if (downAt && !upAt) lag += Math.abs(shown - target) * (now - since)
+      since = now
+      return now
+    }
+    const finish = (now: number) => {
+      clearTimeout(watchdog)
+      done.abort()
+      resolve({
+        frames: frames.size,
+        seeks,
+        dragMs: upAt - downAt,
+        lagSeconds: lag / (upAt - downAt),
+        settleMs: now - upAt,
+      })
+    }
 
     const onFrame = (_now: number, frame: VideoFrameCallbackMetadata) => {
       if (done.signal.aborted) return
+      const now = flush()
       shown = frame.mediaTime
       if (downAt && !upAt) frames.add(frame.mediaTime)
+      if (upAt && Math.abs(shown - target) <= tolerance) {
+        finish(now)
+        return
+      }
       video.requestVideoFrameCallback(onFrame)
     }
     video.requestVideoFrameCallback(onFrame)
@@ -530,46 +640,38 @@ function armScrub() {
       const fraction = (event.clientX - box.left) / box.width
       target = Math.min(Math.max(fraction, 0), 1) * video.duration
     }
-    const tick = (now: number) => {
-      if (done.signal.aborted) return
-      if (downAt && !upAt) {
-        lag += Math.abs(shown - target) * (now - lastTick)
-      } else if (upAt && !video.seeking && Math.abs(shown - target) <= 0.5) {
-        done.abort()
-        resolve({
-          frames: frames.size,
-          seeks,
-          dragMs: upAt - downAt,
-          lagSeconds: lag / (upAt - downAt),
-          settleMs: now - upAt,
-        })
-        return
-      } else if (upAt && now - upAt > 15_000) {
-        done.abort()
-        reject(new Error("the picture did not settle after the drag"))
-        return
-      }
-      lastTick = now
-      requestAnimationFrame(tick)
-    }
     addEventListener(
       "pointerdown",
       (event) => {
         aim(event)
-        downAt = lastTick = performance.now()
-        requestAnimationFrame(tick)
+        downAt = since = performance.now()
+        watch(30_000, "the drag did not end")
       },
       { ...options, once: true },
     )
     addEventListener(
       "pointermove",
-      (event) => downAt && !upAt && aim(event),
+      (event) => {
+        if (!downAt || upAt) return
+        flush()
+        aim(event)
+      },
       options,
     )
-    addEventListener("pointerup", () => (upAt = performance.now()), {
-      ...options,
-      once: true,
-    })
+    addEventListener(
+      "pointerup",
+      (event) => {
+        if (!downAt) return
+        // The stretch up to the release counts against the old spot; the
+        // picture then has to settle on the one released at.
+        const now = flush()
+        aim(event)
+        upAt = now
+        if (Math.abs(shown - target) <= tolerance) finish(now)
+        else watch(15_000, "the picture did not settle after the drag")
+      },
+      { ...options, once: true },
+    )
   })
 }
 
@@ -663,10 +765,12 @@ async function journey(
   if (serverLog) {
     // Closing the browser ends the responses still open; let them log.
     await new Promise((resolve) => setTimeout(resolve, 300))
-    const counts = accessCounts(
-      readAccessLog(serverLog, logOffset),
-      driven.boundaries,
-    )
+    const log = readAccessLog(serverLog, logOffset)
+    // A journey makes dozens of requests. None in the log means the log is
+    // not this server's, or its lines changed shape.
+    if (log.length === 0)
+      throw new Error(`no request lines in the server log ${serverLog}`)
+    const counts = accessCounts(log, driven.boundaries)
     driven.steps.forEach((step, index) =>
       Object.assign(step.metrics, counts[index]),
     )
@@ -709,11 +813,22 @@ async function drive(
     timings: Metrics,
     info: Record<string, string> = {},
   ) => {
-    // The step ends here. Collecting garbage for the heap figure takes
-    // time that belongs to no step.
+    // The step ends here, for the page's traffic and the server's log
+    // alike. Collecting garbage for the heap figure takes time that belongs
+    // to no step.
     const busy = await rendererMetrics(cdp, false)
     const step = recorder.next()
+    boundaries.push(Date.now())
     const settled = await rendererMetrics(cdp, true)
+    const spent = {
+      main_thread_ms: round((busy.taskSeconds - mark.taskSeconds) * 1000),
+      script_ms: round((busy.scriptSeconds - mark.scriptSeconds) * 1000),
+      layout_ms: round((busy.layoutSeconds - mark.layoutSeconds) * 1000),
+    }
+    // The counters only grow within a process. One that went backwards was
+    // read across a process change nobody accounted for.
+    if (Object.values(spent).some((ms) => ms < 0))
+      throw new Error(`${name}: a main-thread counter went backwards`)
     closed.push({
       step,
       sample: {
@@ -721,22 +836,24 @@ async function drive(
         info,
         metrics: {
           ...timings,
-          main_thread_ms: round((busy.taskSeconds - mark.taskSeconds) * 1000),
-          script_ms: round((busy.scriptSeconds - mark.scriptSeconds) * 1000),
-          layout_ms: round((busy.layoutSeconds - mark.layoutSeconds) * 1000),
+          ...spent,
           heap_mb: Math.round(settled.heapBytes / 104_857.6) / 10,
           dom_nodes: settled.nodes,
         },
       },
     })
     mark = settled
-    boundaries.push(Date.now())
   }
 
   const loadFeed = async (name: string) => {
+    const before = await rendererMetrics(cdp, false)
     await page.goto(`${baseUrl}/`, { waitUntil: "commit" })
-    // The renderer's counters start over with each document.
-    mark = { ...mark, taskSeconds: 0, scriptSeconds: 0, layoutSeconds: 0 }
+    const after = await rendererMetrics(cdp, false)
+    // A navigation may hand the page to a new renderer process, whose
+    // counters start at zero, or keep the process and its counters. Only a
+    // counter that went backwards started over.
+    if (after.taskSeconds < before.taskSeconds)
+      mark = { ...mark, taskSeconds: 0, scriptSeconds: 0, layoutSeconds: 0 }
     const ready = await page.evaluate(firstScreenReady)
     await recorder.idle()
     const paint = await page.evaluate(() => ({
@@ -763,16 +880,20 @@ async function drive(
     await page.evaluate(armFirstFrame)
     await open()
     const firstFrame = await page.evaluate(() => window.__benchFirstFrame)
+    if (!firstFrame) throw new Error(`${name}: the first frame was not timed`)
     await page.waitForTimeout(WATCH_MS)
     const state = await page.evaluate(videoState)
-    if (!state || state.playedSeconds < 1)
-      throw new Error(`${name}: the video did not play`)
+    // Progress since the first frame: a clip that resumes somewhere has
+    // not played what came before.
+    const played = state ? state.playedSeconds - firstFrame.mediaTime : 0
+    if (!state || played < 1) throw new Error(`${name}: the video did not play`)
     return {
       timings: {
-        first_frame_ms: round(firstFrame ?? 0),
+        first_frame_ms: round(firstFrame.ms),
+        first_frame_presented: firstFrame.presentedFrames,
         video_height: state.height,
         buffered_s: Math.round(state.bufferedSeconds * 10) / 10,
-        played_s: Math.round(state.playedSeconds * 10) / 10,
+        played_s: Math.round(played * 10) / 10,
       },
       info: { file: state.file },
     }
@@ -825,6 +946,9 @@ async function drive(
   const next = await watchClip("next_clip", () =>
     dialog.getByRole("button", { name: "Next clip" }).click(),
   )
+  // The reopen step relies on this being the second showcase clip.
+  if (!page.url().includes(clipIds[1]))
+    throw new Error(`next_clip: Next opened ${page.url()}, not ${clipIds[1]}`)
   await finish("next_clip", next.timings, next.info)
 
   await closeViewer()
@@ -879,7 +1003,7 @@ async function drive(
     ...sample,
     metrics: {
       ...sample.metrics,
-      ...trafficMetrics(recorder.traffic(step)),
+      ...trafficMetrics(recorder.traffic(step), recorder.doubt(step)),
     },
   }))
   return { steps, boundaries }
@@ -920,15 +1044,24 @@ function postgresCpuMs(postmaster: number): number | null {
 
 function summarize(runs: StepSample[][]): StepResult[] {
   return runs[0].map((step, index) => {
+    const steps = runs.map((run) => run[index])
+    if (steps.some((other) => other?.name !== step.name))
+      throw new Error(`the runs disagree on step ${index} (${step.name})`)
+    // A run that could not read a figure leaves it out. The median is over
+    // the runs that have it, and samples says how many those were.
     const samples: Record<string, number[]> = {}
     const metrics: Metrics = {}
-    for (const name of Object.keys(step.metrics)) {
-      samples[name] = runs.map((run) => run[index].metrics[name])
-      metrics[name] = Math.round(median(samples[name]) * 10) / 10
+    for (const name of new Set(steps.flatMap((s) => Object.keys(s.metrics)))) {
+      const values = steps
+        .map((s) => s.metrics[name])
+        .filter((value) => Number.isFinite(value))
+      if (values.length === 0) continue
+      samples[name] = values
+      metrics[name] = Math.round(median(values) * 10) / 10
     }
     const info: Record<string, string[]> = {}
-    for (const name of Object.keys(step.info))
-      info[name] = runs.map((run) => run[index].info[name])
+    for (const name of new Set(steps.flatMap((s) => Object.keys(s.info))))
+      info[name] = steps.map((s) => s.info[name] ?? "")
     return { name: step.name, metrics, samples, info }
   })
 }
@@ -947,8 +1080,9 @@ function table(results: JourneyResults): string {
 }
 
 function fingerprint(results: JourneyResults): string {
-  const { workload, network, viewport, seed }: Fingerprint = results
-  return JSON.stringify({ workload, network, viewport, seed })
+  const { workload, network, viewport, seed, media, browser }: Fingerprint =
+    results
+  return JSON.stringify({ workload, network, viewport, seed, media, browser })
 }
 
 function compare(beforePath: string, afterPath: string): string {
@@ -961,8 +1095,9 @@ function compare(beforePath: string, afterPath: string): string {
   const lines = [
     `### ${before.label} vs ${after.label}`,
     "",
-    `${before.label}: ${before.revision}, web build ${before.webBuild}, ${before.browser}, ${before.runs} runs`,
-    `${after.label}: ${after.revision}, web build ${after.webBuild}, ${after.browser}, ${after.runs} runs`,
+    `${before.label}: ${before.revision}, web build ${before.webBuild}, ${before.runs} runs`,
+    `${after.label}: ${after.revision}, web build ${after.webBuild}, ${after.runs} runs`,
+    `Chromium ${before.browser}`,
     "",
     `| step | metric | ${before.label} | ${after.label} | ${after.label}/${before.label} |`,
     "|---|---|---:|---:|---:|",
@@ -1001,6 +1136,7 @@ async function run(args: string[]) {
       "server-log": { type: "string" },
       revision: { type: "string", default: "" },
       "web-build": { type: "string", default: "" },
+      media: { type: "string", default: "" },
     },
   })
   const baseUrl = values["base-url"]?.replace(/\/$/, "")
@@ -1026,14 +1162,22 @@ async function run(args: string[]) {
     const serverStart = serverPid > 0 ? processCpuMs(serverPid, false)[0] : null
     const databaseStart = postgresPid > 0 ? postgresCpuMs(postgresPid) : null
     const visit = await journey(baseUrl, clipIds, values["server-log"])
+    if (browser && visit.browser !== browser)
+      throw new Error("the browser changed between journeys")
     browser = visit.browser
     // What one visitor's whole journey takes from the machine serving it.
-    // A figure that could not be read is left out, not reported as zero.
+    // A figure that could not be read, or that went backwards, is left
+    // out, not reported as zero.
     const cost: Metrics = {}
-    if (serverStart !== null)
-      cost.server_cpu_ms = processCpuMs(serverPid, false)[0] - serverStart
+    const serverEnd = serverPid > 0 ? processCpuMs(serverPid, false)[0] : null
+    if (serverStart !== null && serverEnd !== null && serverEnd >= serverStart)
+      cost.server_cpu_ms = serverEnd - serverStart
     const databaseEnd = postgresPid > 0 ? postgresCpuMs(postgresPid) : null
-    if (databaseStart !== null && databaseEnd !== null)
+    if (
+      databaseStart !== null &&
+      databaseEnd !== null &&
+      databaseEnd >= databaseStart
+    )
       cost.database_cpu_ms = databaseEnd - databaseStart
     all.push([...visit.steps, { name: "server", metrics: cost, info: {} }])
     process.stdout.write(`journey ${i + 1}/${runs} done\n`)
@@ -1047,9 +1191,10 @@ async function run(args: string[]) {
     network: NETWORK,
     viewport: VIEWPORT,
     seed: createHash("sha256").update(seedText).digest("hex").slice(0, 12),
+    media: values.media,
+    browser,
     revision: values.revision,
     webBuild: values["web-build"],
-    browser,
     steps: summarize(all),
   }
   writeFileSync(values.out, `${JSON.stringify(results, null, 2)}\n`)
@@ -1063,7 +1208,7 @@ if (command === "run") {
   process.stdout.write(`${compare(rest[0], rest[1])}\n`)
 } else {
   process.stderr.write(
-    "usage:\n  node bench/journey.ts run --label <name> --base-url <url> --storage <dir> --out <file> [--runs 5] [--pid <pid>] [--postgres-pid <pid>] [--server-log <file>] [--revision <text>] [--web-build <text>]\n  node bench/journey.ts compare before.json after.json\n",
+    "usage:\n  node bench/journey.ts run --label <name> --base-url <url> --storage <dir> --out <file> [--runs 5] [--pid <pid>] [--postgres-pid <pid>] [--server-log <file>] [--revision <text>] [--web-build <text>] [--media <hash>]\n  node bench/journey.ts compare before.json after.json\n",
   )
   process.exit(2)
 }
