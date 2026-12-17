@@ -319,6 +319,8 @@ export function VideoPlayer(input: VideoPlayerProps) {
     syncTime,
     syncBuffered,
     playInternal,
+    // A drag belongs to the media it started on.
+    onSourceChange: scrub.cancel,
   })
 
   const handleControlledVideoClick = (event: VideoMouseEvent) => {
@@ -384,8 +386,11 @@ export function VideoPlayer(input: VideoPlayerProps) {
         flags.wantsPlay = true
         setPlayingState(true)
       }}
-      onPause={() => {
-        flags.wantsPlay = false
+      onPause={(event) => {
+        // Someone paused loaded media. An element that pauses itself to
+        // load another source has not been asked to stop.
+        if (event.currentTarget.readyState >= HTMLMediaElement.HAVE_METADATA)
+          flags.wantsPlay = false
         setPlayingState(false)
         clearBuffering()
         syncTime()

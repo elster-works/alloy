@@ -6,7 +6,6 @@ import type { PlayerStore } from "./video-player-store"
 import { readPlaybackClock } from "./video-player-timeline"
 import type { VideoPlayerProps } from "./video-player-types"
 
-type ResumeState = { time: number; play: boolean }
 type SourceState = { identity: string; mediaKey: string }
 
 /** Mutable flags the player's handlers share. */
@@ -14,7 +13,11 @@ export type PlaybackFlags = {
   /** Bumped to drop the result of an outdated `play()` request. */
   playRequestId: number
   ended: boolean
-  /** Playback was asked for, and nothing has paused or refused it since. */
+  /**
+   * Whether the media should be playing: asked for by the viewer or by
+   * autoplay, and not paused, ended or refused since. Media that is still
+   * loading starts, or stays paused, by this.
+   */
   wantsPlay: boolean
 }
 
@@ -39,10 +42,13 @@ export function usePlaybackEvents(
     syncBuffered: () => void
     playInternal: (reportBlocked?: boolean) => Promise<void>
     syncTime: () => void
+    /** A new source is loading: whatever acted on the old one is void. */
+    onSourceChange: () => void
   },
 ) {
   const { store, flags } = options
-  let resume: ResumeState | null = null
+  /** Where a reload of the same media picks up again. */
+  let resume: number | null = null
   let prevSource: SourceState | null = null
   // Set from a reload until its metadata arrives, which is where a start
   // (the position and autoplay) is applied.
@@ -72,13 +78,14 @@ export function usePlaybackEvents(
 
     const pending = resume
     resume = null
-    const target = pending
-      ? nextDuration > 0
-        ? Math.min(pending.time, nextDuration)
-        : pending.time
-      : clock.clamp(props.initialTime ?? 0)
+    const target =
+      pending !== null
+        ? nextDuration > 0
+          ? Math.min(pending, nextDuration)
+          : pending
+        : clock.clamp(props.initialTime ?? 0)
     const mediaTarget = clock.clamp(target)
-    if (pending) {
+    if (pending !== null) {
       try {
         element.currentTime = mediaTarget
       } catch {
@@ -88,12 +95,14 @@ export function usePlaybackEvents(
       element.currentTime = mediaTarget
     }
     store.set({ currentTime: target })
-    // A native autoplay attribute would also start paused quality switches.
-    if (pending?.play ?? props.autoPlay) void options.playInternal(false)
+    // A native autoplay attribute would also start paused quality switches,
+    // and media the viewer paused while it was loading.
+    if (flags.wantsPlay) void options.playInternal(false)
     options.syncBuffered()
   }
 
   const resetForSource = (isNewMedia: boolean, isElementReload: boolean) => {
+    options.onSourceChange()
     if (isElementReload) {
       flags.playRequestId += 1
       store.set({
@@ -114,14 +123,15 @@ export function usePlaybackEvents(
       store.set({ duration: 0, currentTime: 0, posterHeld: true })
       options.setPlayingState(false)
       flags.ended = false
-      flags.wantsPlay = false
+      flags.wantsPlay = Boolean(props.autoPlay)
     } else if (!awaitingMetadata) {
-      resume = { time: store.get().currentTime, play: flags.wantsPlay }
+      resume = store.get().currentTime
     }
-    // A switch that lands before the media loaded keeps the start that was
-    // pending: an earlier switch's position, or a first start with autoplay.
-    // A clip opened from its list row switches like that when the full
-    // detail names a rendition the row did not have yet.
+    // A switch that lands before the media loaded keeps the position that
+    // was pending: an earlier switch's, or the start. A clip opened from
+    // its list row switches like that when the full detail names a
+    // rendition the row did not have yet. Whether it then plays is
+    // `wantsPlay` in every case, which a reload leaves alone.
 
     if (!isElementReload) return
     awaitingMetadata = true

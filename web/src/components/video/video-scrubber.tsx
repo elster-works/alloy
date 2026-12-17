@@ -1,5 +1,5 @@
 import type { JSX } from "@solidjs/web"
-import { createMemo, Show } from "solid-js"
+import { createMemo, onSettled, Show } from "solid-js"
 
 import { t } from "@/i18n"
 import { formatMediaDurationMs } from "@/lib/media-time"
@@ -81,12 +81,22 @@ export function VideoScrubber(props: {
   }
   const onPointerUp: RailHandler<PointerEvent> = (e) => {
     if (draggingId !== e.pointerId) return
-    e.currentTarget.releasePointerCapture(e.pointerId)
+    if (e.currentTarget.hasPointerCapture(e.pointerId))
+      e.currentTarget.releasePointerCapture(e.pointerId)
     draggingId = null
-    // A cancelled pointer has no position: it ends where it last was.
+    // Only a release has a position. A cancelled pointer, or one whose
+    // capture was taken away, ends where it last was.
     if (e.type === "pointerup") dragSec = secFromClientX(e.clientX)
     props.scrub?.end(dragSec)
   }
+  // A rail that leaves the page mid-drag (the player swaps its timelines
+  // when the controls show) gets no further pointer events. End the drag
+  // here, or the player would stay paused with its clock held.
+  onSettled(() => () => {
+    if (draggingId === null) return
+    draggingId = null
+    props.scrub?.end(dragSec)
+  })
 
   const onKeyDown: RailHandler<KeyboardEvent> = (e) => {
     if (e.key === "ArrowLeft") {
@@ -118,6 +128,7 @@ export function VideoScrubber(props: {
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
+      onLostPointerCapture={onPointerUp}
       onKeyDown={onKeyDown}
       class={cn(
         "group/scrub relative w-full cursor-pointer touch-none",

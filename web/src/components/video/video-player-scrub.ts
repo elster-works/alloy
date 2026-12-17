@@ -25,7 +25,11 @@ export function createScrubSeek(options: {
   pause: () => void
   /** The player's exact seek. */
   seek: (seconds: number, keepPlaying: boolean) => void
-}): ScrubHandlers & { active: () => boolean } {
+}): ScrubHandlers & {
+  active: () => boolean
+  /** Drops a drag without seeking, for media that changed under it. */
+  cancel: () => void
+} {
   let session: {
     element: HTMLVideoElement
     resume: boolean
@@ -42,8 +46,11 @@ export function createScrubSeek(options: {
     }
   }
 
+  // A seek can land before its `seeked` event is dispatched, and a move in
+  // between starts the next seek directly. The event then finds a seek in
+  // flight and leaves the queue to that seek's own event.
   const onSeeked = () => {
-    if (!session || session.queued === null) return
+    if (!session || session.queued === null || session.element.seeking) return
     const target = session.queued
     session.queued = null
     seekTo(session.element, target)
@@ -56,6 +63,7 @@ export function createScrubSeek(options: {
 
   return {
     active: () => session !== null,
+    cancel: stop,
     start: (seconds) => {
       stop()
       const element = options.video()
@@ -76,6 +84,8 @@ export function createScrubSeek(options: {
       if (session.element.seeking) {
         session.queued = target
       } else {
+        // This target is newer than anything still queued.
+        session.queued = null
         seekTo(session.element, target)
       }
     },
