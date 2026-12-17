@@ -28,16 +28,19 @@ const viewFlushTimeout = 10 * time.Second
 // The deltas are relative (view_count + n), so several server processes on
 // one database each flush their own counts and the sums still add up.
 //
-// A view is never counted twice, but two things can lose its count, because
-// the clip_view row then exists without it and a repeat no longer counts:
-// a crash loses up to one interval of counts, and a view whose insert
-// commits while the answer is lost (the database connection breaks, or the
-// request is cancelled, before the server reads it) never reaches the batch.
+// The count is best effort. Two things lose a view's count, because the
+// clip_view row then exists without it and a repeat no longer counts: a
+// process that dies loses the counts it has not written (one interval's, or
+// more while flushes were failing), and a view whose insert commits while
+// the answer is lost (the database connection breaks, or the request is
+// cancelled, before the server reads it) never reaches the batch.
 //
-// A failed flush puts its batch back for the next tick. The map holds at
-// most one entry per clip (an entry needs a committed clip_view row, which
-// needs the clip), and while the database is down no view commits, so an
-// outage cannot grow it past the number of clips.
+// A failed flush puts its batch back for the next tick. One thing can
+// therefore count views twice: a flush that Postgres commits while the
+// connection breaks before the server reads the answer is written again.
+// The map holds at most one entry per clip (an entry needs a committed
+// clip_view row, which needs the clip), and while the database is down no
+// view commits, so an outage cannot grow it past the number of clips.
 //
 // Readers of view_count (the getClip ETag, the top and views sorts and
 // their keyset cursors) see it lag by up to one interval. None of them

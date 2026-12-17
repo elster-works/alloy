@@ -434,6 +434,9 @@ func TestSearchReacquireFailure(t *testing.T) {
 	})
 	t.Cleanup(gameService.Close)
 	svc := New(flaky, gameService, logx.Discard())
+	// The usual budget could run out on a slow machine before the search
+	// has done its own statements, and it would then never wait.
+	svc.steamGridDBBudget = time.Minute
 
 	_, err := svc.Search(ctx, SearchOptions{
 		Query: "alpha", Media: clips.MediaVideo, Limit: 8,

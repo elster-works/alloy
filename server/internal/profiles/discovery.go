@@ -659,7 +659,7 @@ func (s *Service) searchSteamGridDB(ctx context.Context, q string) <-chan []game
 		return out
 	}
 	go func() {
-		upstreamCtx, cancel := context.WithTimeout(ctx, steamGridDBSearchBudget)
+		upstreamCtx, cancel := context.WithTimeout(ctx, s.steamGridDBBudget)
 		defer cancel()
 		results, err := s.games.SearchSteamGridDB(upstreamCtx, q)
 		if err != nil && ctx.Err() == nil && upstreamCtx.Err() == nil {

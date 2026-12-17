@@ -13,6 +13,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/zekurio/alloy/server/internal/auth"
 	"github.com/zekurio/alloy/server/internal/clips"
@@ -30,6 +31,8 @@ type Service struct {
 	clips *clips.Store
 	games *games.Service
 	log   *slog.Logger
+	// steamGridDBBudget is steamGridDBSearchBudget; a test may raise it.
+	steamGridDBBudget time.Duration
 }
 
 // New uses the same database for profile queries and their clip listings.
@@ -37,7 +40,10 @@ func New(pool db.Querier, catalog *games.Service, log *slog.Logger) *Service {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Service{pool: pool, clips: clips.NewStore(pool), games: catalog, log: log.With("scope", "profiles")}
+	return &Service{
+		pool: pool, clips: clips.NewStore(pool), games: catalog, log: log.With("scope", "profiles"),
+		steamGridDBBudget: steamGridDBSearchBudget,
+	}
 }
 
 // Counts is the ProfileCounts schema: ready clips split by kind, and the
