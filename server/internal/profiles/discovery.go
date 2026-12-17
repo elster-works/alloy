@@ -1,6 +1,7 @@
 package profiles
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -86,49 +87,62 @@ type FeedChip struct {
 // for the chip row above the "All" feed: by how many distinct clips of the
 // game the viewer has viewed, then clip count, then name. The viewer's own
 // clips count, as they do in the "All" feed, so a game only the viewer has
-// posted in still gets a chip. Signed out (viewerID ""), the view history
-// is not read at all. One statement.
+// posted in still gets a chip.
+//
+// Clip counts and their order come from games.ClipCounts, which does not
+// depend on the viewer. Per request there is one statement: the chip rows
+// of the leading games by count, and, signed in, the viewer's view counts
+// per game with the rows of every game viewed. A chip ranks by views first,
+// so the page is always among those. Signed out (viewerID ""), the view
+// history is not read at all.
 func (s *Service) FeedChips(ctx context.Context, media, viewerID string, limit int) ([]FeedChip, error) {
-	// Count per game_id using CountedClipConditions so Postgres can use an
-	// Index-Only Scan on clip_listed_game_idx instead of joining "user" and
-	// clip_view across every listed clip row.
-	listed := games.CountedClipConditions(media)
-	countsCTE := `select c.game_id, count(*)::int as clip_count
-		from clip c
-		where c.game_id is not null and ` + listed + `
-		group by c.game_id`
-	args := []any{limit}
-	query := `select g.id, g.steamgriddb_id, g.slug, g.name, g.icon_url, g.logo_url,
-			0 as interaction, k.clip_count
-		from (` + countsCTE + `) k
-		join game g on g.id = k.game_id
-		order by k.clip_count desc, g.name, g.id
-		limit $1`
+	counts, err := s.games.ClipCounts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	top := counts.Ranked(media, 0, limit)
+	query := `select g.id, g.steamgriddb_id, g.slug, g.name, g.icon_url, g.logo_url, 0
+		from game g where g.id = any($1::uuid[])`
+	args := []any{top}
 	if viewerID != "" {
 		args = append(args, viewerID)
-		query = `with counts as (` + countsCTE + `),
-			interactions as (
+		query = `with interactions as (
 				select c.game_id, count(distinct v.clip_id)::int as interaction
 				from clip_view v
 				join clip c on c.id = v.clip_id
 				where v.user_id = $2::uuid
-				  and c.game_id is not null and ` + listed + `
+				  and c.game_id is not null and ` + games.CountedClipConditions(media) + `
 				group by c.game_id
 			)
 			select g.id, g.steamgriddb_id, g.slug, g.name, g.icon_url, g.logo_url,
-				coalesce(i.interaction, 0)::int as interaction, k.clip_count
-			from counts k
-			join game g on g.id = k.game_id
-			left join interactions i on i.game_id = k.game_id
-			order by interaction desc, k.clip_count desc, g.name, g.id
-			limit $1`
+				coalesce(i.interaction, 0)::int
+			from game g
+			left join interactions i on i.game_id = g.id
+			where g.id = any($1::uuid[]) or i.game_id is not null`
 	}
-	chips, err := db.Collect(ctx, s.pool, db.Scan(func(c *FeedChip) []any {
-		return []any{&c.ID, &c.SteamGridDBID, &c.Slug, &c.Name, &c.IconURL, &c.LogoURL, &c.Interaction, &c.ClipCount}
-	}),
-		query, args...)
+	type ranked struct {
+		FeedChip
+		rank int
+	}
+	var rows []ranked
+	var c FeedChip
+	err = db.ForEach(ctx, s.pool, []any{&c.ID, &c.SteamGridDBID, &c.Slug, &c.Name, &c.IconURL, &c.LogoURL, &c.Interaction}, func() {
+		// A game viewed but without clips in the counts is no chip, as it
+		// would not be in a statement counting now either.
+		if rank := counts.Rank(c.ID, media); rank >= 0 {
+			c.ClipCount = counts.Game(c.ID, media)
+			rows = append(rows, ranked{c, rank})
+		}
+	}, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list feed chips: %w", err)
+	}
+	slices.SortFunc(rows, func(a, b ranked) int {
+		return cmp.Or(cmp.Compare(b.Interaction, a.Interaction), cmp.Compare(a.rank, b.rank))
+	})
+	chips := make([]FeedChip, 0, min(limit, len(rows)))
+	for _, row := range rows[:min(limit, len(rows))] {
+		chips = append(chips, row.FeedChip)
 	}
 	return chips, nil
 }

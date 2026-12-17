@@ -4660,6 +4660,8 @@ paths:
         signed-in viewer has a qualified view on, always 0 when signed out),
         then `clipCount` desc, then game `name` asc. Viewer-dependent; never
         pages.
+
+        `clipCount`, and the order it sets, may be up to about 30 seconds old.
       security:
         - {}
         - sessionCookie: []
@@ -4897,6 +4899,8 @@ paths:
         sequence (uncategorised entry at position 0 when present, then the
         ordered games). `nextCursor` is `null` once the sequence is
         exhausted. Not viewer-dependent.
+
+        `clipCount`, and the order it sets, may be up to about 30 seconds old.
       security:
         - {}
         - sessionCookie: []
@@ -5212,6 +5216,8 @@ paths:
         a due 7-day metadata refresh of a SteamGridDB row is started in the
         background. A game with zero clips is still returned. Not
         viewer-dependent.
+
+        `clipCount` may be up to about 30 seconds old.
       security:
         - {}
         - sessionCookie: []

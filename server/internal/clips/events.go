@@ -75,6 +75,17 @@ type Hub struct {
 	// total counts open subscriptions, so publishers skip database reads
 	// while nobody listens.
 	total atomic.Int64
+
+	// OnChange, when set, runs on every upsert or remove, subscribers or
+	// not: every clip write publishes one after it commits. Set it before
+	// the hub is used.
+	OnChange func()
+}
+
+func (h *Hub) changed() {
+	if h.OnChange != nil {
+		h.OnChange()
+	}
 }
 
 type hubShard struct {
@@ -197,6 +208,7 @@ func (h *Hub) PublishProgress(authorID, clipID string, encodeProgress int) {
 
 // PublishRemove says the clip left authorID's queue.
 func (h *Hub) PublishRemove(authorID, clipID string) {
+	h.changed()
 	h.publish(authorID, QueueRemove{ID: clipID})
 }
 
@@ -204,6 +216,7 @@ func (h *Hub) PublishRemove(authorID, clipID string) {
 // authorID's streams. When the queue no longer shows it (deleted, or
 // dismissed and idle) the upsert becomes a remove.
 func (h *Hub) PublishUpsert(ctx context.Context, authorID, clipID string) {
+	h.changed()
 	if !h.hasSubscribers(authorID) {
 		return
 	}
@@ -222,6 +235,7 @@ func (h *Hub) PublishUpsert(ctx context.Context, authorID, clipID string) {
 // PublishUpsertByID is PublishUpsert for a caller that does not know the
 // author. A clip that no longer exists publishes nothing.
 func (h *Hub) PublishUpsertByID(ctx context.Context, clipID string) {
+	h.changed()
 	if h.total.Load() == 0 {
 		return
 	}

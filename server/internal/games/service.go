@@ -71,6 +71,9 @@ type Service struct {
 	// and one insert.
 	loads flight[int32, *Ref]
 
+	// counts is the shared listed-clip aggregate (ClipCounts).
+	counts countsCache
+
 	background context.Context
 	stop       context.CancelFunc
 	refreshMu  sync.Mutex
@@ -114,6 +117,7 @@ func (s *Service) Close() {
 	s.refreshMu.Unlock()
 	s.refreshWG.Wait()
 	s.loads.running.Wait()
+	s.counts.builds.running.Wait()
 }
 
 // cachedRow is a game row with its refresh bookkeeping.
@@ -412,6 +416,7 @@ func (s *Service) refresh(ctx context.Context, gameID string, steamgriddbID int3
 	if snap == nil {
 		return s.recordRefreshFailure(ctx, gameID, previous.refreshFailures, "SteamGridDB no longer lists this game")
 	}
+	defer s.InvalidateClipCounts()
 	return WithAvailableSlug(ctx, s.pool, snap.detail.Name,
 		SlugExclude{GameID: gameID, SteamGridDBID: &snap.detail.ID},
 		func(slug string) error {

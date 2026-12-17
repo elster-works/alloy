@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/zekurio/alloy/server/internal/clips"
 	"github.com/zekurio/alloy/server/internal/games"
@@ -80,6 +81,7 @@ func wordsFrom(r *rand.Rand, corpus []string, words int) string {
 }
 
 type searchFixture struct {
+	pool *pgxpool.Pool
 	svc  *Service
 	text []string // every generated string, for substring queries
 }
@@ -234,6 +236,7 @@ func newSearchFixture(t *testing.T, seed uint64) *searchFixture {
 	gameService := games.New(games.Options{Pool: pool, Logger: logx.Discard()})
 	t.Cleanup(gameService.Close)
 	f.svc = New(pool, gameService, logx.Discard())
+	f.pool = pool
 	return f
 }
 
@@ -309,4 +312,88 @@ func clipIDs(cs []clips.Clip) []string {
 		ids[i] = c.ID
 	}
 	return ids
+}
+
+// legacyFeedChips is the chip statement that counted clips per request,
+// kept as the reference FeedChips must equal.
+func legacyFeedChips(ctx context.Context, s *Service, media, viewerID string, limit int) ([]FeedChip, error) {
+	listed := games.CountedClipConditions(media)
+	countsCTE := `select c.game_id, count(*)::int as clip_count
+		from clip c
+		where c.game_id is not null and ` + listed + `
+		group by c.game_id`
+	args := []any{limit}
+	query := `select g.id, g.steamgriddb_id, g.slug, g.name, g.icon_url, g.logo_url,
+			0 as interaction, k.clip_count
+		from (` + countsCTE + `) k
+		join game g on g.id = k.game_id
+		order by k.clip_count desc, g.name, g.id
+		limit $1`
+	if viewerID != "" {
+		args = append(args, viewerID)
+		query = `with counts as (` + countsCTE + `),
+			interactions as (
+				select c.game_id, count(distinct v.clip_id)::int as interaction
+				from clip_view v
+				join clip c on c.id = v.clip_id
+				where v.user_id = $2::uuid
+				  and c.game_id is not null and ` + listed + `
+				group by c.game_id
+			)
+			select g.id, g.steamgriddb_id, g.slug, g.name, g.icon_url, g.logo_url,
+				coalesce(i.interaction, 0)::int as interaction, k.clip_count
+			from counts k
+			join game g on g.id = k.game_id
+			left join interactions i on i.game_id = k.game_id
+			order by interaction desc, k.clip_count desc, g.name, g.id
+			limit $1`
+	}
+	rows, err := s.pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (FeedChip, error) {
+		var c FeedChip
+		err := row.Scan(&c.ID, &c.SteamGridDBID, &c.Slug, &c.Name, &c.IconURL, &c.LogoURL, &c.Interaction, &c.ClipCount)
+		return c, err
+	})
+}
+
+// TestFeedChipsMatchLegacy compares the chips built on the shared counts
+// with the statement that counted per request, signed out and for viewers
+// with random view histories, at several page sizes.
+func TestFeedChipsMatchLegacy(t *testing.T) {
+	ctx := context.Background()
+	f := newSearchFixture(t, 9)
+	r := rand.New(rand.NewPCG(4, 2))
+	ids := func(sql string) []string {
+		rows, err := f.pool.Query(ctx, sql)
+		testutil.NoError(t, err)
+		out, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		testutil.NoError(t, err)
+		return out
+	}
+	viewers := ids(`select id::text from "user" order by username limit 6`)
+	clipIDs := ids(`select id::text from clip order by id`)
+	for i, viewer := range viewers {
+		// The first viewer has seen nothing.
+		for range i * 40 {
+			testutil.Exec(t, f.pool,
+				`insert into clip_view (clip_id, viewer_key, user_id) values ($1, $2, $3) on conflict do nothing`,
+				clipIDs[r.IntN(len(clipIDs))], fmt.Sprintf("u:%s", viewer), viewer)
+		}
+	}
+	for _, media := range []string{games.MediaVideo, games.MediaImage, games.MediaAll} {
+		for _, viewer := range append([]string{""}, viewers...) {
+			for _, limit := range []int{1, 3, 8, 40} {
+				want, err := legacyFeedChips(ctx, f.svc, media, viewer, limit)
+				testutil.NoError(t, err)
+				got, err := f.svc.FeedChips(ctx, media, viewer, limit)
+				testutil.NoError(t, err)
+				if !reflect.DeepEqual(got, want) {
+					t.Errorf("FeedChips(%s, %q, %d) = %+v, want %+v", media, viewer, limit, got, want)
+				}
+			}
+		}
+	}
 }

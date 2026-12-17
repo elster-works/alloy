@@ -161,6 +161,7 @@ func (a *App) build(ctx context.Context) error {
 		Storage: a.Storage,
 		Logger:  a.scoped("games"),
 	})
+	a.Hub.OnChange = a.Games.InvalidateClipCounts
 
 	a.Webhooks = webhooks.New(webhooks.Options{
 		Pool:            pool,
