@@ -5,54 +5,10 @@ import { t } from "@/i18n"
 import { userProfileHref } from "@/lib/app-paths"
 import { useSignOut } from "@/lib/auth-flow"
 import { useOpenSettings } from "@/lib/use-open-settings"
-import {
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-} from "@/ui/components/dropdown-menu"
 import { LogOutIcon, SettingsIcon, UserIcon } from "@/ui/icons"
 import { cn } from "@/ui/lib/utils"
 
-export function AccountMenuItems(props: { handle: string | null }) {
-  const openSettings = useOpenSettings()
-  const onSignOut = useSignOut()
-
-  return (
-    <>
-      <Show when={props.handle}>
-        {(handle) => (
-          <DropdownMenuItem
-            render={(itemProps) => (
-              <a {...itemProps} href={userProfileHref(handle())} />
-            )}
-          >
-            <UserIcon />
-            {t("Profile")}
-          </DropdownMenuItem>
-        )}
-      </Show>
-      <DropdownMenuItem onSelect={() => openSettings()}>
-        <SettingsIcon />
-        {t("Settings")}
-      </DropdownMenuItem>
-      <DropdownMenuSeparator />
-      <div class="px-3 py-2">
-        <StorageQuota compact />
-      </div>
-      <DropdownMenuSeparator />
-      <DropdownMenuItem
-        variant="destructive"
-        onSelect={() => {
-          void onSignOut()
-        }}
-      >
-        <LogOutIcon />
-        {t("Sign out")}
-      </DropdownMenuItem>
-    </>
-  )
-}
-
-/** The phone's account sheet: the same entries as full-width touch rows. */
+/** The phone's account sheet: profile, settings, storage and sign-out. */
 export function AccountSheetItems(props: {
   handle: string | null
   onClose: () => void

@@ -30,6 +30,7 @@ import { searchSettingsCategories } from "@/components/routes/settings/settings-
 import { SettingsSectionNav } from "@/components/routes/settings/settings-section-nav"
 import { SettingsSectionsProvider } from "@/components/routes/settings/settings-sections-context"
 import { t } from "@/i18n"
+import { useSignOut } from "@/lib/auth-flow"
 import { errorMessage } from "@/lib/error-message"
 import { currentUser } from "@/lib/session"
 import { userChipData } from "@/lib/user-display"
@@ -55,6 +56,7 @@ import { useIsMobile } from "@/ui/hooks/use-mobile"
 import {
   ArrowLeftIcon,
   ChevronDownIcon,
+  LogOutIcon,
   SearchIcon,
   SearchXIcon,
   XIcon,
@@ -342,6 +344,17 @@ function SettingsOverview(props: {
         <Show when={search.empty()}>
           <EmptySearch />
         </Show>
+        <List>
+          <li>
+            <SettingsSignOutButton
+              class={cn(
+                "text-md text-danger flex min-h-12 w-full items-center gap-3 px-3.5 py-2 text-left font-medium outline-none",
+                "hover:bg-danger-soft focus-visible:ring-ring transition-colors focus-visible:ring-2 focus-visible:ring-inset",
+                "disabled:opacity-60",
+              )}
+            />
+          </li>
+        </List>
         <SettingsBuildInfo class="px-1" />
       </div>
     </div>
@@ -367,6 +380,37 @@ function SettingsProfile(props: { hint: string | null }) {
         </span>
       </span>
     </>
+  )
+}
+
+/**
+ * Ends the session from the settings menu. Unsaved changes hold it back the
+ * way they hold back closing: signing out first would leave the dialog open
+ * on a session that is already gone, with the redirect blocked.
+ */
+function SettingsSignOutButton(props: { class: string }) {
+  const save = useSettingsSave()
+  const signOut = useSignOut()
+  const [pending, setPending] = createSignal(false)
+
+  return (
+    <button
+      type="button"
+      disabled={pending()}
+      class={props.class}
+      onClick={async () => {
+        if (pending() || !save.canLeave()) return
+        setPending(true)
+        try {
+          await signOut()
+        } finally {
+          setPending(false)
+        }
+      }}
+    >
+      <LogOutIcon class="size-4.5 shrink-0" />
+      {t("Sign out")}
+    </button>
   )
 }
 
@@ -420,8 +464,8 @@ function SettingsSectionView(props: {
 
   return (
     <SettingsSectionsProvider>
-      {/* The build line sits under the scrolling menu, so a long menu can't
-          push it out of view. */}
+      {/* Sign-out and the build line sit under the scrolling menu, so a long
+          menu can't push them out of view. */}
       <div class="border-border bg-surface hidden min-h-0 w-60 shrink-0 flex-col border-r md:flex lg:w-72">
         <div class="flex shrink-0 items-center px-4 py-6">
           <SettingsSearchField
@@ -495,7 +539,15 @@ function SettingsSectionView(props: {
             <EmptySearch />
           </Show>
         </ScrollArea>
-        <SettingsBuildInfo class="text-foreground-faint shrink-0 px-6 py-4" />
+        <div class="flex shrink-0 flex-col gap-3 px-3 pt-2 pb-4">
+          <SettingsSignOutButton
+            class={cn(
+              navButtonClass,
+              "text-danger hover:bg-danger-soft hover:text-danger disabled:opacity-60",
+            )}
+          />
+          <SettingsBuildInfo class="text-foreground-faint px-3" />
+        </div>
       </div>
 
       {/* On a phone a section replaces the menu, so it pushes in over it. */}

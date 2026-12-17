@@ -18,7 +18,6 @@ function AppShell(props: ComponentProps<"div">) {
         // Desktop gutters match the header's right edge, so the grid, the
         // toolbar, and the header controls end on one line.
         "[--app-content-padding:0.75rem] md:[--app-content-padding:1.5rem] xl:[--app-content-padding:2rem]",
-        "[--app-popover-anchor-inset:calc(var(--app-content-padding)+5px)]",
         // Mobile: single column; navigation lives in a fixed bottom nav.
         "[grid-template-columns:1fr]",
         "[grid-template-rows:var(--header-h)_1fr]",
@@ -48,11 +47,6 @@ function AppShell(props: ComponentProps<"div">) {
         {t("Skip to content")}
       </a>
       {props.children}
-      <span
-        aria-hidden="true"
-        data-slot="app-top-right-anchor"
-        class="pointer-events-none fixed top-[calc(var(--header-h)+var(--app-content-padding))] right-[var(--app-popover-anchor-inset)] size-0"
-      />
     </div>
   )
 }

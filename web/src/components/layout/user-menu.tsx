@@ -2,33 +2,22 @@ import { useLocation } from "@solidjs/router"
 import { createMemo, lazy, Loading, Show } from "solid-js"
 
 import { t } from "@/i18n"
+import { userProfileHref } from "@/lib/app-paths"
 import { currentUser } from "@/lib/session"
 import { useOpenSettings } from "@/lib/use-open-settings"
 import { userChipData } from "@/lib/user-display"
 import { TintedAvatar } from "@/ui/components/avatar"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/ui/components/dropdown-menu"
 import { useIsMobile } from "@/ui/hooks/use-mobile"
-import { ChevronDownIcon, LogInIcon, SettingsIcon } from "@/ui/icons"
+import { LogInIcon, SettingsIcon } from "@/ui/icons"
 import { buttonVariants } from "@/ui/lib/button-variants"
 import { cn } from "@/ui/lib/utils"
 
-import { AccountMenuItems } from "./account-menu"
-
 const MobileUserDrawer = lazy(() => import("./mobile-user-drawer"))
-
-/** The shell's fixed point under the header's right end (see `AppShell`). */
-const topRightAppCornerAnchor = () =>
-  document.querySelector<HTMLElement>('[data-slot="app-top-right-anchor"]')
 
 /**
  * The signed-in user's labels. The chip name already resolves display name →
- * handle, so the menu header shows a single label and adds the @handle only
- * when it differs.
+ * handle, so the account row and sheet show a single label and add the
+ * @handle only when it differs.
  */
 function useAccountLabels() {
   return createMemo(() => {
@@ -45,8 +34,9 @@ function useAccountLabels() {
 }
 
 /**
- * Header account entry point. Signed-out sessions render a sign-in link in the
- * same slot.
+ * The phone header's account entry point: the avatar opens a bottom sheet
+ * within thumb reach. Wide layouts keep the account row at the foot of the
+ * sidebar instead. Signed-out sessions render a sign-in link in the same slot.
  */
 export function UserMenu(props: { class?: string }) {
   const account = useAccountLabels()
@@ -65,92 +55,42 @@ export function UserMenu(props: { class?: string }) {
         </a>
       }
     >
-      {(labels) => {
-        const triggerClass = () =>
-          cn(
-            "flex h-9 max-w-48 shrink-0 items-center gap-2 rounded-full py-0.5 pr-2 pl-0.5 max-md:size-9 max-md:p-0",
-            "hover:brightness-110",
-            "transition-[filter] duration-[var(--duration-fast)] ease-[var(--ease-out)]",
-            "focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
-            props.class,
-          )
-        const triggerLabel = () =>
-          t("Open account menu for {name}", { name: labels().chip.name })
-        const triggerContent = () => (
-          <>
-            <TintedAvatar
-              avatar={labels().chip.avatar}
-              size="nav"
-              class="shrink-0"
+      {(labels) => (
+        <Show when={isMobile()}>
+          <Loading fallback={null}>
+            <MobileUserDrawer
+              chip={labels().chip}
+              handle={labels().handle}
+              secondaryLabel={labels().secondaryLabel}
+              triggerLabel={t("Open account menu for {name}", {
+                name: labels().chip.name,
+              })}
+              triggerClass={cn(
+                "flex size-9 shrink-0 items-center rounded-full",
+                "hover:brightness-110",
+                "transition-[filter] duration-[var(--duration-fast)] ease-[var(--ease-out)]",
+                "focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
+                props.class,
+              )}
+              triggerContent={
+                <TintedAvatar
+                  avatar={labels().chip.avatar}
+                  size="nav"
+                  class="shrink-0"
+                />
+              }
             />
-            <span class="min-w-0 truncate text-sm font-medium max-md:hidden">
-              {labels().chip.name}
-            </span>
-            <ChevronDownIcon
-              aria-hidden="true"
-              class="text-foreground-faint size-4 shrink-0 max-md:hidden"
-            />
-          </>
-        )
-
-        return (
-          <Show
-            when={isMobile()}
-            fallback={
-              <DropdownMenu>
-                <DropdownMenuTrigger
-                  aria-label={triggerLabel()}
-                  class={triggerClass()}
-                >
-                  {triggerContent()}
-                </DropdownMenuTrigger>
-                <DropdownMenuContent
-                  anchor={topRightAppCornerAnchor}
-                  align="end"
-                  side="bottom"
-                  sideOffset={0}
-                  class="text-foreground min-w-[220px]"
-                >
-                  <div class="flex flex-col gap-0.5 px-3 py-2">
-                    <span class="text-foreground truncate text-sm font-semibold">
-                      {labels().chip.name}
-                    </span>
-                    <Show when={labels().secondaryLabel}>
-                      {(secondary) => (
-                        <span class="text-foreground-faint truncate text-xs">
-                          @{secondary()}
-                        </span>
-                      )}
-                    </Show>
-                  </div>
-                  <DropdownMenuSeparator />
-                  <AccountMenuItems handle={labels().handle} />
-                </DropdownMenuContent>
-              </DropdownMenu>
-            }
-          >
-            {/* A bottom sheet within thumb reach, like the clip actions sheet,
-                rather than a small menu pinned to the top corner. */}
-            <Loading fallback={null}>
-              <MobileUserDrawer
-                chip={labels().chip}
-                handle={labels().handle}
-                secondaryLabel={labels().secondaryLabel}
-                triggerLabel={triggerLabel()}
-                triggerClass={triggerClass()}
-                triggerContent={triggerContent()}
-              />
-            </Loading>
-          </Show>
-        )
-      }}
+          </Loading>
+        </Show>
+      )}
     </Show>
   )
 }
 
 /**
  * The sidebar's account row: avatar, name and handle at the foot of the
- * navigation, with the account menu opening upwards from it.
+ * navigation. The row opens your profile and the gear beside it opens
+ * settings, which also holds sign-out.
  */
 export function SidebarUserMenu() {
   const account = useAccountLabels()
@@ -171,14 +111,11 @@ export function SidebarUserMenu() {
       }
     >
       {(labels) => {
-        // The account row stands in for a profile link, so it lights up like
-        // a nav row while you are on your own profile.
+        const href = () => userProfileHref(labels().handle)
+        // The row lights up like a nav row anywhere on your own profile.
         const onOwnProfile = () => {
-          const handle = labels().handle
           const pathname = location.pathname
-          return (
-            pathname === `/u/${handle}` || pathname.startsWith(`/u/${handle}/`)
-          )
+          return pathname === href() || pathname.startsWith(`${href()}/`)
         }
 
         return (
@@ -188,52 +125,39 @@ export function SidebarUserMenu() {
             data-active={onOwnProfile() ? "" : undefined}
             class="data-active:bg-surface-raised flex items-center gap-1 rounded-lg"
           >
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                aria-label={t("Open account menu for {name}", {
-                  name: labels().chip.name,
-                })}
+            <a
+              href={href()}
+              aria-current={onOwnProfile() ? "page" : undefined}
+              class={cn(
+                "flex h-12 min-w-0 flex-1 items-center gap-3 rounded-lg px-2 text-left",
+                "hover:bg-surface-raised",
+                "transition-colors duration-[var(--duration-fast)] ease-[var(--ease-out)]",
+                "focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
+              )}
+            >
+              <TintedAvatar
+                avatar={labels().chip.avatar}
+                size="nav"
+                // An accent ring stands in for the nav rows' accent glyph.
                 class={cn(
-                  "flex h-12 min-w-0 flex-1 items-center gap-3 rounded-lg px-2 text-left",
-                  "hover:bg-surface-raised data-open:bg-surface-raised",
-                  "transition-colors duration-[var(--duration-fast)] ease-[var(--ease-out)]",
-                  "focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
+                  "shrink-0",
+                  onOwnProfile() &&
+                    "ring-accent ring-offset-surface-raised ring-2 ring-offset-2",
                 )}
-              >
-                <TintedAvatar
-                  avatar={labels().chip.avatar}
-                  size="nav"
-                  // An accent ring stands in for the nav rows' accent glyph.
-                  class={cn(
-                    "shrink-0",
-                    onOwnProfile() &&
-                      "ring-accent ring-offset-surface-raised ring-2 ring-offset-2",
-                  )}
-                />
-                <span class="flex min-w-0 flex-1 flex-col">
-                  <span class="text-foreground truncate text-sm leading-5 font-semibold">
-                    {labels().chip.name}
-                  </span>
-                  <Show when={labels().secondaryLabel}>
-                    {(secondary) => (
-                      <span class="text-foreground-faint truncate text-xs leading-4">
-                        @{secondary()}
-                      </span>
-                    )}
-                  </Show>
+              />
+              <span class="flex min-w-0 flex-1 flex-col">
+                <span class="text-foreground truncate text-sm leading-5 font-semibold">
+                  {labels().chip.name}
                 </span>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                side="top"
-                align="start"
-                sideOffset={8}
-                class="text-foreground w-(--anchor-width) min-w-[200px]"
-              >
-                <AccountMenuItems handle={labels().handle} />
-              </DropdownMenuContent>
-            </DropdownMenu>
-            {/* Settings gets its own door, so nobody has to guess it lives in
-                the account menu. */}
+                <Show when={labels().secondaryLabel}>
+                  {(secondary) => (
+                    <span class="text-foreground-faint truncate text-xs leading-4">
+                      @{secondary()}
+                    </span>
+                  )}
+                </Show>
+              </span>
+            </a>
             <button
               type="button"
               aria-label={t("Settings")}
