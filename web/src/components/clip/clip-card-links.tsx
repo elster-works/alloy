@@ -13,12 +13,7 @@ export function useClipCardGameLink(
 
     return function renderClipCardGameLink(props) {
       return (
-        <a
-          href={href}
-          class={props.class}
-          onClick={(event) => props.onClick(event)}
-          aria-label={props.ariaLabel}
-        >
+        <a href={href} class={props.class} aria-label={props.ariaLabel}>
           {props.children}
         </a>
       )

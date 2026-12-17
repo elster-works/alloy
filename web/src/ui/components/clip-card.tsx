@@ -81,13 +81,14 @@ type ClipCardLabelLinkProps = {
   href?: string
   class: string
   children: JSX.Element
-  onClick: (event: MouseEvent) => void
   ariaLabel?: string
 }
 
 /**
  * Renders an author or game label as a link. Plain `<a href>` already goes
  * through the router, so this is only for links that need more than that.
+ * The link must let its click bubble: the router navigates in place from a
+ * document-level listener, and a stopped click becomes a full page load.
  */
 type ClipCardLabelLinkRenderer = (props: ClipCardLabelLinkProps) => JSX.Element
 
@@ -282,10 +283,6 @@ function MetaSeparator(props: { class?: string }) {
   )
 }
 
-function stopLabelLinkPropagation(event: MouseEvent) {
-  event.stopPropagation()
-}
-
 /**
  * Renders a label through the caller's link renderer, a plain anchor, or
  * `fallback` when the label has no destination.
@@ -304,12 +301,7 @@ function LabelLink(props: {
       fallback={
         <Show when={props.href} fallback={props.fallback}>
           {(href) => (
-            <a
-              href={href()}
-              aria-label={props.ariaLabel}
-              onClick={stopLabelLinkPropagation}
-              class={props.class}
-            >
+            <a href={href()} aria-label={props.ariaLabel} class={props.class}>
               {props.children}
             </a>
           )}
@@ -331,7 +323,6 @@ function LabelLink(props: {
             get children() {
               return props.children
             },
-            onClick: stopLabelLinkPropagation,
           })}
         </>
       )}
