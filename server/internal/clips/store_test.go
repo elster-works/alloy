@@ -483,6 +483,32 @@ func TestTagFilter(t *testing.T) {
 	}
 }
 
+func TestInGame(t *testing.T) {
+	pool := testutil.DB(t)
+	ctx := t.Context()
+	store := NewStore(pool)
+	author := testutil.CreateUser(t, pool, testutil.UserOptions{})
+	game := insertGame(t, pool, "Alpha", "alpha")
+	testutil.Exec(t, pool, `insert into game (steamgriddb_id, source, name, slug) values (4243, 'steamgriddb', 'Empty', 'empty')`)
+	inGame := insertClip(t, pool, seedClip{Author: author.ID, Title: "in", GameID: &game})
+	insertClip(t, pool, seedClip{Author: author.ID, Title: "none"})
+
+	for slug, want := range map[string][]string{"alpha": {inGame}, "empty": nil, "missing": nil} {
+		var w Where
+		PublicListing(&w, MediaVideo)
+		InGame(&w, slug)
+		got, err := store.List(ctx, &Query{Where: w, OrderBy: SortRecent.OrderBy()})
+		testutil.NoError(t, err)
+		ids := make([]string, len(got))
+		for i, c := range got {
+			ids[i] = c.ID
+		}
+		if !slices.Equal(ids, want) {
+			t.Errorf("game %q listed %v, want %v", slug, ids, want)
+		}
+	}
+}
+
 // TestKeysetPagingMatchesUnpaged pages every order through clips that tie
 // on each sort column (publish time, listing time, view count) and checks
 // the pages concatenate to the unpaged order, so the cursor's index bound

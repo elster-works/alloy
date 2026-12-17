@@ -40,6 +40,15 @@ func PublicListing(w *Where, media string) {
 	w.And("u.disabled_at is null")
 }
 
+// InGame restricts a listing to clips of the game with this slug. It
+// compares c.game_id with the slug's id rather than filtering the joined
+// g.slug, so the planner can use the listing indexes that lead with
+// game_id. An unknown slug yields null, which matches no clip, and clips
+// without a game never match.
+func InGame(w *Where, slug string) {
+	w.And("c.game_id = (select gg.id from game gg where gg.slug = " + w.Arg(slug) + ")")
+}
+
 // LoginBackdrop is the thumbnail reference shown on the sign-in page.
 type LoginBackdrop struct {
 	ID           string `json:"id"`

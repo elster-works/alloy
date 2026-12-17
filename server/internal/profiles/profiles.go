@@ -316,7 +316,7 @@ func (s *Service) ListUserClips(ctx context.Context, username string, viewer *au
 	w.And("u.disabled_at is null")
 	clips.MediaKind(&w, opts.Media)
 	if opts.Game != "" {
-		w.And("g.slug = " + w.Arg(opts.Game))
+		clips.InGame(&w, opts.Game)
 	}
 
 	page, err := s.clips.ListProfilePage(ctx, w, opts.Sort, opts.Cursor, opts.Limit)
