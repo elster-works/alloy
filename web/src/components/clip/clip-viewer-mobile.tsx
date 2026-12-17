@@ -10,9 +10,12 @@ import {
 } from "@/lib/browser-storage"
 import { clipGameLabel } from "@/lib/clip-format"
 import { reannounceClip, type ClipRow } from "@/lib/clip-queries"
-import { clipThumbnail, clipThumbnailSrcSet } from "@/lib/clip-urls"
+import {
+  CLIP_GRID_THUMBNAIL_SIZES,
+  clipThumbnail,
+  clipThumbnailSrcSet,
+} from "@/lib/clip-urls"
 import { exitFullscreenBestEffort } from "@/lib/fullscreen"
-import { CLIP_CARD_THUMBNAIL_SIZES } from "@/ui/components/clip-card"
 import { DialogClose, DialogViewportContent } from "@/ui/components/dialog"
 import { GameIcon } from "@/ui/components/game-icon"
 import { useMediaQuery } from "@/ui/hooks/use-media-query"
@@ -329,7 +332,7 @@ function ClipPageBackdrop(props: { row: ClipRow }) {
           <img
             src={src()}
             srcset={clipThumbnailSrcSet(props.row.id, props.row.thumbVersion)}
-            sizes={CLIP_CARD_THUMBNAIL_SIZES}
+            sizes={CLIP_GRID_THUMBNAIL_SIZES}
             alt=""
             decoding="async"
             class="absolute inset-0 size-full scale-125 object-cover opacity-70 blur-3xl saturate-150"
@@ -374,7 +377,7 @@ function NeighbourPage(props: {
             <img
               src={src()}
               srcset={clipThumbnailSrcSet(props.row.id, props.row.thumbVersion)}
-              sizes={CLIP_CARD_THUMBNAIL_SIZES}
+              sizes={CLIP_GRID_THUMBNAIL_SIZES}
               alt=""
               class={cn(
                 "bg-black object-contain",

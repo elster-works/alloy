@@ -19,10 +19,13 @@ import {
   useClipEncodePolling,
   type ClipRow,
 } from "@/lib/clip-queries"
-import { clipThumbnail, clipThumbnailSrcSet } from "@/lib/clip-urls"
+import {
+  CLIP_GRID_THUMBNAIL_SIZES,
+  clipThumbnail,
+  clipThumbnailSrcSet,
+} from "@/lib/clip-urls"
 import { errorMessage } from "@/lib/error-message"
 import { Button } from "@/ui/components/button"
-import { CLIP_CARD_THUMBNAIL_SIZES } from "@/ui/components/clip-card"
 import {
   Dialog,
   DialogClose,
@@ -369,7 +372,7 @@ function ClipViewerDialogBody(props: ClipViewerBodyProps & { row: ClipRow }) {
                         props.row.id,
                         props.row.thumbVersion,
                       )}
-                      sizes={CLIP_CARD_THUMBNAIL_SIZES}
+                      sizes={CLIP_GRID_THUMBNAIL_SIZES}
                       alt=""
                       aria-hidden="true"
                       decoding="async"

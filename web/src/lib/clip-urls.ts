@@ -5,8 +5,9 @@ const THUMBNAIL_WIDTHS = [320, 640, 1280] as const
 
 /**
  * `sizes` of an eagerly loaded feed-grid thumbnail. Grid columns are 300-600
- * px wide from md up and span the screen below. The player's poster uses it
- * too, so it picks the candidate the card already downloaded.
+ * px wide from md up and span the screen below. Every other image of a
+ * clip's still (the player's poster, the viewer's backdrop) uses it with
+ * the same `srcset`, so it picks the candidate the card already downloaded.
  */
 export const CLIP_GRID_THUMBNAIL_SIZES = "(min-width: 768px) 480px, 100vw"
 
