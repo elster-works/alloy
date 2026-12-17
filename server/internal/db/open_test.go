@@ -15,6 +15,9 @@ func TestSetsStatementCache(t *testing.T) {
 		"host=h dbname=alloy":                                            false,
 		"host=h dbname=alloy statement_cache_capacity=128":               true,
 		"host=h dbname=statement_cache_capacity":                         false,
+		// Keyword strings allow spaces around the sign and quoted values.
+		"host=h dbname=alloy statement_cache_capacity = 128":                    true,
+		"host=h application_name='x statement_cache_capacity=128' dbname=alloy": false,
 	} {
 		if got := setsStatementCache(url); got != want {
 			t.Errorf("%s: %v, want %v", url, got, want)

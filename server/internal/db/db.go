@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -58,19 +57,16 @@ func Open(ctx context.Context, databaseURL string, maxConns int) (*pgxpool.Pool,
 }
 
 // setsStatementCache reports whether the connection string names
-// statement_cache_capacity as a parameter, in either form pgx accepts: a
-// URL's query, or "key=value" words.
+// statement_cache_capacity as a parameter. pgconn reads the string the way
+// pgx does, URL or keywords with their quoting, and leaves a setting it
+// does not know among the runtime parameters, where pgx picks this one up.
 func setsStatementCache(databaseURL string) bool {
-	const name = "statement_cache_capacity"
-	if u, err := url.Parse(databaseURL); err == nil && (u.Scheme == "postgres" || u.Scheme == "postgresql") {
-		return u.Query().Has(name)
+	config, err := pgconn.ParseConfig(databaseURL)
+	if err != nil {
+		return false
 	}
-	for field := range strings.FieldsSeq(databaseURL) {
-		if key, _, ok := strings.Cut(field, "="); ok && key == name {
-			return true
-		}
-	}
-	return false
+	_, set := config.RuntimeParams["statement_cache_capacity"]
+	return set
 }
 
 // Querier is the subset of pgx shared by a pool, a connection and a
