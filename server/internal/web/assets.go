@@ -1,8 +1,11 @@
 package web
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"os"
@@ -18,7 +21,8 @@ import (
 // stays no-cache.
 const assetCacheControl = "public, max-age=31536000, immutable"
 
-// The fixed files in the build root have no hash, so they get a day.
+// The fixed files in the build root have no hash, so they get a day, then
+// revalidate against an ETag computed at startup.
 const staticCacheControl = "public, max-age=86400"
 
 // staticFiles maps request paths to files in the build root. Nothing else in
@@ -50,6 +54,9 @@ type variant struct {
 	path          string
 	contentLength []string
 	encoding      []string // nil for identity
+	// etag is the strong validator of this variant's bytes, set only on
+	// fixed static files: hashed /assets/ names never need revalidation.
+	etag []string
 }
 
 func headerValue(v string) []string { return []string{v} }
@@ -168,9 +175,46 @@ func indexFiles(dist string) (map[string]*file, error) {
 		return info.Size(), true
 	}
 	for _, s := range staticFiles {
-		files[s.route] = newFile(filepath.Join(dist, s.file), staticCacheControl, stat)
+		f := newFile(filepath.Join(dist, s.file), staticCacheControl, stat)
+		if err := setETags(f); err != nil {
+			return nil, err
+		}
+		files[s.route] = f
 	}
 	return files, nil
+}
+
+// setETags gives every stored variant of f a strong ETag from its bytes,
+// read once here so a revalidation or HEAD never opens the file.
+func setETags(f *file) error {
+	if f == nil {
+		return nil
+	}
+	for _, v := range []*variant{&f.identity, f.br, f.gzip} {
+		if v == nil {
+			continue
+		}
+		etag, err := fileETag(v.path)
+		if err != nil {
+			return fmt.Errorf("index web assets: %w", err)
+		}
+		v.etag = headerValue(etag)
+	}
+	return nil
+}
+
+// fileETag is the first 16 hex digits of the SHA-256 of a file, quoted.
+func fileETag(path string) (string, error) {
+	in, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer in.Close()
+	sum := sha256.New()
+	if _, err := io.Copy(sum, in); err != nil {
+		return "", err
+	}
+	return `"` + hex.EncodeToString(sum.Sum(nil)[:8]) + `"`, nil
 }
 
 // acceptedEncodings reports whether Accept-Encoding accepts br and gzip.
@@ -211,9 +255,10 @@ func refusedByQuality(params string) bool {
 	return false
 }
 
-// serveFile answers a GET or HEAD for an indexed file. It does no ETag,
-// Last-Modified, conditional or Range handling: the hashed names make them
-// pointless, and http.ServeContent would add them.
+// serveFile answers a GET or HEAD for an indexed file. Fixed static files
+// carry their startup ETag and answer a matching If-None-Match with 304;
+// hashed assets get no validator. There is no Last-Modified or Range
+// handling: http.ServeContent would add them.
 func serveFile(w http.ResponseWriter, r *http.Request, f *file) error {
 	v := &f.identity
 	if f.br != nil || f.gzip != nil {
@@ -224,6 +269,12 @@ func serveFile(w http.ResponseWriter, r *http.Request, f *file) error {
 		case gzip && f.gzip != nil:
 			v = f.gzip
 		}
+	}
+
+	if v.etag != nil && httpx.IfNoneMatch(r, v.etag[0]) {
+		setCacheHeaders(w.Header(), f, v)
+		w.WriteHeader(http.StatusNotModified)
+		return nil
 	}
 
 	var body *os.File
@@ -242,14 +293,9 @@ func serveFile(w http.ResponseWriter, r *http.Request, f *file) error {
 	}
 
 	header := w.Header()
-	if f.precompressible {
-		// Caches must key on Accept-Encoding even when this client gets the
-		// identity file, since the next one may get a variant.
-		httpx.AddVary(header, "Accept-Encoding")
-	}
+	setCacheHeaders(header, f, v)
 	header["Content-Type"] = f.contentType
 	header["Content-Length"] = v.contentLength
-	header["Cache-Control"] = f.cacheControl
 	if v.encoding != nil {
 		header["Content-Encoding"] = v.encoding
 	}
@@ -261,4 +307,17 @@ func serveFile(w http.ResponseWriter, r *http.Request, f *file) error {
 	// copy still reaches sendfile.
 	httpx.Copy(w, r, body, -1) //nolint:errcheck // the client went away; nothing to report
 	return nil
+}
+
+// setCacheHeaders sets the headers a 200 and a 304 share.
+func setCacheHeaders(header http.Header, f *file, v *variant) {
+	if f.precompressible {
+		// Caches must key on Accept-Encoding even when this client gets the
+		// identity file, since the next one may get a variant.
+		httpx.AddVary(header, "Accept-Encoding")
+	}
+	header["Cache-Control"] = f.cacheControl
+	if v.etag != nil {
+		header["Etag"] = v.etag
+	}
 }

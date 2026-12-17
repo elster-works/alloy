@@ -42,7 +42,8 @@ the API under `/api/v1/assets/users/...` and `/api/v1/assets/games/...`).
 - `Cache-Control: public, max-age=31536000, immutable`. Every file here has
   a content hash in its name, and new deploys reference new names through
   `index.html`.
-- No `ETag`, no `Last-Modified`, no conditional requests, no `Range`.
+- No `ETag`, no `Last-Modified`, no conditional requests, no `Range`
+  (unlike the fixed files in section 3).
 - `Content-Type` is chosen from the extension of the requested path (not of
   a precompressed variant):
 
@@ -103,6 +104,15 @@ No other file in the build root is served directly: a request for
 `/alloy-wordmark.svg` or `/index.html` gets the app shell (section 4).
 `robots.txt` and `logo.svg` take the precompression path described in
 section 2.
+
+Each fixed static file carries a strong ETag computed at startup (per served
+variant for precompressible files) and supports If-None-Match (weak
+comparison, * matches) answering 304 Not Modified with ETag, Cache-Control,
+and Vary and no body. No Last-Modified or Range.
+
+The ETag is the first 16 hex digits of the SHA-256 of the bytes of the
+variant sent, quoted. A `304` has no `Content-Length` or `Content-Type`, and
+neither it nor `HEAD` opens the file.
 
 ## 4. App shell: every other `GET|HEAD` path
 

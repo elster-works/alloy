@@ -129,7 +129,7 @@ func (a *API) getClipThumbnail(w http.ResponseWriter, r *http.Request, id string
 			etag := clips.ThumbnailETag(key)
 			w.Header().Set("Cache-Control", privateMediaCache)
 			w.Header().Set("ETag", etag)
-			if ifNoneMatch(r.Header, etag) {
+			if httpx.IfNoneMatch(r, etag) {
 				w.WriteHeader(http.StatusNotModified)
 				return nil
 			}
@@ -154,7 +154,7 @@ func (a *API) getClipThumbnail(w http.ResponseWriter, r *http.Request, id string
 			key = media.ThumbnailVariantKey(key, width)
 		}
 		etag := clips.ThumbnailETag(key)
-		if ifNoneMatch(r.Header, etag) {
+		if httpx.IfNoneMatch(r, etag) {
 			header["Etag"] = headerValue(etag)
 			w.WriteHeader(http.StatusNotModified)
 			return nil

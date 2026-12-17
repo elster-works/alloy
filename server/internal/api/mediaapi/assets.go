@@ -33,7 +33,7 @@ func (a *API) serveImmutableAsset(w http.ResponseWriter, r *http.Request, valid 
 			return assetMissing(err)
 		}
 		etag := assetETag(key, info)
-		if ifNoneMatch(r.Header, etag) {
+		if httpx.IfNoneMatch(r, etag) {
 			setAssetHeaders(w.Header(), etag, info)
 			w.WriteHeader(http.StatusNotModified)
 			return nil

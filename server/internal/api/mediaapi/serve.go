@@ -55,7 +55,7 @@ func closeMedia(obj *storage.Object) {
 // spec gives: If-None-Match (weak, before the file is opened), then a single
 // Range honoured only under a matching If-Range, then the body.
 func serveRanged(w http.ResponseWriter, r *http.Request, f rangedFile) error {
-	if ifNoneMatch(r.Header, f.etag) {
+	if httpx.IfNoneMatch(r, f.etag) {
 		// Stat, not open: a revalidation needs only the modification time
 		// and must still 404 when the bytes are gone.
 		info, err := f.store.Stat(f.key)
@@ -144,39 +144,6 @@ func missing(r *http.Request, key, message string, err error) error {
 }
 
 func httpDate(t time.Time) string { return t.UTC().Format(http.TimeFormat) }
-
-// ifNoneMatch is the RFC 9110 §13.1.2 check with weak comparison: a
-// comma-separated list, "*" matching anything, W/ prefixes ignored.
-func ifNoneMatch(header http.Header, etag string) bool {
-	values := header["If-None-Match"]
-	if len(values) == 0 {
-		return false
-	}
-	return etagListMatches(values[0], etag)
-}
-
-func etagListMatches(list, etag string) bool {
-	list = strings.TrimSpace(list)
-	if list == "" {
-		return false
-	}
-	current := weakValue(etag)
-	for candidate := range strings.SplitSeq(list, ",") {
-		token := strings.TrimSpace(candidate)
-		if token == "*" || weakValue(token) == current {
-			return true
-		}
-	}
-	return false
-}
-
-func weakValue(tag string) string {
-	tag = strings.TrimSpace(tag)
-	if rest, ok := strings.CutPrefix(tag, "W/"); ok {
-		return strings.TrimSpace(rest)
-	}
-	return tag
-}
 
 // rangeHonoured applies If-Range: without one the range stands; with one it
 // stands only when the trimmed validator is exactly the current ETag or
