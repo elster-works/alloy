@@ -35,8 +35,17 @@ import { cn } from "@/ui/lib/utils"
 export default function GameDetailPage(props: RouteProps<"/games/:gameId">) {
   const search = useRouteSearch(parseGameSearch)
   const onClip = useMatch(() => "/games/:gameId/clips/:clipId")
-  // The game whose viewer closed while the address stayed on its clip.
+  // The game whose viewer closed while the address stayed on its clip. It
+  // holds for that visit only: another game forgets it, so a later clip
+  // address of this game waits again.
   const [revealed, setRevealed] = createSignal<string | null>(null)
+  createEffect(
+    () => props.params.gameId,
+    () => {
+      setRevealed(null)
+    },
+    { defer: true },
+  )
   // The game whose page shows, or null while it waits under the viewer.
   const shownGame = createMemo<string | null>((shown) => {
     const game = props.params.gameId

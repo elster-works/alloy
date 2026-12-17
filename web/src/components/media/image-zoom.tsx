@@ -231,7 +231,8 @@ export function ImageZoomButtons(props: {
       >
         <MinusIcon />
       </Button>
-      <div class="w-20 sm:w-24">{props.children}</div>
+      {/* The slider's own size, so nothing moves when it loads late. */}
+      <div class="h-9 w-20 sm:w-24">{props.children}</div>
       <Button
         variant="ghost"
         size="icon-sm"
