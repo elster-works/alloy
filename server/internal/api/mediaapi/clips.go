@@ -3,6 +3,7 @@ package mediaapi
 import (
 	"net/http"
 	"strconv"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/zekurio/alloy/server/internal/clips"
@@ -10,7 +11,21 @@ import (
 	"github.com/zekurio/alloy/server/internal/media"
 )
 
-var privateMediaCache = clips.MediaCacheControl(clips.PrivacyPrivate)
+const privateMediaCache = clips.CacheRevalidatePrivate
+
+// requestVersion returns the first raw v query value without parsing the
+// whole query. Version tokens are hex, so an escaped value never matches and
+// only costs the fresh cache lifetime.
+func requestVersion(r *http.Request) string {
+	for rest := r.URL.RawQuery; rest != ""; {
+		var pair string
+		pair, rest, _ = strings.Cut(rest, "&")
+		if value, ok := strings.CutPrefix(pair, "v="); ok {
+			return value
+		}
+	}
+	return ""
+}
 
 // access applies the clip policy for the request's viewer in one query.
 func (a *API) access(r *http.Request, id string, policy clips.Policy) (*clips.Media, error) {
@@ -35,7 +50,8 @@ func (a *API) getClipSource(w http.ResponseWriter, r *http.Request, id string) e
 	}
 	return serveRanged(w, r, rangedFile{
 		store: a.Storage.Clips, key: asset.Key, contentType: asset.ContentType,
-		etag: asset.ETag("src"), cacheControl: m.CacheControl(), unavailable: "Source unavailable",
+		etag: asset.ETag("src"), cacheControl: clips.VideoCacheControl(m.Subject, requestVersion(r), asset.Key),
+		unavailable: "Source unavailable",
 	})
 }
 
@@ -72,13 +88,15 @@ func (a *API) getClipRendition(w http.ResponseWriter, r *http.Request, id string
 	if err != nil {
 		return err
 	}
-	asset, cache, err := a.Clips.AccessRendition(r.Context(), id, name, viewer)
+	asset, subject, err := a.Clips.AccessRendition(r.Context(), id, name, viewer)
 	if err != nil {
 		return err
 	}
 	return serveRanged(w, r, rangedFile{
 		store: a.Storage.Clips, key: asset.Key, contentType: asset.ContentType,
-		etag: asset.ETag("rnd"), cacheControl: cache, unavailable: "Rendition unavailable",
+		etag:         asset.ETag("rnd"),
+		cacheControl: clips.VideoCacheControl(subject, requestVersion(r), asset.Key),
+		unavailable:  "Rendition unavailable",
 	})
 }
 
@@ -125,10 +143,11 @@ func (a *API) getClipThumbnail(w http.ResponseWriter, r *http.Request, id string
 		return httpx.NotFound("No thumbnail")
 	}
 	header := w.Header()
-	header["Cache-Control"] = headerValue(m.ThumbnailCacheControl())
+	header["Cache-Control"] = headerValue(clips.ThumbnailCacheControl(m.Subject, requestVersion(r), *m.ThumbKey))
 
 	// Variants are immutable. Revalidate each candidate before opening it,
 	// falling back to the JPEG under its own validator for a missing WebP.
+	// The fallback always revalidates, so the WebP replaces it once made.
 	for {
 		key := *m.ThumbKey
 		if width != 0 {
@@ -146,6 +165,7 @@ func (a *API) getClipThumbnail(w http.ResponseWriter, r *http.Request, id string
 				return err
 			}
 			width = 0
+			header["Cache-Control"] = headerValue(clips.ThumbnailCacheControl(m.Subject, "", *m.ThumbKey))
 			continue
 		}
 		header["Etag"] = headerValue(etag)

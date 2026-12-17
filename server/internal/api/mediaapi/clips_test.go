@@ -486,3 +486,130 @@ func TestPendingPreviewAccess(t *testing.T) {
 	header(t, res, "Content-Type", "image/jpeg")
 	expect(t, f.asAuthor.Get(path, "If-None-Match", res.Header.Get("ETag")), 304, "getClipThumbnail")
 }
+
+const (
+	revalidatePublic  = "public, no-cache, must-revalidate"
+	revalidatePrivate = "private, no-cache, must-revalidate"
+)
+
+// Fresh caching needs v to name the current bytes of a ready, non-private
+// clip by an active author. Every other request revalidates, and the value is
+// the same on 200, 206, 304, 416 and HEAD.
+func TestClipMediaCacheMatrix(t *testing.T) {
+	f := newFixture(t, false)
+	body := pattern(64)
+
+	type row struct {
+		name    string
+		clip    clipRow
+		viewer  *testutil.Client
+		version string // "match", "stale" or ""
+		video   string
+		thumb   string
+	}
+	rows := []row{
+		{"public match", clipRow{}, f.Client, "match",
+			"public, max-age=3600, s-maxage=0, immutable", "public, max-age=86400, s-maxage=0, immutable"},
+		{"public stale", clipRow{}, f.Client, "stale", revalidatePublic, revalidatePublic},
+		{"public missing", clipRow{}, f.Client, "", revalidatePublic, revalidatePublic},
+		{"unlisted match", clipRow{Privacy: clips.PrivacyUnlisted}, f.Client, "match",
+			"private, max-age=3600, immutable", "private, max-age=86400, immutable"},
+		{"unlisted stale", clipRow{Privacy: clips.PrivacyUnlisted}, f.Client, "stale", revalidatePrivate, revalidatePrivate},
+		{"unlisted missing", clipRow{Privacy: clips.PrivacyUnlisted}, f.Client, "", revalidatePrivate, revalidatePrivate},
+		{"private match", clipRow{Privacy: clips.PrivacyPrivate}, f.asAuthor, "match", revalidatePrivate, revalidatePrivate},
+		{"disabled author match", clipRow{Author: f.disabled.ID}, f.asAdmin, "match", revalidatePrivate, revalidatePrivate},
+		// Playback needs ready, so only the thumbnail serves a processing clip.
+		{"processing match", clipRow{Status: clips.StatusProcessing}, f.asAuthor, "match", "", revalidatePrivate},
+	}
+	for _, tc := range rows {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.clip.Thumb = true
+			c := f.clip(tc.clip)
+			f.put(f.storage.Clips, c.SourceKey, body)
+			rendition := f.rendition(c.ID, "720p", false)
+			f.put(f.storage.Clips, rendition, body)
+			f.put(f.storage.Thumbnails, c.ThumbKey, body)
+			f.put(f.storage.Thumbnails, c.ThumbKey+".w640.webp", body)
+			query := func(key string) string {
+				switch tc.version {
+				case "match":
+					return "v=" + clips.AssetVersion(key)
+				case "stale":
+					return "v=" + clips.AssetVersion(key+"-old")
+				}
+				return ""
+			}
+			base := "/api/v1/clips/" + c.ID + "/media/"
+			thumbs := []string{
+				base + "thumbnail?" + query(c.ThumbKey),
+				// Clients send the poster's version with every width.
+				base + "thumbnail?w=640&" + query(c.ThumbKey),
+			}
+			for _, path := range thumbs {
+				res := expect(t, tc.viewer.Get(path), 200, "getClipThumbnail")
+				header(t, res, "Cache-Control", tc.thumb)
+				header(t, expect(t, tc.viewer.Do("HEAD", path, nil), 200, "getClipThumbnail"), "Cache-Control", tc.thumb)
+				header(t, expect(t, tc.viewer.Get(path, "If-None-Match", res.Header.Get("ETag")), 304, "getClipThumbnail"),
+					"Cache-Control", tc.thumb)
+			}
+			if tc.video == "" {
+				return
+			}
+			videos := []struct{ path, op string }{
+				{base + "source?" + query(c.SourceKey), "getClipSource"},
+				{base + "renditions/720p?" + query(rendition), "getClipRendition"},
+			}
+			for _, v := range videos {
+				res := expect(t, tc.viewer.Get(v.path), 200, v.op)
+				header(t, res, "Cache-Control", tc.video)
+				header(t, expect(t, tc.viewer.Get(v.path, "Range", "bytes=0-9"), 206, v.op), "Cache-Control", tc.video)
+				header(t, expect(t, tc.viewer.Get(v.path, "If-None-Match", res.Header.Get("ETag")), 304, v.op), "Cache-Control", tc.video)
+				header(t, expect(t, tc.viewer.Get(v.path, "Range", "bytes=999-"), 416, v.op), "Cache-Control", tc.video)
+				header(t, expect(t, tc.viewer.Do("HEAD", v.path, nil), 200, v.op), "Cache-Control", tc.video)
+			}
+		})
+	}
+
+	// The thumbnail version is the poster's, not the WebP variant's.
+	c := f.clip(clipRow{Thumb: true})
+	f.put(f.storage.Thumbnails, c.ThumbKey, body)
+	f.put(f.storage.Thumbnails, c.ThumbKey+".w320.webp", body)
+	path := "/api/v1/clips/" + c.ID + "/media/thumbnail?w=320&v=" + clips.AssetVersion(c.ThumbKey+".w320.webp")
+	header(t, expect(t, f.Client.Get(path), 200, "getClipThumbnail"), "Cache-Control", revalidatePublic)
+
+	// The JPEG sent in place of a missing WebP revalidates, so the WebP
+	// replaces it once made, on 200 and 304 alike.
+	fallback := "/api/v1/clips/" + c.ID + "/media/thumbnail?w=1280&v=" + clips.AssetVersion(c.ThumbKey)
+	res := expect(t, f.Client.Get(fallback), 200, "getClipThumbnail")
+	header(t, res, "Content-Type", "image/jpeg")
+	header(t, res, "Cache-Control", revalidatePublic)
+	header(t, expect(t, f.Client.Get(fallback, "If-None-Match", res.Header.Get("ETag")), 304, "getClipThumbnail"),
+		"Cache-Control", revalidatePublic)
+
+	// A pending upload preview always revalidates privately.
+	pending := f.clip(clipRow{Status: clips.StatusPending, NoSource: true})
+	f.Exec(`insert into upload_ticket(owner_id,target_id,storage_key,content_type,expected_bytes,expires_at,preview_jpeg)
+		values ($1,$2,'test-key','video/mp4',123,now()+interval '1 hour',$3)`, f.author.ID, pending.ID, []byte("preview"))
+	header(t, expect(t, f.asAuthor.Get("/api/v1/clips/"+pending.ID+"/media/thumbnail?v=x"), 200, "getClipThumbnail"),
+		"Cache-Control", revalidatePrivate)
+
+	// Original, waveform and download ignore v.
+	owned := f.clip(clipRow{Waveform: true})
+	f.put(f.storage.Clips, owned.SourceKey, body)
+	f.put(f.storage.Clips, owned.WaveformKey, body)
+	base := "/api/v1/clips/" + owned.ID + "/media/"
+	for _, tc := range []struct{ path, op, want string }{
+		{base + "original?v=" + clips.AssetVersion(owned.SourceKey), "getClipOriginal", revalidatePrivate},
+		{base + "waveform?v=" + clips.AssetVersion(owned.WaveformKey), "getClipWaveform", revalidatePrivate},
+		{base + "download?v=" + clips.AssetVersion(owned.SourceKey), "downloadClip", revalidatePublic},
+	} {
+		res := expect(t, f.asAuthor.Get(tc.path), 200, tc.op)
+		header(t, res, "Cache-Control", tc.want)
+		header(t, expect(t, f.asAuthor.Get(tc.path, "If-None-Match", res.Header.Get("ETag")), 304, tc.op), "Cache-Control", tc.want)
+	}
+	// A disabled author's download is private even to an admin.
+	hidden := f.clip(clipRow{Author: f.disabled.ID})
+	f.put(f.storage.Clips, hidden.SourceKey, body)
+	header(t, expect(t, f.asAdmin.Get("/api/v1/clips/"+hidden.ID+"/media/download"), 200, "downloadClip"),
+		"Cache-Control", revalidatePrivate)
+}

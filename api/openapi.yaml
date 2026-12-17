@@ -3995,12 +3995,21 @@ paths:
 
         Reachable anonymously even while "require sign-in to browse" is on.
 
-        Versioning: clients append `?v=<Clip.sourceVersion>`. The server ignores
-        `v`; it only makes the URL change whenever a trim or remux swaps the
-        bytes. Adding this parameter does not affect response headers.
+        Versioning: clients append `?v=<Clip.sourceVersion>`, so the URL
+        changes whenever a trim or remux swaps the bytes.
 
-        Caching: `Cache-Control: public, no-cache, must-revalidate` for
-        `public` clips, `private, no-cache, must-revalidate` otherwise.
+        Caching: when `v` equals the current `sourceVersion`, the clip is
+        `ready`, it is not `private` and its author is not disabled, the
+        response is fresh for an hour: `Cache-Control: public, max-age=3600,
+        s-maxage=0, immutable` for `public` clips, `private, max-age=3600,
+        immutable` for `unlisted` ones. Otherwise (no `v`, another `v`, a
+        `private` clip, or a disabled author's clip seen by an admin) it is
+        `public, no-cache, must-revalidate` for `public` clips by an active
+        author and `private, no-cache, must-revalidate` for the rest. `200`,
+        `206`, `304`, `416` and `HEAD` carry the same value. Trade-off: a browser that already cached the bytes may reuse them for
+        up to `max-age` after a privacy change, deletion or author disable,
+        while shared caches (`s-maxage=0`, or `private`) still revalidate every
+        reuse.
         `ETag: "src-<sourceVersion>"`. `Last-Modified` is the file's
         modification time.
 
@@ -4176,11 +4185,18 @@ paths:
 
         Reachable anonymously even while "require sign-in to browse" is on.
 
-        Versioning: clients append `?v=<ClipRendition.version>`. The server
-        ignores `v`.
+        Versioning: clients append `?v=<ClipRendition.version>`.
 
-        Caching: `Cache-Control: public, no-cache, must-revalidate` for
-        `public` clips, `private, no-cache, must-revalidate` otherwise.
+        Caching: as on `getClipSource`, matching `v` against this rendition's
+        `version`: `public, max-age=3600, s-maxage=0, immutable` (`public`
+        clip) or `private, max-age=3600, immutable` (`unlisted` clip) when it
+        matches the current version of a `ready`, non-`private` clip by an
+        active author, else `public, no-cache, must-revalidate` (`public` clip
+        by an active author) or `private, no-cache, must-revalidate`. `200`,
+        `206`, `304`, `416` and `HEAD` carry the same value. Trade-off: a browser that already cached the bytes may reuse them for
+        up to `max-age` after a privacy change, deletion or author disable,
+        while shared caches (`s-maxage=0`, or `private`) still revalidate every
+        reuse.
         `ETag: "rnd-<ClipRendition.version>"`, plus `Last-Modified`.
         Conditional requests, `Range` and `HEAD` work as described on
         `getClipSource`.
@@ -4250,12 +4266,23 @@ paths:
 
         Versioning: clients append `?v=<thumbVersion>`, taken from
         `Clip.thumbVersion`, `QueueClip.thumbVersion`, the admin clip list's
-        `thumbVersion` or the login backdrop list's `thumbVersion`. The server
-        ignores `v`. Thumbnails that link previews embed carry `v` too.
+        `thumbVersion` or the login backdrop list's `thumbVersion`, for every
+        width. Thumbnails that link previews embed carry `v` too.
 
-        Caching: `Cache-Control: public, no-cache, must-revalidate` only when the
-        clip is `public` and `ready`. Otherwise (unlisted, private or not
-        ready), `private, no-cache, must-revalidate`. `ETag` is
+        Caching: when `v` equals the poster's current `thumbVersion` (also
+        with `w`), the clip is `ready`, it is not `private` and its author is
+        not disabled, the response is fresh for a day: `Cache-Control: public,
+        max-age=86400, s-maxage=0, immutable` for `public` clips,
+        `private, max-age=86400, immutable` for `unlisted` ones. Otherwise it
+        is `public, no-cache, must-revalidate` when the clip is `public`,
+        `ready` and its author is active, and `private, no-cache,
+        must-revalidate` in every other case: no `v` or another `v`,
+        unlisted, private or not ready, a disabled author, an upload preview,
+        and the full JPEG sent in place of a missing WebP copy. `200`, `304`
+        and `HEAD` carry the same value. Trade-off: a browser that already cached the bytes may reuse them for
+        up to `max-age` after a privacy change, deletion or author disable,
+        while shared caches (`s-maxage=0`, or `private`) still revalidate every
+        reuse. `ETag` is
         `"thumb1-<16-hex version of the served key>"`. For the full JPEG that
         is `"thumb1-<thumbVersion>"`; a WebP variant has its own value. A
         matching `If-None-Match` (weak comparison, `*` matches) answers `304`.
@@ -7027,9 +7054,12 @@ components:
       in: query
       required: false
       description: |
-        Cache-busting token. The server ignores it. Clients copy it from the
-        version field that belongs to the URL, so the URL changes whenever the
-        bytes do.
+        Asset version token copied from the clip's matching version field. On
+        getClipSource, getClipRendition and getClipThumbnail, matching the
+        current version of a ready, non-private clip by an active author
+        enables bounded immutable client caching; any other value (or omitting
+        v) keeps no-cache, must-revalidate. Ignored on getClipWaveform,
+        getUserAsset and getGameAsset.
       schema:
         type: string
 
@@ -7107,13 +7137,20 @@ components:
   headers:
     MediaCacheControl:
       description: |
-        `public, no-cache, must-revalidate` or `private, no-cache, must-revalidate`,
-        by clip privacy (thumbnails: by privacy and status). See the operation.
+        `public, no-cache, must-revalidate` or `private, no-cache, must-revalidate`
+        by clip privacy, author state and (thumbnails) status; on
+        getClipSource, getClipRendition and getClipThumbnail a bounded
+        immutable lifetime when `v` matches the current version. See the
+        operation.
       schema:
         type: string
         enum:
           - "public, no-cache, must-revalidate"
           - "private, no-cache, must-revalidate"
+          - "public, max-age=3600, s-maxage=0, immutable"
+          - "private, max-age=3600, immutable"
+          - "public, max-age=86400, s-maxage=0, immutable"
+          - "private, max-age=86400, immutable"
 
     MediaETag:
       description: Strong entity tag; the format for each route is given in the operation.
