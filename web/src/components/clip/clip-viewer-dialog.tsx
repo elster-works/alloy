@@ -68,6 +68,12 @@ interface ClipViewerDialogProps {
 // Prev/next sit on the dimmed backdrop beside the sheet as bare chevrons,
 // like the library editor's. h/w carry the lg: prefix so they beat the
 // icon-size default; the buttons only render at lg+.
+/**
+ * How long the panel's own requests ("More clips") wait for the video's
+ * first frame before they start anyway, for media that never plays.
+ */
+const SECONDARY_REQUESTS_FALLBACK_MS = 1500
+
 const BACKDROP_ARROW_CLASS =
   "lg:h-12 lg:w-10 rounded-none border-transparent bg-transparent text-white/70 shadow-none drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)] hover:border-transparent hover:bg-transparent hover:text-white [&_svg]:!size-8 [&_svg]:stroke-[2.5]"
 
@@ -275,6 +281,21 @@ function ClipViewerDialogBody(props: ClipViewerBodyProps & { row: ClipRow }) {
   })
   const retry = useClipRetry(() => props.row)
 
+  // The panel's own requests wait for the clip's first frame, so they don't
+  // compete with the video on the link, or for a fallback timer when it
+  // cannot play. Holds the id of the clip they may start for.
+  const [secondaryFor, setSecondaryFor] = createSignal<string | null>(null)
+  createEffect(
+    () => props.row.id,
+    (clipId) => {
+      const timer = window.setTimeout(
+        () => setSecondaryFor(clipId),
+        SECONDARY_REQUESTS_FALLBACK_MS,
+      )
+      return () => window.clearTimeout(timer)
+    },
+  )
+
   const aspectRatio = () => clipPageAspectRatio(props.row)
   const arrow = (direction: "prev" | "next") => {
     const previous = direction === "prev"
@@ -362,6 +383,7 @@ function ClipViewerDialogBody(props: ClipViewerBodyProps & { row: ClipRow }) {
                   <ClipPlayer
                     row={props.row}
                     retry={retry}
+                    onFrameReady={() => setSecondaryFor(props.row.id)}
                     aspectRatio={aspectRatio()}
                     maxDisplayHeight={
                       props.row.mediaKind === "image"
@@ -374,6 +396,7 @@ function ClipViewerDialogBody(props: ClipViewerBodyProps & { row: ClipRow }) {
               </div>
             }
             row={props.row}
+            loadSecondary={secondaryFor() === props.row.id}
             onRequestDelete={deleteFlow.openDialog}
             deletePending={deleteFlow.pending()}
             onNavigate={props.onNavigate}
