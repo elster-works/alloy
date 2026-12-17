@@ -1,6 +1,5 @@
-import { Show } from "solid-js"
+import { lazy, Loading, Show } from "solid-js"
 
-import { StorageQuota } from "@/components/storage-quota"
 import { t } from "@/i18n"
 import { userProfileHref } from "@/lib/app-paths"
 import { useSignOut } from "@/lib/auth-flow"
@@ -11,6 +10,33 @@ import {
 } from "@/ui/components/dropdown-menu"
 import { LogOutIcon, SettingsIcon, UserIcon } from "@/ui/icons"
 import { cn } from "@/ui/lib/utils"
+
+// Loads with the menu that shows it; signed-out visitors never need it.
+const StorageQuota = lazy(() => import("@/components/storage-quota"), {
+  export: "StorageQuota",
+})
+
+/**
+ * The compact storage meter. Until its code arrives it shows what the meter
+ * shows before the usage read answers, the label over an empty bar, at the
+ * same height.
+ */
+function AccountStorageQuota(props: { class?: string }) {
+  return (
+    <Loading
+      fallback={
+        <div class={cn("flex flex-col gap-1.5", props.class)}>
+          <span class="text-foreground-muted text-xs font-medium max-md:text-sm">
+            {t("Storage")}
+          </span>
+          <div class="h-[3px] w-full rounded-full bg-neutral-200" />
+        </div>
+      }
+    >
+      <StorageQuota compact class={props.class} />
+    </Loading>
+  )
+}
 
 export function AccountMenuItems(props: { handle: string | null }) {
   const openSettings = useOpenSettings()
@@ -36,7 +62,7 @@ export function AccountMenuItems(props: { handle: string | null }) {
       </DropdownMenuItem>
       <DropdownMenuSeparator />
       <div class="px-3 py-2">
-        <StorageQuota compact />
+        <AccountStorageQuota />
       </div>
       <DropdownMenuSeparator />
       <DropdownMenuItem
@@ -86,7 +112,7 @@ export function AccountSheetItems(props: {
         {t("Settings")}
       </button>
       <div class="border-border my-2 border-t" />
-      <StorageQuota compact class="px-3 py-2" />
+      <AccountStorageQuota class="px-3 py-2" />
       <div class="border-border my-2 border-t" />
       <button
         type="button"

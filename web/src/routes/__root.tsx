@@ -1,14 +1,20 @@
 import type { JSX } from "@solidjs/web"
-import { Loading, onSettled } from "solid-js"
+import { lazy, Loading, onSettled, Show } from "solid-js"
 
 import { OAuthErrorToast } from "@/components/auth/oauth-error-toast"
-import { ReactivateAccountPrompt } from "@/components/auth/reactivate-account-prompt"
 import { removeBootSplash } from "@/lib/boot-splash"
+import { currentUser } from "@/lib/session"
 import { ThemeAccountSync } from "@/lib/theme-account-sync"
 import { Toaster } from "@/ui/components/toaster"
 
 import { RouteBoundary } from "./route-boundary"
 import { RouteGuard } from "./route-guard"
+
+// Only a session on a disabled account sees it, so it loads when one does.
+const ReactivateAccountPrompt = lazy(
+  () => import("@/components/auth/reactivate-account-prompt"),
+  { export: "ReactivateAccountPrompt" },
+)
 
 /**
  * The root layout: always mounted, around every route. It owns the app-wide
@@ -31,7 +37,11 @@ export function RootLayout(props: { children?: JSX.Element }) {
       </RouteBoundary>
       <ThemeAccountSync />
       <OAuthErrorToast />
-      <ReactivateAccountPrompt />
+      <Show when={currentUser()?.disabledAt}>
+        <Loading fallback={null}>
+          <ReactivateAccountPrompt />
+        </Loading>
+      </Show>
       {/* Global toast portal, rendered once so every route can call
           `toast.*` without mounting its own. */}
       <Toaster />
