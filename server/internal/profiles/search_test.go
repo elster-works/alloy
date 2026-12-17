@@ -2,10 +2,14 @@ package profiles
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/rand/v2"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -319,6 +323,68 @@ func TestSearchMatchesLegacy(t *testing.T) {
 	// Guard against a fixture that tests nothing.
 	if nonEmpty < 400 {
 		t.Fatalf("only %d of 1200 searches found clips", nonEmpty)
+	}
+}
+
+// oneConnPool hands a search its first connection and refuses the second,
+// like a pool that gives up on a caller.
+type oneConnPool struct {
+	*pgxpool.Pool
+	calls    atomic.Int32
+	acquired chan struct{} // closed when the first connection is out
+}
+
+var errNoConn = errors.New("no connection")
+
+func (p *oneConnPool) Acquire(ctx context.Context) (*pgxpool.Conn, error) {
+	if p.calls.Add(1) > 1 {
+		return nil, errNoConn
+	}
+	conn, err := p.Pool.Acquire(ctx)
+	close(p.acquired)
+	return conn, err
+}
+
+// TestSearchReacquireFailure: a search that gave its connection back while
+// SteamGridDB answered, and cannot get another, returns that error.
+func TestSearchReacquireFailure(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.DB(t)
+	flaky := &oneConnPool{Pool: pool, acquired: make(chan struct{})}
+	// SteamGridDB answers once the search holds no connection: everything
+	// else is done by then, and the search is waiting for this answer.
+	sgdb := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-flaky.acquired:
+		case <-r.Context().Done():
+			return
+		}
+		for pool.Stat().AcquiredConns() > 0 && r.Context().Err() == nil {
+			time.Sleep(time.Millisecond)
+		}
+		fmt.Fprint(w, `{"success":true,"data":[]}`)
+	}))
+	t.Cleanup(sgdb.Close)
+	gameService := games.New(games.Options{
+		Pool:        pool,
+		SteamGridDB: games.NewClient(games.ClientOptions{APIKey: "k", BaseURL: sgdb.URL}),
+		Logger:      logx.Discard(),
+	})
+	t.Cleanup(gameService.Close)
+	svc := New(flaky, gameService, logx.Discard())
+
+	_, err := svc.Search(ctx, SearchOptions{
+		Query: "alpha", Media: clips.MediaVideo, Limit: 8,
+		WantClips: true, WantGames: true, WantUsers: true,
+	})
+	if calls := flaky.calls.Load(); calls != 2 {
+		t.Fatalf("the search asked for a connection %d times, want 2 (err %v)", calls, err)
+	}
+	if !errors.Is(err, errNoConn) {
+		t.Fatalf("Search: %v, want the connection error", err)
+	}
+	if held := pool.Stat().AcquiredConns(); held != 0 {
+		t.Fatalf("%d connections still held after the search", held)
 	}
 }
 

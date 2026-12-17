@@ -345,9 +345,13 @@ func (s *Service) Search(ctx context.Context, opts SearchOptions) (*SearchResult
 				release()
 				release = func() {}
 				results = <-upstream
-				if q, release, err = s.searchConn(ctx); err != nil {
+				// Into new variables: a failed acquire returns no release
+				// function, and the deferred call still runs.
+				conn, again, err := s.searchConn(ctx)
+				if err != nil {
 					return nil, err
 				}
+				q, release = conn, again
 			}
 			for _, result := range results {
 				steamGridDB = append(steamGridDB, result.ID)
