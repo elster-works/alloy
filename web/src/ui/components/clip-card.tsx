@@ -53,6 +53,7 @@ type ClipCardProps = ComponentProps<"article"> &
     thumbnailBlurHash?: string | null
     fallbackSeed?: string | number
     streamUrl?: string
+    streamMime?: string
     /** When set, the thumbnail becomes a button that fires this handler. */
     onThumbnailClick?: () => void
     /** When set, the title becomes a button that fires this handler. */
@@ -113,6 +114,7 @@ const OWN_PROPS = [
   "thumbnailBlurHash",
   "fallbackSeed",
   "streamUrl",
+  "streamMime",
   "onThumbnailClick",
   "onTitleClick",
   "href",
@@ -221,6 +223,7 @@ function ClipCard(props: ClipCardProps) {
           thumbnailBlurHash={props.thumbnailBlurHash}
           fallbackSeed={props.fallbackSeed ?? props.game}
           streamUrl={props.streamUrl}
+          streamMime={props.streamMime}
           onClick={props.onThumbnailClick}
           href={props.href}
           onIntent={props.onThumbnailIntent}

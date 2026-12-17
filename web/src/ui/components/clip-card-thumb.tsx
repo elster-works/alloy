@@ -94,6 +94,7 @@ interface ClipCardThumbProps {
   thumbnailBlurHash: string | null | undefined
   fallbackSeed: string | number
   streamUrl: string | undefined
+  streamMime?: string | undefined
   onClick?: () => void
   /**
    * With `onClick`, renders the surface as a link to this URL. Plain primary
@@ -173,30 +174,56 @@ export function ClipCardThumb(props: ClipCardThumbProps) {
       if (!node) return
       let active = true
       let stopTimer: number | undefined
+      let stopStream: (() => void) | undefined
       const release = () => {
         window.clearTimeout(stopTimer)
-        node.pause()
-        teardownVideoElement(node)
+        stopTimer = undefined
+        const stop = stopStream
+        stopStream = undefined
+        if (stop) {
+          stop()
+        } else {
+          node.pause()
+          teardownVideoElement(node)
+        }
         setPreviewing(false)
       }
       const reveal = () => {
         if (!active || node.paused) return
         setPreviewing(true)
         // A short look is enough; the still comes back and the request ends.
+        window.clearTimeout(stopTimer)
         stopTimer = window.setTimeout(() => {
           if (active) release()
         }, HOVER_PREVIEW_MAX_MS)
       }
+      const onReady = () => {
+        if (!active) return
+        if ("requestVideoFrameCallback" in node)
+          node.requestVideoFrameCallback(reveal)
+        else reveal()
+      }
+      const onError = (cause: unknown) => {
+        if (active) props.onPreviewError?.(cause)
+      }
+      const mimeHint = props.streamMime
       node.muted = true
-      void node.play().then(
+      void import("@/lib/preview-stream").then(
+        ({ startPreviewStream }) => {
+          if (!active) return
+          stopStream = startPreviewStream({
+            video: node,
+            src,
+            mimeHint,
+            maxDurationMs: HOVER_PREVIEW_MAX_MS,
+            onReady,
+            onError,
+          })
+        },
         () => {
           if (!active) return
-          if ("requestVideoFrameCallback" in node)
-            node.requestVideoFrameCallback(reveal)
-          else reveal()
-        },
-        (cause: unknown) => {
-          if (active) props.onPreviewError?.(cause)
+          node.src = src
+          void node.play().then(onReady, onError)
         },
       )
       return () => {
@@ -207,7 +234,6 @@ export function ClipCardThumb(props: ClipCardThumbProps) {
     return (
       <video
         ref={(el) => (video = el)}
-        src={src}
         muted
         loop
         playsinline

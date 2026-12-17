@@ -34,6 +34,8 @@ interface ClipCardData {
   fallbackSeed: string | number
   /** Stream URL of the hover preview; empty when the clip has none. */
   streamUrl: string
+  /** Optional video-only MIME hint so non-MP4/unsupported previews skip MSE probing. */
+  streamMime?: string
   /** Stored privacy setting — whether the card surfaces it is up to the caller. */
   privacy: ClipPrivacy
 }
@@ -57,6 +59,25 @@ export function clipAuthor(row: Clip): UserChipData {
  */
 const PREVIEW_SOURCE_MAX_BITS_PER_SECOND = 3_000_000
 
+const VIDEO_CODEC_PREFIX = /^(?:avc[13]|hvc1|hev1|av01)\./
+
+function previewMimeHint(
+  contentType: string | null | undefined,
+  codecs: string | null | undefined,
+): string | undefined {
+  const base = contentType?.trim().toLowerCase()
+  if (!base) return undefined
+  const firstCodec = codecs?.split(",")[0]?.trim()
+  if (
+    base === "video/mp4" &&
+    firstCodec &&
+    VIDEO_CODEC_PREFIX.test(firstCodec)
+  ) {
+    return `${base}; codecs="${firstCodec}"`
+  }
+  return base
+}
+
 /**
  * Hover previews are muted and small: the lowest rendition tier this browser
  * can decode is plenty. A clip without one (its source is smaller than every
@@ -64,25 +85,42 @@ const PREVIEW_SOURCE_MAX_BITS_PER_SECOND = 3_000_000
  * light file itself. Otherwise it gets no preview, an empty URL, rather
  * than a download of a raw upload.
  */
-function previewStreamUrl(row: Clip): string {
-  if (row.mediaKind === "image") return ""
+interface PreviewStreamInfo {
+  url: string
+  mime?: string
+}
+
+function previewStream(row: Clip): PreviewStreamInfo {
+  if (row.mediaKind === "image") return { url: "" }
   const playable = row.renditions.filter((rendition) =>
     canPlaySource("video/mp4", rendition.codecs),
   )
   const lowest =
     playable.findLast((rendition) => !rendition.hdr) ?? playable.at(-1)
-  if (lowest) return clipRenditionFileUrl(row.id, lowest.name, lowest.version)
+  if (lowest) {
+    return {
+      url: clipRenditionFileUrl(row.id, lowest.name, lowest.version),
+      mime: previewMimeHint("video/mp4", lowest.codecs),
+    }
+  }
   // The probed source duration is missing on some clips; the playback
   // duration is close enough for an average.
   const durationMs = row.sourceDurationMs ?? row.durationMs
-  if (!row.sourceVersion || !row.sourceSizeBytes || !durationMs) return ""
+  if (!row.sourceVersion || !row.sourceSizeBytes || !durationMs)
+    return { url: "" }
   const bitsPerSecond = (row.sourceSizeBytes * 8 * 1000) / durationMs
-  return bitsPerSecond <= PREVIEW_SOURCE_MAX_BITS_PER_SECOND
-    ? clipSourceFileUrl(row.id, row.sourceVersion)
-    : ""
+  if (bitsPerSecond > PREVIEW_SOURCE_MAX_BITS_PER_SECOND) return { url: "" }
+  return {
+    url: clipSourceFileUrl(row.id, row.sourceVersion),
+    mime: previewMimeHint(
+      row.playbackContentType ?? row.sourceContentType,
+      row.playbackCodecs ?? row.sourceCodecs,
+    ),
+  }
 }
 
 export function toClipCardData(row: Clip): ClipCardData {
+  const preview = previewStream(row)
   return {
     clipId: row.id,
     title: row.title,
@@ -100,7 +138,8 @@ export function toClipCardData(row: Clip): ClipCardData {
       : undefined,
     thumbnailBlurHash: row.thumbBlurHash,
     fallbackSeed: row.gameId ?? row.id,
-    streamUrl: previewStreamUrl(row),
+    streamUrl: preview.url,
+    streamMime: preview.mime,
     privacy: row.privacy,
   }
 }

@@ -419,9 +419,66 @@ async function checkHoverPreview(page: Page, title: string) {
   await preview.dispatchEvent("canplay")
   expect(await preview.evaluate((v: HTMLVideoElement) => v.paused)).toBe(true)
   await page.mouse.move(1, 1)
+  const rangeRequests: string[] = []
+  const onRequest = (req: {
+    url(): string
+    headers(): Record<string, string>
+  }) => {
+    if (req.url().includes("/media/")) {
+      rangeRequests.push(req.headers().range ?? "")
+    }
+  }
+  page.on("request", onRequest)
   await card.hover()
   await expect(preview).toHaveJSProperty("paused", false)
   await expect(preview).toHaveJSProperty("muted", true)
+  await expect(preview).toHaveAttribute("src", /^blob:/)
+  expect(rangeRequests.length).toBeGreaterThan(0)
+  for (const range of rangeRequests) {
+    expect(range).toMatch(/^bytes=\d+-\d+$/)
+  }
+  await page.mouse.move(1, 1)
+  await expect(preview).toHaveCount(0)
+  const countAfterLeave = rangeRequests.length
+  await page.waitForTimeout(200)
+  expect(rangeRequests.length).toBe(countAfterLeave)
+  page.off("request", onRequest)
+
+  // When MediaSource is unavailable, hover falls back to progressive playback.
+  await page.evaluate(() => {
+    const saved = window.MediaSource
+    Object.defineProperty(window, "__savedMediaSource", {
+      value: saved,
+      configurable: true,
+    })
+    Object.defineProperty(window, "MediaSource", {
+      value: undefined,
+      configurable: true,
+    })
+  })
+  try {
+    await card.hover()
+    await expect(preview).toHaveJSProperty("paused", false)
+    await expect(preview).toHaveAttribute(
+      "src",
+      /\/api\/v1\/clips\/.+\/media\//,
+    )
+    await page.mouse.move(1, 1)
+  } finally {
+    await page.evaluate(() => {
+      interface SavedWindow extends Window {
+        __savedMediaSource?: typeof MediaSource
+      }
+      // SAFETY: __savedMediaSource was set by this test right above.
+      const saved = (window as SavedWindow).__savedMediaSource
+      if (saved) {
+        Object.defineProperty(window, "MediaSource", {
+          value: saved,
+          configurable: true,
+        })
+      }
+    })
+  }
 }
 
 for (const { kind, file, title, feed } of [

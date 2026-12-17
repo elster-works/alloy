@@ -43,6 +43,12 @@ const LAZY_HELPERS =
  * riding in app-lazy, which the clip viewer and the sign-in pages load too.
  */
 const EDITOR_HELPERS = /[\\/]web[\\/]src[\\/]lib[\\/]media-waveform\.ts$/
+/**
+ * Hover-preview MP4 transmuxer and MSE streamer. Loaded on demand on the first
+ * desktop card hover so first paint, mobile, and direct links never pay for it.
+ */
+const PREVIEW_STREAM =
+  /[\\/]web[\\/]src[\\/]lib[\\/](?:mp4-fragment|preview-stream)\.ts$/
 
 const PRIMARY_FONT_ASSET = /^assets\/mona-sans-latin-wght-normal-.*\.woff2$/
 
@@ -228,7 +234,8 @@ export default defineConfig(({ mode }) => ({
               test: (id: string) =>
                 APP_CORE.test(id) &&
                 !LAZY_HELPERS.test(id) &&
-                !EDITOR_HELPERS.test(id),
+                !EDITOR_HELPERS.test(id) &&
+                !PREVIEW_STREAM.test(id),
               minShareCount: 2,
               priority: 20,
             },

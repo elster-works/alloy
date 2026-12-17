@@ -8,6 +8,7 @@
     "dev": "vite dev --port 5173 --strictPort",
     "gen:api": "node scripts/gen-api.ts",
     "preview": "vite preview --port 5173 --strictPort",
+    "test:unit": "node --test src/lib/*.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

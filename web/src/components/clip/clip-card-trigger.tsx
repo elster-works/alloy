@@ -104,6 +104,7 @@ export function ClipCardTrigger(props: ClipCardTriggerProps) {
       thumbnailBlurHash={card().thumbnailBlurHash}
       fallbackSeed={card().fallbackSeed}
       streamUrl={card().streamUrl}
+      streamMime={card().streamMime}
       metaVariant={props.metaVariant ?? "default"}
       onThumbnailClick={handleThumbnailClick}
       onTitleClick={handleThumbnailClick}
