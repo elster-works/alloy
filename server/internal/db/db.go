@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -40,7 +41,7 @@ func Open(ctx context.Context, databaseURL string, maxConns int) (*pgxpool.Pool,
 	// would let that grow to over 100 MB per connection. The server's hot
 	// statements fit in 64 with room to spare. A statement_cache_capacity
 	// in DATABASE_URL still wins.
-	if !strings.Contains(databaseURL, "statement_cache_capacity") {
+	if !setsStatementCache(databaseURL) {
 		config.ConnConfig.StatementCacheCapacity = statementCacheCapacity
 	}
 	config.MaxConns = int32(maxConns)
@@ -54,6 +55,22 @@ func Open(ctx context.Context, databaseURL string, maxConns int) (*pgxpool.Pool,
 		return nil, fmt.Errorf("connect to database: %w", err)
 	}
 	return pool, nil
+}
+
+// setsStatementCache reports whether the connection string names
+// statement_cache_capacity as a parameter, in either form pgx accepts: a
+// URL's query, or "key=value" words.
+func setsStatementCache(databaseURL string) bool {
+	const name = "statement_cache_capacity"
+	if u, err := url.Parse(databaseURL); err == nil && (u.Scheme == "postgres" || u.Scheme == "postgresql") {
+		return u.Query().Has(name)
+	}
+	for field := range strings.FieldsSeq(databaseURL) {
+		if key, _, ok := strings.Cut(field, "="); ok && key == name {
+			return true
+		}
+	}
+	return false
 }
 
 // Querier is the subset of pgx shared by a pool, a connection and a
