@@ -275,6 +275,7 @@ export function VideoPlayer(input: VideoPlayerProps) {
     seekInternal,
     setChromeVisible: chrome.setChromeVisible,
     video: getVideo,
+    wantsPlay: () => flags.wantsPlay,
     onFullscreenChange: (fullscreen) => {
       if (fullscreen) reportDisplayHeight(true)
     },
