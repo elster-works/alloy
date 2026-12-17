@@ -1,6 +1,6 @@
-import type { RouteProps } from "@solidjs/router"
+import { useMatch, type RouteProps } from "@solidjs/router"
 import type { JSX } from "@solidjs/web"
-import { createEffect, Errored, Loading, Show } from "solid-js"
+import { createEffect, createMemo, Errored, Loading, Show } from "solid-js"
 
 import { RouteNotFoundState } from "@/components/feedback/route-state"
 import { GameDetailPageInner } from "@/components/routes/game-detail/game-detail-page-inner"
@@ -18,17 +18,28 @@ import { cn } from "@/ui/lib/utils"
  * `/games/:gameId`: a game's page (`gameId` is the slug), and the layout of
  * its clip permalink (`props.children` is the clip modal at
  * `/games/:gameId/clips/:clipId`, or nothing).
+ *
+ * Opened at a clip's permalink (a shared link), the page waits under the
+ * modal: the viewer covers it, so its reads, grid and thumbnails start only
+ * when the viewer closes onto the game's address. Once shown, the page stays.
  */
 export default function GameDetailPage(props: RouteProps<"/games/:gameId">) {
   const search = useRouteSearch(parseGameSearch)
+  const onClip = useMatch(() => "/games/:gameId/clips/:clipId")
+  const pageShown = createMemo<boolean>((shown) => shown === true || !onClip())
 
   return (
     <>
-      <Errored fallback={gameFailure(() => props.params.gameId)}>
-        <Loading fallback={<GameLoading />}>
-          <GameDetailPageInner gameId={props.params.gameId} search={search()} />
-        </Loading>
-      </Errored>
+      <Show when={pageShown()} fallback={<AppMain />}>
+        <Errored fallback={gameFailure(() => props.params.gameId)}>
+          <Loading fallback={<GameLoading />}>
+            <GameDetailPageInner
+              gameId={props.params.gameId}
+              search={search()}
+            />
+          </Loading>
+        </Errored>
+      </Show>
       {props.children}
     </>
   )

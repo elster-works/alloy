@@ -118,7 +118,7 @@ const routes = defineRoutes([
             path: "/:gameId",
             component: page(() => import("./routes/(app)/_app.games.$gameId")),
             preload: preloadPage(({ params, location }) =>
-              preloadGamePage(params.gameId, location.search),
+              preloadGamePage(params.gameId, location),
             ),
             children: [
               // The game page alone; it renders no outlet content.

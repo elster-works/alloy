@@ -1,3 +1,4 @@
+import { permalinkClipId } from "@/lib/app-paths"
 import { getFeedPage, type FeedFilter } from "@/lib/feed-queries"
 import { getGame, getGameCreators } from "@/lib/game-queries"
 import { parseGameSearch, type GameSearch } from "@/lib/game-search"
@@ -17,13 +18,16 @@ export function gameFeedFilter(
 
 /**
  * Route preload for `/games/:gameId`: starts the game, its creators, and the
- * first page of clips in parallel using `gameSlug` (no waterfall).
+ * first page of clips in parallel using `gameSlug` (no waterfall). At a clip
+ * permalink it reads nothing: the page waits under the viewer until that
+ * closes, and the navigation back to the game's address preloads it then.
  */
 export function preloadGamePage(
   slug: string | undefined,
-  locationSearch: string,
+  location: { pathname: string; search: string },
 ): void {
-  if (!slug) return
+  if (!slug || permalinkClipId(location.pathname) !== null) return
+  const locationSearch = location.search
   const search = parseGameSearch(parseSearch(locationSearch))
   void getGame(slug)
   void getGameCreators(slug, "all")

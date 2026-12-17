@@ -501,6 +501,47 @@ test("show same-game clips in the viewer sidebar and navigate between them", asy
   await expect(openingRound).toHaveCount(0)
 })
 
+test("close a shared clip onto its game page, then step through history", async ({
+  visitor,
+}) => {
+  await visitor.goto("/screenshots")
+  const link = await visitor
+    .getByRole("link", { name: "Open screenshot: Opening round" })
+    .getAttribute("href")
+  if (!link) throw new Error("Missing screenshot permalink")
+
+  // A link opened in a new tab: the permalink is its first and only entry,
+  // and the game page waits under the viewer.
+  const [shared] = await Promise.all([
+    visitor.context().waitForEvent("page"),
+    visitor.evaluate((url) => window.open(url, "_blank", "noopener"), link),
+  ])
+  const dialog = shared.getByRole("dialog")
+  await expect(
+    dialog.getByRole("img", { name: "Screenshot", exact: true }),
+  ).toHaveJSProperty("naturalWidth", 96)
+  const page = shared.getByRole("main")
+  const victory = page.getByRole("link", {
+    name: "Open screenshot: Victory screen",
+  })
+  await expect(page.getByRole("link")).toHaveCount(0)
+
+  await shared.keyboard.press("Escape")
+  await expect(dialog).toHaveCount(0)
+  await expect(shared).toHaveURL(/\/games\/[^/]+$/)
+  await expect(victory).toBeVisible()
+
+  await victory.click()
+  await expect(shared).toHaveURL(/\/clips\//)
+  await expect(dialog).toBeVisible()
+  await shared.goBack()
+  await expect(dialog).toHaveCount(0)
+  await expect(shared).toHaveURL(/\/games\/[^/]+$/)
+  await shared.goForward()
+  await expect(dialog).toBeVisible()
+  await shared.close()
+})
+
 test("a session refresh arriving after sign-out cannot restore the account", async ({
   page,
 }) => {
