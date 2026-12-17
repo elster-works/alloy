@@ -16,7 +16,11 @@ import type { PublishPayload, SelectedFile } from "./new-clip-helpers"
 // The upload button is on every page, but picking a file is rare: the code
 // that probes, edits and publishes a file loads on the first pick.
 const loadHelpers = () => import("./new-clip-helpers")
-const loadQueue = () => import("./upload-queue-store")
+
+// Kept once loaded: copying an unlisted clip's link needs the click that
+// published it, and a wait for this code would use that click up.
+let queue: typeof import("./upload-queue-store") | undefined
+const loadQueue = async () => (queue ??= await import("./upload-queue-store"))
 
 /**
  * The pick-and-publish flow behind every Upload button. Every field is a
@@ -91,14 +95,15 @@ export function useWebUploadAction(): WebUploadAction {
     update({ picking: true, error: null })
     // Fetch the editor while the picked file is still being probed.
     const editorReady = loadLibraryEditorPage().catch(() => {})
-    // Fetch the publish code too, so publishing never waits on a download.
-    void loadQueue().catch(() => {})
+    // Fetch the publish code too, so publishing doesn't wait on a download.
+    const queueReady = loadQueue().catch(() => {})
     try {
       const { prepareSelectedClipFile } = await loadHelpers()
       const prepared = await prepareSelectedClipFile(file)
       // Keep the current page, and the trigger's spinner, up until the
       // editor's chunk is here instead of blanking the main area.
       await editorReady
+      await queueReady
       // Unmounted while preparing: nothing would ever revoke a new URL.
       if (disposed) return
       update({
@@ -122,7 +127,8 @@ export function useWebUploadAction(): WebUploadAction {
     try {
       let link = linkToCopy
       if (metadata) {
-        const { publishClip } = await loadQueue()
+        // Only a failed earlier fetch leaves this to load here.
+        const { publishClip } = queue ?? (await loadQueue())
         const clipId = publishClip({
           title: metadata.title,
           sizeBytes: selected.sizeBytes,
