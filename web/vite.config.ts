@@ -19,6 +19,24 @@ const PRECOMPRESS_MIN_BYTES = 1024
 const brotli = promisify(brotliCompress)
 const gzipAsync = promisify(gzip)
 
+/**
+ * Shared non-visual code. The header's search state and option hook are
+ * named too: on their own they made two sub-1 KB requests on every page.
+ */
+const APP_CORE =
+  /[\\/]web[\\/]src[\\/](?:(?:api|i18n[\\/](?:index|locales)|lib|ui[\\/](?:hooks|icons|lib))[\\/]|hooks[\\/]use-active-option\.ts$|components[\\/]search[\\/]app-search\.ts$)/
+/**
+ * Shared helpers that only lazy features use (editors, forms, search
+ * results, passkey checks). They get their own chunk instead of riding in
+ * app-core, which every page loads. The group ranks below app-core so that
+ * the first-paint helpers these import stay in app-core rather than being
+ * pulled in here (player-volume is left out: it would pull in the theme's
+ * local-storage helper). Keep modules on the first-paint path out of this
+ * list, or the first paint fetches this chunk too.
+ */
+const LAZY_HELPERS =
+  /[\\/]web[\\/]src[\\/](?:lib[\\/](?:banner-layout|browser-download|browser-share|clip-queue-dismissal-queries|clip-view-tracking|form|form-validators|fullscreen|media-waveform|passkey-support|refresh-after-write|use-debounced-value|use-search-results)|ui[\\/]lib[\\/]field-control)\.tsx?$/
+
 const PRIMARY_FONT_ASSET = /^assets\/mona-sans-latin-wght-normal-.*\.woff2$/
 
 /**
@@ -168,6 +186,12 @@ export default defineConfig(({ mode }) => ({
     // The server serves hashed files from /assets/* only (web-serving.md).
     assetsDir: "assets",
     target: "es2023",
+    // The floor Tailwind 4 itself needs. At this floor the CSS keeps no
+    // fallbacks for older engines (-0.8 KB brotli).
+    cssTarget: ["chrome111", "safari16.4", "firefox128"],
+    // Every browser above that floor but Safari 16 preloads modules natively,
+    // and Safari 16 only loses the head start, not the modules.
+    modulePreload: { polyfill: false },
     rolldownOptions: {
       treeshake: {
         // Icon factories in src/ui/icons/index.tsx are side-effect-free.
@@ -194,9 +218,15 @@ export default defineConfig(({ mode }) => ({
             },
             {
               name: "app-core",
-              test: /[\\/]web[\\/]src[\\/](?:api|i18n[\\/](?:index|locales)|lib|ui[\\/](?:hooks|icons|lib))[\\/]/,
+              test: (id: string) => APP_CORE.test(id) && !LAZY_HELPERS.test(id),
               minShareCount: 2,
               priority: 20,
+            },
+            {
+              name: "app-lazy",
+              test: LAZY_HELPERS,
+              minShareCount: 2,
+              priority: 19,
             },
             {
               name: "ui-core",
