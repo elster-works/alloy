@@ -16,6 +16,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// statementCacheCapacity caps the prepared statements pgx keeps per
+// connection, least recently used first out.
+const statementCacheCapacity = 64
+
 // Open creates the process-wide pool and verifies the database is reachable.
 //
 // Every session runs in UTC. All timestamp columns are timestamptz, so stored
@@ -29,6 +33,16 @@ func Open(ctx context.Context, databaseURL string, maxConns int) (*pgxpool.Pool,
 	}
 	config.ConnConfig.RuntimeParams["timezone"] = "UTC"
 	config.ConnConfig.ConnectTimeout = 10 * time.Second
+	// Each cached statement holds a prepared statement on its connection,
+	// about 260 KB of backend memory once Postgres caches its plan. Listings
+	// write their page size into the SQL (a bound LIMIT changes the generic
+	// plans), so every page size is its own statement; pgx's default of 512
+	// would let that grow to over 100 MB per connection. The server's hot
+	// statements fit in 64 with room to spare. A statement_cache_capacity
+	// in DATABASE_URL still wins.
+	if !strings.Contains(databaseURL, "statement_cache_capacity") {
+		config.ConnConfig.StatementCacheCapacity = statementCacheCapacity
+	}
 	config.MaxConns = int32(maxConns)
 
 	pool, err := pgxpool.NewWithConfig(ctx, config)
