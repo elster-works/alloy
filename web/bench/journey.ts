@@ -900,13 +900,21 @@ async function drive(
     if (after.layoutSeconds < before.layoutSeconds) mark.layoutSeconds = 0
   }
 
+  /** Paint timings, and the first showcase clip's address from its card. */
   const paint = () =>
-    page.evaluate(() => ({
-      fcp:
-        performance.getEntriesByName("first-contentful-paint")[0]?.startTime ??
-        0,
-      lcp: window.__benchLcp ?? 0,
-    }))
+    page.evaluate(
+      (clipId) => ({
+        fcp:
+          performance.getEntriesByName("first-contentful-paint")[0]
+            ?.startTime ?? 0,
+        lcp: window.__benchLcp ?? 0,
+        clipPath:
+          document
+            .querySelector(`a[href$="/clips/${clipId}"]`)
+            ?.getAttribute("href") ?? "",
+      }),
+      clipIds[0],
+    )
 
   /** The steps so far, each with the traffic that is final by now. */
   const collect = () =>
@@ -929,12 +937,14 @@ async function drive(
     const firstFrame = await page.evaluate(() => window.__benchFirstFrame)
     if (!firstFrame) throw new Error("shared_link: no first frame was timed")
     await page.waitForTimeout(WATCH_MS)
-    await recorder.idle()
+    // Read the video before waiting for the network to go quiet, so it is
+    // always five seconds of playback that are reported.
     const state = await page.evaluate(videoState)
     if (!state || state.clipId !== clipId)
       throw new Error(
         `shared_link: the viewer plays ${state?.clipId}, not ${clipId}`,
       )
+    await recorder.idle()
     const painted = await paint()
     await finish(
       "shared_link",
@@ -962,6 +972,7 @@ async function drive(
       largest_contentful_paint_ms: round(painted.lcp),
       first_screen_ready_ms: round(ready),
     })
+    return painted.clipPath
   }
 
   const dialog = page.getByRole("dialog")
@@ -1015,10 +1026,11 @@ async function drive(
     await recorder.idle()
   }
 
-  await loadFeed("cold_feed")
-  const clipPath = await card(clipIds[0]).getAttribute("href")
-  if (!clipPath?.startsWith("/"))
-    throw new Error(`the first card links to ${clipPath}, not to a path`)
+  // The address comes with the feed step's own reading of the page, so
+  // asking for it adds nothing to the step that follows.
+  const clipPath = await loadFeed("cold_feed")
+  if (!clipPath.startsWith("/"))
+    throw new Error(`the first card links to "${clipPath}", not to a path`)
 
   const opened = await watchClip("open_clip", clipIds[0], () =>
     card(clipIds[0]).click(),
