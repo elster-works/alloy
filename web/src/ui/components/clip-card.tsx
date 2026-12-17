@@ -13,6 +13,11 @@ import { cn } from "@/ui/lib/utils"
 // it; the others use the list after it. Grid columns are 300-600 px wide from
 // md up and span the screen below; the compact row's thumbnail is 7rem.
 const GRID_THUMBNAIL_SIZES = "auto, (min-width: 768px) 480px, 100vw"
+/**
+ * A grid card's `sizes` for an image that isn't lazy. Images elsewhere that
+ * show a clip's still (the viewer's backdrop) use it with the card's
+ * `srcset`, so the browser picks the copy the card already loaded.
+ */
 const EAGER_GRID_THUMBNAIL_SIZES = "(min-width: 768px) 480px, 100vw"
 const COMPACT_THUMBNAIL_SIZES = "auto, 112px"
 const EAGER_COMPACT_THUMBNAIL_SIZES = "112px"
@@ -451,4 +456,8 @@ function GameLabel(props: {
   )
 }
 
-export { ClipCard, type ClipCardLabelLinkRenderer }
+export {
+  ClipCard,
+  EAGER_GRID_THUMBNAIL_SIZES as CLIP_CARD_THUMBNAIL_SIZES,
+  type ClipCardLabelLinkRenderer,
+}

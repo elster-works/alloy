@@ -19,9 +19,10 @@ import {
   useClipEncodePolling,
   type ClipRow,
 } from "@/lib/clip-queries"
-import { clipThumbnail } from "@/lib/clip-urls"
+import { clipThumbnail, clipThumbnailSrcSet } from "@/lib/clip-urls"
 import { errorMessage } from "@/lib/error-message"
 import { Button } from "@/ui/components/button"
+import { CLIP_CARD_THUMBNAIL_SIZES } from "@/ui/components/clip-card"
 import {
   Dialog,
   DialogClose,
@@ -358,11 +359,17 @@ function ClipViewerDialogBody(props: ClipViewerBodyProps & { row: ClipRow }) {
               <div class="relative isolate flex items-center justify-center overflow-hidden bg-black">
                 {/* A blurred wash of the clip's own still fills the bands a
                     taller dialog leaves around the video, instead of flat
-                    black. */}
+                    black. The card's `srcset` and `sizes` reuse the still
+                    the card loaded. */}
                 <Show when={clipThumbnail(props.row, 320)}>
                   {(src) => (
                     <img
                       src={src()}
+                      srcset={clipThumbnailSrcSet(
+                        props.row.id,
+                        props.row.thumbVersion,
+                      )}
+                      sizes={CLIP_CARD_THUMBNAIL_SIZES}
                       alt=""
                       aria-hidden="true"
                       decoding="async"
