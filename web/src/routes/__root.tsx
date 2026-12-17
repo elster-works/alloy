@@ -1,20 +1,14 @@
 import type { JSX } from "@solidjs/web"
-import { Errored, lazy, Loading, onSettled, Show } from "solid-js"
+import { Loading, onSettled } from "solid-js"
 
 import { OAuthErrorToast } from "@/components/auth/oauth-error-toast"
+import { ReactivateAccountPrompt } from "@/components/auth/reactivate-account-prompt"
 import { removeBootSplash } from "@/lib/boot-splash"
-import { currentUser } from "@/lib/session"
 import { ThemeAccountSync } from "@/lib/theme-account-sync"
 import { Toaster } from "@/ui/components/toaster"
 
 import { RouteBoundary } from "./route-boundary"
 import { RouteGuard } from "./route-guard"
-
-// Only a session on a disabled account sees it, so it loads when one does.
-const ReactivateAccountPrompt = lazy(
-  () => import("@/components/auth/reactivate-account-prompt"),
-  { export: "ReactivateAccountPrompt" },
-)
 
 /**
  * The root layout: always mounted, around every route. It owns the app-wide
@@ -37,15 +31,9 @@ export function RootLayout(props: { children?: JSX.Element }) {
       </RouteBoundary>
       <ThemeAccountSync />
       <OAuthErrorToast />
-      <Show when={currentUser()?.disabledAt}>
-        {/* Outside the route boundary: if its code can't be fetched the
-            page stays up, and deployment recovery handles a stale build. */}
-        <Errored fallback={null}>
-          <Loading fallback={null}>
-            <ReactivateAccountPrompt />
-          </Loading>
-        </Errored>
-      </Show>
+      {/* Part of the entry code on purpose: it is a disabled account's one
+          way back, so it must not depend on a fetch that can fail. */}
+      <ReactivateAccountPrompt />
       {/* Global toast portal, rendered once so every route can call
           `toast.*` without mounting its own. */}
       <Toaster />
