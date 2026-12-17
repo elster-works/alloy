@@ -164,7 +164,9 @@ Run once before a change and once after it, with different labels, then:
 ```
 
 Both refuse runs that did not measure the same thing: different seed rows
-or media files, different settings (also `--only`), or a different browser
-or version of the journey. Each results file records the commit
+or media files, different settings, or a different browser or version of
+the journey. HTTP runs also have to agree on their scenarios, in order,
+because each leaves rows and warm caches behind for the next. One run may
+go on with scenarios the other lacks. Each results file records the commit
 (`+changes` for a modified tree) and a hash of every file of the web build
 it measured.

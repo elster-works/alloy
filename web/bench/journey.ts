@@ -38,7 +38,7 @@ const HOVER_MS = 3000
  * Bumped whenever a step changes what it does. Runs of different journeys
  * do not compare.
  */
-const WORKLOAD = 3
+const WORKLOAD = 4
 
 interface Tally {
   requests: number
@@ -442,21 +442,28 @@ function trafficMetrics(traffic: Traffic, doubt: Doubt) {
 
 /**
  * Resolves, with the time since navigation start, once the thumbnails on
- * the first screen have loaded.
+ * the first screen have loaded. A feed that never gets there fails the
+ * journey with what it did show.
  */
 function firstScreenReady(): Promise<number> {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const check = () => {
       const thumbnails = [...document.querySelectorAll("img")].filter((img) => {
         if (!img.currentSrc.includes("/media/thumbnail")) return false
         const box = img.getBoundingClientRect()
         return box.bottom > 0 && box.top < innerHeight && box.width > 0
       })
-      if (
-        thumbnails.length >= 4 &&
-        thumbnails.every((img) => img.complete && img.naturalWidth > 0)
+      const loaded = thumbnails.filter(
+        (img) => img.complete && img.naturalWidth > 0,
       )
+      if (thumbnails.length >= 4 && loaded.length === thumbnails.length)
         resolve(performance.now())
+      else if (performance.now() > 30_000)
+        reject(
+          new Error(
+            `the first screen was not ready after 30 s: ${loaded.length} of ${thumbnails.length} thumbnails in view loaded`,
+          ),
+        )
       else requestAnimationFrame(check)
     }
     check()
@@ -464,20 +471,23 @@ function firstScreenReady(): Promise<number> {
 }
 
 /**
- * Starts the clock for the next video in the viewer. The clock runs from
+ * Starts the clock for the viewer's video of one clip. The clock runs from
  * the next click, as the page sees it, so the automation that leads up to
- * the click is not in the figure. The promise resolves once a frame of a
- * video other than the current one is on screen.
+ * the click is not in the figure. The promise resolves once a frame of that
+ * clip is on screen in the viewer.
  */
-function armFirstFrame() {
-  const videos = () => [
-    ...document.querySelectorAll<HTMLVideoElement>('[role="dialog"] video'),
-  ]
-  const previous = videos().find((video) => video.currentSrc)?.currentSrc ?? ""
+function armFirstFrame(clipId: string) {
+  /** The viewer's videos that have the clip's media as their source. */
+  const candidates = () =>
+    [
+      ...document.querySelectorAll<HTMLVideoElement>('[role="dialog"] video'),
+    ].filter((video) =>
+      (video.src || video.currentSrc).includes(`/clips/${clipId}/media/`),
+    )
   window.__benchFirstFrame = new Promise((resolve, reject) => {
     const onClick = () => {
       const started = performance.now()
-      const asked = new Map<HTMLVideoElement, string>()
+      const asked = new Set<HTMLVideoElement>()
       const stop = () => {
         clearTimeout(timeout)
         observer.disconnect()
@@ -486,14 +496,20 @@ function armFirstFrame() {
         stop()
         reject(new Error("no first frame within 20 s of the click"))
       }, 20_000)
-      // Ask for the frame the moment a video in the viewer has its new
-      // source. Asking a frame later could miss the first one.
+      // Ask for the frame the moment a video in the viewer has the clip as
+      // its source. Asking a frame later could miss the first one.
       const look = () => {
-        for (const video of videos()) {
-          const src = video.src || video.currentSrc
-          if (!src || src === previous || asked.get(video) === src) continue
-          asked.set(video, src)
+        for (const video of candidates()) {
+          if (asked.has(video)) continue
+          asked.add(video)
           video.requestVideoFrameCallback((_now, frame) => {
+            // The element may have moved on to another clip, or left the
+            // viewer, since it was asked. Then this is not the frame.
+            asked.delete(video)
+            if (!candidates().includes(video)) {
+              look()
+              return
+            }
             stop()
             resolve({
               ms: performance.now() - started,
@@ -690,6 +706,8 @@ function videoState() {
     playedSeconds: video.currentTime,
     // "source", or "renditions/720p".
     file: new URL(video.currentSrc).pathname.split("/media/")[1] ?? "",
+    // The clip whose media it is.
+    clipId: /\/clips\/([^/]+)\/media\//.exec(video.currentSrc)?.[1] ?? "",
   }
 }
 
@@ -821,9 +839,9 @@ async function drive(
     boundaries.push(Date.now())
     const settled = await rendererMetrics(cdp, true)
     const spent = {
-      main_thread_ms: round((busy.taskSeconds - mark.taskSeconds) * 1000),
-      script_ms: round((busy.scriptSeconds - mark.scriptSeconds) * 1000),
-      layout_ms: round((busy.layoutSeconds - mark.layoutSeconds) * 1000),
+      main_thread_ms: (busy.taskSeconds - mark.taskSeconds) * 1000,
+      script_ms: (busy.scriptSeconds - mark.scriptSeconds) * 1000,
+      layout_ms: (busy.layoutSeconds - mark.layoutSeconds) * 1000,
     }
     // The counters only grow within a process. One that went backwards was
     // read across a process change nobody accounted for.
@@ -836,7 +854,9 @@ async function drive(
         info,
         metrics: {
           ...timings,
-          ...spent,
+          main_thread_ms: round(spent.main_thread_ms),
+          script_ms: round(spent.script_ms),
+          layout_ms: round(spent.layout_ms),
           heap_mb: Math.round(settled.heapBytes / 104_857.6) / 10,
           dom_nodes: settled.nodes,
         },
@@ -852,8 +872,9 @@ async function drive(
     // A navigation may hand the page to a new renderer process, whose
     // counters start at zero, or keep the process and its counters. Only a
     // counter that went backwards started over.
-    if (after.taskSeconds < before.taskSeconds)
-      mark = { ...mark, taskSeconds: 0, scriptSeconds: 0, layoutSeconds: 0 }
+    if (after.taskSeconds < before.taskSeconds) mark.taskSeconds = 0
+    if (after.scriptSeconds < before.scriptSeconds) mark.scriptSeconds = 0
+    if (after.layoutSeconds < before.layoutSeconds) mark.layoutSeconds = 0
     const ready = await page.evaluate(firstScreenReady)
     await recorder.idle()
     const paint = await page.evaluate(() => ({
@@ -875,14 +896,25 @@ async function drive(
   /** Somewhere the pointer does nothing: over no card and no control. */
   const parkPointer = () => page.mouse.move(2, 2)
 
-  /** Opens a clip and watches it. Returns what there is to report. */
-  const watchClip = async (name: string, open: () => Promise<void>) => {
-    await page.evaluate(armFirstFrame)
+  /**
+   * Opens a clip and watches it. Returns what there is to report, all of
+   * it about that clip's video.
+   */
+  const watchClip = async (
+    name: string,
+    clipId: string,
+    open: () => Promise<void>,
+  ) => {
+    await page.evaluate(armFirstFrame, clipId)
     await open()
     const firstFrame = await page.evaluate(() => window.__benchFirstFrame)
     if (!firstFrame) throw new Error(`${name}: the first frame was not timed`)
     await page.waitForTimeout(WATCH_MS)
     const state = await page.evaluate(videoState)
+    if (state && state.clipId !== clipId)
+      throw new Error(
+        `${name}: the viewer plays ${state.clipId}, not ${clipId}`,
+      )
     // Progress since the first frame: a clip that resumes somewhere has
     // not played what came before.
     const played = state ? state.playedSeconds - firstFrame.mediaTime : 0
@@ -910,7 +942,9 @@ async function drive(
 
   await loadFeed("cold_feed")
 
-  const opened = await watchClip("open_clip", () => card(clipIds[0]).click())
+  const opened = await watchClip("open_clip", clipIds[0], () =>
+    card(clipIds[0]).click(),
+  )
   await finish("open_clip", opened.timings, opened.info)
 
   const seeks = await page.evaluate(timeSeeks, SEEKS)
@@ -943,12 +977,11 @@ async function drive(
     drag_settle_ms: round(scrub.settleMs),
   })
 
-  const next = await watchClip("next_clip", () =>
+  // The second showcase clip: the reopen step relies on it. Another clip
+  // behind Next shows no frame of this one and fails the step.
+  const next = await watchClip("next_clip", clipIds[1], () =>
     dialog.getByRole("button", { name: "Next clip" }).click(),
   )
-  // The reopen step relies on this being the second showcase clip.
-  if (!page.url().includes(clipIds[1]))
-    throw new Error(`next_clip: Next opened ${page.url()}, not ${clipIds[1]}`)
   await finish("next_clip", next.timings, next.info)
 
   await closeViewer()
@@ -977,7 +1010,7 @@ async function drive(
 
   // The second clip again: watched for five seconds before and never
   // scrubbed, so what the cache holds of it is the same in every run.
-  const reopened = await watchClip("reopen_clip", () =>
+  const reopened = await watchClip("reopen_clip", clipIds[1], () =>
     card(clipIds[1]).click(),
   )
   await closeViewer()

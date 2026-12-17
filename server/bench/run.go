@@ -146,14 +146,38 @@ type settings struct {
 	// of the files under the storage root.
 	Seed  string `json:"seed"`
 	Media string `json:"media"`
+	// Workload has one entry per scenario, in the order they ran: its name
+	// and a hash of what it sends.
+	Workload []string `json:"workload"`
 }
 
-// comparable reports whether two runs measured the same workload.
+// comparable reports whether two runs measured the same workload. A
+// scenario leaves rows and warm caches behind for the ones after it, so the
+// scenarios have to match in order. One run may go on with more scenarios
+// than the other: those have nothing to compare with, and nothing before
+// them changes.
 func (s settings) comparable(other settings) bool {
+	shared := min(len(s.Workload), len(other.Workload))
 	return s.DurationMS == other.DurationMS && s.WarmupMS == other.WarmupMS &&
-		s.Concurrency == other.Concurrency && s.Only == other.Only &&
+		s.Concurrency == other.Concurrency &&
 		s.AcceptEncoding == other.AcceptEncoding &&
-		s.Seed == other.Seed && s.Media == other.Media
+		s.Seed == other.Seed && s.Media == other.Media &&
+		shared > 0 && slices.Equal(s.Workload[:shared], other.Workload[:shared])
+}
+
+// fingerprint names the scenario and hashes everything that decides what
+// it sends. The values themselves come from the seed, which has its own
+// hash.
+func (sc scenario) fingerprint() string {
+	headers := make([]string, 0, len(sc.Headers))
+	for key, value := range sc.Headers {
+		headers = append(headers, key+": "+value)
+	}
+	slices.Sort(headers)
+	sum := sha256.Sum256(fmt.Appendf(nil, "%s %s %t %d %d %t %t %q %d %q",
+		sc.Method, sc.Path, sc.Auth, sc.Verify, sc.Status, sc.Prime, sc.FirstViews,
+		sc.VerifyValue, sc.Depth, headers))
+	return sc.Name + ":" + hex.EncodeToString(sum[:4])
 }
 
 type latencyStats struct {
@@ -349,6 +373,10 @@ func runBench(_ context.Context, args []string) error {
 		Memory: memorySummary{IdleRSSBytes: idleRSS, IdleHWMBytes: idleHWM},
 	}
 
+	for _, sc := range selected {
+		results.Settings.Workload = append(results.Settings.Workload, sc.fingerprint())
+	}
+
 	failures := 0
 	for _, sc := range selected {
 		// Everything before the measurement has to work too: figures taken
@@ -386,7 +414,12 @@ func runBench(_ context.Context, args []string) error {
 		dbStart, dbMeasured := readPostgresCPU(*postgresPID)
 		wireStart := wireRead.Load()
 		stopSampling := samplePeakRSS(*pid)
-		dr := drive(client, *baseURL, sc, *concurrency, sessions.Tokens, *duration, sc.limit(sessions.Tokens))
+		// Answers per clip, for the check of a FirstViews scenario.
+		var answered []atomic.Int64
+		if sc.FirstViews {
+			answered = make([]atomic.Int64, len(sc.Values))
+		}
+		dr := drive(client, *baseURL, sc, *concurrency, sessions.Tokens, *duration, sc.limit(sessions.Tokens), answered)
 		peak := stopSampling()
 		wire := wireRead.Load() - wireStart
 		cpuEnd, err := readCPU(*pid)
@@ -394,7 +427,10 @@ func runBench(_ context.Context, args []string) error {
 			return err
 		}
 		dbEnd, dbEndMeasured := readPostgresCPU(*postgresPID)
-		cpu := max(0, cpuEnd-cpuStart)
+		if cpuEnd < cpuStart {
+			return fmt.Errorf("%s: the server's CPU time went backwards; is process %d still the server?", sc.Name, *pid)
+		}
+		cpu := cpuEnd - cpuStart
 		// A total that went backwards was not read consistently.
 		dbMeasured = dbMeasured && dbEndMeasured && dbEnd >= dbStart
 		var dbCPU time.Duration
@@ -413,7 +449,7 @@ func runBench(_ context.Context, args []string) error {
 		}
 		if dr.Errors == 0 && dr.Requests > 0 && sc.FirstViews {
 			// The count may trail the requests by a few seconds.
-			if err := waitForViews(client, *baseURL, sc, viewsBefore, dr.Requests); err != nil {
+			if err := waitForViews(client, *baseURL, sc, viewsBefore, answered); err != nil {
 				dr.Errors, dr.ErrorSample = 1, err.Error()
 				res.Errors, res.ErrorSample = dr.Errors, dr.ErrorSample
 			}
@@ -534,12 +570,12 @@ func prepareScenario(client *http.Client, baseURL string, sc scenario, concurren
 		return counts, nil
 	}
 	if sc.Prime {
-		if dr := drive(client, baseURL, sc, concurrency, tokens, time.Minute, len(sc.Values)); dr.Errors > 0 || dr.Requests != int64(len(sc.Values)) {
+		if dr := drive(client, baseURL, sc, concurrency, tokens, time.Minute, len(sc.Values), nil); dr.Errors > 0 || dr.Requests != int64(len(sc.Values)) {
 			return nil, fmt.Errorf("prime: %d of %d requests succeeded: %s", dr.Requests, len(sc.Values), dr.ErrorSample)
 		}
 	}
 	if warmup > 0 {
-		if dr := drive(client, baseURL, sc, concurrency, tokens, warmup, math.MaxInt); dr.Errors > 0 {
+		if dr := drive(client, baseURL, sc, concurrency, tokens, warmup, math.MaxInt, nil); dr.Errors > 0 {
 			return nil, fmt.Errorf("warmup: %d of %d requests failed: %s", dr.Errors, dr.Errors+dr.Requests, dr.ErrorSample)
 		}
 	}
@@ -547,16 +583,14 @@ func prepareScenario(client *http.Client, baseURL string, sc scenario, concurren
 }
 
 // waitForViews confirms the first-view requests were counted: each sampled
-// clip's count went up by the number of accounts that viewed it, which
-// follows from how many requests were sent. The server may apply counts a
-// few seconds late.
-func waitForViews(client *http.Client, baseURL string, sc scenario, before []int64, requests int64) error {
+// clip's count went up by the number of views it was sent, each from
+// another account. The server may apply counts a few seconds late.
+func waitForViews(client *http.Client, baseURL string, sc scenario, before []int64, answered []atomic.Int64) error {
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		var behind string
 		for i, index := range sc.viewSamples() {
-			// Request n views clip n mod len(Values).
-			want := before[i] + (requests-int64(index)+int64(len(sc.Values))-1)/int64(len(sc.Values))
+			want := before[i] + answered[index].Load()
 			now, err := clipViewCount(client, baseURL, sc.Values[index])
 			if err != nil {
 				return err
@@ -773,8 +807,9 @@ func checkVerify(body []byte, kind verifyKind) error {
 // scenario has no more to give. No request starts after that, and those in
 // flight run to their end: a request cut off would leave part of an answer
 // in the byte counts, and work in the server, that no figure accounts for.
-// Elapsed runs until the last answer.
-func drive(client *http.Client, baseURL string, sc scenario, concurrency int, tokens []string, duration time.Duration, limit int) driveResult {
+// Elapsed runs until the last answer. answered, when given, counts the
+// successful requests by value.
+func drive(client *http.Client, baseURL string, sc scenario, concurrency int, tokens []string, duration time.Duration, limit int, answered []atomic.Int64) driveResult {
 	var seq atomic.Int64
 	start := time.Now()
 	deadline := start.Add(duration)
@@ -799,7 +834,12 @@ func drive(client *http.Client, baseURL string, sc scenario, concurrency int, to
 					fail(err.Error())
 					continue
 				}
+				// A worker can lose the CPU on the way here. The check that
+				// counts is the one right before the request goes out.
 				began := time.Now()
+				if !began.Before(deadline) {
+					break
+				}
 				resp, err := client.Do(req)
 				if err != nil {
 					fail(err.Error())
@@ -816,6 +856,9 @@ func drive(client *http.Client, baseURL string, sc scenario, concurrency int, to
 					local.Requests++
 					local.Latency = append(local.Latency, time.Since(began))
 					local.Bytes += written
+					if answered != nil {
+						answered[n%len(answered)].Add(1)
+					}
 				}
 			}
 			results[slot] = local
