@@ -314,7 +314,7 @@ func setCacheHeaders(header http.Header, f *file, v *variant) {
 	if f.precompressible {
 		// Caches must key on Accept-Encoding even when this client gets the
 		// identity file, since the next one may get a variant.
-		httpx.AddVary(header, "Accept-Encoding")
+		header.Add("Vary", "Accept-Encoding")
 	}
 	header["Cache-Control"] = f.cacheControl
 	if v.etag != nil {

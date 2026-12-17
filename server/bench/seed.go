@@ -47,10 +47,6 @@ type seedData struct {
 	GameSlugs   []string `json:"game_slugs"`
 	Tags        []string `json:"tags"`
 	SearchTerms []string `json:"search_terms"`
-	// The showcase clips carry production-shaped media; see showcase.go.
-	ShowcaseClipIDs    []string `json:"showcase_clip_ids"`
-	ShowcaseGameSlug   string   `json:"showcase_game_slug"`
-	ShowcaseRenditions []string `json:"showcase_renditions"`
 }
 
 type sessionsData struct {
@@ -91,12 +87,8 @@ func runSeed(ctx context.Context, args []string) error {
 		return err
 	}
 	defer os.RemoveAll(filepath.Join(storageRoot, ".media-build"))
-	showcase, err := buildShowcase(ctx, filepath.Join(storageRoot, ".media-build"))
-	if err != nil {
-		return err
-	}
 	var seed benchmarkSeed
-	if err := seed.generate(storageRoot, media, showcase); err != nil {
+	if err := seed.generate(storageRoot, media); err != nil {
 		return err
 	}
 	counts, err := seed.insert(ctx, conn)
@@ -283,7 +275,7 @@ func (s *benchmarkSeed) addTable(name, columns string, rows [][]any) {
 
 type seedGame struct{ id, name string }
 
-func (s *benchmarkSeed) generate(storageRoot string, media *mediaFiles, showcase *showcaseMedia) error {
+func (s *benchmarkSeed) generate(storageRoot string, media *mediaFiles) error {
 	r := rand.New(rand.NewSource(seedPRNG))
 	userIDs := make([]string, userCount)
 	userRows := make([][]any, userCount)
@@ -316,7 +308,7 @@ func (s *benchmarkSeed) generate(storageRoot string, media *mediaFiles, showcase
 	s.addTable("game", `id steamgriddb_id source name slug created_at updated_at
 			refresh_after refresh_failures`, gameRows)
 
-	if err := s.addClips(r, userIDs, games, storageRoot, media, showcase); err != nil {
+	if err := s.addClips(r, userIDs, games, storageRoot, media); err != nil {
 		return err
 	}
 
@@ -354,7 +346,7 @@ func (s *benchmarkSeed) generate(storageRoot string, media *mediaFiles, showcase
 }
 
 // Keep clip metadata, related rows and the files they reference in step.
-func (s *benchmarkSeed) addClips(r *rand.Rand, userIDs []string, games []seedGame, storageRoot string, media *mediaFiles, showcase *showcaseMedia) error {
+func (s *benchmarkSeed) addClips(r *rand.Rand, userIDs []string, games []seedGame, storageRoot string, media *mediaFiles) error {
 	clipsRoot := filepath.Join(storageRoot, "clips")
 	thumbsRoot := filepath.Join(storageRoot, "thumbnails")
 	assetsRoot := filepath.Join(storageRoot, "assets")
@@ -486,13 +478,6 @@ func (s *benchmarkSeed) addClips(r *rand.Rand, userIDs []string, games []seedGam
 		}
 	}
 
-	showcaseClips, showcaseRenditions, err := s.showcaseRows(func() string { return randomUUID(r) }, userIDs[1], games[0], clipsRoot, thumbsRoot, showcase)
-	if err != nil {
-		return err
-	}
-	clipRows = append(clipRows, showcaseClips...)
-	renditionRows = append(renditionRows, showcaseRenditions...)
-
 	mentionRows := make([][]any, len(mentionAuthors))
 	for i, author := range mentionAuthors {
 		mentioned := (author + 1 + r.Intn(userCount-1)) % userCount
@@ -534,20 +519,6 @@ func (s *benchmarkSeed) insert(ctx context.Context, conn *pgx.Conn) ([]string, e
 			if err != nil {
 				return fmt.Errorf("seed %s: %w", t.name, err)
 			}
-		}
-		// The groups come from the migration with generated ids, so membership
-		// is joined on the slug: the first user is the instance's admin (the
-		// server refuses to start without one who can sign in) and everyone
-		// else is in the default group, as after a real sign-up.
-		_, err := tx.Exec(ctx,
-			`insert into user_group (user_id, group_id)
-			 select u.id, g.id from "user" u
-			 join permission_group g
-			   on case when u.username = $1 then g.slug = 'admin' else g.is_default end`,
-			s.data.Usernames[0],
-		)
-		if err != nil {
-			return fmt.Errorf("seed user_group: %w", err)
 		}
 		return nil
 	})

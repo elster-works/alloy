@@ -18,28 +18,15 @@ import (
 	"github.com/zekurio/alloy/server/internal/testutil"
 )
 
-// statementCounter counts the statements a pool sends, and the round trips:
-// a batch sends its statements in one.
-type statementCounter struct{ n, trips atomic.Int64 }
+// statementCounter counts the statements a pool sends.
+type statementCounter struct{ n atomic.Int64 }
 
 func (c *statementCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
 	c.n.Add(1)
-	c.trips.Add(1)
 	return ctx
 }
 
 func (c *statementCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
-
-func (c *statementCounter) TraceBatchStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceBatchStartData) context.Context {
-	c.trips.Add(1)
-	return ctx
-}
-
-func (c *statementCounter) TraceBatchQuery(context.Context, *pgx.Conn, pgx.TraceBatchQueryData) {
-	c.n.Add(1)
-}
-
-func (c *statementCounter) TraceBatchEnd(context.Context, *pgx.Conn, pgx.TraceBatchEndData) {}
 
 // TestStatementsPerRead pins how many SQL statements each read costs, so a
 // later change cannot quietly add a per-row query or a separate lookup.
@@ -93,15 +80,6 @@ func TestStatementsPerRead(t *testing.T) {
 		want int64
 		run  func() (int, error)
 	}{
-		// The games directory, chips, game page and search share one
-		// aggregate per process, counted on first use.
-		{"clip counts", 1, func() (int, error) {
-			c, err := gameService.ClipCounts(ctx)
-			if err != nil {
-				return 0, err
-			}
-			return c.Game(gameID, games.MediaVideo), nil
-		}},
 		{"feed recent", 1, func() (int, error) {
 			p, err := svc.Feed(ctx, FeedOptions{Media: "video", Sort: "recent", Limit: 2})
 			return len(p.Items), err
@@ -122,11 +100,10 @@ func TestStatementsPerRead(t *testing.T) {
 			g, err := svc.TagGames(ctx, "ace", clips.MediaVideo)
 			return len(g.Items), err
 		}},
-		// Clips (here all four ranks, as three title hits leave the page of
-		// eight short; the title rank reads whole clips, and the later ranks
-		// found nothing to load), users and local game matches in one
-		// batch, then the rows of local and SteamGridDB games together.
-		{"search", 7, func() (int, error) {
+		// Clips (here all four ranks, as three hits leave the page of eight
+		// short, then the page load), users and local games, plus the
+		// SteamGridDB matches with their counts.
+		{"search", 8, func() (int, error) {
 			r, err := svc.Search(ctx, SearchOptions{
 				Query: "alpha", Media: clips.MediaVideo, Limit: 8,
 				WantClips: true, WantGames: true, WantUsers: true,
@@ -167,7 +144,6 @@ func TestStatementsPerRead(t *testing.T) {
 	}
 	for _, tc := range cases {
 		counter.n.Store(0)
-		counter.trips.Store(0)
 		got, err := tc.run()
 		if err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
@@ -177,11 +153,6 @@ func TestStatementsPerRead(t *testing.T) {
 		}
 		if n := counter.n.Load(); n != tc.want {
 			t.Errorf("%s: %d statements, want %d", tc.name, n, tc.want)
-		}
-		if tc.name == "search" {
-			if trips := counter.trips.Load(); trips != 6 {
-				t.Errorf("search: %d round trips, want 6", trips)
-			}
 		}
 	}
 }

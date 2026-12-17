@@ -1,7 +1,10 @@
 import { createSignal, onSettled } from "solid-js"
 
 import type { ClipPrivacy } from "@/api/schema.gen"
-import type { ScreenshotEdit } from "@/components/media/screenshot-edit"
+import {
+  exportScreenshot,
+  type ScreenshotEdit,
+} from "@/components/media/screenshot-edit"
 import { loadLibraryEditorPage } from "@/components/routes/library/load-library-editor-page"
 import { t } from "@/i18n"
 import { absoluteClipHref } from "@/lib/app-paths"
@@ -11,16 +14,13 @@ import { normalizeTags } from "@/lib/contracts"
 import { errorMessage } from "@/lib/error-message"
 import { createObjectUrl, revokeObjectUrl } from "@/lib/object-url"
 
-import type { PublishPayload, SelectedFile } from "./new-clip-helpers"
-
-// The upload button is on every page, but picking a file is rare: the code
-// that probes, edits and publishes a file loads on the first pick.
-const loadHelpers = () => import("./new-clip-helpers")
-
-// Kept once loaded: copying an unlisted clip's link needs the click that
-// published it, and a wait for this code would use that click up.
-let queue: typeof import("./upload-queue-store") | undefined
-const loadQueue = async () => (queue ??= await import("./upload-queue-store"))
+import {
+  prepareSelectedClipFile,
+  type PublishPayload,
+  type SelectedFile,
+} from "./new-clip-helpers"
+import { fetchUploadLimits } from "./new-clip-media"
+import { publishClip } from "./upload-queue-store"
 
 /**
  * The pick-and-publish flow behind every Upload button. Every field is a
@@ -95,15 +95,11 @@ export function useWebUploadAction(): WebUploadAction {
     update({ picking: true, error: null })
     // Fetch the editor while the picked file is still being probed.
     const editorReady = loadLibraryEditorPage().catch(() => {})
-    // Fetch the publish code too, so publishing doesn't wait on a download.
-    const queueReady = loadQueue().catch(() => {})
     try {
-      const { prepareSelectedClipFile } = await loadHelpers()
       const prepared = await prepareSelectedClipFile(file)
       // Keep the current page, and the trigger's spinner, up until the
       // editor's chunk is here instead of blanking the main area.
       await editorReady
-      await queueReady
       // Unmounted while preparing: nothing would ever revoke a new URL.
       if (disposed) return
       update({
@@ -127,8 +123,6 @@ export function useWebUploadAction(): WebUploadAction {
     try {
       let link = linkToCopy
       if (metadata) {
-        // Only a failed earlier fetch leaves this to load here.
-        const { publishClip } = queue ?? (await loadQueue())
         const clipId = publishClip({
           title: metadata.title,
           sizeBytes: selected.sizeBytes,
@@ -198,15 +192,6 @@ async function prepareWebUploadPayload(
   signal: AbortSignal,
 ): Promise<PublishPayload> {
   if (selected.contentType.startsWith("image/") && metadata.screenshotEdit) {
-    const [
-      { fetchUploadLimits },
-      { exportScreenshot },
-      { prepareSelectedClipFile },
-    ] = await Promise.all([
-      import("./new-clip-media"),
-      import("@/components/media/screenshot-edit"),
-      loadHelpers(),
-    ])
     const limits = await fetchUploadLimits()
     signal.throwIfAborted()
     const edited = await exportScreenshot(

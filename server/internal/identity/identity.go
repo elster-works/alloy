@@ -69,12 +69,6 @@ type Options struct {
 	// WakeChallengeExpiry, when set, runs after every auth_challenge insert
 	// so the expiry sweeper can schedule the new deadline.
 	WakeChallengeExpiry func()
-
-	// OnDisabledChange, when set, runs after a commit that disables or
-	// reactivates an account (by its owner, by an administrator, or as the
-	// start of deletion). A disabled author's clips leave the public
-	// listings, so the server drops its cached clip counts here.
-	OnDisabledChange func()
 }
 
 // Service is the identity domain. It is safe for concurrent use.
@@ -87,7 +81,6 @@ type Service struct {
 	publicServerURL string
 	syncAvatar      func(ctx context.Context, userID, avatarURL string)
 	wakeChallenges  func()
-	onDisabled      func()
 	setup           setupToken
 	deletions       *DeletionState
 
@@ -112,7 +105,6 @@ func New(opts Options) *Service {
 		publicServerURL: opts.PublicServerURL,
 		syncAvatar:      opts.SyncAvatar,
 		wakeChallenges:  opts.WakeChallengeExpiry,
-		onDisabled:      opts.OnDisabledChange,
 		setup:           newSetupToken(opts.SetupToken, opts.Production, opts.PublicServerURL),
 		adminAccess:     make(chan struct{}, 1),
 		deletions:       NewDeletionState(),

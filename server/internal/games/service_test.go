@@ -75,16 +75,6 @@ func newTestEnv(t *testing.T) *testEnv {
 	return env
 }
 
-// listedBySteamGridDBIDs is the SteamGridDB half of global search's game rows.
-func (e *testEnv) listedBySteamGridDBIDs(ctx context.Context, ids []int32) (map[int32]ListItem, error) {
-	counts, err := e.svc.ClipCounts(ctx)
-	if err != nil {
-		return nil, err
-	}
-	_, hits, err := e.svc.SearchRows(ctx, e.pool, counts, nil, ids)
-	return hits, err
-}
-
 // sgdbGame scripts SteamGridDB's answers for one game: its detail and one
 // asset per role (an empty URL means the role lists nothing).
 func (e *testEnv) sgdbGame(id int32, name string, assetURLs map[string]string) {
@@ -381,7 +371,7 @@ func TestCustomGamesNeverRefresh(t *testing.T) {
 		func() error { _, err := env.svc.GetByID(ctx, id); return err },
 		func() error { _, err := env.svc.GetBySlug(ctx, "admin-name"); return err },
 		func() error { _, err := env.svc.GetBySteamGridDBID(ctx, 300); return err },
-		func() error { _, err := env.listedBySteamGridDBIDs(ctx, []int32{300}); return err },
+		func() error { _, err := env.svc.ListedBySteamGridDBIDs(ctx, []int32{300}); return err },
 		func() error { _, err := env.svc.GameDetail(ctx, "admin-name", MediaVideo); return err },
 	} {
 		testutil.NoError(t, read())
@@ -431,7 +421,7 @@ func TestBackgroundRefreshCap(t *testing.T) {
 		insertClip(t, env.pool, clipSpec{author: author.ID, game: id})
 		ids = append(ids, sgdbID)
 	}
-	refs, err := env.listedBySteamGridDBIDs(ctx, ids)
+	refs, err := env.svc.ListedBySteamGridDBIDs(ctx, ids)
 	if err != nil || len(refs) != 6 {
 		t.Fatalf("got %d listed games, want 6: %v", len(refs), err)
 	}
@@ -446,7 +436,7 @@ func TestBackgroundRefreshCap(t *testing.T) {
 		wait()
 	}
 	// Reading again while they run starts nothing new.
-	if _, err := env.listedBySteamGridDBIDs(ctx, ids); err != nil {
+	if _, err := env.svc.ListedBySteamGridDBIDs(ctx, ids); err != nil {
 		t.Fatal(err)
 	}
 	release()
@@ -458,7 +448,7 @@ func TestBackgroundRefreshCap(t *testing.T) {
 		t.Fatalf("refreshed rows = %d", n)
 	}
 	// The skipped games are still due and refresh on a later read.
-	if _, err := env.listedBySteamGridDBIDs(ctx, ids); err != nil {
+	if _, err := env.svc.ListedBySteamGridDBIDs(ctx, ids); err != nil {
 		t.Fatal(err)
 	}
 	env.svc.refreshWG.Wait()
@@ -484,7 +474,7 @@ func TestResolveSlugAndLookups(t *testing.T) {
 	}
 	// A local row without public video should never appear among the hits.
 	insertGame(t, env.pool, "No clips", "no-clips", new(int32(188)))
-	if hits, err := env.listedBySteamGridDBIDs(ctx, []int32{188, 999}); err != nil || len(hits) != 0 {
+	if hits, err := env.svc.ListedBySteamGridDBIDs(ctx, []int32{188, 999}); err != nil || len(hits) != 0 {
 		t.Fatalf("unlisted games = %v, %v", hits, err)
 	}
 }

@@ -273,44 +273,6 @@ func TestWriteErrorClientGone(t *testing.T) {
 	}
 }
 
-func TestAddVary(t *testing.T) {
-	cases := []struct {
-		start  []string
-		tokens []string
-		want   string
-	}{
-		{nil, []string{"Origin"}, "Origin"},
-		{nil, []string{"Origin", "Accept-Encoding", "Cookie"}, "Origin, Accept-Encoding, Cookie"},
-		{nil, []string{"Origin", "Cookie", "cookie", "Origin"}, "Origin, Cookie"},
-		{nil, []string{"Origin", "Access-Control-Request-Headers", "Accept-Encoding"}, "Origin, Access-Control-Request-Headers, Accept-Encoding"},
-		{[]string{"Origin", "Accept-Encoding"}, []string{"Cookie"}, "Origin, Accept-Encoding, Cookie"},
-		{[]string{"Origin", "accept-encoding"}, []string{"Accept-Encoding"}, "Origin, accept-encoding"},
-		{[]string{"*"}, []string{"Cookie"}, "*"},
-	}
-	for _, tc := range cases {
-		header := http.Header{}
-		if tc.start != nil {
-			header["Vary"] = append([]string(nil), tc.start...)
-		}
-		for _, token := range tc.tokens {
-			AddVary(header, token)
-		}
-		if got := header.Values("Vary"); len(got) != 1 || got[0] != tc.want {
-			t.Errorf("%q + %q: Vary %q, want one line %q", tc.start, tc.tokens, got, tc.want)
-		}
-	}
-
-	// Shared lines are never written through.
-	first, second := http.Header{}, http.Header{}
-	AddVary(first, "Origin")
-	AddVary(second, "Origin")
-	first.Add("Vary", "X")
-	AddVary(first, "Cookie")
-	if got := second.Values("Vary"); len(got) != 1 || got[0] != "Origin" {
-		t.Errorf("shared Vary changed: %q", got)
-	}
-}
-
 func TestIfNoneMatch(t *testing.T) {
 	for _, tc := range []struct {
 		header string

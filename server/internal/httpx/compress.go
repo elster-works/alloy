@@ -5,29 +5,22 @@ import (
 	"compress/gzip"
 	"io"
 	"net/http"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
-	"time"
 )
 
 const gzipMinBytes = 1024
 
 var (
 	gzipEncodingHeader = headerValue("gzip")
-	// gzipWriters holds one slot per P, each a gzip writer or nil until
-	// needed. Each writer carries about 1.2 MiB of compressor state, and
-	// compressing a buffered body is pure CPU, so more than one per P only
-	// adds memory. A sync.Pool let 64 concurrent responses build 64 writers
-	// and dropped them at every GC, so under load they were rebuilt as
-	// garbage. A slot is held only while compressing into memory, never
-	// while a client reads. Writers are dropped again once compression has
-	// been idle for gzipIdle.
-	gzipWriters    = newGzipWriters(max(1, runtime.GOMAXPROCS(0)))
-	gzipUsed       atomic.Bool
-	gzipTrimArmed  atomic.Bool
+	gzipWriterPool     = sync.Pool{
+		New: func() any {
+			// BestSpeed (level 1) cuts JSON/HTML wire size ~75% at a fraction of default CPU cost.
+			w, _ := gzip.NewWriterLevel(io.Discard, gzip.BestSpeed)
+			return w
+		},
+	}
 	gzipBufferPool = sync.Pool{
 		New: func() any { return bytes.NewBuffer(make([]byte, 0, 4096)) },
 	}
@@ -104,6 +97,17 @@ func responseAcceptsGzip(w http.ResponseWriter) bool {
 	return false
 }
 
+func appendVaryAcceptEncoding(header http.Header) {
+	for _, existing := range header["Vary"] {
+		for token := range strings.SplitSeq(existing, ",") {
+			if strings.EqualFold(strings.TrimSpace(token), "Accept-Encoding") {
+				return
+			}
+		}
+	}
+	header.Add("Vary", "Accept-Encoding")
+}
+
 // writeBody writes body with Content-Type and Content-Length, gzip-compressing
 // into a pooled buffer when the body is at least gzipMinBytes, the client
 // accepts gzip, and Content-Encoding is unset. Compression happens before
@@ -113,10 +117,15 @@ func writeBody(w http.ResponseWriter, status int, contentType []string, body []b
 	header := w.Header()
 	header["Content-Type"] = contentType
 	if allowGzip && len(body) >= gzipMinBytes && len(header["Content-Encoding"]) == 0 {
-		AddVary(header, "Accept-Encoding")
+		appendVaryAcceptEncoding(header)
 		buf := gzipBufferPool.Get().(*bytes.Buffer)
 		buf.Reset()
-		if gzipInto(buf, body) == nil && buf.Len() < len(body) {
+		gw := gzipWriterPool.Get().(*gzip.Writer)
+		gw.Reset(buf)
+		_, writeErr := gw.Write(body)
+		closeErr := gw.Close()
+		gzipWriterPool.Put(gw)
+		if writeErr == nil && closeErr == nil && buf.Len() < len(body) {
 			header["Content-Encoding"] = gzipEncodingHeader
 			header["Content-Length"] = []string{strconv.Itoa(buf.Len())}
 			w.WriteHeader(status)
@@ -133,69 +142,6 @@ func writeBody(w http.ResponseWriter, status int, contentType []string, body []b
 	header["Content-Length"] = []string{strconv.Itoa(len(body))}
 	w.WriteHeader(status)
 	w.Write(body) //nolint:errcheck
-}
-
-func newGzipWriters(n int) chan *gzip.Writer {
-	slots := make(chan *gzip.Writer, n)
-	for range n {
-		slots <- nil
-	}
-	return slots
-}
-
-// gzipInto compresses body into buf while holding one of gzipWriters.
-func gzipInto(buf *bytes.Buffer, body []byte) error {
-	gw := <-gzipWriters
-	// The slot goes back whatever happens: one lost to a panic would leave
-	// later responses waiting for it. A writer that did not finish is
-	// dropped with it, not reused.
-	var finished *gzip.Writer
-	defer func() {
-		gzipWriters <- finished
-		gzipUsed.Store(true)
-		if gzipTrimArmed.CompareAndSwap(false, true) {
-			time.AfterFunc(gzipIdle, trimGzipWriters)
-		}
-	}()
-	if gw == nil {
-		// BestSpeed (level 1) cuts JSON/HTML wire size ~75% at a fraction of default CPU cost.
-		gw, _ = gzip.NewWriterLevel(buf, gzip.BestSpeed)
-	} else {
-		gw.Reset(buf)
-	}
-	_, err := gw.Write(body)
-	if closeErr := gw.Close(); err == nil {
-		err = closeErr
-	}
-	// Do not pin buf, which may outgrow the buffer pool.
-	gw.Reset(io.Discard)
-	finished = gw
-	return err
-}
-
-const gzipIdle = time.Minute
-
-// trimGzipWriters drops the idle writers once no response was compressed
-// for a whole gzipIdle, and checks again later otherwise. No timer runs
-// while the server compresses nothing.
-func trimGzipWriters() {
-	if gzipUsed.Swap(false) {
-		time.AfterFunc(gzipIdle, trimGzipWriters)
-		return
-	}
-	for range cap(gzipWriters) {
-		select {
-		case <-gzipWriters:
-			gzipWriters <- nil
-		default:
-		}
-	}
-	gzipTrimArmed.Store(false)
-	// A response compressed while the writers were being dropped saw the
-	// timer armed and started none. Start it for that response.
-	if gzipUsed.Load() && gzipTrimArmed.CompareAndSwap(false, true) {
-		time.AfterFunc(gzipIdle, trimGzipWriters)
-	}
 }
 
 // WriteCompressed writes a buffered response body, gzip-compressing it when r

@@ -13,7 +13,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"time"
 
 	"github.com/zekurio/alloy/server/internal/auth"
 	"github.com/zekurio/alloy/server/internal/clips"
@@ -31,8 +30,6 @@ type Service struct {
 	clips *clips.Store
 	games *games.Service
 	log   *slog.Logger
-	// steamGridDBBudget is steamGridDBSearchBudget; a test may raise it.
-	steamGridDBBudget time.Duration
 }
 
 // New uses the same database for profile queries and their clip listings.
@@ -40,10 +37,7 @@ func New(pool db.Querier, catalog *games.Service, log *slog.Logger) *Service {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Service{
-		pool: pool, clips: clips.NewStore(pool), games: catalog, log: log.With("scope", "profiles"),
-		steamGridDBBudget: steamGridDBSearchBudget,
-	}
+	return &Service{pool: pool, clips: clips.NewStore(pool), games: catalog, log: log.With("scope", "profiles")}
 }
 
 // Counts is the ProfileCounts schema: ready clips split by kind, and the
@@ -322,7 +316,7 @@ func (s *Service) ListUserClips(ctx context.Context, username string, viewer *au
 	w.And("u.disabled_at is null")
 	clips.MediaKind(&w, opts.Media)
 	if opts.Game != "" {
-		clips.InGame(&w, opts.Game)
+		w.And("g.slug = " + w.Arg(opts.Game))
 	}
 
 	page, err := s.clips.ListProfilePage(ctx, w, opts.Sort, opts.Cursor, opts.Limit)

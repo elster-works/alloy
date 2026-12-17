@@ -56,9 +56,9 @@ func ResolveViewer(user *auth.User, cookie string) Viewer {
 
 // recordViewSQL checks the engagement policy (clips.PolicyEngagement:
 // ready for everyone; private and disabled-author clips only for the owner
-// or an admin) and records the view once per viewer key, in one statement.
-// It answers whether the clip passed the checks and whether the view was
-// new. The count itself goes through the batch in viewcounts.go. $3 is the
+// or an admin), records the view once per viewer key, and bumps the count
+// when the view is new, in one statement. Data-modifying WITH queries run
+// to completion whether or not the final SELECT reads them. $3 is the
 // active viewer's id (null when anonymous or disabled) and $4 whether that
 // viewer is an admin.
 const recordViewSQL = `
@@ -71,14 +71,16 @@ with target as (
 	select id, $2, $5::uuid from target
 	on conflict do nothing
 	returning clip_id
+), bumped as (
+	update clip set view_count = view_count + 1
+	where id in (select clip_id from counted)
+	returning id
 )
-select exists (select 1 from target), exists (select 1 from counted)`
+select exists (select 1 from target)`
 
 // RecordView counts a view of a ready clip the viewer may see.
 // Disabled accounts have anonymous access. Repeats by the same viewer
 // succeed without counting. A clip the viewer may not engage with is a 404.
-// A new view reaches the clip's view_count with the next flush of the view
-// batch that succeeds, normally within ViewFlushInterval.
 func (s *Service) RecordView(ctx context.Context, clipID string, viewer Viewer) error {
 	var userID, activeID *string
 	isAdmin := false
@@ -89,16 +91,13 @@ func (s *Service) RecordView(ctx context.Context, clipID string, viewer Viewer) 
 			isAdmin = user.HasPerm(auth.PermClipsModerate)
 		}
 	}
-	var found, counted bool
-	err := s.Pool.QueryRow(ctx, recordViewSQL, clipID, viewer.Key, activeID, isAdmin, userID).Scan(&found, &counted)
+	var found bool
+	err := s.Pool.QueryRow(ctx, recordViewSQL, clipID, viewer.Key, activeID, isAdmin, userID).Scan(&found)
 	if err != nil {
 		return fmt.Errorf("record view of %s: %w", clipID, err)
 	}
 	if !found {
 		return httpx.NotFound()
-	}
-	if counted {
-		s.views.add(clipID)
 	}
 	return nil
 }

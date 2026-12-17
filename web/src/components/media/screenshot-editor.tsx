@@ -23,8 +23,7 @@ import {
 } from "@/ui/icons"
 import { cn } from "@/ui/lib/utils"
 
-import { useImageZoom } from "./image-zoom"
-import { ImageZoomControls } from "./image-zoom-controls"
+import { ImageZoomControls, useImageZoom } from "./image-zoom"
 import {
   canMoveScreenshotCropAt,
   CROP_HANDLE_NAMES,

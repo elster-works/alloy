@@ -20,10 +20,6 @@ func runCompare(args []string) error {
 	if err != nil {
 		return err
 	}
-	if !before.Settings.comparable(after.Settings) {
-		return fmt.Errorf("the runs measured different workloads:\n  %s: %+v\n  %s: %+v",
-			before.Label, before.Settings, after.Label, after.Settings)
-	}
 	beforeByName := scenariosByName(before)
 	afterByName := scenariosByName(after)
 
@@ -40,62 +36,29 @@ func runCompare(args []string) error {
 
 	a, b := before.Label, after.Label
 	fmt.Printf("### %s vs %s\n\n", a, b)
-	fmt.Printf("%s: %s, web build %s\n%s: %s, web build %s\n\n",
-		a, before.Revision, before.WebBuild, b, after.Revision, after.WebBuild)
-	skipped := func(name string) (left, right scenarioResult, reason string) {
+	fmt.Printf("| scenario | %[1]s rps | %[2]s rps | rps %[2]s/%[1]s | %[1]s p50 ms | %[2]s p50 ms | %[1]s p99 ms | %[2]s p99 ms | %[1]s CPU ms/req | %[2]s CPU ms/req | CPU %[2]s/%[1]s |\n", a, b)
+	fmt.Println("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+	for _, name := range order {
 		left, hasLeft := beforeByName[name]
 		right, hasRight := afterByName[name]
-		switch {
-		case hasLeft && left.Skipped:
-			reason = a + " failed"
-		case hasRight && right.Skipped:
-			reason = b + " failed"
-		case !hasLeft || !hasRight:
-			reason = "missing"
-		}
-		return left, right, reason
-	}
-
-	fmt.Printf("| scenario | %[1]s rps | %[2]s rps | rps %[2]s/%[1]s | %[1]s p50 ms | %[2]s p50 ms | %[1]s p99 ms | %[2]s p99 ms |\n", a, b)
-	fmt.Println("|---|---:|---:|---:|---:|---:|---:|---:|")
-	for _, name := range order {
-		left, right, reason := skipped(name)
-		if reason != "" {
-			fmt.Printf("| %s | - | - | - | - | - | - | %s |\n", name, reason)
+		if !hasLeft || !hasRight || left.Skipped || right.Skipped {
+			reason := "missing"
+			if hasLeft && left.Skipped {
+				reason = a + " skipped"
+			}
+			if hasRight && right.Skipped {
+				reason = b + " skipped"
+			}
+			fmt.Printf("| %s | - | - | - | - | - | - | - | - | - | %s |\n", name, reason)
 			continue
 		}
-		fmt.Printf("| %s | %.0f | %.0f | %s | %.2f | %.2f | %.2f | %.2f |\n",
+		fmt.Printf("| %s | %.0f | %.0f | %s | %.2f | %.2f | %.2f | %.2f | %.3f | %.3f | %s |\n",
 			name,
 			left.RequestsPerSecond, right.RequestsPerSecond, ratio(right.RequestsPerSecond, left.RequestsPerSecond),
 			left.LatencyMS.P50MS, right.LatencyMS.P50MS,
 			left.LatencyMS.P99MS, right.LatencyMS.P99MS,
-		)
-	}
-
-	// Cost per request: what one answer takes from the server, the
-	// database and the network.
-	fmt.Println()
-	fmt.Printf("| scenario | %[1]s CPU ms/req | %[2]s CPU ms/req | CPU %[2]s/%[1]s | %[1]s DB CPU ms/req | %[2]s DB CPU ms/req | DB CPU %[2]s/%[1]s | %[1]s wire B/req | %[2]s wire B/req | wire %[2]s/%[1]s |\n", a, b)
-	fmt.Println("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
-	for _, name := range order {
-		left, right, reason := skipped(name)
-		if reason != "" {
-			fmt.Printf("| %s | - | - | - | - | - | - | - | - | %s |\n", name, reason)
-			continue
-		}
-		dbLeft, dbRight, dbRatio := "-", "-", "-"
-		if left.DBCPUMeasured && right.DBCPUMeasured {
-			dbLeft = fmt.Sprintf("%.3f", left.DBCPUMillisecondsPerRequest)
-			dbRight = fmt.Sprintf("%.3f", right.DBCPUMillisecondsPerRequest)
-			dbRatio = ratio(right.DBCPUMillisecondsPerRequest, left.DBCPUMillisecondsPerRequest)
-		}
-		fmt.Printf("| %s | %.3f | %.3f | %s | %s | %s | %s | %.0f | %.0f | %s |\n",
-			name,
 			left.CPUMillisecondsPerRequest, right.CPUMillisecondsPerRequest,
 			ratio(right.CPUMillisecondsPerRequest, left.CPUMillisecondsPerRequest),
-			dbLeft, dbRight, dbRatio,
-			left.WireBytesPerRequest, right.WireBytesPerRequest,
-			ratio(right.WireBytesPerRequest, left.WireBytesPerRequest),
 		)
 	}
 

@@ -26,24 +26,6 @@ const gzipAsync = promisify(gzip)
 const APP_CORE =
   /[\\/]web[\\/]src[\\/](?:(?:api|i18n[\\/](?:index|locales)|lib|ui[\\/](?:hooks|icons|lib))[\\/]|hooks[\\/]use-active-option\.ts$|components[\\/]search[\\/]app-search\.ts$)/
 /**
- * Shared helpers that only lazy features use (editors, forms, search
- * results, passkey checks). They get their own chunk instead of riding in
- * app-core, which every page loads. The group ranks below app-core so that
- * the first-paint helpers these import stay in app-core rather than being
- * pulled in here (player-volume is left out: it would pull in the theme's
- * local-storage helper). Keep modules on the first-paint path out of this
- * list, or the first paint fetches this chunk too.
- */
-const LAZY_HELPERS =
-  /[\\/]web[\\/]src[\\/](?:lib[\\/](?:banner-layout|browser-download|browser-share|clip-queue-dismissal-queries|clip-view-tracking|form|form-validators|fullscreen|passkey-support|refresh-after-write|use-debounced-value|use-search-results)|ui[\\/]lib[\\/]field-control)\.tsx?$/
-
-/**
- * Helpers only the editors use (the trim timeline's waveform). Out of both
- * groups above, they go with the editor code that imports them instead of
- * riding in app-lazy, which the clip viewer and the sign-in pages load too.
- */
-const EDITOR_HELPERS = /[\\/]web[\\/]src[\\/]lib[\\/]media-waveform\.ts$/
-/**
  * Hover-preview MP4 transmuxer and MSE streamer. Loaded on demand on the first
  * desktop card hover so first paint, mobile, and direct links never pay for it.
  */
@@ -232,18 +214,9 @@ export default defineConfig(({ mode }) => ({
             {
               name: "app-core",
               test: (id: string) =>
-                APP_CORE.test(id) &&
-                !LAZY_HELPERS.test(id) &&
-                !EDITOR_HELPERS.test(id) &&
-                !PREVIEW_STREAM.test(id),
+                APP_CORE.test(id) && !PREVIEW_STREAM.test(id),
               minShareCount: 2,
               priority: 20,
-            },
-            {
-              name: "app-lazy",
-              test: LAZY_HELPERS,
-              minShareCount: 2,
-              priority: 19,
             },
             {
               name: "ui-core",

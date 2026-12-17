@@ -3,6 +3,7 @@ import { createSignal, onSettled } from "solid-js"
 
 import { t } from "@/i18n"
 import { Button } from "@/ui/components/button"
+import { Slider } from "@/ui/components/slider"
 import { MinusIcon, PlusIcon } from "@/ui/icons"
 import { cn } from "@/ui/lib/utils"
 
@@ -200,17 +201,11 @@ function shownSize(content: HTMLDivElement) {
   }
 }
 
-/**
- * Zoom out, zoom in and fit, for a view from `useImageZoom`. `children` is
- * the slider between them (`ImageZoomSlider` in `./image-zoom-controls`),
- * which a viewer may load on demand: the buttons work without it.
- */
-export function ImageZoomButtons(props: {
+export function ImageZoomControls(props: {
   zoom: number
   onChange: (zoom: number) => void
   disabled?: boolean
   floating?: boolean
-  children?: JSX.Element
 }) {
   return (
     <div
@@ -231,8 +226,20 @@ export function ImageZoomButtons(props: {
       >
         <MinusIcon />
       </Button>
-      {/* The slider's own size, so nothing moves when it loads late. */}
-      <div class="h-9 w-20 sm:w-24">{props.children}</div>
+      <div class="w-20 sm:w-24">
+        <Slider
+          aria-label={t("Zoom")}
+          min={1}
+          max={4}
+          step={0.05}
+          value={[props.zoom]}
+          disabled={props.disabled}
+          size="touch"
+          onValueChange={(value: number | number[]) =>
+            props.onChange(Array.isArray(value) ? (value[0] ?? 1) : value)
+          }
+        />
+      </div>
       <Button
         variant="ghost"
         size="icon-sm"

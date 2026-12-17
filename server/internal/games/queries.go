@@ -73,55 +73,31 @@ func checkMedia(media string) error {
 // media kind, by clip count desc, name asc, id asc. When publicly listed
 // clips without a game exist, the Uncategorised placeholder is position 0
 // of the sequence, whatever its count. offset indexes that combined
-// sequence; more reports whether anything follows the page. Counts and
-// order come from ClipCounts; the rows shown are read now, so a game deleted
-// since is left out.
+// sequence; more reports whether anything follows the page.
 func (s *Service) ListGames(ctx context.Context, media string, offset, limit int) (items []ListItem, more bool, err error) {
 	if err := checkMedia(media); err != nil {
 		return nil, false, err
 	}
-	counts, err := s.ClipCounts(ctx)
-	if err != nil {
-		return nil, false, err
-	}
-	total, first := counts.RankedLen(media), offset
-	items = make([]ListItem, 0, min(limit, 100))
-	if n := counts.Uncategorised(media); n > 0 {
-		total++
-		if offset == 0 && limit > 0 {
-			items = append(items, ListItem{Ref: UncategorisedRef(), ClipCount: n})
-		} else {
-			first--
-		}
-	}
-	ids := counts.Ranked(media, first, limit-len(items))
-	refs, err := RefsByID(ctx, s.pool, ids)
+	items, err = db.Collect(ctx, s.pool, ScanListItem,
+		`with counts as (
+			select c.game_id, count(*)::int as clip_count
+			from clip c
+			where `+CountedClipConditions(media)+`
+			group by c.game_id
+		 )
+		 select `+RefColumns+`, k.clip_count
+		 from counts k
+		 left join game g on g.id = k.game_id
+		 order by (k.game_id is not null), k.clip_count desc, g.name asc, g.id asc
+		 offset $1 limit $2`,
+		offset, limit+1)
 	if err != nil {
 		return nil, false, fmt.Errorf("list games: %w", err)
 	}
-	for _, id := range ids {
-		if ref, ok := refs[id]; ok {
-			items = append(items, ListItem{Ref: ref, ClipCount: counts.Game(id, media)})
-		}
+	if len(items) > limit {
+		return items[:limit], true, nil
 	}
-	return items, total > offset+limit, nil
-}
-
-// RefsByID reads the games with these ids (absent ones are left out). It
-// reads nothing for no ids.
-func RefsByID(ctx context.Context, q db.Querier, ids []string) (map[string]Ref, error) {
-	refs := make(map[string]Ref, len(ids))
-	if len(ids) == 0 {
-		return refs, nil
-	}
-	var ref RefRow
-	err := db.ForEach(ctx, q, ref.ScanTargets(), func() {
-		refs[*ref.ID] = *ref.Ref()
-	}, `select `+RefColumns+` from game g where g.id = any($1::uuid[])`, ids)
-	if err != nil {
-		return nil, fmt.Errorf("load games: %w", err)
-	}
-	return refs, nil
+	return items, false, nil
 }
 
 // ScanListItem reads RefColumns followed by a clip count. A missing
@@ -148,32 +124,38 @@ func (item *ListItem) scan(row pgx.Row, extra ...any) error {
 
 // GameDetail is the game page header (getGame): the game named by slug, or
 // the Uncategorised placeholder, with its publicly listed clips of the
-// media kind counted (ClipCounts). Nil when no game has the slug. A due
-// refresh starts in the background.
+// media kind counted. Nil when no game has the slug. A due refresh starts in
+// the background.
 func (s *Service) GameDetail(ctx context.Context, slug, media string) (*ListItem, error) {
 	if err := checkMedia(media); err != nil {
 		return nil, err
 	}
-	var row *cachedRow
-	if !IsUncategorised(slug) {
-		var err error
-		if row, err = s.selectCached(ctx, `g.slug = $1`, slug); err != nil {
-			return nil, fmt.Errorf("load game detail: %w", err)
+	if IsUncategorised(slug) {
+		item := ListItem{Ref: UncategorisedRef()}
+		err := s.pool.QueryRow(ctx,
+			`select count(*)::int from clip c
+			 where c.game_id is null and `+CountedClipConditions(media)).Scan(&item.ClipCount)
+		if err != nil {
+			return nil, fmt.Errorf("count uncategorised clips: %w", err)
 		}
-		if row == nil {
-			return nil, nil
-		}
-		s.maybeRefresh(row)
+		return &item, nil
 	}
-	counts, err := s.ClipCounts(ctx)
+	var c cachedRow
+	var count int
+	err := s.pool.QueryRow(ctx,
+		`select `+cachedColumns+`,
+			(select count(*)::int from clip c
+			 where c.game_id = g.id and `+CountedClipConditions(media)+`)
+		 from game g where g.slug = $1`, slug).
+		Scan(append(c.scanTargets(), &count)...)
+	if db.IsNoRows(err) {
+		return nil, nil
+	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("load game detail: %w", err)
 	}
-	if row == nil {
-		return &ListItem{Ref: UncategorisedRef(), ClipCount: counts.Uncategorised(media)}, nil
-	}
-	ref := row.row.Ref()
-	return &ListItem{Ref: *ref, ClipCount: counts.Game(ref.ID, media)}, nil
+	s.maybeRefresh(&c)
+	return &ListItem{Ref: *c.row.Ref(), ClipCount: count}, nil
 }
 
 // ListCreators returns the authors of publicly listed clips of the media

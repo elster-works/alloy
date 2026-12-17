@@ -144,10 +144,6 @@ func (s *Service) mutateGame(ctx context.Context, gameID string, change func(pgx
 		}
 		return change(tx, locked)
 	})
-	if err == nil {
-		// A rename reorders the directory and a deletion removes a game.
-		s.InvalidateClipCounts()
-	}
 	if err == nil && queued > 0 {
 		s.wakeDeletions()
 	}

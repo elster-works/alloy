@@ -163,7 +163,7 @@ func newFixture(t testing.TB) *fixture {
 
 func varyOrigin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		httpx.AddVary(w.Header(), "Origin")
+		w.Header().Add("Vary", "Origin")
 		next.ServeHTTP(w, r)
 	})
 }
@@ -251,7 +251,7 @@ func TestEncodingNegotiation(t *testing.T) {
 		if got := r.header.Get("Content-Length"); got != fmt.Sprint(len(tc.body)) {
 			t.Errorf("%s: Content-Length %s, want %d", label, got, len(tc.body))
 		}
-		if got := r.header.Values("Vary"); strings.Join(got, "|") != "Origin, Accept-Encoding" {
+		if got := r.header.Values("Vary"); strings.Join(got, ",") != "Origin,Accept-Encoding" {
 			t.Errorf("%s: Vary %q", label, got)
 		}
 		// The content type is the requested file's, not the variant's.
@@ -261,10 +261,10 @@ func TestEncodingNegotiation(t *testing.T) {
 	}
 
 	// Precompressible without variants still varies; other types do not.
-	if got := f.do(t, "GET", "/assets/notes.txt", "Accept-Encoding", "br").header.Values("Vary"); strings.Join(got, "|") != "Origin, Accept-Encoding" {
+	if got := f.do(t, "GET", "/assets/notes.txt", "Accept-Encoding", "br").header.Values("Vary"); strings.Join(got, ",") != "Origin,Accept-Encoding" {
 		t.Errorf("notes.txt Vary %q", got)
 	}
-	if got := f.do(t, "GET", "/assets/img.png", "Accept-Encoding", "br").header.Values("Vary"); strings.Join(got, "|") != "Origin" {
+	if got := f.do(t, "GET", "/assets/img.png", "Accept-Encoding", "br").header.Values("Vary"); strings.Join(got, ",") != "Origin" {
 		t.Errorf("img.png Vary %q", got)
 	}
 
@@ -386,7 +386,7 @@ func TestStaticFiles(t *testing.T) {
 		t.Errorf("conditional/range: got %d %q", r.status, r.body)
 	}
 
-	if got := f.do(t, "GET", "/robots.txt").header.Values("Vary"); strings.Join(got, "|") != "Origin, Accept-Encoding" {
+	if got := f.do(t, "GET", "/robots.txt").header.Values("Vary"); strings.Join(got, ",") != "Origin,Accept-Encoding" {
 		t.Errorf("robots.txt Vary %q", got)
 	}
 	assertNotFound(t, "missing apple-touch-icon", f.do(t, "GET", "/apple-touch-icon.png"))
@@ -736,7 +736,7 @@ func TestStaticFileRevalidation(t *testing.T) {
 		if got := r.header.Get("Cache-Control"); got != "public, max-age=86400" {
 			t.Errorf("%s: Cache-Control %q", label, got)
 		}
-		if got := strings.Join(r.header.Values("Vary"), "|"); got != vary {
+		if got := strings.Join(r.header.Values("Vary"), ","); got != vary {
 			t.Errorf("%s: Vary %q, want %q", label, got, vary)
 		}
 		for _, absent := range []string{"Content-Length", "Content-Type", "Content-Encoding", "Last-Modified"} {
@@ -752,9 +752,9 @@ func TestStaticFileRevalidation(t *testing.T) {
 	check304("HEAD logo.png", f.do(t, "HEAD", "/logo.png", "If-None-Match", png), png, "Origin")
 
 	// Each precompressed variant is its own entity.
-	check304("svg identity", f.do(t, "GET", "/logo.svg", "If-None-Match", svg), svg, "Origin, Accept-Encoding")
-	check304("svg br", f.do(t, "GET", "/logo.svg", "Accept-Encoding", "br", "If-None-Match", svgBR), svgBR, "Origin, Accept-Encoding")
-	check304("HEAD svg br", f.do(t, "HEAD", "/logo.svg", "Accept-Encoding", "br", "If-None-Match", svgBR), svgBR, "Origin, Accept-Encoding")
+	check304("svg identity", f.do(t, "GET", "/logo.svg", "If-None-Match", svg), svg, "Origin,Accept-Encoding")
+	check304("svg br", f.do(t, "GET", "/logo.svg", "Accept-Encoding", "br", "If-None-Match", svgBR), svgBR, "Origin,Accept-Encoding")
+	check304("HEAD svg br", f.do(t, "HEAD", "/logo.svg", "Accept-Encoding", "br", "If-None-Match", svgBR), svgBR, "Origin,Accept-Encoding")
 	r := f.do(t, "GET", "/logo.svg", "Accept-Encoding", "br", "If-None-Match", svg)
 	if r.status != 200 || r.body != distFiles["/logo.svg.br"].body || r.header.Get("ETag") != svgBR || r.header.Get("Content-Encoding") != "br" {
 		t.Errorf("svg br with identity validator: %d %q %q", r.status, r.body, r.header.Get("ETag"))

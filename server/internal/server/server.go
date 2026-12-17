@@ -161,7 +161,6 @@ func (a *App) build(ctx context.Context) error {
 		Storage: a.Storage,
 		Logger:  a.scoped("games"),
 	})
-	a.Hub.OnChange = a.Games.InvalidateClipCounts
 
 	a.Webhooks = webhooks.New(webhooks.Options{
 		Pool:            pool,
@@ -189,8 +188,6 @@ func (a *App) build(ctx context.Context) error {
 		Production:          e.Production,
 		SetupToken:          e.SetupToken,
 		WakeChallengeExpiry: a.challengeExpiry.Wake,
-		// The clip counts leave out disabled authors.
-		OnDisabledChange: a.Games.InvalidateClipCounts,
 		// The account service is built later (it needs identity); by the
 		// time anyone signs in it exists.
 		SyncAvatar: func(ctx context.Context, userID, avatarURL string) {
@@ -367,7 +364,6 @@ func (a *App) Start(ctx context.Context) error {
 	a.challengeExpiry.Start()
 	a.sessionExpiry.Start()
 	a.accountDeletions.Start()
-	a.ClipOps.StartViewFlush(a.scoped("views"))
 	a.Identity.AnnounceSetup()
 	return nil
 }
@@ -388,9 +384,6 @@ func (a *App) Close() {
 		a.Storage.Deletions.Stop()
 	}
 	a.Games.Close()
-	// Last before the pool closes: Run has drained the requests that count
-	// views by now.
-	a.ClipOps.StopViewFlush(a.scoped("views"))
 	a.DB.Close()
 	a.owner.close()
 }

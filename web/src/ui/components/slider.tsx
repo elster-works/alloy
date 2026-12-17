@@ -8,7 +8,7 @@ import {
 } from "@ui-sdk/solid/slider"
 import { For, omit } from "solid-js"
 
-import { useSettingRowLabelId } from "@/ui/components/setting-row-label"
+import { useSettingRowLabelId } from "@/ui/components/setting-row"
 import { cn } from "@/ui/lib/utils"
 
 function SliderRoot(

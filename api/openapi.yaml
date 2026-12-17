@@ -3745,17 +3745,8 @@ paths:
       description: |
         Counts one view of a clip. Each viewer counts once per clip, ever: a
         signed-in viewer once per user, an anonymous one once per viewer
-        cookie. A new view adds 1 to `viewCount`; repeats succeed without
-        counting. Counts are applied in batches, so a new view can take a
-        few seconds to show in `viewCount`.
-
-        `viewCount` is best effort. A view is recorded first and counted
-        with a later batch, and a recorded view never counts again. So its
-        count is lost when the server stops before writing the batch, when
-        the last write at shutdown fails, or when the database connection
-        breaks after the view was recorded and before the server learned
-        of it. A connection that breaks while a batch is written can add
-        that batch twice.
+        cookie. When the view is new, `viewCount` goes up by 1. Repeats
+        succeed without counting.
 
         Like `getClip`, this works anonymously even while "require sign-in
         to browse" is on, and is never browse-gated. Unlike `getClip`, the
@@ -4668,8 +4659,6 @@ paths:
         signed-in viewer has a qualified view on, always 0 when signed out),
         then `clipCount` desc, then game `name` asc. Viewer-dependent; never
         pages.
-
-        `clipCount`, and the order it sets, may be up to about 30 seconds old.
       security:
         - {}
         - sessionCookie: []
@@ -4716,7 +4705,7 @@ paths:
           asc. The two lists are concatenated, de-duplicated by id and capped
           at `limit`. A SteamGridDB failure is logged and silently yields only
           local matches; it never fails the request. `clipCount` counts
-          publicly listed video clips and may be up to about 30 seconds old.
+          publicly listed video clips.
         - **users**: enabled users whose username matches, ordered by their
           count of ready public clips (videos and screenshots) desc, then
           username asc. Users with no clips are included. Blocks are **not**
@@ -4907,8 +4896,6 @@ paths:
         sequence (uncategorised entry at position 0 when present, then the
         ordered games). `nextCursor` is `null` once the sequence is
         exhausted. Not viewer-dependent.
-
-        `clipCount`, and the order it sets, may be up to about 30 seconds old.
       security:
         - {}
         - sessionCookie: []
@@ -5224,8 +5211,6 @@ paths:
         a due 7-day metadata refresh of a SteamGridDB row is started in the
         background. A game with zero clips is still returned. Not
         viewer-dependent.
-
-        `clipCount` may be up to about 30 seconds old.
       security:
         - {}
         - sessionCookie: []
@@ -9032,7 +9017,6 @@ components:
         viewCount:
           type: integer
           minimum: 0
-          description: Counted views. A new view can take a few seconds to show here.
         trimStartMs:
           type: [integer, "null"]
           description: Start of the kept range in source time; `null` when untrimmed.

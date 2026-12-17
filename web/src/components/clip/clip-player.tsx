@@ -1,17 +1,12 @@
-import {
-  createEffect,
-  createMemo,
-  createSignal,
-  Errored,
-  lazy,
-  Loading,
-  merge,
-  Show,
-} from "solid-js"
+import { createEffect, createMemo, createSignal, merge, Show } from "solid-js"
 
 import type { Clip, ClipRendition } from "@/api/schema.gen"
 import { mediaAspectRatio } from "@/components/clip-editor/media-stage"
-import { ImageZoomButtons, useImageZoom } from "@/components/media/image-zoom"
+import { ImageZoomControls, useImageZoom } from "@/components/media/image-zoom"
+import {
+  encodeStageLabel,
+  QueueProgressBar,
+} from "@/components/upload/queue-progress"
 import {
   resolvePlayback,
   type RenditionPlayback,
@@ -37,22 +32,6 @@ import { toast } from "@/ui/lib/toast"
 import { cn } from "@/ui/lib/utils"
 
 import type { useClipRetry } from "./use-clip-retry"
-
-// Only a screenshot shows it, so a video never loads the slider.
-const ImageZoomSlider = lazy(
-  () => import("@/components/media/image-zoom-controls"),
-  { export: "ImageZoomSlider" },
-)
-const ClipEncodeStatus = lazy(() => import("./clip-encode-status"), {
-  export: "ClipEncodeStatus",
-})
-
-/** What a clip that is still encoding shows until its stage has loaded. */
-function ProcessingLabel() {
-  return (
-    <span class="text-sm font-medium text-white/90">{t("Processing")}</span>
-  )
-}
 
 // Rendition names are resolution tiers ("1080p60"), so "source" never collides.
 const SOURCE_QUALITY_ID = "source"
@@ -205,21 +184,11 @@ function ScreenshotPlayer(props: ClipPlayerProps) {
                 : "group-hover/shot:pointer-events-auto"
             }
           >
-            <ImageZoomButtons
+            <ImageZoomControls
               zoom={view.zoom()}
               onChange={view.changeZoom}
               floating
-            >
-              {/* The buttons zoom without the slider if it fails to load. */}
-              <Errored fallback={null}>
-                <Loading fallback={null}>
-                  <ImageZoomSlider
-                    zoom={view.zoom()}
-                    onChange={view.changeZoom}
-                  />
-                </Loading>
-              </Errored>
-            </ImageZoomButtons>
+            />
           </div>
         </div>
       </Show>
@@ -413,13 +382,19 @@ function ClipPlayback(
               <Show
                 when={media.status === "failed"}
                 fallback={
-                  // The dimmed poster always says why it does not play;
-                  // the stage and its progress bar load on top of that.
-                  <Errored fallback={<ProcessingLabel />}>
-                    <Loading fallback={<ProcessingLabel />}>
-                      <ClipEncodeStatus media={media} />
-                    </Loading>
-                  </Errored>
+                  <>
+                    <span class="text-sm font-medium text-white/90">
+                      {encodeStageLabel(media)}
+                      {media.encodeProgress > 0
+                        ? ` · ${media.encodeProgress}%`
+                        : ""}
+                    </span>
+                    <QueueProgressBar
+                      value={media.encodeProgress}
+                      indeterminate={media.encodeProgress <= 0}
+                      class="w-full"
+                    />
+                  </>
                 }
               >
                 <span class="text-sm text-white/85">

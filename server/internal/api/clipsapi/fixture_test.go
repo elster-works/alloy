@@ -38,7 +38,6 @@ type fixture struct {
 	hub      *clips.Hub
 	media    *clipopstest.Media
 	hooks    *clipopstest.Webhooks
-	ops      *clipops.Service
 	shutdown chan struct{}
 }
 
@@ -90,7 +89,6 @@ func newFixtureOpts(t *testing.T, opts fixtureOptions) *fixture {
 		Pool: pool, Storage: st, Games: gameService, Hub: f.hub,
 		Media: f.media, Uploads: clipopstest.NewUploads(pool, st, f.hub, f.media, log), Webhooks: f.hooks,
 	}
-	f.ops = ops
 	router := httpx.NewRouter("/api/v1")
 	clipsapi.API{
 		Pool: pool, Sessions: sessions, Clips: clips.NewStore(pool), Hub: f.hub, Ops: ops,

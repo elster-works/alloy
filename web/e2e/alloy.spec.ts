@@ -579,7 +579,7 @@ test("close a shared clip onto its game page, then step through history", async 
     exact: true,
   })
   await expect(screenshot).toHaveJSProperty("naturalWidth", 96)
-  // The zoom controls load on demand and show on hover.
+  // The zoom controls show on hover.
   await screenshot.hover()
   await expect(dialog.getByRole("button", { name: "Zoom in" })).toBeVisible()
   const page = shared.getByRole("main")

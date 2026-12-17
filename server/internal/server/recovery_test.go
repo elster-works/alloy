@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zekurio/alloy/server/internal/games"
 	"github.com/zekurio/alloy/server/internal/httpx"
 	"github.com/zekurio/alloy/server/internal/identity"
 	"github.com/zekurio/alloy/server/internal/logx"
@@ -62,44 +61,4 @@ func TestAccountDeletionSurvivesRestart(t *testing.T) {
 		}
 		return gone, "account still present"
 	})
-}
-
-// TestDisabledAuthorLeavesClipCountsAtOnce: the clip counts are reused for
-// up to 30 seconds, but a change of an author's disabled state made by this
-// process shows in the next read.
-func TestDisabledAuthorLeavesClipCountsAtOnce(t *testing.T) {
-	ctx := t.Context()
-	a, err := server.New(ctx, testutil.Env(t, testutil.DatabaseURL(t), nil), logx.Discard())
-	testutil.NoError(t, err)
-	defer a.Close()
-	author := testutil.CreateUser(t, a.DB, testutil.UserOptions{}).ID
-	game := testutil.Value[string](t, a.DB, `insert into game (source, name, slug) values ('custom', 'Game', 'game') returning id`)
-	testutil.Exec(t, a.DB, `insert into clip (author_id, title, status, privacy, game_id, game, published_at)
-		values ($1, 'clip', 'ready', 'public', $2, 'Game', now())`, author, game)
-	expect := func(step string, want int) {
-		t.Helper()
-		counts, err := a.Games.ClipCounts(ctx)
-		testutil.NoError(t, err)
-		if got := counts.Game(game, games.MediaVideo); got != want {
-			t.Fatalf("%s: the game counts %d clips, want %d", step, got, want)
-		}
-	}
-	status := func(s string) identity.AdminUserPatch { return identity.AdminUserPatch{Status: &s} }
-
-	expect("at first", 1)
-	_, err = a.Identity.DisableSelf(ctx, author)
-	testutil.NoError(t, err)
-	expect("after the author disabled the account", 0)
-	_, err = a.Identity.ReactivateSelf(ctx, author)
-	testutil.NoError(t, err)
-	expect("after the author reactivated it", 1)
-	_, err = a.Identity.UpdateUserAsAdmin(ctx, author, status(identity.StatusDisabled))
-	testutil.NoError(t, err)
-	expect("after an administrator suspended it", 0)
-	_, err = a.Identity.UpdateUserAsAdmin(ctx, author, status(identity.StatusActive))
-	testutil.NoError(t, err)
-	expect("after an administrator activated it", 1)
-	_, err = a.Identity.BeginDeletion(ctx, author, identity.DisabledBySelf)
-	testutil.NoError(t, err)
-	expect("after deletion began", 0)
 }

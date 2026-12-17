@@ -188,10 +188,7 @@ func TestReEncodeClipLimits(t *testing.T) {
 	spectest.CheckError(t, client.Do("POST", clipPath(missingID, "/re-encode"), nil), "reEncodeClip", 429, "rate_limited")
 }
 
-// viewCount flushes the batched view counts first, so a test reads every
-// view it recorded without waiting for the timer.
 func viewCount(f *fixture, id string) int {
-	testutil.NoError(f.T, f.ops.FlushViews(f.T.Context()))
 	return f.Count(`select view_count from clip where id = $1`, id)
 }
 

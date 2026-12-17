@@ -2,19 +2,14 @@ package profiles
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math/rand/v2"
-	"net/http"
-	"net/http/httptest"
 	"reflect"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/zekurio/alloy/server/internal/clips"
 	"github.com/zekurio/alloy/server/internal/games"
@@ -42,13 +37,13 @@ func legacySearchClips(ctx context.Context, s *Service, pattern string, limit in
 
 // legacySearchLocalGames is the local game search the two-part statement
 // replaced, kept as its reference.
-func legacySearchLocalGames(ctx context.Context, s *Service, pattern, media string, limit int) ([]games.ListItem, error) {
+func legacySearchLocalGames(ctx context.Context, s *Service, pattern string, limit int) ([]games.ListItem, error) {
 	rows, err := s.pool.Query(ctx,
 		`select `+games.RefColumns+`, count(*)::int as clip_count
 		 from clip c
 		 join "user" u on u.id = c.author_id
 		 join game g on g.id = c.game_id
-		 where `+visibleClipsSQL(media)+`
+		 where `+visibleClipsSQL(clips.MediaVideo)+`
 		   and (g.name ilike $1 or g.slug ilike $1 or c.game ilike $1)
 		 group by g.id
 		 order by clip_count desc, g.name, g.id
@@ -85,7 +80,6 @@ func wordsFrom(r *rand.Rand, corpus []string, words int) string {
 }
 
 type searchFixture struct {
-	pool *pgxpool.Pool
 	svc  *Service
 	text []string // every generated string, for substring queries
 }
@@ -240,24 +234,7 @@ func newSearchFixture(t *testing.T, seed uint64) *searchFixture {
 	gameService := games.New(games.Options{Pool: pool, Logger: logx.Discard()})
 	t.Cleanup(gameService.Close)
 	f.svc = New(pool, gameService, logx.Discard())
-	f.pool = pool
 	return f
-}
-
-// searchLocalGames is the local half of Search's games: the match
-// statement, then the rows of the games shown.
-func (f *searchFixture) searchLocalGames(ctx context.Context, pattern, media string, limit int) ([]games.ListItem, error) {
-	counts, err := f.svc.games.ClipCounts(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var local []gameCandidate
-	batch := &pgx.Batch{}
-	queueLocalGames(batch, counts, pattern, media, limit, &local)
-	if err := f.pool.SendBatch(ctx, batch).Close(); err != nil {
-		return nil, err
-	}
-	return f.svc.searchGames(ctx, f.pool, counts, local, nil, limit)
 }
 
 // queries returns n search strings: substrings of the generated text (one
@@ -302,7 +279,7 @@ func TestSearchMatchesLegacy(t *testing.T) {
 		for _, limit := range []int{1, 3, 8, 20} {
 			want, err := legacySearchClips(ctx, f.svc, pattern, limit)
 			testutil.NoError(t, err)
-			got, err := f.svc.searchClips(ctx, f.pool, pattern, clips.MediaVideo, limit)
+			got, err := f.svc.searchClips(ctx, pattern, clips.MediaVideo, limit)
 			testutil.NoError(t, err)
 			if !reflect.DeepEqual(got, want) {
 				t.Errorf("searchClips(%q, %d) = %v, want %v", q, limit, clipIDs(got), clipIDs(want))
@@ -311,9 +288,9 @@ func TestSearchMatchesLegacy(t *testing.T) {
 				nonEmpty++
 			}
 
-			wantGames, err := legacySearchLocalGames(ctx, f.svc, pattern, clips.MediaVideo, limit)
+			wantGames, err := legacySearchLocalGames(ctx, f.svc, pattern, limit)
 			testutil.NoError(t, err)
-			gotGames, err := f.searchLocalGames(ctx, pattern, clips.MediaVideo, limit)
+			gotGames, err := f.svc.searchLocalGames(ctx, pattern, clips.MediaVideo, limit)
 			testutil.NoError(t, err)
 			if !reflect.DeepEqual(gotGames, wantGames) {
 				t.Errorf("searchLocalGames(%q, %d) = %v, want %v", q, limit, gotGames, wantGames)
@@ -326,221 +303,10 @@ func TestSearchMatchesLegacy(t *testing.T) {
 	}
 }
 
-// TestSearchGamesWithManySnapshots gives the games more renamed snapshots
-// than the clip counts keep. The local game search then matches snapshots
-// in the clips, and must still equal the single statement it replaced.
-func TestSearchGamesWithManySnapshots(t *testing.T) {
-	ctx := context.Background()
-	f := newSearchFixture(t, 5)
-	r := rand.New(rand.NewPCG(13, 3))
-	gameIDs := testutil.Value[[]string](t, f.pool, `select array_agg(id::text) from (select id from game order by slug limit 9) g`)
-	authors := testutil.Value[[]string](t, f.pool, `select array_agg(id::text) from (
-		(select id from "user" where disabled_at is null order by username limit 3)
-		union all
-		(select id from "user" where disabled_at is not null order by username limit 1)) u`)
-	var rows [][]any
-	for i := range 3 * 128 {
-		snapshot := fmt.Sprintf("%s r%d", wordsFrom(r, nonTitleCorpus, 1), i)
-		f.text = append(f.text, snapshot)
-		kind, privacy := "video", "public"
-		if r.IntN(4) == 0 {
-			kind = "image"
-		}
-		if r.IntN(10) == 0 {
-			privacy = "private"
-		}
-		rows = append(rows, []any{authors[r.IntN(len(authors))], "renamed", snapshot,
-			gameIDs[r.IntN(len(gameIDs))], kind, "ready", privacy, time.Date(2025, 2, 1, 0, 0, 0, 0, time.UTC)})
-	}
-	if _, err := f.pool.CopyFrom(ctx, pgx.Identifier{"clip"},
-		[]string{"author_id", "title", "game", "game_id", "media_kind", "status", "privacy", "published_at"},
-		pgx.CopyFromRows(rows)); err != nil {
-		t.Fatal(err)
-	}
-	testutil.Exec(t, f.pool, `analyze`)
-	f.svc.games.InvalidateClipCounts()
-	counts, err := f.svc.games.ClipCounts(ctx)
-	testutil.NoError(t, err)
-	if kept, ok := counts.Renamed(); ok || len(kept) != 0 {
-		t.Fatalf("the counts kept %d snapshots (ok %v), want none past the cap", len(kept), ok)
-	}
-
-	nonEmpty := 0
-	for _, q := range append(f.queries(r, 120), "r1", "R12", "renamed") {
-		pattern := "%" + games.EscapeLike(q) + "%"
-		for _, media := range []string{clips.MediaVideo, clips.MediaImage, clips.MediaAll} {
-			for _, limit := range []int{1, 8, 20} {
-				want, err := legacySearchLocalGames(ctx, f.svc, pattern, media, limit)
-				testutil.NoError(t, err)
-				got, err := f.searchLocalGames(ctx, pattern, media, limit)
-				testutil.NoError(t, err)
-				if !reflect.DeepEqual(got, want) {
-					t.Errorf("searchLocalGames(%q, %s, %d) = %v, want %v", q, media, limit, got, want)
-				}
-				if len(want) > 0 {
-					nonEmpty++
-				}
-			}
-		}
-	}
-	if nonEmpty < 300 {
-		t.Fatalf("only %d searches found games", nonEmpty)
-	}
-}
-
-// oneConnPool hands a search its first connection and refuses the second,
-// like a pool that gives up on a caller.
-type oneConnPool struct {
-	*pgxpool.Pool
-	calls    atomic.Int32
-	acquired chan struct{} // closed when the first connection is out
-}
-
-var errNoConn = errors.New("no connection")
-
-func (p *oneConnPool) Acquire(ctx context.Context) (*pgxpool.Conn, error) {
-	if p.calls.Add(1) > 1 {
-		return nil, errNoConn
-	}
-	conn, err := p.Pool.Acquire(ctx)
-	close(p.acquired)
-	return conn, err
-}
-
-// TestSearchReacquireFailure: a search that gave its connection back while
-// SteamGridDB answered, and cannot get another, returns that error.
-func TestSearchReacquireFailure(t *testing.T) {
-	ctx := context.Background()
-	pool := testutil.DB(t)
-	flaky := &oneConnPool{Pool: pool, acquired: make(chan struct{})}
-	// SteamGridDB answers once the search holds no connection: everything
-	// else is done by then, and the search is waiting for this answer.
-	sgdb := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		select {
-		case <-flaky.acquired:
-		case <-r.Context().Done():
-			return
-		}
-		for pool.Stat().AcquiredConns() > 0 && r.Context().Err() == nil {
-			time.Sleep(time.Millisecond)
-		}
-		fmt.Fprint(w, `{"success":true,"data":[]}`)
-	}))
-	t.Cleanup(sgdb.Close)
-	gameService := games.New(games.Options{
-		Pool:        pool,
-		SteamGridDB: games.NewClient(games.ClientOptions{APIKey: "k", BaseURL: sgdb.URL}),
-		Logger:      logx.Discard(),
-	})
-	t.Cleanup(gameService.Close)
-	svc := New(flaky, gameService, logx.Discard())
-	// The usual budget could run out on a slow machine before the search
-	// has done its own statements, and it would then never wait.
-	svc.steamGridDBBudget = time.Minute
-
-	_, err := svc.Search(ctx, SearchOptions{
-		Query: "alpha", Media: clips.MediaVideo, Limit: 8,
-		WantClips: true, WantGames: true, WantUsers: true,
-	})
-	if calls := flaky.calls.Load(); calls != 2 {
-		t.Fatalf("the search asked for a connection %d times, want 2 (err %v)", calls, err)
-	}
-	if !errors.Is(err, errNoConn) {
-		t.Fatalf("Search: %v, want the connection error", err)
-	}
-	if held := pool.Stat().AcquiredConns(); held != 0 {
-		t.Fatalf("%d connections still held after the search", held)
-	}
-}
-
 func clipIDs(cs []clips.Clip) []string {
 	ids := make([]string, len(cs))
 	for i, c := range cs {
 		ids[i] = c.ID
 	}
 	return ids
-}
-
-// legacyFeedChips is the chip statement that counted clips per request,
-// kept as the reference FeedChips must equal.
-func legacyFeedChips(ctx context.Context, s *Service, media, viewerID string, limit int) ([]FeedChip, error) {
-	listed := games.CountedClipConditions(media)
-	countsCTE := `select c.game_id, count(*)::int as clip_count
-		from clip c
-		where c.game_id is not null and ` + listed + `
-		group by c.game_id`
-	args := []any{limit}
-	query := `select g.id, g.steamgriddb_id, g.slug, g.name, g.icon_url, g.logo_url,
-			0 as interaction, k.clip_count
-		from (` + countsCTE + `) k
-		join game g on g.id = k.game_id
-		order by k.clip_count desc, g.name, g.id
-		limit $1`
-	if viewerID != "" {
-		args = append(args, viewerID)
-		query = `with counts as (` + countsCTE + `),
-			interactions as (
-				select c.game_id, count(distinct v.clip_id)::int as interaction
-				from clip_view v
-				join clip c on c.id = v.clip_id
-				where v.user_id = $2::uuid
-				  and c.game_id is not null and ` + listed + `
-				group by c.game_id
-			)
-			select g.id, g.steamgriddb_id, g.slug, g.name, g.icon_url, g.logo_url,
-				coalesce(i.interaction, 0)::int as interaction, k.clip_count
-			from counts k
-			join game g on g.id = k.game_id
-			left join interactions i on i.game_id = k.game_id
-			order by interaction desc, k.clip_count desc, g.name, g.id
-			limit $1`
-	}
-	rows, err := s.pool.Query(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (FeedChip, error) {
-		var c FeedChip
-		err := row.Scan(&c.ID, &c.SteamGridDBID, &c.Slug, &c.Name, &c.IconURL, &c.LogoURL, &c.Interaction, &c.ClipCount)
-		return c, err
-	})
-}
-
-// TestFeedChipsMatchLegacy compares the chips built on the shared counts
-// with the statement that counted per request, signed out and for viewers
-// with random view histories, at several page sizes.
-func TestFeedChipsMatchLegacy(t *testing.T) {
-	ctx := context.Background()
-	f := newSearchFixture(t, 9)
-	r := rand.New(rand.NewPCG(4, 2))
-	ids := func(sql string) []string {
-		rows, err := f.pool.Query(ctx, sql)
-		testutil.NoError(t, err)
-		out, err := pgx.CollectRows(rows, pgx.RowTo[string])
-		testutil.NoError(t, err)
-		return out
-	}
-	viewers := ids(`select id::text from "user" order by username limit 6`)
-	clipIDs := ids(`select id::text from clip order by id`)
-	for i, viewer := range viewers {
-		// The first viewer has seen nothing.
-		for range i * 40 {
-			testutil.Exec(t, f.pool,
-				`insert into clip_view (clip_id, viewer_key, user_id) values ($1, $2, $3) on conflict do nothing`,
-				clipIDs[r.IntN(len(clipIDs))], fmt.Sprintf("u:%s", viewer), viewer)
-		}
-	}
-	for _, media := range []string{games.MediaVideo, games.MediaImage, games.MediaAll} {
-		for _, viewer := range append([]string{""}, viewers...) {
-			for _, limit := range []int{1, 3, 8, 40} {
-				want, err := legacyFeedChips(ctx, f.svc, media, viewer, limit)
-				testutil.NoError(t, err)
-				got, err := f.svc.FeedChips(ctx, media, viewer, limit)
-				testutil.NoError(t, err)
-				if !reflect.DeepEqual(got, want) {
-					t.Errorf("FeedChips(%s, %q, %d) = %+v, want %+v", media, viewer, limit, got, want)
-				}
-			}
-		}
-	}
 }
