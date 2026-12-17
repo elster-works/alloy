@@ -13,7 +13,7 @@ import (
 
 const usage = `usage:
   go run ./bench seed --database-url <admin URL> --name alloy_bench_seed --storage <dir>
-  go run ./bench run --label <name> --base-url <url> --pid <pid> --storage <dir> --out <file> [--duration 10s] [--warmup 2s] [--concurrency 64] [--only name,name]
+  go run ./bench run --label <name> --base-url <url> --pid <pid> --storage <dir> --out <file> [--duration 10s] [--warmup 2s] [--concurrency 64] [--only name,name] [--accept-encoding "gzip, deflate, br, zstd"] [--postgres-pid <pid>]
   go run ./bench compare before.json after.json`
 
 func main() {

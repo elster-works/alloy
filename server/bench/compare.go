@@ -36,29 +36,55 @@ func runCompare(args []string) error {
 
 	a, b := before.Label, after.Label
 	fmt.Printf("### %s vs %s\n\n", a, b)
-	fmt.Printf("| scenario | %[1]s rps | %[2]s rps | rps %[2]s/%[1]s | %[1]s p50 ms | %[2]s p50 ms | %[1]s p99 ms | %[2]s p99 ms | %[1]s CPU ms/req | %[2]s CPU ms/req | CPU %[2]s/%[1]s |\n", a, b)
-	fmt.Println("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
-	for _, name := range order {
+	skipped := func(name string) (left, right scenarioResult, reason string) {
 		left, hasLeft := beforeByName[name]
 		right, hasRight := afterByName[name]
-		if !hasLeft || !hasRight || left.Skipped || right.Skipped {
-			reason := "missing"
-			if hasLeft && left.Skipped {
-				reason = a + " skipped"
-			}
-			if hasRight && right.Skipped {
-				reason = b + " skipped"
-			}
-			fmt.Printf("| %s | - | - | - | - | - | - | - | - | - | %s |\n", name, reason)
+		switch {
+		case hasLeft && left.Skipped:
+			reason = a + " skipped"
+		case hasRight && right.Skipped:
+			reason = b + " skipped"
+		case !hasLeft || !hasRight:
+			reason = "missing"
+		}
+		return left, right, reason
+	}
+
+	fmt.Printf("| scenario | %[1]s rps | %[2]s rps | rps %[2]s/%[1]s | %[1]s p50 ms | %[2]s p50 ms | %[1]s p99 ms | %[2]s p99 ms |\n", a, b)
+	fmt.Println("|---|---:|---:|---:|---:|---:|---:|---:|")
+	for _, name := range order {
+		left, right, reason := skipped(name)
+		if reason != "" {
+			fmt.Printf("| %s | - | - | - | - | - | - | %s |\n", name, reason)
 			continue
 		}
-		fmt.Printf("| %s | %.0f | %.0f | %s | %.2f | %.2f | %.2f | %.2f | %.3f | %.3f | %s |\n",
+		fmt.Printf("| %s | %.0f | %.0f | %s | %.2f | %.2f | %.2f | %.2f |\n",
 			name,
 			left.RequestsPerSecond, right.RequestsPerSecond, ratio(right.RequestsPerSecond, left.RequestsPerSecond),
 			left.LatencyMS.P50MS, right.LatencyMS.P50MS,
 			left.LatencyMS.P99MS, right.LatencyMS.P99MS,
+		)
+	}
+
+	// Cost per request: what one answer takes from the server, the
+	// database and the network.
+	fmt.Println()
+	fmt.Printf("| scenario | %[1]s CPU ms/req | %[2]s CPU ms/req | CPU %[2]s/%[1]s | %[1]s DB CPU ms/req | %[2]s DB CPU ms/req | DB CPU %[2]s/%[1]s | %[1]s wire B/req | %[2]s wire B/req | wire %[2]s/%[1]s |\n", a, b)
+	fmt.Println("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+	for _, name := range order {
+		left, right, reason := skipped(name)
+		if reason != "" {
+			fmt.Printf("| %s | - | - | - | - | - | - | - | - | %s |\n", name, reason)
+			continue
+		}
+		fmt.Printf("| %s | %.3f | %.3f | %s | %.3f | %.3f | %s | %.0f | %.0f | %s |\n",
+			name,
 			left.CPUMillisecondsPerRequest, right.CPUMillisecondsPerRequest,
 			ratio(right.CPUMillisecondsPerRequest, left.CPUMillisecondsPerRequest),
+			left.DBCPUMillisecondsPerRequest, right.DBCPUMillisecondsPerRequest,
+			ratio(right.DBCPUMillisecondsPerRequest, left.DBCPUMillisecondsPerRequest),
+			left.WireBytesPerRequest, right.WireBytesPerRequest,
+			ratio(right.WireBytesPerRequest, left.WireBytesPerRequest),
 		)
 	}
 
