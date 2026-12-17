@@ -21,18 +21,20 @@ export function absoluteClipHref(
   return new URL(clipHref(gameSlug, clipId), origin).toString()
 }
 
-const CLIP_PERMALINK_PATH = /^\/games\/([^/]+)\/clips\/([^/]+)\/?$/
+// Like the router: fixed segments match in any case.
+const CLIP_PERMALINK_PATH = /^\/games\/([^/]+)\/clips\/([^/]+)\/?$/i
 
 /**
  * The clip id of a clip permalink path (`/games/<slug>/clips/<id>`), or null
- * for any other path. The game segment is not checked, as on the server.
+ * for any other path. The game segment is not checked, as on the server. An
+ * id that does not decode is returned as written, as the router does.
  */
 export function permalinkClipId(pathname: string): string | null {
-  const match = CLIP_PERMALINK_PATH.exec(pathname)
-  if (!match?.[2]) return null
+  const id = CLIP_PERMALINK_PATH.exec(pathname)?.[2]
+  if (!id) return null
   try {
-    return decodeURIComponent(match[2])
+    return decodeURIComponent(id)
   } catch {
-    return null
+    return id
   }
 }
