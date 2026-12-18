@@ -10,12 +10,19 @@ administration through a single Go server and the web app it serves.
 
 Alloy is early and under active development. Expect sharp edges.
 
+## Recording
+
+Alloy does not bundle a recorder. Upload `.mp4` clips and screenshots directly
+in the browser, or record into a local folder for `alloy-sync` to upload as
+private drafts. See [the recording guide](docs/recording.md) for Windows, Linux,
+and macOS setups.
+
 ## Server
 
 > [!NOTE]
 > **1.0 requires a fresh installation.** The server refuses pre-1.0 databases.
 > Keep the previous instance's
-> [database and media together](server/ENVIRONMENT.md#backup-and-restore) and
+> [database and media together](docs/environment.md#backup-and-restore) and
 > start 1.0 with a new database and empty storage directories. If you use OIDC,
 > update the redirect URI to `<public URL>/api/v1/auth/oauth/callback/oidc`.
 > Unversioned API links no longer resolve.
@@ -58,9 +65,10 @@ ALLOY_STEAMGRIDDB_API_KEY=replace-with-your-steamgriddb-api-key
 The same server build is published at `ghcr.io/zekurio/alloy` with `X.Y.Z`
 release tags, `latest` for the newest release, and `unstable` tracking `dev`.
 The image listens on port `2552` and stores clips, thumbnails, and assets under
-`/data` (mount a persistent volume there). Provide PostgreSQL and the
-environment variables yourself. See
-[RELEASING.md](.github/RELEASING.md#container-images).
+`/data` (mount a persistent volume there). See
+[`docs/deployment.md`](docs/deployment.md) for a Docker Compose setup and
+reverse proxy configuration, and
+[RELEASING.md](.github/RELEASING.md#container-images) for tag conventions.
 
 ### First-run setup and accounts
 
@@ -95,11 +103,22 @@ admins can override live under **Settings → Administration** and reset back to
 the environment default at any time.
 
 For OIDC, register `<public URL>/api/v1/auth/oauth/callback/oidc` as the
-redirect URI and keep `ALLOY_OIDC_CLIENT_SECRET` in your environment file.
+redirect URI and keep `ALLOY_OIDC_CLIENT_SECRET` in your environment file. See
+[`docs/oidc.md`](docs/oidc.md) for provider examples.
 
-See [`.env.example`](.env.example) for common options and
-[`server/ENVIRONMENT.md`](server/ENVIRONMENT.md) for every variable and the
-[backup and restore](server/ENVIRONMENT.md#backup-and-restore) procedure.
+See [`.env.example`](.env.example) for common options and the guides in `docs/`:
+
+- [`docs/environment.md`](docs/environment.md): every environment variable and
+  the [backup and restore](docs/environment.md#backup-and-restore) procedure.
+- [`docs/deployment.md`](docs/deployment.md): Docker Compose and reverse proxy
+  configuration.
+- [`docs/oidc.md`](docs/oidc.md): OpenID Connect setup and provider examples.
+- [`docs/permissions.md`](docs/permissions.md): permission groups, scoped
+  tokens, and storage quotas.
+- [`docs/transcoding.md`](docs/transcoding.md): quality ladders, hardware
+  acceleration, deferred draft renditions, and HDR.
+- [`docs/recording.md`](docs/recording.md): recording clips and screenshots on
+  Windows, Linux, and macOS.
 
 ### Game suggestions
 
