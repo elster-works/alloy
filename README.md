@@ -10,6 +10,13 @@ administration through a single Go server and the web app it serves.
 
 Alloy is early and under active development. Expect sharp edges.
 
+## Recording
+
+Alloy does not bundle a recorder. Upload `.mp4` clips and screenshots directly
+in the browser, or record into a local folder for `alloy-sync` to upload as
+private drafts. See [the recording guide](docs/recording.md) for Windows, Linux,
+and macOS setups.
+
 ## Server
 
 > [!NOTE]
