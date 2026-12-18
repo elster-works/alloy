@@ -12,28 +12,45 @@ export function NoAccessScreen() {
 
   return (
     <AuthPageFrame splash={publicConfig().loginSplash}>
-      <main>
-        <h1 class="text-foreground mb-2 text-2xl font-semibold tracking-tight">
+      <div class="mb-5">
+        <h1 class="text-foreground text-xl font-semibold tracking-tight">
           {t("No access")}
         </h1>
-        <p class="text-foreground-muted mb-6 text-sm leading-relaxed break-words">
+        <p class="text-foreground-muted mt-1 text-sm leading-relaxed text-pretty break-words">
           {t(
             "You're signed in as @{username}, but this account has no permissions. Ask a server administrator to grant access, then check again.",
             { username: currentUser()?.username ?? "" },
           )}
         </p>
-        <div class="flex flex-col gap-2">
-          <Button type="button" onClick={() => window.location.reload()}>
-            {t("Check again")}
-          </Button>
-          <Button type="button" variant="secondary" onClick={openAccount}>
-            {t("Account settings")}
-          </Button>
-          <Button type="button" variant="ghost" onClick={() => void signOut()}>
-            {t("Sign out")}
-          </Button>
-        </div>
-      </main>
+      </div>
+      <div class="flex flex-col gap-2">
+        <Button
+          type="button"
+          size="lg"
+          class="w-full"
+          onClick={() => window.location.reload()}
+        >
+          {t("Check again")}
+        </Button>
+        <Button
+          type="button"
+          variant="secondary"
+          size="lg"
+          class="w-full"
+          onClick={openAccount}
+        >
+          {t("Account settings")}
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="lg"
+          class="w-full"
+          onClick={() => void signOut()}
+        >
+          {t("Sign out")}
+        </Button>
+      </div>
     </AuthPageFrame>
   )
 }

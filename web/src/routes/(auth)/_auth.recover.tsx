@@ -156,10 +156,10 @@ function RecoverForm(props: {
 
 function BackToSignIn() {
   return (
-    <p class="text-foreground-muted mt-6 text-sm">
+    <p class="mt-5 text-[13px]">
       <a
         href="/login"
-        class="text-foreground hover:text-accent font-medium underline-offset-4 hover:underline"
+        class="text-foreground-muted hover:text-foreground underline-offset-4 hover:underline"
       >
         {t("Back to sign in")}
       </a>

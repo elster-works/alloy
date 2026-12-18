@@ -87,7 +87,7 @@ export const redirectSignedInUnlessShowingRecoveredKey: RouteGuard = (
   context,
 ) => (showingRecoveredKey ? null : redirectSignedIn(context))
 
-/** Sign-up is open only while some sign-up method is. */
+/** Sign-up is open only while passkey registration is enabled. */
 export const requireSignUpOpen: RouteGuard = ({ config }) =>
   canSignUp(config) ? null : "/login"
 

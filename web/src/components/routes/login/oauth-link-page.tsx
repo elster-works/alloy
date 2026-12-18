@@ -119,7 +119,7 @@ function OAuthLinkSignIn(props: Omit<OAuthLinkPageProps, "redirectTo">) {
         }
         footer={
           props.link.provider.allowSignUp ? (
-            <p class="text-foreground-muted mt-6 text-center text-sm">
+            <p class="text-foreground-muted">
               {t("Not your account?")}{" "}
               <button
                 type="button"
@@ -176,11 +176,11 @@ function OAuthLinkConfirm(props: {
 
   return (
     <>
-      <div class="mb-8 space-y-1.5">
-        <h2 class="text-foreground text-2xl font-semibold tracking-[-0.02em]">
+      <div class="mb-5">
+        <h1 class="text-foreground text-xl font-semibold tracking-tight">
           {t("Link {provider}", { provider: displayName() })}
-        </h2>
-        <p class="text-foreground-muted text-sm">
+        </h1>
+        <p class="text-foreground-muted mt-1 text-sm leading-relaxed text-pretty">
           {props.link.accountLabel
             ? t(
                 "Signed in as {username}. Link the {provider} account {account} to sign in with it next time.",
@@ -196,7 +196,7 @@ function OAuthLinkConfirm(props: {
               )}
         </p>
       </div>
-      <div class="flex flex-col gap-3">
+      <div class="flex flex-col gap-2">
         <Button
           type="button"
           size="lg"
@@ -211,7 +211,7 @@ function OAuthLinkConfirm(props: {
         </Button>
         <Button
           type="button"
-          variant="ghost"
+          variant="secondary"
           size="lg"
           class="w-full"
           disabled={pending()}

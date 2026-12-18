@@ -11,11 +11,13 @@ export function AuthStep(props: {
 }) {
   return (
     <>
-      <div class="mb-8 space-y-1.5">
-        <h2 class="text-foreground text-2xl font-semibold tracking-[-0.02em]">
+      <div class="mb-5">
+        <h1 class="text-foreground text-xl font-semibold tracking-tight">
           {props.title}
-        </h2>
-        <p class="text-foreground-muted text-sm">{props.description}</p>
+        </h1>
+        <p class="text-foreground-muted mt-1 text-sm leading-relaxed text-pretty">
+          {props.description}
+        </p>
       </div>
       {props.children}
     </>

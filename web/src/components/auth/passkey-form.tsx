@@ -67,7 +67,7 @@ export function PasskeyForm(props: {
   submit: JSX.Element
 }) {
   return (
-    <form onSubmit={props.form.handleSubmit} class="flex flex-col gap-5">
+    <form onSubmit={props.form.handleSubmit} class="flex flex-col gap-3.5">
       {props.children}
       <Button
         type="submit"

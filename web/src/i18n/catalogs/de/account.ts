@@ -10,6 +10,8 @@ export const ACCOUNT_MESSAGES = {
   "Active now": "Gerade aktiv",
   "Active within the last hour": "In der letzten Stunde aktiv",
   "Add a passkey": "Passkey hinzufügen",
+  "Add, edit, and remove games and artwork.":
+    "Spiele und Spielgrafiken verwalten.",
   "Add an avatar and banner so people recognize you.":
     "Füge Avatar und Banner hinzu, damit andere dich wiedererkennen.",
   "Add banner": "Banner hinzufügen",
@@ -22,15 +24,13 @@ export const ACCOUNT_MESSAGES = {
   "Allow private uploads": "Private Uploads erlauben",
   "Allow uploads": "Uploads erlauben",
   "Already have an account?": "Hast du schon ein Konto?",
-  "An app on this device wants to use your account. Only continue if you started this yourself. You can revoke access anytime in your account settings.":
-    "Eine App auf diesem Gerät möchte dein Konto verwenden. Fahre nur fort, wenn du das selbst gestartet hast. Du kannst den Zugriff jederzeit in den Kontoeinstellungen widerrufen.",
   "Any script or app using {name} will immediately lose access.":
     "Jedes Skript und jede App mit {name} verliert sofort den Zugriff.",
   "API token created": "API-Token erstellt",
   "API tokens": "API-Token",
-  "App says it is": "App nennt sich",
   "Auth attempt cancelled.": "Authentifizierungsversuch abgebrochen.",
   "Authorize an app": "App autorisieren",
+  "Authorize {name}": "{name} autorisieren",
   "Authorized device": "Autorisiertes Gerät",
   Avatar: "Profilbild",
   "Avatar imported from your sign-in provider":
@@ -38,12 +38,12 @@ export const ACCOUNT_MESSAGES = {
   "Avatar imported from {provider}": "Avatar von {provider} importiert",
   "Back to sign in": "Zurück zur Anmeldung",
   Banner: "Banner",
-  "Browse clips, search games, read your library, queue, storage, and download media.":
-    "Clips durchsuchen, Spiele suchen, Mediathek, Warteschlange, Speicher lesen und Medien herunterladen.",
+  "Browse clips, library, and downloads.":
+    "Clips, Mediathek und Downloads ansehen.",
   "Choose a name, expiration, and the exact permissions this token may use.":
     "Wähle einen Namen, ein Ablaufdatum und die genauen Berechtigungen für dieses Token.",
-  "Configure server settings, webhooks, and permission groups. Changing single sign-on also needs Manage users.":
-    "Servereinstellungen, Webhooks und Berechtigungsgruppen konfigurieren. Für Änderungen an Single Sign-on ist zusätzlich „Nutzer verwalten“ nötig.",
+  "Configure server settings, webhooks, and groups.":
+    "Servereinstellungen, Webhooks und Gruppen konfigurieren.",
   Connected: "Verbunden",
   "Connected as {label}": "Verbunden als {label}",
   "Continue as {username}?": "Als {username} fortfahren?",
@@ -88,16 +88,14 @@ export const ACCOUNT_MESSAGES = {
   "Couldn't start link flow": "Verknüpfung konnte nicht gestartet werden",
   "Couldn't unlink": "Verknüpfung konnte nicht aufgehoben werden",
   "Create a new account": "Neues Konto erstellen",
+  "Create account": "Konto erstellen",
   "Create account with passkey": "Konto mit Passkey erstellen",
   "Create API token": "API-Token erstellen",
-  "Create one": "Konto erstellen",
   "Create passkey": "Passkey erstellen",
   "Create passkey and sign in": "Passkey erstellen und anmelden",
   "Create recovery key": "Wiederherstellungsschlüssel erstellen",
   "Create token": "Token erstellen",
   "Create your account": "Konto erstellen",
-  "Create, edit, and delete games and manage custom game artwork.":
-    "Spiele erstellen, bearbeiten, löschen und eigene Spielgrafiken verwalten.",
   "Created {date}": "Erstellt am {date}",
   "Danger zone": "Gefahrenzone",
   "Delete account": "Konto löschen",
@@ -112,15 +110,14 @@ export const ACCOUNT_MESSAGES = {
     "Der Anzeigename darf keine Steuerzeichen enthalten",
   "Display name cannot contain control characters.":
     "Der Anzeigename darf keine Steuerzeichen enthalten.",
-  "Don't have an account?": "Noch kein Konto?",
   "e.g. Upload script": "z. B. Upload-Skript",
   "Edit avatar": "Avatar bearbeiten",
   "Edit banner": "Banner bearbeiten",
-  "Edit clip details, publish drafts, trim videos, change posters, and re-encode.":
-    "Clip-Details bearbeiten, Entwürfe veröffentlichen, Videos zuschneiden, Vorschaubilder ändern und neu kodieren.",
   "Edit clips": "Clips bearbeiten",
   "Edit profile": "Profil bearbeiten",
   "Edit profile & preferences": "Profil & Einstellungen bearbeiten",
+  "Edit, trim, publish, and re-encode your clips.":
+    "Eigene Clips bearbeiten, zuschneiden und veröffentlichen.",
   "Enter a name for this token.": "Gib einen Namen für dieses Token ein.",
   "Enter your recovery key": "Gib deinen Wiederherstellungsschlüssel ein",
   "Enter your username and recovery key. You'll create a new passkey and be signed in.":
@@ -161,10 +158,10 @@ export const ACCOUNT_MESSAGES = {
     "Mach dein Profil und deine Clips wieder sichtbar.",
   "Making your recovery key…":
     "Dein Wiederherstellungsschlüssel wird erstellt…",
+  "Manage accounts, quotas, bans, invites, and groups.":
+    "Konten, Kontingente, Sperren, Einladungen und Gruppen verwalten.",
   "Manage games": "Spiele verwalten",
   "Manage instance": "Instanz verwalten",
-  "Manage user accounts, quotas, bans, invites, and passkey links, and assign groups up to your own permissions.":
-    "Nutzerkonten, Kontingente, Sperren, Einladungen und Passkey-Links verwalten und Gruppen bis zu den eigenen Berechtigungen zuweisen.",
   "Manage users": "Nutzer verwalten",
   "Moderate clips": "Clips moderieren",
   "Most viewed": "Meiste Aufrufe",
@@ -198,6 +195,8 @@ export const ACCOUNT_MESSAGES = {
     "Entfernt dein Konto und deine Clips dauerhaft. Kann nicht rückgängig gemacht werden.",
   "Personal tokens for scripts and automations. Tokens can only use permissions your account holds.":
     "Persönliche Token für Skripte und Automatisierungen. Token können nur Berechtigungen nutzen, die dein Konto besitzt.",
+  "Pick a username and create a passkey to get started.":
+    "Wähle einen Nutzernamen und erstelle einen Passkey.",
   Private: "Privat",
   Profile: "Profil",
   "Profile sections": "Profilabschnitte",
@@ -244,9 +243,15 @@ export const ACCOUNT_MESSAGES = {
   "Sign in": "Anmelden",
   "Sign in again before linking this account.":
     "Melde dich erneut an, bevor du dieses Konto verknüpfst.",
+  "Sign in or create an account with {provider}.":
+    "Melde dich mit {provider} an oder erstelle ein Konto.",
   "Sign in to an app": "In einer App anmelden",
+  "Sign in to your account to continue.":
+    "Melde dich in deinem Konto an, um fortzufahren.",
   "Sign in with {provider} as an account whose {claim} claim includes admin. That account becomes the admin here.":
     "Melde dich mit {provider} mit einem Konto an, dessen Claim {claim} „admin“ enthält. Dieses Konto wird hier zum Admin.",
+  "Sign in with {provider} to continue.":
+    "Melde dich mit {provider} an, um fortzufahren.",
   "Sign in without a password using your device or hardware key.":
     "Melde dich ohne Passwort mit deinem Gerät oder Hardware-Schlüssel an.",
   "Sign out": "Abmelden",
@@ -264,12 +269,15 @@ export const ACCOUNT_MESSAGES = {
     "Verwalte deine Einstellungen, Anmeldemethoden und Sitzungen.",
   "Sign-up page preview": "Vorschau der Registrierungsseite",
   "Sign-ups are disabled": "Registrierungen sind deaktiviert",
+  "Signed in as": "Angemeldet als",
   "Signed in as {username}. Link the {provider} account {account} to sign in with it next time.":
     "Angemeldet als {username}. Verknüpfe das {provider}-Konto {account}, um dich beim nächsten Mal damit anzumelden.",
   "Signed in as {username}. Link your {provider} account to sign in with it next time.":
     "Angemeldet als {username}. Verknüpfe dein {provider}-Konto, um dich beim nächsten Mal damit anzumelden.",
   "Signed in {date}": "Angemeldet am {date}",
   "Signing out…": "Wird abgemeldet…",
+  "Single sign-on creates accounts from the sign-in page.":
+    "Single Sign-on erstellt Konten direkt auf der Anmeldeseite.",
   "Synced from your sign-in provider each time you sign in. Change it there.":
     "Wird bei jeder Anmeldung von deinem Anmeldeanbieter übernommen. Ändere ihn dort.",
   "Synced from {provider} each time you sign in. Change it there.":
@@ -310,15 +318,15 @@ export const ACCOUNT_MESSAGES = {
   "Unblocking…": "Wird entsperrt…",
   "Unknown browser": "Unbekannter Browser",
   Unlink: "Trennen",
-  "Update your profile, avatar, banner, themes, and blocked users.":
-    "Profil, Avatar, Banner, Themes und blockierte Nutzer bearbeiten.",
+  "Update your profile, themes, and blocked users.":
+    "Profil, Themes und blockierte Nutzer bearbeiten.",
   "Upload & publish clips": "Clips hochladen & veröffentlichen",
-  "Upload clips with any visibility (private, unlisted, or public).":
-    "Clips mit beliebiger Sichtbarkeit hochladen (privat, nicht gelistet oder öffentlich).",
+  "Upload clips with any visibility.":
+    "Clips mit beliebiger Sichtbarkeit hochladen.",
   "Upload new avatar": "Neuen Avatar hochladen",
   "Upload new banner": "Neues Banner hochladen",
-  "Upload private draft clips, match games, check storage usage, and poll your own uploads.":
-    "Private Clip-Entwürfe hochladen, Spiele zuordnen, Speicherverbrauch prüfen und eigene Uploads abfragen.",
+  "Upload private clip drafts and check storage.":
+    "Private Clip-Entwürfe hochladen und Speicher prüfen.",
   "Upload private drafts": "Private Entwürfe hochladen",
   "Uploads only": "Nur Uploads",
   User: "Nutzer",
@@ -338,11 +346,14 @@ export const ACCOUNT_MESSAGES = {
   "Username is already taken.": "Der Nutzername ist bereits vergeben.",
   Users: "Nutzer",
   "View tagged users": "Markierte Nutzer anzeigen",
-  "View, edit, delete, re-encode, and re-announce any user's clips.":
-    "Clips beliebiger Nutzer ansehen, bearbeiten, löschen, neu kodieren und erneut ankündigen.",
+  "View, edit, and delete any user's clips.":
+    "Clips aller Nutzer ansehen, bearbeiten und löschen.",
   "Waiting for authenticator…": "Warte auf Bestätigung…",
+  "Wants to access your account.": "Möchte auf dein Konto zugreifen.",
   "You already have a recovery key":
     "Du hast schon einen Wiederherstellungsschlüssel",
+  "You can revoke access anytime in account settings.":
+    "Du kannst den Zugriff jederzeit in den Kontoeinstellungen widerrufen.",
   "You may need another sign-in method to access your account.":
     "Vielleicht brauchst du eine andere Anmeldemethode, um auf dein Konto zuzugreifen.",
   "You're not signed in anywhere else.": "Du bist nirgendwo sonst angemeldet.",

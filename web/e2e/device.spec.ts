@@ -89,11 +89,9 @@ test("device consent survives login and Cancel only sends the denial and state",
   await expect(page).toHaveURL(/\/login\?redirect=/)
   await signIn(page)
   await page.reload()
-  // The heading is fixed: the app's name is its own claim, shown as one.
   await expect(
-    page.getByRole("heading", { name: "Authorize an app" }),
+    page.getByRole("heading", { name: "Authorize Test app" }),
   ).toBeVisible()
-  await expect(page.getByText("Test app", { exact: true })).toBeVisible()
   await expect(page.getByText("alice", { exact: true })).toBeVisible()
   await page.getByRole("button", { name: "Cancel" }).click()
   await expect(page).toHaveURL(
@@ -129,7 +127,9 @@ test("a device token honors toggled permissions until the user revokes it", asyn
   )
   await signIn(page)
   await page.goto(path)
-  await expect(page.getByText("Test laptop", { exact: true })).toBeVisible()
+  await expect(
+    page.getByRole("heading", { name: "Authorize Test laptop" }),
+  ).toBeVisible()
   // Uncheck Delete clips so only Read clips & library is granted.
   await page.getByLabel(/Delete clips/).uncheck()
   await page.getByRole("button", { name: "Allow access" }).click()
@@ -184,7 +184,9 @@ test("a clips:upload_draft device token is restricted to private resumable uploa
   )
   await signIn(page)
   await page.goto(path)
-  await expect(page.getByText("Rune uploader", { exact: true })).toBeVisible()
+  await expect(
+    page.getByRole("heading", { name: "Authorize Rune uploader" }),
+  ).toBeVisible()
   await page.getByRole("button", { name: "Allow access" }).click()
   await page.waitForURL(redirectUri + "?**")
   const callback = new URL(page.url()).searchParams
