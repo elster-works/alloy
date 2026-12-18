@@ -167,7 +167,8 @@ storage directories. Before migration or recovery, Alloy takes a Postgres
 session advisory lock and exclusive filesystem locks on all three directories.
 Use a direct or session-pooled database connection and a filesystem supporting
 `flock`. Budget one database connection beyond the pool. If the lock session
-disconnects, the server stops. See `ENVIRONMENT.md` for every variable.
+disconnects, the server stops. See [`docs/environment.md`](../docs/environment.md)
+for every variable.
 
 ## Testing
 

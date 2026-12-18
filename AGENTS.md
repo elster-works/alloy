@@ -11,8 +11,9 @@ changes alone.
 ## Repository map
 
 - `server`: Go API server, media pipeline, storage, queues, and embedded SQL
-  migrations (`server/migrations`). Runtime configuration is documented in
-  `server/ENVIRONMENT.md`.
+  migrations (`server/migrations`).
+- `docs`: user and operator documentation (environment variables, deployment,
+  OIDC, permissions/quotas, transcoding, and recording guides).
 - `api`: `openapi.yaml`, the `/api/v1` contract, and its conventions.
 - `web`: SolidJS 2 web app (`@alloy/web`, Vite) with English-keyed message
   catalogs in `web/src/i18n`.
