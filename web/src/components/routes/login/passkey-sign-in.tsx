@@ -10,7 +10,10 @@ import { KeyRoundIcon } from "@/ui/icons"
  * whose guard lets a signed-in visitor stay, the page switches to the link
  * step instead.
  */
-export function PasskeySignIn(props: { onReactivationRequired?: () => void }) {
+export function PasskeySignIn(props: {
+  onReactivationRequired?: () => void
+  variant?: "primary" | "secondary"
+}) {
   const { pending, run } = useAuthAttempt(
     "passkey sign-in",
     message("Passkey sign-in failed"),
@@ -20,7 +23,7 @@ export function PasskeySignIn(props: { onReactivationRequired?: () => void }) {
   return (
     <Button
       type="button"
-      variant="secondary"
+      variant={props.variant ?? "secondary"}
       size="lg"
       class="w-full gap-3"
       disabled={pending()}

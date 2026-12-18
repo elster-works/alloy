@@ -9,7 +9,7 @@ import { AuthPageFrame } from "@/components/auth/auth-page-frame"
 import { LoginForm } from "@/components/routes/login/login-page-inner"
 import { SignUpForm } from "@/components/routes/sign-up/sign-up-page-inner"
 import { t } from "@/i18n"
-import { canSignUp } from "@/lib/auth-access"
+import { canOidcSignUp, canSignUp } from "@/lib/auth-access"
 import { Slider } from "@/ui/components/slider"
 import {
   Tooltip,
@@ -122,9 +122,10 @@ function ModeToggle(props: {
   mode: AuthPreviewMode
   onChange: (mode: AuthPreviewMode) => void
   signUpDisabled?: boolean
+  signUpDisabledReason?: string
 }) {
   return (
-    <div class="border-border bg-surface absolute top-8 right-4 inline-flex rounded-lg border p-0.5 shadow-sm @md/preview:right-10">
+    <div class="border-border bg-surface/95 absolute top-3 right-3 z-20 inline-flex rounded-lg border p-0.5 shadow-sm backdrop-blur-md">
       <button
         type="button"
         aria-pressed={props.mode === "login" ? "true" : "false"}
@@ -163,7 +164,7 @@ function ModeToggle(props: {
             )}
           />
           <TooltipContent side="bottom">
-            {t("Sign-ups are disabled")}
+            {props.signUpDisabledReason ?? t("Sign-ups are disabled")}
           </TooltipContent>
         </Tooltip>
       </Show>
@@ -210,6 +211,11 @@ export function LoginAppearancePreview(props: {
           mode={previewMode()}
           onChange={setMode}
           signUpDisabled={!canSignUp(authConfig())}
+          signUpDisabledReason={
+            canOidcSignUp(authConfig())
+              ? t("Single sign-on creates accounts from the sign-in page.")
+              : t("Sign-ups are disabled")
+          }
         />
       </div>
 

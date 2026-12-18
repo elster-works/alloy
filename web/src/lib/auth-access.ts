@@ -43,9 +43,10 @@ export function canOidcSignUp(config: PublicAuthConfig): boolean {
   return config.oidc?.allowSignUp === true
 }
 
-/** Whether any sign-up method is open: passkeys or SSO. */
+/**
+ * Whether the dedicated `/sign-up` page is open. Only passkey registration
+ * needs its own form; single sign-on creates accounts directly from `/login`.
+ */
 export function canSignUp(config: PublicAuthConfig): boolean {
-  return (
-    (config.openRegistrations && config.passkeyEnabled) || canOidcSignUp(config)
-  )
+  return config.openRegistrations && config.passkeyEnabled
 }

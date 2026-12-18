@@ -25,33 +25,25 @@ export const PERMISSION_META: readonly PermissionMeta[] = [
     id: "clips:read",
     category: "clips",
     label: message("Read clips & library"),
-    description: message(
-      "Browse clips, search games, read your library, queue, storage, and download media.",
-    ),
+    description: message("Browse clips, library, and downloads."),
   },
   {
     id: "clips:upload_draft",
     category: "clips",
     label: message("Upload private drafts"),
-    description: message(
-      "Upload private draft clips, match games, check storage usage, and poll your own uploads.",
-    ),
+    description: message("Upload private clip drafts and check storage."),
   },
   {
     id: "clips:upload",
     category: "clips",
     label: message("Upload & publish clips"),
-    description: message(
-      "Upload clips with any visibility (private, unlisted, or public).",
-    ),
+    description: message("Upload clips with any visibility."),
   },
   {
     id: "clips:write",
     category: "clips",
     label: message("Edit clips"),
-    description: message(
-      "Edit clip details, publish drafts, trim videos, change posters, and re-encode.",
-    ),
+    description: message("Edit, trim, publish, and re-encode your clips."),
   },
   {
     id: "clips:delete",
@@ -63,41 +55,31 @@ export const PERMISSION_META: readonly PermissionMeta[] = [
     id: "profile:write",
     category: "profile",
     label: message("Edit profile & preferences"),
-    description: message(
-      "Update your profile, avatar, banner, themes, and blocked users.",
-    ),
+    description: message("Update your profile, themes, and blocked users."),
   },
   {
     id: "clips:moderate",
     category: "admin",
     label: message("Moderate clips"),
-    description: message(
-      "View, edit, delete, re-encode, and re-announce any user's clips.",
-    ),
+    description: message("View, edit, and delete any user's clips."),
   },
   {
     id: "games:manage",
     category: "admin",
     label: message("Manage games"),
-    description: message(
-      "Create, edit, and delete games and manage custom game artwork.",
-    ),
+    description: message("Add, edit, and remove games and artwork."),
   },
   {
     id: "users:manage",
     category: "admin",
     label: message("Manage users"),
-    description: message(
-      "Manage user accounts, quotas, bans, invites, and passkey links, and assign groups up to your own permissions.",
-    ),
+    description: message("Manage accounts, quotas, bans, invites, and groups."),
   },
   {
     id: "instance:manage",
     category: "admin",
     label: message("Manage instance"),
-    description: message(
-      "Configure server settings, webhooks, and permission groups. Changing single sign-on also needs Manage users.",
-    ),
+    description: message("Configure server settings, webhooks, and groups."),
   },
 ] as const
 

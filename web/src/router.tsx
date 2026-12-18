@@ -241,11 +241,6 @@ const routes = defineRoutes([
         component: page(() => import("./routes/(auth)/_auth.login")),
       },
       {
-        path: "/device/authorize",
-        info: { guard: requireDeviceSignIn },
-        component: page(() => import("./routes/(auth)/_auth.device.authorize")),
-      },
-      {
         path: "/sign-up",
         info: { guard: allGuards(redirectSignedIn, requireSignUpOpen) },
         component: page(() => import("./routes/(auth)/_auth.sign-up")),
@@ -272,6 +267,11 @@ const routes = defineRoutes([
         component: page(() => import("./routes/(auth)/_auth.recovery-key")),
       },
     ],
+  },
+  {
+    path: "/device/authorize",
+    info: { guard: requireDeviceSignIn },
+    component: page(() => import("./routes/(auth)/device.authorize")),
   },
   {
     path: "/setup",

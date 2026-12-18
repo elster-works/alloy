@@ -3,7 +3,7 @@ import { Show } from "solid-js"
 import type { PublicAuthConfig } from "@/api/schema.gen"
 import { OAuthSignIn } from "@/components/routes/login/oauth-sign-in"
 import { t } from "@/i18n"
-import { canOidcSignUp } from "@/lib/auth-access"
+import { canOidcSignUp, canSignUp } from "@/lib/auth-access"
 import { passkeysSupported } from "@/lib/passkey-support"
 import { currentSession } from "@/lib/session"
 import { Separator } from "@/ui/components/separator"
@@ -11,37 +11,37 @@ import { Separator } from "@/ui/components/separator"
 import { PasskeySignUpForm } from "./passkey-sign-up-form"
 
 /**
- * Presentational sign-up card body. Renders the configured sign-up methods.
- * Shared by the real sign-up page and the admin login-appearance preview, so it
- * must stay free of redirect/navigation side effects.
+ * Presentational sign-up card body. Renders the passkey sign-up form and an
+ * optional SSO shortcut when both are open. Shared by `/sign-up` and the admin
+ * appearance preview, so it must stay free of redirect/navigation side effects.
  */
 export function SignUpForm(props: {
   config: PublicAuthConfig
   passkeySupported: boolean
 }) {
-  const canPasskeySignUp = () =>
-    props.config.openRegistrations && props.config.passkeyEnabled
+  const canPasskeySignUp = () => canSignUp(props.config)
   const showPasskeySignUp = () => canPasskeySignUp() && props.passkeySupported
   const oidcSignUp = () =>
     canOidcSignUp(props.config) ? props.config.oidc : null
 
   return (
     <>
-      <div class="mb-8 space-y-1.5">
-        <h2 class="text-foreground text-2xl font-semibold tracking-[-0.02em]">
+      <div class="mb-5">
+        <h1 class="text-foreground text-xl font-semibold tracking-tight">
           {t("Create your account")}
-        </h2>
+        </h1>
+        <p class="text-foreground-muted mt-1 text-sm leading-relaxed text-pretty">
+          {t("Pick a username and create a passkey to get started.")}
+        </p>
       </div>
 
-      <div class="flex flex-col gap-5">
+      <div class="flex flex-col gap-4">
         <Show when={showPasskeySignUp()}>
-          <div class="flex flex-col gap-3">
-            <PasskeySignUpForm />
-          </div>
+          <PasskeySignUpForm />
         </Show>
 
         <Show when={canPasskeySignUp() && !props.passkeySupported}>
-          <p class="text-foreground-muted text-sm">
+          <p class="text-foreground-muted text-sm leading-relaxed">
             {t(
               "Passkey sign-up is enabled, but this browser does not support passkeys.",
             )}
@@ -59,15 +59,11 @@ export function SignUpForm(props: {
         </Show>
 
         <Show when={oidcSignUp()}>
-          {(oidc) => (
-            <div class="flex flex-col gap-3">
-              <OAuthSignIn provider={oidc()} />
-            </div>
-          )}
+          {(oidc) => <OAuthSignIn provider={oidc()} variant="secondary" />}
         </Show>
       </div>
 
-      <p class="text-foreground-muted mt-6 text-sm">
+      <p class="text-foreground-muted mt-5 text-[13px]">
         {t("Already have an account?")}{" "}
         <a
           href="/login"
