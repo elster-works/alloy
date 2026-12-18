@@ -192,8 +192,10 @@ func TestOpenSignUpAndProfile(t *testing.T) {
 
 	plan, _ = f.svc.PrepareSignUp(f.ctx, "fresh", "", false)
 	user, err := f.svc.CreatePasskeyAccount(f.ctx, plan, identitytest.Credential(t))
-	if err != nil || user.IsAdmin() || !user.HasPerm(auth.PermClipsUpload) || user.StorageQuotaBytes == nil || *user.StorageQuotaBytes != 5<<30 {
-		t.Fatalf("open sign-up: %+v, %v", user, err)
+	effectiveQuota, quotaErr := f.svc.EffectiveStorageQuota(f.ctx, user)
+	if err != nil || quotaErr != nil || user.IsAdmin() || !user.HasPerm(auth.PermClipsUpload) ||
+		user.StorageQuotaMode != "inherit" || effectiveQuota == nil || *effectiveQuota != 5<<30 {
+		t.Fatalf("open sign-up: %+v, quota=%v, %v, %v", user, effectiveQuota, err, quotaErr)
 	}
 
 	// Profile updates.

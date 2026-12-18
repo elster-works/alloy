@@ -258,12 +258,19 @@ const CATEGORIES = [
     label: message("Groups"),
     title: message("Permission groups"),
     description: message(
-      "Define permission groups and map OIDC claims to them.",
+      "Define permission groups, storage quotas, and OIDC claim mappings.",
     ),
     keywords: [
       message("Permission groups"),
       message("Permissions"),
-      [message("Permission groups"), "roles", "access control", "oidc"],
+      message("Storage quota"),
+      [
+        message("Permission groups"),
+        "roles",
+        "access control",
+        "oidc",
+        "quota",
+      ],
     ],
   },
   {

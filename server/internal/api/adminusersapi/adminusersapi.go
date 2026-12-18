@@ -17,6 +17,7 @@ import (
 	"github.com/zekurio/alloy/server/internal/auth"
 	"github.com/zekurio/alloy/server/internal/httpx"
 	"github.com/zekurio/alloy/server/internal/identity"
+	"github.com/zekurio/alloy/server/internal/storage"
 )
 
 // API serves the admin user operations.
@@ -66,22 +67,65 @@ func (a *API) listUsers(w http.ResponseWriter, r *http.Request) error {
 		}
 		query.after = after
 	}
-	page, err := listUsers(r.Context(), a.Pool, query, a.Identity.OIDCManagesGroups())
+	page, err := listUsers(r.Context(), a.Pool, query, a.userViewOptions())
 	return httpx.OKResult(w, page, err)
 }
 
-// updateUserRequest is the UpdateAdminUserRequest body. The quota decodes
-// as a float64, the number a JavaScript client sends, so 1e3 is 1000 and the
-// bounds are checked on that value.
-type updateUserRequest struct {
-	GroupIDs          httpx.Optional[[]string] `json:"groupIds"`
-	Status            httpx.Optional[string]   `json:"status"`
-	StorageQuotaBytes httpx.Optional[float64]  `json:"storageQuotaBytes"`
+func (a *API) userViewOptions() userViewOptions {
+	return userViewOptions{
+		oidcManagesGroups: a.Identity.OIDCManagesGroups(),
+		oidcManagesQuotas: a.Identity.OIDCManagesQuotas(),
+		defaultQuota:      a.Identity.DefaultStorageQuotaBytes(),
+	}
 }
 
-// maxQuotaBytes is Number.MAX_SAFE_INTEGER, the spec's bound and the
-// database's check constraint.
-const maxQuotaBytes = 1<<53 - 1
+type quotaRuleInput struct {
+	Mode  *string                 `json:"mode"`
+	Bytes httpx.Optional[float64] `json:"bytes"`
+}
+
+func parseQuotaRuleInput(v *httpx.Validator, path string, in quotaRuleInput) (storage.QuotaRule, bool) {
+	if !v.Check(in.Mode != nil, path+".mode", "Required") {
+		return storage.QuotaRule{}, false
+	}
+	mode := *in.Mode
+	switch mode {
+	case storage.QuotaModeInherit, storage.QuotaModeUnlimited:
+		if in.Bytes.Set && !in.Bytes.Null {
+			v.Add(path+".bytes", "Must be null unless mode is limit")
+			return storage.QuotaRule{}, false
+		}
+		return storage.QuotaRule{Mode: mode}, true
+	case storage.QuotaModeLimit:
+		if !v.Check(in.Bytes.Set && !in.Bytes.Null, path+".bytes", "Required when mode is limit") {
+			return storage.QuotaRule{}, false
+		}
+		n := in.Bytes.Value
+		switch {
+		case n != math.Trunc(n):
+			v.Add(path+".bytes", "Expected an integer")
+			return storage.QuotaRule{}, false
+		case n < 1:
+			v.Add(path+".bytes", "Must be at least 1")
+			return storage.QuotaRule{}, false
+		case n > float64(storage.MaxQuotaBytes):
+			v.Add(path+".bytes", "Must be at most "+strconv.FormatInt(storage.MaxQuotaBytes, 10))
+			return storage.QuotaRule{}, false
+		default:
+			return storage.LimitQuotaRule(int64(n)), true
+		}
+	default:
+		v.Add(path+".mode", "Must be one of: inherit, limit, unlimited")
+		return storage.QuotaRule{}, false
+	}
+}
+
+// updateUserRequest is the UpdateAdminUserRequest body.
+type updateUserRequest struct {
+	GroupIDs             httpx.Optional[[]string]       `json:"groupIds"`
+	Status               httpx.Optional[string]         `json:"status"`
+	StorageQuotaOverride httpx.Optional[quotaRuleInput] `json:"storageQuotaOverride"`
+}
 
 func (req *updateUserRequest) patch(actorPerms auth.PermSet) (identity.AdminUserPatch, error) {
 	v := httpx.NewValidator("request body")
@@ -104,28 +148,17 @@ func (req *updateUserRequest) patch(actorPerms auth.PermSet) (identity.AdminUser
 			patch.Status = &req.Status.Value
 		}
 	}
-	if quota := req.StorageQuotaBytes; quota.Set {
-		patch.StorageQuotaBytes.Set = true
-		if quota.Null {
-			patch.StorageQuotaBytes.Null = true
-		} else {
-			n := quota.Value
-			switch {
-			case n != math.Trunc(n):
-				v.Add("storageQuotaBytes", "Expected an integer")
-			case n < 1:
-				v.Add("storageQuotaBytes", "Must be at least 1")
-			case n > maxQuotaBytes:
-				v.Add("storageQuotaBytes", "Must be at most "+strconv.FormatInt(maxQuotaBytes, 10))
-			default:
-				patch.StorageQuotaBytes.Value = int64(n)
+	if req.StorageQuotaOverride.Set {
+		if v.Check(!req.StorageQuotaOverride.Null, "storageQuotaOverride", "Expected an object") {
+			if parsed, ok := parseQuotaRuleInput(v, "storageQuotaOverride", req.StorageQuotaOverride.Value); ok {
+				patch.StorageQuotaOverride = &parsed
 			}
 		}
 	}
 	if err := v.Err(); err != nil {
 		return patch, err
 	}
-	if !req.GroupIDs.Set && !req.Status.Set && !req.StorageQuotaBytes.Set {
+	if !req.GroupIDs.Set && !req.Status.Set && !req.StorageQuotaOverride.Set {
 		return patch, httpx.ValidationFailed("request body", httpx.Issue{Message: "No updates provided"})
 	}
 	return patch, nil
@@ -150,7 +183,7 @@ func (a *API) updateUser(w http.ResponseWriter, r *http.Request, id string) erro
 		return userNotFound()
 	}
 
-	user, err := getUser(ctx, a.Pool, id, a.Identity.OIDCManagesGroups())
+	user, err := getUser(ctx, a.Pool, id, a.userViewOptions())
 	if err != nil {
 		return err
 	}

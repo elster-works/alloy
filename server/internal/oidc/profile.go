@@ -7,6 +7,20 @@ import (
 	"strings"
 )
 
+// QuotaClaimState classifies what the provider sent for the quota claim.
+type QuotaClaimState string
+
+const (
+	// QuotaClaimAbsent means the claim was absent, null, or blank.
+	QuotaClaimAbsent QuotaClaimState = ""
+	// QuotaClaimLimit means the claim gave a positive GiB limit.
+	QuotaClaimLimit QuotaClaimState = "limit"
+	// QuotaClaimUnlimited means the claim explicitly granted unlimited storage.
+	QuotaClaimUnlimited QuotaClaimState = "unlimited"
+	// QuotaClaimInvalid means the claim was present and non-empty, but not a valid quota.
+	QuotaClaimInvalid QuotaClaimState = "invalid"
+)
+
 // Profile is what a sign-in learns about the provider identity.
 type Profile struct {
 	// ProviderAccountID is the stable id from the UID claim (falling back to
@@ -19,7 +33,9 @@ type Profile struct {
 	// Groups holds the trimmed, deduplicated values from the groups claim, or
 	// nil when the provider sent no usable groups claim.
 	Groups []string
-	// StorageQuotaBytes is nil when the provider sent no usable quota claim.
+	// StorageQuotaState classifies the provider's quota claim.
+	StorageQuotaState QuotaClaimState
+	// StorageQuotaBytes is set when StorageQuotaState is QuotaClaimLimit.
 	StorageQuotaBytes *int64
 }
 
@@ -41,12 +57,14 @@ func ProfileFromClaims(claims map[string]any, s Settings) (*Profile, error) {
 	if groups == nil && groupsClaim == DefaultGroupsClaim {
 		groups = groupsFromClaim(claims[LegacyRoleClaim])
 	}
+	quotaState, quotaBytes := quotaFromClaim(claims, orDefault(s.QuotaClaim, DefaultQuotaClaim))
 	return &Profile{
 		ProviderAccountID: id,
 		UsernameHint:      stringClaim(claims, orDefault(s.UsernameClaim, DefaultUsernameClaim)),
 		AvatarURL:         httpURLClaim(claims, orDefault(s.AvatarClaim, DefaultAvatarClaim)),
 		Groups:            groups,
-		StorageQuotaBytes: quotaFromClaim(claims[orDefault(s.QuotaClaim, DefaultQuotaClaim)]),
+		StorageQuotaState: quotaState,
+		StorageQuotaBytes: quotaBytes,
 	}, nil
 }
 
@@ -106,31 +124,43 @@ func groupsFromClaim(value any) []string {
 	return nil
 }
 
-// quotaFromClaim reads a quota in GiB (a number or a numeric string) and
-// returns it in bytes; anything else, zero or negative, or beyond 2^53
-// bytes means no quota claim.
-func quotaFromClaim(value any) *int64 {
+// quotaFromClaim reads a quota in GiB (a number or a numeric string) or the
+// keyword "unlimited". Absent, null, or blank values return QuotaClaimAbsent;
+// any other non-usable value (zero, negative, non-numeric, beyond 2^53 bytes)
+// returns QuotaClaimInvalid.
+func quotaFromClaim(claims map[string]any, key string) (QuotaClaimState, *int64) {
+	if key == "" {
+		return QuotaClaimAbsent, nil
+	}
+	value, ok := claims[key]
+	if !ok || value == nil {
+		return QuotaClaimAbsent, nil
+	}
 	var n float64
 	switch v := value.(type) {
 	case float64:
 		n = v
 	case string:
-		if v == "" {
-			return nil
+		trimmed := strings.TrimSpace(v)
+		if trimmed == "" {
+			return QuotaClaimAbsent, nil
 		}
-		n = jsNumber(v)
+		if strings.EqualFold(trimmed, "unlimited") {
+			return QuotaClaimUnlimited, nil
+		}
+		n = jsNumber(trimmed)
 	default:
-		return nil
+		return QuotaClaimInvalid, nil
 	}
 	if math.IsNaN(n) || math.IsInf(n, 0) || n <= 0 {
-		return nil
+		return QuotaClaimInvalid, nil
 	}
 	bytes := math.Floor(n*gib + 0.5) // Math.round
 	if bytes <= 0 || bytes > 1<<53-1 {
-		return nil
+		return QuotaClaimInvalid, nil
 	}
 	b := int64(bytes)
-	return &b
+	return QuotaClaimLimit, &b
 }
 
 var (

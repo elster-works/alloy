@@ -14,6 +14,7 @@ import (
 type OIDCManagedProfile struct {
 	Username bool `json:"username"`
 	Groups   bool `json:"groups"`
+	Quota    bool `json:"quota"`
 }
 
 // AuthUser is the AuthUser schema: the signed-in account.
@@ -47,7 +48,15 @@ func (s *Service) AuthUser(ctx context.Context, u *auth.User, perms auth.PermSet
 	if err != nil {
 		return AuthUser{}, err
 	}
+	managedQuota, err := s.oidcManagesUserQuota(ctx, u.ID)
+	if err != nil {
+		return AuthUser{}, err
+	}
 	groups, _, err := s.UserGroups(ctx, s.pool, u.ID)
+	if err != nil {
+		return AuthUser{}, err
+	}
+	quota, err := s.EffectiveStorageQuota(ctx, u)
 	if err != nil {
 		return AuthUser{}, err
 	}
@@ -65,10 +74,10 @@ func (s *Service) AuthUser(ctx context.Context, u *auth.User, perms auth.PermSet
 		Permissions:              perms.Names(),
 		Status:                   u.Status,
 		DisabledAt:               httpx.TimePtr(u.DisabledAt),
-		StorageQuotaBytes:        u.StorageQuotaBytes,
+		StorageQuotaBytes:        quota,
 		ClipAnnouncementsEnabled: u.ClipAnnouncementsEnabled,
 		ThemePreferences:         prefs,
-		OIDCManaged:              OIDCManagedProfile{Username: managedUsername, Groups: managedGroups},
+		OIDCManaged:              OIDCManagedProfile{Username: managedUsername, Groups: managedGroups, Quota: managedQuota},
 		CreatedAt:                httpx.Time(u.CreatedAt),
 		UpdatedAt:                httpx.Time(u.UpdatedAt),
 	}, nil

@@ -91,18 +91,21 @@ func (f *fixture) clip(authorID, status string, size int64) {
 }
 
 type adminUser struct {
-	ID                string                            `json:"id"`
-	Username          string                            `json:"username"`
-	Image             *string                           `json:"image"`
-	Groups            []identity.PermissionGroupSummary `json:"groups"`
-	Permissions       []string                          `json:"permissions"`
-	Status            string                            `json:"status"`
-	DisabledAt        *string                           `json:"disabledAt"`
-	AdminSuspendedAt  *string                           `json:"adminSuspendedAt"`
-	CreatedAt         string                            `json:"createdAt"`
-	StorageQuotaBytes *int64                            `json:"storageQuotaBytes"`
-	StorageUsedBytes  int64                             `json:"storageUsedBytes"`
-	ClipCount         int64                             `json:"clipCount"`
+	ID                   string                            `json:"id"`
+	Username             string                            `json:"username"`
+	Image                *string                           `json:"image"`
+	Groups               []identity.PermissionGroupSummary `json:"groups"`
+	Permissions          []string                          `json:"permissions"`
+	Status               string                            `json:"status"`
+	DisabledAt           *string                           `json:"disabledAt"`
+	AdminSuspendedAt     *string                           `json:"adminSuspendedAt"`
+	CreatedAt            string                            `json:"createdAt"`
+	StorageQuotaBytes    *int64                            `json:"storageQuotaBytes"`
+	StorageQuotaOverride storage.QuotaRule                 `json:"storageQuotaOverride"`
+	StorageUsedBytes     int64                             `json:"storageUsedBytes"`
+	ClipCount            int64                             `json:"clipCount"`
+	GroupsManaged        bool                              `json:"groupsManaged"`
+	QuotaManaged         bool                              `json:"quotaManaged"`
 }
 
 func (f *fixture) groupID(slug string) string {
@@ -178,7 +181,7 @@ func TestListAdminUsers(t *testing.T) {
 		create("bob", base.Add(3*time.Hour+123*time.Microsecond)),
 		create("a_lix", base.Add(3*time.Hour+123*time.Microsecond)),
 	}
-	f.Exec(`update "user" set image = 'http://x/a.webp', storage_quota_bytes = 1000 where id = $1`, alice)
+	f.Exec(`update "user" set image = 'http://x/a.webp', storage_quota_mode = 'limit', storage_quota_bytes = 1000 where id = $1`, alice)
 	f.Exec(`update "user" set status = 'disabled', disabled_at = now(), admin_suspended_at = now() where id = $1`, tied[1])
 	f.clip(alice, "ready", 100)
 	f.clip(alice, "processing", 20)
@@ -313,22 +316,26 @@ func TestUpdateAdminUserFields(t *testing.T) {
 	f.clip(f.userID, "ready", 50)
 
 	var u adminUser
-	f.patch(f.admin, f.userID, map[string]any{"storageQuotaBytes": 5000}).Expect(t, 200).JSON(t, &u)
+	f.patch(f.admin, f.userID, map[string]any{"storageQuotaOverride": map[string]any{"mode": "limit", "bytes": 5000}}).Expect(t, 200).JSON(t, &u)
 	if u.ID != f.userID || u.StorageQuotaBytes == nil || *u.StorageQuotaBytes != 5000 ||
 		u.StorageUsedBytes != 50 || u.ClipCount != 1 {
 		t.Fatalf("quota update = %+v", u)
 	}
-	f.patch(f.admin, f.userID, json.RawMessage(`{"storageQuotaBytes":1e3}`)).Expect(t, 200).JSON(t, &u)
+	f.patch(f.admin, f.userID, json.RawMessage(`{"storageQuotaOverride":{"mode":"limit","bytes":1e3}}`)).Expect(t, 200).JSON(t, &u)
 	if *u.StorageQuotaBytes != 1000 {
 		t.Fatalf("1e3 = %d", *u.StorageQuotaBytes)
 	}
-	f.patch(f.admin, f.userID, map[string]any{"storageQuotaBytes": int64(1<<53 - 1)}).Expect(t, 200).JSON(t, &u)
+	f.patch(f.admin, f.userID, map[string]any{"storageQuotaOverride": map[string]any{"mode": "limit", "bytes": int64(1<<53 - 1)}}).Expect(t, 200).JSON(t, &u)
 	if *u.StorageQuotaBytes != 1<<53-1 {
 		t.Fatalf("max quota = %d", *u.StorageQuotaBytes)
 	}
-	f.patch(f.admin, f.userID, map[string]any{"storageQuotaBytes": nil}).Expect(t, 200).JSON(t, &u)
+	f.patch(f.admin, f.userID, map[string]any{"storageQuotaOverride": map[string]any{"mode": "unlimited", "bytes": nil}}).Expect(t, 200).JSON(t, &u)
 	if u.StorageQuotaBytes != nil {
 		t.Fatalf("unlimited quota = %v", *u.StorageQuotaBytes)
+	}
+	f.patch(f.admin, f.userID, map[string]any{"storageQuotaOverride": map[string]any{"mode": "inherit"}}).Expect(t, 200).JSON(t, &u)
+	if u.StorageQuotaBytes != nil {
+		t.Fatalf("inherit quota = %v", *u.StorageQuotaBytes)
 	}
 
 	// Group changes, upper-case id normalised.
@@ -342,16 +349,23 @@ func TestUpdateAdminUserFields(t *testing.T) {
 	for _, bad := range []string{
 		`{}`,
 		`null`,
-		`{"storageQuotaBytes":0}`,
-		`{"storageQuotaBytes":-5}`,
-		`{"storageQuotaBytes":1.5}`,
-		`{"storageQuotaBytes":9007199254740992}`,
-		`{"storageQuotaBytes":"10"}`,
+		`{"storageQuotaOverride":null}`,
+		`{"storageQuotaOverride":{}}`,
+		`{"storageQuotaOverride":{"mode":"bogus"}}`,
+		`{"storageQuotaOverride":{"mode":"limit"}}`,
+		`{"storageQuotaOverride":{"mode":"limit","bytes":null}}`,
+		`{"storageQuotaOverride":{"mode":"limit","bytes":0}}`,
+		`{"storageQuotaOverride":{"mode":"limit","bytes":-5}}`,
+		`{"storageQuotaOverride":{"mode":"limit","bytes":1.5}}`,
+		`{"storageQuotaOverride":{"mode":"limit","bytes":9007199254740992}}`,
+		`{"storageQuotaOverride":{"mode":"limit","bytes":"10"}}`,
+		`{"storageQuotaOverride":{"mode":"unlimited","bytes":10}}`,
+		`{"storageQuotaOverride":{"mode":"inherit","bytes":10}}`,
 		`{"groupIds":["not-a-uuid"]}`,
 		`{"groupIds":["00000000-0000-4000-8000-000000000000"]}`,
 		`{"groupIds":null}`,
 		`{"status":"banned"}`,
-		`{"status":null,"storageQuotaBytes":10}`,
+		`{"status":null,"storageQuotaOverride":{"mode":"limit","bytes":10}}`,
 		`{"groupIds":`,
 	} {
 		res := f.patch(f.admin, f.userID, []byte(bad))
@@ -406,7 +420,7 @@ func TestUpdateAdminUserStatus(t *testing.T) {
 			t.Fatalf("status = %s after a refused reactivation", status)
 		}
 		// Other changes are not guarded.
-		f.patch(f.admin, f.userID, map[string]any{"storageQuotaBytes": 10}).Expect(t, 200)
+		f.patch(f.admin, f.userID, map[string]any{"storageQuotaOverride": map[string]any{"mode": "limit", "bytes": 10}}).Expect(t, 200)
 		return true, nil
 	})
 	testutil.NoError(t, err)
@@ -423,7 +437,7 @@ func TestUpdateAdminUserLastAdmin(t *testing.T) {
 	for _, body := range []map[string]any{
 		{"groupIds": []string{memberGroupID}},
 		{"status": "disabled"},
-		{"groupIds": []string{memberGroupID}, "status": "disabled", "storageQuotaBytes": 10},
+		{"groupIds": []string{memberGroupID}, "status": "disabled", "storageQuotaOverride": map[string]any{"mode": "limit", "bytes": 10}},
 	} {
 		f.patch(f.admin, f.adminID, body).ExpectError(t, 400, "last_admin_sign_in")
 	}
@@ -449,7 +463,7 @@ func TestUpdateAdminUserLastAdmin(t *testing.T) {
 	}
 
 	// Quota changes on the last admin are fine.
-	f.patch(f.admin, f.adminID, map[string]any{"storageQuotaBytes": 10}).Expect(t, 200)
+	f.patch(f.admin, f.adminID, map[string]any{"storageQuotaOverride": map[string]any{"mode": "limit", "bytes": 10}}).Expect(t, 200)
 
 	// With another admin who can sign in, demoting yourself works, and the
 	// next admin request is refused.
@@ -552,7 +566,7 @@ func TestPermissionGroupsAndAntiEscalation(t *testing.T) {
 	}).Expect(t, 403), "createAdminGroup")
 	// Cannot grant admin group (lacks instance:manage) or touch the admin user.
 	f.patch(mgrClient, f.userID, map[string]any{"groupIds": []string{adminGroupID}}).Expect(t, 403)
-	f.patch(mgrClient, f.adminID, map[string]any{"storageQuotaBytes": 100}).Expect(t, 403)
+	f.patch(mgrClient, f.adminID, map[string]any{"storageQuotaOverride": map[string]any{"mode": "limit", "bytes": 100}}).Expect(t, 403)
 	// Can manage a viewer user within own permissions.
 	target := testutil.CreateUser(t, f.Pool, testutil.UserOptions{Username: "v", Groups: []string{"viewer"}})
 	f.patch(mgrClient, target.ID, map[string]any{"groupIds": []string{viewerGroupID}}).Expect(t, 403) // viewer has profile:write which mgr lacks
@@ -747,4 +761,95 @@ func TestCreateAdminUserPasskeyLink(t *testing.T) {
 	create(unknownID).ExpectError(t, 400, "passkeys_disabled")
 	// A malformed id is refused first.
 	create("not-a-uuid").ExpectIssue(t, "userId")
+}
+
+func TestGroupStorageQuotasAndPrecedence(t *testing.T) {
+	f := newFixture(t)
+	f.settings.Update(func(s *identitytest.Values) {
+		s.DefaultQuota = new(int64(1000))
+		s.OIDC.Enabled = true
+		s.OIDC.ManageQuotas = true
+	})
+
+	// Create two groups with different limits and one unlimited group.
+	var small, large, vip identity.PermissionGroup
+	spectest.Check(t, f.admin.Do("POST", "/api/v1/admin/groups", map[string]any{
+		"slug":         "small",
+		"name":         "Small",
+		"permissions":  []string{auth.PermClipsRead},
+		"storageQuota": map[string]any{"mode": "limit", "bytes": 2000},
+	}).Expect(t, 201), "createAdminGroup").JSON(t, &small)
+	if !small.StorageQuota.Equal(storage.LimitQuotaRule(2000)) {
+		t.Fatalf("small group quota = %+v", small.StorageQuota)
+	}
+
+	spectest.Check(t, f.admin.Do("POST", "/api/v1/admin/groups", map[string]any{
+		"slug":         "large",
+		"name":         "Large",
+		"permissions":  []string{auth.PermClipsRead},
+		"storageQuota": map[string]any{"mode": "limit", "bytes": 8000},
+	}).Expect(t, 201), "createAdminGroup").JSON(t, &large)
+
+	spectest.Check(t, f.admin.Do("POST", "/api/v1/admin/groups", map[string]any{
+		"slug":         "vip",
+		"name":         "VIP",
+		"permissions":  []string{auth.PermClipsRead},
+		"storageQuota": map[string]any{"mode": "unlimited"},
+	}).Expect(t, 201), "createAdminGroup").JSON(t, &vip)
+	if !vip.StorageQuota.Equal(storage.UnlimitedQuotaRule()) {
+		t.Fatalf("vip group quota = %+v", vip.StorageQuota)
+	}
+
+	// Invalid group quota payloads are rejected.
+	for _, bad := range []map[string]any{
+		{"mode": "limit"},
+		{"mode": "limit", "bytes": 0},
+		{"mode": "unlimited", "bytes": 100},
+		{"mode": "inherit", "bytes": 100},
+		{"mode": "other"},
+	} {
+		spectest.Check(t, f.admin.Do("PATCH", "/api/v1/admin/groups/"+small.ID, map[string]any{
+			"storageQuota": bad,
+		}), "updateAdminGroup").ExpectError(t, 400, "validation_failed")
+	}
+
+	// Assign small + large -> most generous (8000) applies.
+	var u adminUser
+	f.patch(f.admin, f.userID, map[string]any{"groupIds": []string{small.ID, large.ID}}).Expect(t, 200).JSON(t, &u)
+	if u.StorageQuotaBytes == nil || *u.StorageQuotaBytes != 8000 || !u.StorageQuotaOverride.Equal(storage.InheritQuotaRule()) || u.QuotaManaged {
+		t.Fatalf("multi-group user = %+v", u)
+	}
+
+	// Raising small above large updates the user's effective quota live.
+	spectest.Check(t, f.admin.Do("PATCH", "/api/v1/admin/groups/"+small.ID, map[string]any{
+		"storageQuota": map[string]any{"mode": "limit", "bytes": 12000},
+	}).Expect(t, 200), "updateAdminGroup")
+	f.patch(f.admin, f.userID, map[string]any{"groupIds": []string{small.ID, large.ID}}).Expect(t, 200).JSON(t, &u)
+	if u.StorageQuotaBytes == nil || *u.StorageQuotaBytes != 12000 {
+		t.Fatalf("after raising group quota = %+v", u)
+	}
+
+	// User override takes precedence over group quota (even when smaller than vip/unlimited).
+	f.patch(f.admin, f.userID, map[string]any{
+		"groupIds":             []string{vip.ID},
+		"storageQuotaOverride": map[string]any{"mode": "limit", "bytes": 3000},
+	}).Expect(t, 200).JSON(t, &u)
+	if u.StorageQuotaBytes == nil || *u.StorageQuotaBytes != 3000 || !u.StorageQuotaOverride.Equal(storage.LimitQuotaRule(3000)) {
+		t.Fatalf("user override over vip = %+v", u)
+	}
+
+	// Resetting override back to inherit restores vip's unlimited quota.
+	f.patch(f.admin, f.userID, map[string]any{
+		"storageQuotaOverride": map[string]any{"mode": "inherit"},
+	}).Expect(t, 200).JSON(t, &u)
+	if u.StorageQuotaBytes != nil || !u.StorageQuotaOverride.Equal(storage.InheritQuotaRule()) {
+		t.Fatalf("inherit from vip = %+v", u)
+	}
+
+	// Linking an OIDC account sets quotaManaged while manageQuotas is on.
+	f.Exec(`insert into auth_account (user_id, provider_id, provider_account_id) values ($1, 'oidc', 'sub-linked')`, f.userID)
+	f.patch(f.admin, f.userID, map[string]any{"groupIds": []string{large.ID}}).Expect(t, 200).JSON(t, &u)
+	if !u.QuotaManaged || u.StorageQuotaBytes == nil || *u.StorageQuotaBytes != 8000 {
+		t.Fatalf("linked user = %+v", u)
+	}
 }

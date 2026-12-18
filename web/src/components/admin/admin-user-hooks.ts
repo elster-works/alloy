@@ -53,7 +53,10 @@ export function useAdminUsers(
     })
     yield
     list.patch(userId, updated)
-    if (userId === currentUserId() && "storageQuotaBytes" in changes)
+    if (
+      userId === currentUserId() &&
+      ("storageQuotaOverride" in changes || "groupIds" in changes)
+    )
       invalidateStorageUsage()
     if (userId === currentUserId() && "groupIds" in changes) recheckSession()
   })

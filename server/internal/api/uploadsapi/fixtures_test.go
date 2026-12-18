@@ -75,7 +75,7 @@ func setup(t *testing.T) *fixture {
 
 func (f *fixture) setQuota(userID string, quota int64) {
 	f.T.Helper()
-	f.Exec(`update "user" set storage_quota_bytes = $2 where id = $1`, userID, quota)
+	f.Exec(`update "user" set storage_quota_mode = 'limit', storage_quota_bytes = $2 where id = $1`, userID, quota)
 }
 
 func (f *fixture) clipStatus(clipID string) string {

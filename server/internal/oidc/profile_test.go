@@ -63,34 +63,43 @@ func TestGroupsFromClaim(t *testing.T) {
 
 func TestQuotaFromClaim(t *testing.T) {
 	cases := []struct {
-		value any
-		want  int64 // 0 = no quota
+		value     any
+		wantState QuotaClaimState
+		wantBytes int64
 	}{
-		{1.0, 1 << 30},
-		{"2", 2 << 30},
-		{" 0.5 ", 1 << 29},
-		{"0x2", 2 << 30},
-		{"1e1", 10 << 30},
-		{"", 0},
-		{"   ", 0},
-		{0.0, 0},
-		{-1.0, 0},
-		{"abc", 0},
-		{"Infinity", 0},
-		{"-0x2", 0},
-		{"1_000", 0},
-		{true, 0},
-		{nil, 0},
-		{9e6, 0}, // beyond 2^53 bytes
+		{1.0, QuotaClaimLimit, 1 << 30},
+		{"2", QuotaClaimLimit, 2 << 30},
+		{" 0.5 ", QuotaClaimLimit, 1 << 29},
+		{"0x2", QuotaClaimLimit, 2 << 30},
+		{"1e1", QuotaClaimLimit, 10 << 30},
+		{"unlimited", QuotaClaimUnlimited, 0},
+		{" UNLIMITED ", QuotaClaimUnlimited, 0},
+		{"", QuotaClaimAbsent, 0},
+		{"   ", QuotaClaimAbsent, 0},
+		{nil, QuotaClaimAbsent, 0},
+		{0.0, QuotaClaimInvalid, 0},
+		{-1.0, QuotaClaimInvalid, 0},
+		{"abc", QuotaClaimInvalid, 0},
+		{"Infinity", QuotaClaimInvalid, 0},
+		{"-0x2", QuotaClaimInvalid, 0},
+		{"1_000", QuotaClaimInvalid, 0},
+		{true, QuotaClaimInvalid, 0},
+		{9e6, QuotaClaimInvalid, 0}, // beyond 2^53 bytes
 	}
 	for _, tc := range cases {
-		got := quotaFromClaim(tc.value)
-		switch {
-		case tc.want == 0 && got != nil:
-			t.Errorf("quotaFromClaim(%#v) = %d, want none", tc.value, *got)
-		case tc.want != 0 && (got == nil || *got != tc.want):
-			t.Errorf("quotaFromClaim(%#v) = %v, want %d", tc.value, got, tc.want)
+		state, got := quotaFromClaim(map[string]any{"alloy_quota": tc.value}, "alloy_quota")
+		if state != tc.wantState {
+			t.Errorf("quotaFromClaim(%#v) state = %q, want %q", tc.value, state, tc.wantState)
 		}
+		switch {
+		case tc.wantBytes == 0 && got != nil:
+			t.Errorf("quotaFromClaim(%#v) = %d, want nil", tc.value, *got)
+		case tc.wantBytes != 0 && (got == nil || *got != tc.wantBytes):
+			t.Errorf("quotaFromClaim(%#v) = %v, want %d", tc.value, got, tc.wantBytes)
+		}
+	}
+	if state, got := quotaFromClaim(map[string]any{}, "alloy_quota"); state != QuotaClaimAbsent || got != nil {
+		t.Errorf("missing claim = (%q, %v), want absent", state, got)
 	}
 }
 

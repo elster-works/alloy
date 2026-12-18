@@ -266,6 +266,7 @@ type OIDCRequest struct {
 	AllowSignUp      httpx.Optional[bool]     `json:"allowSignUp"`
 	ManageUsernames  httpx.Optional[bool]     `json:"manageUsernames"`
 	ManageGroups     httpx.Optional[bool]     `json:"manageGroups"`
+	ManageQuotas     httpx.Optional[bool]     `json:"manageQuotas"`
 	PKCE             httpx.Optional[bool]     `json:"pkce"`
 	TokenAuthMethod  httpx.Optional[string]   `json:"tokenAuthMethod"`
 	FetchUserInfo    httpx.Optional[bool]     `json:"fetchUserInfo"`
@@ -309,6 +310,7 @@ func (s *Store) ReplaceOIDC(ctx context.Context, req OIDCRequest, lockout Lockou
 	take(&is, "allowSignUp", req.AllowSignUp, &next.AllowSignUp)
 	take(&is, "manageUsernames", req.ManageUsernames, &next.ManageUsernames)
 	take(&is, "manageGroups", req.ManageGroups, &next.ManageGroups)
+	take(&is, "manageQuotas", req.ManageQuotas, &next.ManageQuotas)
 	take(&is, "pkce", req.PKCE, &next.PKCE)
 	take(&is, "tokenAuthMethod", req.TokenAuthMethod, &next.TokenAuthMethod)
 	take(&is, "fetchUserInfo", req.FetchUserInfo, &next.FetchUserInfo)

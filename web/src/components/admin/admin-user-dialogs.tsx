@@ -3,6 +3,9 @@ import { createMemo, For, Show } from "solid-js"
 import type {
   AdminPermissionGroup,
   AdminUser,
+  StorageQuotaMode,
+  StorageQuotaRule,
+  StorageQuotaRuleInput,
   UpdateAdminUserRequest,
 } from "@/api/schema.gen"
 import { t } from "@/i18n"
@@ -14,11 +17,14 @@ import {
   permissionLabel,
 } from "@/lib/permissions"
 import { currentUser } from "@/lib/session"
-import { formatQuotaGiB, parseQuotaGiB } from "@/lib/storage-format"
+import {
+  formatBytes,
+  formatQuotaGiB,
+  parseRequiredQuotaGiB,
+} from "@/lib/storage-format"
 import { Badge } from "@/ui/components/badge"
 import { Callout } from "@/ui/components/callout"
 import { Field, FieldError, FieldLabel } from "@/ui/components/field"
-import { Input } from "@/ui/components/input"
 import {
   ResponsiveDialog,
   ResponsiveDialogBody,
@@ -30,9 +36,15 @@ import {
 import { SaveIcon } from "@/ui/icons"
 
 import { AdminDialogFooter } from "./admin-dialog-footer"
+import { QuotaRuleField } from "./quota-rule-field"
+
+type QuotaDraft = {
+  mode: StorageQuotaMode
+  gib: string
+}
 
 type EditUserValues = {
-  quotaGiB: string
+  quota: QuotaDraft
   groupIds: string[]
 }
 
@@ -47,9 +59,21 @@ function storedGroupIDs(user: AdminUser): string[] {
   return user.groups.map((g) => g.id)
 }
 
-function quotaError(quotaGiB: string): string | undefined {
+function sameQuotaRule(a: StorageQuotaRule, b: StorageQuotaRuleInput): boolean {
+  return a.mode === b.mode && (a.bytes ?? null) === (b.bytes ?? null)
+}
+
+function quotaRuleFromDraft(draft: QuotaDraft): StorageQuotaRuleInput {
+  if (draft.mode === "limit") {
+    return { mode: "limit", bytes: parseRequiredQuotaGiB(draft.gib) }
+  }
+  return { mode: draft.mode, bytes: null }
+}
+
+function quotaError(draft: QuotaDraft): string | undefined {
+  if (draft.mode !== "limit") return undefined
   try {
-    parseQuotaGiB(quotaGiB)
+    parseRequiredQuotaGiB(draft.gib)
     return undefined
   } catch (cause) {
     return errorMessage(cause, t("Invalid quota"))
@@ -58,11 +82,11 @@ function quotaError(quotaGiB: string): string | undefined {
 
 function userChanges(user: AdminUser, values: EditUserValues) {
   const changes: UpdateAdminUserRequest = {}
-  const storageQuotaBytes = parseQuotaGiB(values.quotaGiB)
+  const storageQuotaOverride = quotaRuleFromDraft(values.quota)
   if (!sameIDs(values.groupIds, storedGroupIDs(user)))
     changes.groupIds = values.groupIds
-  if (storageQuotaBytes !== user.storageQuotaBytes)
-    changes.storageQuotaBytes = storageQuotaBytes
+  if (!sameQuotaRule(user.storageQuotaOverride, storageQuotaOverride))
+    changes.storageQuotaOverride = storageQuotaOverride
   return Object.keys(changes).length ? changes : null
 }
 
@@ -92,11 +116,19 @@ export function EditUserDialog(
   const stored = createMemo(
     () => ({
       groupIds: storedGroupIDs(props.user),
-      quotaGiB: formatQuotaGiB(props.user.storageQuotaBytes),
+      quota: {
+        mode: props.user.storageQuotaOverride.mode,
+        gib:
+          props.user.storageQuotaOverride.mode === "limit"
+            ? formatQuotaGiB(props.user.storageQuotaOverride.bytes)
+            : "",
+      },
     }),
     {
       equals: (a, b) =>
-        sameIDs(a.groupIds, b.groupIds) && a.quotaGiB === b.quotaGiB,
+        sameIDs(a.groupIds, b.groupIds) &&
+        a.quota.mode === b.quota.mode &&
+        a.quota.gib === b.quota.gib,
     },
   )
 
@@ -131,7 +163,7 @@ function EditUserForm(
   const actorPerms = () => currentUser()?.permissions ?? []
   const form = createForm<EditUserValues>({
     defaultValues: props.initial,
-    validators: { quotaGiB: { onSubmit: quotaError } },
+    validators: { quota: { onSubmit: quotaError } },
     onSubmit: async (values) => {
       if (props.busy) return
       const changes = userChanges(props.user, values)
@@ -142,11 +174,11 @@ function EditUserForm(
   // An invalid quota keeps Save enabled so submitting can say what is wrong.
   const dirty = createMemo(
     () =>
-      quotaError(form.values.quotaGiB) !== undefined ||
+      quotaError(form.values.quota) !== undefined ||
       userChanges(props.user, form.values) !== null,
   )
   const submitError = () => {
-    const invalidQuota = form.errors("quotaGiB")[0]
+    const invalidQuota = form.errors("quota")[0]
     if (invalidQuota) return invalidQuota
     const cause = form.submitError()
     return cause ? errorMessage(cause, t("Couldn't update user")) : null
@@ -242,23 +274,33 @@ function EditUserForm(
           </Callout>
         </Show>
         <FieldError>{submitError()}</FieldError>
-        <Field>
-          <FieldLabel for={`quota-${props.user.id}`}>
-            {t("Storage quota (GiB)")}
-          </FieldLabel>
-          <Input
-            id={`quota-${props.user.id}`}
-            type="number"
-            min={1}
-            step={1}
-            value={form.values.quotaGiB}
-            placeholder={t("Unlimited")}
-            disabled={props.busy}
-            onInput={(event) =>
-              form.setValue("quotaGiB", event.currentTarget.value)
-            }
-          />
-        </Field>
+        <QuotaRuleField
+          id={`quota-${props.user.id}`}
+          label={t("Storage quota override")}
+          inheritLabel={t("Inherit from groups")}
+          description={t("Current effective quota: {quota}.", {
+            quota:
+              props.user.storageQuotaBytes === null
+                ? t("Unlimited")
+                : formatBytes(props.user.storageQuotaBytes),
+          })}
+          mode={form.values.quota.mode}
+          quotaGiB={form.values.quota.gib}
+          disabled={props.busy}
+          onModeChange={(mode) =>
+            form.setValue("quota", { ...form.values.quota, mode })
+          }
+          onQuotaGiBChange={(gib) =>
+            form.setValue("quota", { ...form.values.quota, gib })
+          }
+        />
+        <Show when={props.user.quotaManaged}>
+          <Callout tone="info">
+            {t(
+              "Single sign-on sets this user's storage quota override each time they sign in, so a change here lasts until their next sign-in.",
+            )}
+          </Callout>
+        </Show>
       </ResponsiveDialogBody>
       <AdminDialogFooter
         pending={props.busy}

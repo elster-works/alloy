@@ -81,7 +81,11 @@ type OIDC struct {
 	// ManageGroups syncs linked users' permission groups from the groups claim
 	// on every sign-in. Off by default so turning on SSO never overwrites
 	// manually assigned groups.
-	ManageGroups    bool   `json:"manageGroups"`
+	ManageGroups bool `json:"manageGroups"`
+	// ManageQuotas syncs linked users' per-user storage quota override from
+	// the quota claim on every sign-in. Off by default so turning on SSO never
+	// overwrites manually assigned quotas.
+	ManageQuotas    bool   `json:"manageQuotas"`
 	PKCE            bool   `json:"pkce"`
 	TokenAuthMethod string `json:"tokenAuthMethod"`
 	FetchUserInfo   bool   `json:"fetchUserInfo"`
@@ -197,7 +201,8 @@ const (
 
 // Limits holds account and upload-ticket limits.
 type Limits struct {
-	// DefaultStorageQuotaBytes is the quota of new accounts; nil is unlimited.
+	// DefaultStorageQuotaBytes is the fallback quota when neither a user
+	// override nor any of their permission groups sets one; nil is unlimited.
 	DefaultStorageQuotaBytes *int64 `json:"defaultStorageQuotaBytes"`
 	// UploadTTLSec is how long an upload ticket stays valid after it is
 	// issued.

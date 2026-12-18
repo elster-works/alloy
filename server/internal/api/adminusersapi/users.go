@@ -20,23 +20,33 @@ import (
 // AdminUser is the AdminUser schema: a user as the admin user list shows
 // it.
 type AdminUser struct {
-	ID                string                            `json:"id"`
-	Username          string                            `json:"username"`
-	DisplayName       *string                           `json:"displayName"`
-	Image             *string                           `json:"image"`
-	Groups            []identity.PermissionGroupSummary `json:"groups"`
-	Permissions       []string                          `json:"permissions"`
-	Status            string                            `json:"status"`
-	DisabledAt        *httpx.Time                       `json:"disabledAt"`
-	AdminSuspendedAt  *httpx.Time                       `json:"adminSuspendedAt"`
-	CreatedAt         httpx.Time                        `json:"createdAt"`
-	StorageQuotaBytes *int64                            `json:"storageQuotaBytes"`
-	StorageUsedBytes  int64                             `json:"storageUsedBytes"`
-	ClipCount         int64                             `json:"clipCount"`
+	ID                   string                            `json:"id"`
+	Username             string                            `json:"username"`
+	DisplayName          *string                           `json:"displayName"`
+	Image                *string                           `json:"image"`
+	Groups               []identity.PermissionGroupSummary `json:"groups"`
+	Permissions          []string                          `json:"permissions"`
+	Status               string                            `json:"status"`
+	DisabledAt           *httpx.Time                       `json:"disabledAt"`
+	AdminSuspendedAt     *httpx.Time                       `json:"adminSuspendedAt"`
+	CreatedAt            httpx.Time                        `json:"createdAt"`
+	StorageQuotaBytes    *int64                            `json:"storageQuotaBytes"`
+	StorageQuotaOverride storage.QuotaRule                 `json:"storageQuotaOverride"`
+	StorageUsedBytes     int64                             `json:"storageUsedBytes"`
+	ClipCount            int64                             `json:"clipCount"`
 	// GroupsManaged is true while the OIDC provider sets this user's groups
 	// on every sign-in, so a change made here lasts only until the next one.
 	GroupsManaged bool `json:"groupsManaged"`
-	oidcLinked    bool
+	// QuotaManaged is true while the OIDC provider syncs this user's per-user
+	// storage quota override on every sign-in.
+	QuotaManaged bool `json:"quotaManaged"`
+	oidcLinked   bool
+}
+
+type userViewOptions struct {
+	oidcManagesGroups bool
+	oidcManagesQuotas bool
+	defaultQuota      *int64
 }
 
 // adminUserColumns are the "user" columns of an AdminUser plus its clip
@@ -44,13 +54,13 @@ type AdminUser struct {
 // subquery on clip_author_listed_at_idx, so a page is one statement. Failed
 // clips are not counted.
 const adminUserColumns = `u.id, u.username, u.display_name, u.image, u.status, u.disabled_at,
-	u.admin_suspended_at, u.created_at, u.storage_quota_bytes,
+	u.admin_suspended_at, u.created_at, u.storage_quota_mode, u.storage_quota_bytes,
 	(select count(*) from clip c where c.author_id = u.id and c.status <> 'failed'),
 	exists (select 1 from auth_account a where a.user_id = u.id and a.provider_id = 'oidc')`
 
 func (u *AdminUser) scanTargets() []any {
 	return []any{&u.ID, &u.Username, &u.DisplayName, &u.Image, &u.Status, &u.DisabledAt,
-		&u.AdminSuspendedAt, &u.CreatedAt, &u.StorageQuotaBytes, &u.ClipCount, &u.oidcLinked}
+		&u.AdminSuspendedAt, &u.CreatedAt, &u.StorageQuotaOverride.Mode, &u.StorageQuotaOverride.Bytes, &u.ClipCount, &u.oidcLinked}
 }
 
 // userListQuery is a validated listAdminUsers request.
@@ -112,7 +122,7 @@ type userPage struct {
 // so does the unfiltered list, which sorts every row (no index on
 // created_at). Both are fine at the size of a self-hosted instance's user
 // table.
-func listUsers(ctx context.Context, pool *pgxpool.Pool, q userListQuery, oidcManagesGroups bool) (userPage, error) {
+func listUsers(ctx context.Context, pool *pgxpool.Pool, q userListQuery, opts userViewOptions) (userPage, error) {
 	var (
 		filters []string
 		args    []any
@@ -171,7 +181,7 @@ func listUsers(ctx context.Context, pool *pgxpool.Pool, q userListQuery, oidcMan
 		users = users[:q.limit]
 		next = encodeUserCursor(&users[len(users)-1])
 	}
-	if err := addUserDetails(ctx, pool, users, oidcManagesGroups); err != nil {
+	if err := addUserDetails(ctx, pool, users, opts); err != nil {
 		return userPage{}, err
 	}
 	page.Page = httpx.NewPage(users, next)
@@ -179,7 +189,7 @@ func listUsers(ctx context.Context, pool *pgxpool.Pool, q userListQuery, oidcMan
 }
 
 // getUser reads one AdminUser, or nil when the account does not exist.
-func getUser(ctx context.Context, pool *pgxpool.Pool, id string, oidcManagesGroups bool) (*AdminUser, error) {
+func getUser(ctx context.Context, pool *pgxpool.Pool, id string, opts userViewOptions) (*AdminUser, error) {
 	var u AdminUser
 	err := pool.QueryRow(ctx, `select `+adminUserColumns+` from "user" u where u.id = $1`, id).
 		Scan(u.scanTargets()...)
@@ -190,15 +200,15 @@ func getUser(ctx context.Context, pool *pgxpool.Pool, id string, oidcManagesGrou
 		return nil, fmt.Errorf("select admin user: %w", err)
 	}
 	users := []AdminUser{u}
-	if err := addUserDetails(ctx, pool, users, oidcManagesGroups); err != nil {
+	if err := addUserDetails(ctx, pool, users, opts); err != nil {
 		return nil, err
 	}
 	return &users[0], nil
 }
 
-// addUserDetails fills StorageUsedBytes, Groups, Permissions and
-// GroupsManaged for every user in batch queries.
-func addUserDetails(ctx context.Context, pool *pgxpool.Pool, users []AdminUser, oidcManagesGroups bool) error {
+// addUserDetails fills StorageUsedBytes, effective StorageQuotaBytes, Groups,
+// Permissions, GroupsManaged and QuotaManaged for every user in batch queries.
+func addUserDetails(ctx context.Context, pool *pgxpool.Pool, users []AdminUser, opts userViewOptions) error {
 	if len(users) == 0 {
 		return nil
 	}
@@ -210,7 +220,7 @@ func addUserDetails(ctx context.Context, pool *pgxpool.Pool, users []AdminUser, 
 	if err != nil {
 		return err
 	}
-	groupsByUser, permsByUser, err := identity.LoadUserGroupsBatch(ctx, pool, ids)
+	groupsByUser, permsByUser, groupQuotasByUser, err := identity.LoadUserGroupsBatch(ctx, pool, ids)
 	if err != nil {
 		return err
 	}
@@ -223,7 +233,14 @@ func addUserDetails(ctx context.Context, pool *pgxpool.Pool, users []AdminUser, 
 			users[i].Groups = []identity.PermissionGroupSummary{}
 		}
 		users[i].Permissions = permsByUser[uid].Names()
-		users[i].GroupsManaged = oidcManagesGroups && users[i].oidcLinked
+		users[i].StorageQuotaOverride = users[i].StorageQuotaOverride.Normalized()
+		users[i].StorageQuotaBytes = storage.ResolveQuota(
+			users[i].StorageQuotaOverride,
+			groupQuotasByUser[uid],
+			opts.defaultQuota,
+		)
+		users[i].GroupsManaged = opts.oidcManagesGroups && users[i].oidcLinked
+		users[i].QuotaManaged = opts.oidcManagesQuotas && users[i].oidcLinked
 	}
 	return nil
 }

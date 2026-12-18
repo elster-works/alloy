@@ -22,25 +22,38 @@ export const ADMIN_MESSAGES = {
     "Berechtigungsgruppe konnte nicht gespeichert werden",
   "Create group": "Gruppe erstellen",
   "Create permission group": "Berechtigungsgruppe erstellen",
+  "Current effective quota: {quota}.":
+    "Aktuelles wirksames Kontingent: {quota}.",
+  "Custom limit": "Eigenes Limit",
   Default: "Standard",
   "Default for new users": "Standard für neue Nutzer",
-  "Define permission groups and map OIDC claims to them.":
-    "Berechtigungsgruppen definieren und OIDC-Claims zuordnen.",
+  "Define permission groups, storage quotas, and OIDC claim mappings.":
+    "Berechtigungsgruppen, Speicherkontingente und OIDC-Claim-Zuordnungen definieren.",
   "Delete group": "Gruppe löschen",
   "Delete {name}?": "{name} löschen?",
   "e.g. game-curators": "z. B. game-curators",
   "Edit group": "Gruppe bearbeiten",
   "Edit permission group": "Berechtigungsgruppe bearbeiten",
+  "Enter a positive GiB value within the safe integer range.":
+    "Gib einen positiven GiB-Wert im zulässigen Ganzzahlbereich ein.",
   "Failed to load permission groups":
     "Berechtigungsgruppen konnten nicht geladen werden",
+  "Fallback quota when neither a user override nor their groups set one. Leave empty for unlimited.":
+    "Ausweichkontingent, wenn weder der Nutzer noch seine Gruppen eines festlegen. Leer lassen für unbegrenzt.",
+  "Fallback storage quota and lifetime for future upload links.":
+    "Ausweichkontingent und Gültigkeitsdauer für künftige Upload-Links.",
+  GiB: "GiB",
   "Grants permissions you don't hold.":
     "Erteilt Berechtigungen, die du nicht besitzt.",
   "Group actions": "Gruppenaktionen",
   Groups: "Gruppen",
   "Groups claim": "Gruppen-Claim",
+  "Inherit default": "Standard erben",
+  "Inherit from groups": "Von Gruppen erben",
   "Lowercase letters, digits, dashes and underscores. It can't be changed later.":
     "Kleinbuchstaben, Ziffern, Binde- und Unterstriche. Er lässt sich später nicht ändern.",
   "Manage groups": "Gruppen verwalten",
+  "Manage quotas": "Kontingente verwalten",
   "Manage permission groups, storage quotas, and account access.":
     "Verwalte Berechtigungsgruppen, Speicherkontingente und Kontozugriff.",
   "Matches permission group slugs or OIDC claim values on sign-in.":
@@ -55,17 +68,18 @@ export const ADMIN_MESSAGES = {
     "Neue Konten treten jeder Standardgruppe bei.",
   "No permissions": "Keine Berechtigungen",
   "OIDC: {claim}": "OIDC: {claim}",
+  'Per-user storage quota override in GiB, or "unlimited".':
+    "Nutzerbezogene Überschreibung des Speicherkontingents in GiB oder „unlimited“.",
   "permission group": "Berechtigungsgruppe",
   "Permission groups": "Berechtigungsgruppen",
   "permission groups": "Berechtigungsgruppen",
   Permissions: "Berechtigungen",
+  "Quota: {quota}": "Kontingent: {quota}",
   "Send new clips to Discord, Fluxer, or another service.":
     "Sende neue Clips an Discord, Fluxer oder einen anderen Dienst.",
   "Announces public clips once per webhook. Authors can opt out.":
     "Kündigt öffentliche Clips einmal pro Webhook an. Autoren können das abwählen.",
   "Apple VideoToolbox": "Apple VideoToolbox",
-  "Applies to new accounts and future upload links.":
-    "Gilt für neue Konten und künftige Upload-Links.",
   "Applies to new uploads, edits, and queued screenshots.":
     "Gilt für neue Uploads, Bearbeitungen und wartende Screenshots.",
   Audio: "Audio",
@@ -319,6 +333,8 @@ export const ADMIN_MESSAGES = {
   "Single sign-on group": "Single-Sign-on-Gruppe",
   "Single sign-on sets this user's groups each time they sign in, so a change here lasts until their next sign-in.":
     "Single Sign-on setzt die Gruppen dieses Nutzers bei jeder Anmeldung, daher gilt eine Änderung hier nur bis zur nächsten Anmeldung.",
+  "Single sign-on sets this user's storage quota override each time they sign in, so a change here lasts until their next sign-in.":
+    "Single Sign-on setzt die Speicherkontingent-Überschreibung dieses Nutzers bei jeder Anmeldung, daher gilt eine Änderung hier nur bis zur nächsten Anmeldung.",
   "Single-use, expires in 1 hour. Won't be shown again.":
     "Einmal gültig, läuft nach 1 Stunde ab. Wird nicht erneut angezeigt.",
   "Single-use, expires in 7 days. Won't be shown again.":
@@ -327,18 +343,20 @@ export const ADMIN_MESSAGES = {
   "Software (CPU)": "Software (CPU)",
   "Source clips count toward your quota. Encoded copies do not.":
     "Quell-Clips zählen zu deinem Kontingent. Kodierte Kopien nicht.",
-  "Starting quota for new accounts. Leave empty for unlimited.":
-    "Startkontingent für neue Konten. Leer lassen für unbegrenzt.",
   "SteamGridDB artwork": "SteamGridDB-Bilder",
   "Stereo AAC bitrate for all renditions.":
     "Stereo-AAC-Bitrate für alle Qualitätsstufen.",
   Storage: "Speicher",
   "Storage & uploads": "Speicher & Uploads",
+  "Storage quota": "Speicherkontingent",
   "Storage quota (GiB)": "Speicherkontingent (GiB)",
-  "Storage quota in GiB for new accounts.":
-    "Speicherkontingent in GiB für neue Konten.",
+  "Storage quota override": "Speicherkontingent-Überschreibung",
+  "Sync linked users' per-user storage quota override from the quota claim on every sign-in. Omitting the claim falls back to their permission groups.":
+    "Übernimmt bei jeder Anmeldung die Speicherkontingent-Überschreibung aus dem Kontingent-Claim. Ohne Claim gelten die Berechtigungsgruppen.",
   "Sync usernames from the provider on sign-in and lock local edits.":
     "Übernimmt Nutzernamen beim Anmelden vom Anbieter und sperrt lokale Änderungen.",
+  "When a user belongs to multiple groups, the most generous quota applies.":
+    "Gehört ein Nutzer mehreren Gruppen an, gilt das großzügigste Kontingent.",
   "Tag people": "Nutzer markieren",
   "Tagged in clip": "Im Clip getaggt",
   "Test delivered": "Test zugestellt",

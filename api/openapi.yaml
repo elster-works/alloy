@@ -7507,7 +7507,7 @@ components:
     OidcManagedProfile:
       type: object
       description: Account fields the OIDC provider sets on each sign-in.
-      required: [username, groups]
+      required: [username, groups, quota]
       properties:
         username:
           type: boolean
@@ -7518,6 +7518,11 @@ components:
           type: boolean
           description: |
             True while the provider manages permission groups and the user has
+            a linked OIDC identity.
+        quota:
+          type: boolean
+          description: |
+            True while the provider manages storage quotas and the user has
             a linked OIDC identity.
 
     Permission:
@@ -9910,6 +9915,38 @@ components:
           maximum: 1073741824
           description: Largest game artwork upload in bytes. Built-in default 10,485,760 (10 MiB).
 
+    StorageQuotaMode:
+      type: string
+      enum: [inherit, limit, unlimited]
+      description: |
+        How a permission group or user override configures storage quota:
+        `inherit` defers to the next level, `limit` sets a byte cap, and
+        `unlimited` grants unlimited storage.
+
+    StorageQuotaRule:
+      type: object
+      required: [mode, bytes]
+      properties:
+        mode:
+          $ref: "#/components/schemas/StorageQuotaMode"
+        bytes:
+          type: [integer, "null"]
+          minimum: 1
+          maximum: 9007199254740991
+          description: Positive byte cap when `mode` is `limit`; null otherwise.
+
+    StorageQuotaRuleInput:
+      type: object
+      required: [mode]
+      properties:
+        mode:
+          $ref: "#/components/schemas/StorageQuotaMode"
+        bytes:
+          type: [integer, "null"]
+          minimum: 1
+          maximum: 9007199254740991
+          description: Required positive byte cap when `mode` is `limit`; must be null or omitted otherwise.
+
     AdminPermissionGroup:
       type: object
       required:
@@ -9921,6 +9958,7 @@ components:
           isSystem,
           isDefault,
           oidcClaimValue,
+          storageQuota,
           memberCount,
           createdAt,
           updatedAt,
@@ -9943,6 +9981,8 @@ components:
           type: [string, "null"]
           minLength: 1
           maxLength: 128
+        storageQuota:
+          $ref: "#/components/schemas/StorageQuotaRule"
         memberCount:
           type: integer
           minimum: 0
@@ -9977,6 +10017,8 @@ components:
           type: [string, "null"]
           minLength: 1
           maxLength: 128
+        storageQuota:
+          $ref: "#/components/schemas/StorageQuotaRuleInput"
 
     UpdateAdminPermissionGroupRequest:
       type: object
@@ -9996,6 +10038,8 @@ components:
           type: [string, "null"]
           minLength: 1
           maxLength: 128
+        storageQuota:
+          $ref: "#/components/schemas/StorageQuotaRuleInput"
 
     AdminUser:
       type: object
@@ -10009,11 +10053,13 @@ components:
           groups,
           permissions,
           groupsManaged,
+          quotaManaged,
           status,
           disabledAt,
           adminSuspendedAt,
           createdAt,
           storageQuotaBytes,
+          storageQuotaOverride,
           storageUsedBytes,
           clipCount,
         ]
@@ -10038,6 +10084,12 @@ components:
             True while the OIDC provider manages permission groups and the
             user has a linked OIDC identity: their next sign-in sets their
             groups from the groups claim, replacing a change made here.
+        quotaManaged:
+          type: boolean
+          description: |
+            True while the OIDC provider manages storage quotas and the user
+            has a linked OIDC identity: their next sign-in syncs their
+            per-user quota override from the quota claim.
         status:
           $ref: "#/components/schemas/UserStatus"
         disabledAt:
@@ -10055,7 +10107,9 @@ components:
         storageQuotaBytes:
           type: [integer, "null"]
           minimum: 1
-          description: Storage quota in bytes; null means unlimited.
+          description: Effective storage quota in bytes resolved from user override, groups, and instance default; null means unlimited.
+        storageQuotaOverride:
+          $ref: "#/components/schemas/StorageQuotaRule"
         storageUsedBytes:
           type: integer
           minimum: 0
@@ -10091,11 +10145,8 @@ components:
           description: Replaces the user's permission group memberships.
         status:
           $ref: "#/components/schemas/UserStatus"
-        storageQuotaBytes:
-          type: [integer, "null"]
-          minimum: 1
-          maximum: 9007199254740991
-          description: Storage quota in bytes; null means unlimited.
+        storageQuotaOverride:
+          $ref: "#/components/schemas/StorageQuotaRuleInput"
 
     AdminPasskeyLink:
       type: object
@@ -10682,6 +10733,7 @@ components:
           allowSignUp,
           manageUsernames,
           manageGroups,
+          manageQuotas,
           pkce,
           tokenAuthMethod,
           fetchUserInfo,
@@ -10736,6 +10788,9 @@ components:
         manageGroups:
           type: boolean
           description: Set linked users' permission groups from the groups claim on every sign-in. A claim that names no group leaves the user in the default groups; a provider that sends no claim changes nothing. Built-in default false.
+        manageQuotas:
+          type: boolean
+          description: Sync linked users' per-user storage quota override from the quota claim on every sign-in. A missing or empty claim resets the override to inherit from permission groups. Built-in default false.
         pkce:
           type: boolean
           description: Use PKCE. Built-in default true.
@@ -10768,7 +10823,7 @@ components:
           type: string
           minLength: 1
           maxLength: 128
-          description: Claim carrying a storage quota. Built-in default "alloy_quota".
+          description: Claim carrying a per-user storage quota override in GiB or "unlimited". Built-in default "alloy_quota".
         groupsClaim:
           type: string
           minLength: 1
@@ -10790,7 +10845,7 @@ components:
           type: [integer, "null"]
           minimum: 1
           maximum: 9007199254740991
-          description: Storage quota for new accounts in bytes; null means unlimited. Built-in default null (`ALLOY_DEFAULT_STORAGE_QUOTA_BYTES`).
+          description: Fallback storage quota in bytes when neither a user override nor any of their groups sets a quota; null means unlimited. Built-in default null (`ALLOY_DEFAULT_STORAGE_QUOTA_BYTES`).
         uploadTtlSec:
           type: integer
           minimum: 60
@@ -11020,6 +11075,7 @@ components:
         allowSignUp: { type: boolean }
         manageUsernames: { type: boolean }
         manageGroups: { type: boolean }
+        manageQuotas: { type: boolean }
         pkce: { type: boolean }
         tokenAuthMethod:
           $ref: "#/components/schemas/OidcTokenAuthMethod"

@@ -12,6 +12,7 @@ import {
 } from "@/lib/contracts"
 import { fieldValues } from "@/lib/field-values"
 import { getInstanceInfo } from "@/lib/instance-queries"
+import { invalidateStorageUsage } from "@/lib/user-queries"
 import { Callout } from "@/ui/components/callout"
 import { Input } from "@/ui/components/input"
 import { SettingRow, SettingRows } from "@/ui/components/setting-row"
@@ -198,19 +199,20 @@ function StorageLimitsSettings(props: { config: AdminConfig }) {
         : t("Fix the invalid settings before saving."),
     save: (value) =>
       api.replaceAdminLimits({ body: limitsFromStorageDraft(value) }),
+    afterSave: () => invalidateStorageUsage(),
   })
 
   return (
     <SettingsSubsection
       id="storage-limits"
       title={t("Storage & uploads")}
-      hint={t("Applies to new accounts and future upload links.")}
+      hint={t("Fallback storage quota and lifetime for future upload links.")}
     >
       <SettingRows>
         <SettingRow
           title={t("Default storage quota (GiB)")}
           description={t(
-            "Starting quota for new accounts. Leave empty for unlimited.",
+            "Fallback quota when neither a user override nor their groups set one. Leave empty for unlimited.",
           )}
           htmlFor="default-storage-quota"
         >

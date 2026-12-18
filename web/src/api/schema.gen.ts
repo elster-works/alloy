@@ -44,6 +44,7 @@ export type AuthUser = {
 export type OidcManagedProfile = {
   username: boolean
   groups: boolean
+  quota: boolean
 }
 
 /**
@@ -1102,6 +1103,23 @@ export type UploadLimits = {
   gameAssetMaxBytes: number
 }
 
+/**
+ * How a permission group or user override configures storage quota:
+ * `inherit` defers to the next level, `limit` sets a byte cap, and
+ * `unlimited` grants unlimited storage.
+ */
+export type StorageQuotaMode = "inherit" | "limit" | "unlimited"
+
+export type StorageQuotaRule = {
+  mode: StorageQuotaMode
+  bytes: number | null
+}
+
+export type StorageQuotaRuleInput = {
+  mode: StorageQuotaMode
+  bytes?: number | null
+}
+
 export type AdminPermissionGroup = {
   id: string
   slug: string
@@ -1110,6 +1128,7 @@ export type AdminPermissionGroup = {
   isSystem: boolean
   isDefault: boolean
   oidcClaimValue: string | null
+  storageQuota: StorageQuotaRule
   memberCount: number
   createdAt: string
   updatedAt: string
@@ -1125,6 +1144,7 @@ export type CreateAdminPermissionGroupRequest = {
   permissions: Permission[]
   isDefault?: boolean
   oidcClaimValue?: string | null
+  storageQuota?: StorageQuotaRuleInput
 }
 
 /**
@@ -1135,6 +1155,7 @@ export type UpdateAdminPermissionGroupRequest = {
   permissions?: Permission[]
   isDefault?: boolean
   oidcClaimValue?: string | null
+  storageQuota?: StorageQuotaRuleInput
 }
 
 /**
@@ -1148,11 +1169,13 @@ export type AdminUser = {
   groups: PermissionGroupSummary[]
   permissions: Permission[]
   groupsManaged: boolean
+  quotaManaged: boolean
   status: UserStatus
   disabledAt: string | null
   adminSuspendedAt: string | null
   createdAt: string
   storageQuotaBytes: number | null
+  storageQuotaOverride: StorageQuotaRule
   storageUsedBytes: number
   clipCount: number
 }
@@ -1169,7 +1192,7 @@ export type AdminUserPage = {
 export type UpdateAdminUserRequest = {
   groupIds?: string[]
   status?: UserStatus
-  storageQuotaBytes?: number | null
+  storageQuotaOverride?: StorageQuotaRuleInput
 }
 
 /**
@@ -1445,6 +1468,7 @@ export type AdminOidcConfig = {
   allowSignUp: boolean
   manageUsernames: boolean
   manageGroups: boolean
+  manageQuotas: boolean
   pkce: boolean
   tokenAuthMethod: OidcTokenAuthMethod
   fetchUserInfo: boolean
@@ -1589,6 +1613,7 @@ export type ReplaceAdminOidcConfigRequest = {
   allowSignUp?: boolean
   manageUsernames?: boolean
   manageGroups?: boolean
+  manageQuotas?: boolean
   pkce?: boolean
   tokenAuthMethod?: OidcTokenAuthMethod
   fetchUserInfo?: boolean

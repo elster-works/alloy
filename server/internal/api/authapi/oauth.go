@@ -11,6 +11,7 @@ import (
 	"github.com/zekurio/alloy/server/internal/httpx"
 	"github.com/zekurio/alloy/server/internal/identity"
 	"github.com/zekurio/alloy/server/internal/oidc"
+	"github.com/zekurio/alloy/server/internal/storage"
 	"github.com/zekurio/alloy/server/internal/webauthn"
 )
 
@@ -257,6 +258,18 @@ func callbackErrorMessage(err error) string {
 // profileOf converts the provider profile into identity's stored form.
 func profileOf(p *oidc.Profile) identity.OAuthProfile {
 	out := identity.OAuthProfile{ProviderAccountID: p.ProviderAccountID, StorageQuotaBytes: p.StorageQuotaBytes}
+	switch p.StorageQuotaState {
+	case oidc.QuotaClaimLimit:
+		if p.StorageQuotaBytes != nil {
+			rule := storage.LimitQuotaRule(*p.StorageQuotaBytes)
+			out.StorageQuota = &rule
+		}
+	case oidc.QuotaClaimUnlimited:
+		rule := storage.UnlimitedQuotaRule()
+		out.StorageQuota = &rule
+	case oidc.QuotaClaimInvalid:
+		out.StorageQuotaInvalid = true
+	}
 	if p.UsernameHint != "" {
 		hint := p.UsernameHint
 		out.UsernameHint = &hint

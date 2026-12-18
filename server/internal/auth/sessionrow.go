@@ -80,6 +80,7 @@ func (row sessionRow) decode(rows pgx.Rows) bool {
 	u.Status = r.text()
 	u.DisabledAt = r.timestampPtr()
 	u.AdminSuspendedAt = r.timestampPtr()
+	u.StorageQuotaMode = r.text()
 	if quota := r.next(pgtype.Int8OID, pgx.BinaryFormatCode); quota != nil {
 		if len(quota) != 8 {
 			return false

@@ -71,7 +71,11 @@ func (q *Queue) commitReadyTx(ctx context.Context, tx pgx.Tx, claim *Claim, patc
 			return readyResult{}, err
 		}
 		if err == nil {
-			state, err := storage.LockedQuotaState(ctx, tx, ownerID)
+			var defaultQuota *int64
+			if q.config != nil {
+				defaultQuota = q.config.Limits().DefaultStorageQuotaBytes
+			}
+			state, err := storage.LockedQuotaState(ctx, tx, ownerID, defaultQuota)
 			if err != nil {
 				return readyResult{}, err
 			}
