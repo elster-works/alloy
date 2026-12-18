@@ -75,7 +75,7 @@ func (s *Service) finalize(ctx context.Context, row *clips.Mutable) error {
 
 	var quotaErr *httpx.Error
 	err = db.Tx(ctx, s.deps.Pool, func(tx pgx.Tx) error {
-		quota, err := storage.LockedQuotaState(ctx, tx, row.AuthorID)
+		quota, err := storage.LockedQuotaState(ctx, tx, row.AuthorID, s.deps.Config.Limits().DefaultStorageQuotaBytes)
 		if err != nil {
 			return err
 		}

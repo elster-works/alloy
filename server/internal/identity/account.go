@@ -12,6 +12,7 @@ import (
 	"github.com/zekurio/alloy/server/internal/auth"
 	"github.com/zekurio/alloy/server/internal/db"
 	"github.com/zekurio/alloy/server/internal/httpx"
+	"github.com/zekurio/alloy/server/internal/storage"
 )
 
 // DisableSource says who disables an account. An administrator's disable is
@@ -187,8 +188,20 @@ type AdminUserPatch struct {
 	// GroupIDs replaces the user's permission group memberships when non-nil.
 	GroupIDs *[]string
 	Status   *string
-	// StorageQuotaBytes: Set with Null means unlimited.
-	StorageQuotaBytes httpx.Optional[int64]
+	// StorageQuotaOverride replaces the user's quota override rule when non-nil.
+	StorageQuotaOverride *storage.QuotaRule
+}
+
+// DefaultStorageQuotaBytes returns the instance-wide fallback quota (nil = unlimited).
+func (s *Service) DefaultStorageQuotaBytes() *int64 {
+	return s.settings.Limits().DefaultStorageQuotaBytes
+}
+
+// EffectiveStorageQuota resolves u's effective storage quota in bytes
+// (nil = unlimited): user override > most generous group > instance default.
+func (s *Service) EffectiveStorageQuota(ctx context.Context, u *auth.User) (*int64, error) {
+	rule := storage.QuotaRule{Mode: u.StorageQuotaMode, Bytes: u.StorageQuotaBytes}
+	return storage.EffectiveQuota(ctx, s.pool, u.ID, rule, s.DefaultStorageQuotaBytes())
 }
 
 // CanManageUser reports whether an actor with actorPerms may perform
@@ -244,6 +257,18 @@ func (s *Service) UpdateUserAsAdmin(ctx context.Context, userID string, patch Ad
 			}
 		}
 	}
+	if patch.StorageQuotaOverride != nil && !patch.StorageQuotaOverride.Valid() {
+		return false, httpx.ValidationFailed("request body", httpx.Issue{Path: "storageQuotaOverride", Message: "Invalid storage quota rule"})
+	}
+	var quotaSet bool
+	var quotaMode string
+	var quotaBytes *int64
+	if patch.StorageQuotaOverride != nil {
+		norm := patch.StorageQuotaOverride.Normalized()
+		quotaSet = true
+		quotaMode = norm.Mode
+		quotaBytes = norm.Bytes
+	}
 	err = s.adminAccessTx(ctx, func(tx pgx.Tx) error {
 		current, err := lockAccountState(ctx, tx, userID)
 		if err != nil || current == nil {
@@ -291,10 +316,11 @@ func (s *Service) UpdateUserAsAdmin(ctx context.Context, userID string, patch Ad
 		_, err = tx.Exec(ctx, `
 			update "user" set updated_at = $2,
 				status = $3, disabled_at = $4, admin_suspended_at = $5,
-				storage_quota_bytes = case when $6 then $7 else storage_quota_bytes end
+				storage_quota_mode = case when $6 then $7 else storage_quota_mode end,
+				storage_quota_bytes = case when $6 then $8 else storage_quota_bytes end
 			where id = $1`,
 			userID, now, next.Status, next.DisabledAt, next.AdminSuspendedAt,
-			patch.StorageQuotaBytes.Set, patch.StorageQuotaBytes.Ptr())
+			quotaSet, quotaMode, quotaBytes)
 		if err != nil {
 			return err
 		}
@@ -375,9 +401,10 @@ func (s *Service) ReactivateMe(ctx context.Context, userID string) error {
 	return nil
 }
 
-// createUser inserts an account with the instance's default storage quota and
-// assigns either the admin group (when firstAdmin) or the default group(s).
-// The caller adds its sign-in method in the same transaction.
+// createUser inserts an account with storage_quota_mode = 'inherit' (governed
+// by its groups and the instance default) and assigns either the admin group
+// (when firstAdmin) or the default group(s). The caller adds its sign-in
+// method in the same transaction.
 func (s *Service) createUser(ctx context.Context, tx pgx.Tx, username string, firstAdmin bool) (*auth.User, error) {
 	username, err := NormalizeUsername(username)
 	if err != nil {
@@ -388,9 +415,9 @@ func (s *Service) createUser(ctx context.Context, tx pgx.Tx, username string, fi
 	}
 	var user auth.User
 	err = tx.QueryRow(ctx,
-		`insert into "user" as u (username, storage_quota_bytes) values ($1, $2)
+		`insert into "user" as u (username) values ($1)
 		 returning `+auth.UserColumns,
-		username, s.settings.Limits().DefaultStorageQuotaBytes,
+		username,
 	).Scan(auth.UserScanTargets(&user)...)
 	if db.IsUniqueViolation(err, "user_username_lower_unique") {
 		return nil, UsernameTaken()

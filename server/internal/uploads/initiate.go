@@ -433,7 +433,7 @@ func (s *Service) initiate(ctx context.Context, viewerID string, in *newClip, cl
 	expiresAt := time.Unix(time.Now().Unix()+int64(s.deps.Config.Limits().UploadTTLSec), 0)
 
 	err = db.Tx(ctx, s.deps.Pool, func(tx pgx.Tx) error {
-		quota, err := storage.LockedQuotaState(ctx, tx, viewerID)
+		quota, err := storage.LockedQuotaState(ctx, tx, viewerID, s.deps.Config.Limits().DefaultStorageQuotaBytes)
 		if err != nil {
 			return err
 		}

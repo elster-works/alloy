@@ -14,6 +14,7 @@ import (
 	"github.com/zekurio/alloy/server/internal/auth"
 	"github.com/zekurio/alloy/server/internal/db"
 	"github.com/zekurio/alloy/server/internal/httpx"
+	"github.com/zekurio/alloy/server/internal/storage"
 )
 
 // A pending link lives as long as the OAuth state it came from.
@@ -34,9 +35,24 @@ type OAuthProfile struct {
 	// A missing claim preserves memberships, while an explicit empty list
 	// selects the default groups. Pending links must retain that distinction.
 	Groups []string `json:"groups,omitzero"`
-	// StorageQuotaBytes is the quota claim converted to bytes, or nil when
-	// the provider sent no usable quota claim.
+	// StorageQuota is the parsed per-user override from the quota claim, or
+	// nil when absent/invalid.
+	StorageQuota *storage.QuotaRule `json:"storageQuota,omitempty"`
+	// StorageQuotaInvalid is true when the provider sent a non-empty quota
+	// claim that could not be parsed; sync leaves the existing override alone.
+	StorageQuotaInvalid bool `json:"storageQuotaInvalid,omitempty"`
+	// StorageQuotaBytes is the legacy pending-link form of a limit quota claim.
 	StorageQuotaBytes *int64 `json:"storageQuotaBytes,omitempty"`
+}
+
+func (p OAuthProfile) quotaOverride() storage.QuotaRule {
+	if p.StorageQuota != nil && p.StorageQuota.Valid() {
+		return p.StorageQuota.Normalized()
+	}
+	if p.StorageQuotaBytes != nil && *p.StorageQuotaBytes >= 1 && *p.StorageQuotaBytes <= storage.MaxQuotaBytes {
+		return storage.LimitQuotaRule(*p.StorageQuotaBytes)
+	}
+	return storage.InheritQuotaRule()
 }
 
 // LinkedAccount is the LinkedAccount schema.
@@ -147,6 +163,25 @@ func (s *Service) oidcManagesUserGroups(ctx context.Context, userID string) (boo
 	return linked, err
 }
 
+// OIDCManagesQuotas reports whether OIDC sign-ins sync linked users' per-user
+// storage quota override from the quota claim.
+func (s *Service) OIDCManagesQuotas() bool {
+	return s.settings.OIDCUsable() && s.settings.OIDC().ManageQuotas
+}
+
+// oidcManagesUserQuota reports whether the user's quota override is managed by OIDC.
+func (s *Service) oidcManagesUserQuota(ctx context.Context, userID string) (bool, error) {
+	if !s.OIDCManagesQuotas() {
+		return false, nil
+	}
+	var linked bool
+	err := s.pool.QueryRow(ctx,
+		`select exists (select 1 from auth_account where user_id = $1 and provider_id = $2)`,
+		userID, oidcProviderID,
+	).Scan(&linked)
+	return linked, err
+}
+
 // createOAuthUser creates the user, assigns its initial groups, and links its
 // provider identity in the same transaction, so a link conflict rolls the user
 // back too.
@@ -155,14 +190,14 @@ func (s *Service) createOAuthUser(ctx context.Context, tx pgx.Tx, profile OAuthP
 	if err != nil {
 		return "", err
 	}
-	quota := s.settings.Limits().DefaultStorageQuotaBytes
-	if profile.StorageQuotaBytes != nil {
-		quota = profile.StorageQuotaBytes
+	quota := storage.InheritQuotaRule()
+	if !profile.StorageQuotaInvalid {
+		quota = profile.quotaOverride()
 	}
 	var id string
 	err = tx.QueryRow(ctx,
-		`insert into "user" (username, storage_quota_bytes) values ($1, $2) returning id`,
-		username, quota,
+		`insert into "user" (username, storage_quota_mode, storage_quota_bytes) values ($1, $2, $3) returning id`,
+		username, quota.Mode, quota.Bytes,
 	).Scan(&id)
 	if err != nil {
 		return "", err
@@ -249,6 +284,9 @@ func (s *Service) LinkOAuthAccount(ctx context.Context, userID string, profile O
 		if err := s.syncOAuthUserGroups(ctx, userID, profile); err != nil {
 			return err
 		}
+		if err := s.syncOAuthUserQuota(ctx, userID, profile); err != nil {
+			return err
+		}
 	}
 	s.syncOAuthProfile(ctx, userID, profile)
 	return nil
@@ -290,6 +328,9 @@ func (s *Service) resolveSignInUser(ctx context.Context, profile OAuthProfile) (
 			return "", "", err
 		}
 		if err := s.syncOAuthUserGroups(ctx, existing.UserID, profile); err != nil {
+			return "", "", err
+		}
+		if err := s.syncOAuthUserQuota(ctx, existing.UserID, profile); err != nil {
 			return "", "", err
 		}
 		s.syncOAuthProfile(ctx, existing.UserID, profile)
@@ -470,6 +511,52 @@ func (s *Service) syncOAuthUserGroups(ctx context.Context, userID string, profil
 		s.log.Warn("skipped OAuth group demotion", "user", userID, "err", skipped)
 	}
 	if err == nil {
+		s.InvalidateUserSessions(userID)
+	}
+	return err
+}
+
+// syncOAuthUserQuota applies the quota claim to the user's per-user quota
+// override when manageQuotas is on. A valid claim (GiB or "unlimited") sets
+// the override so it takes precedence over group quotas; an absent or blank
+// claim resets the override to inherit so group quotas apply; an invalid
+// non-empty claim is logged and leaves the current override untouched.
+func (s *Service) syncOAuthUserQuota(ctx context.Context, userID string, profile OAuthProfile) error {
+	if !s.OIDCManagesQuotas() {
+		return nil
+	}
+	if profile.StorageQuotaInvalid {
+		s.log.Warn("kept storage quota override: OIDC quota claim is invalid", "user", userID)
+		return nil
+	}
+	next := profile.quotaOverride()
+	var changed bool
+	err := db.Tx(ctx, s.pool, func(tx pgx.Tx) error {
+		var cur storage.QuotaRule
+		err := tx.QueryRow(ctx,
+			`select storage_quota_mode, storage_quota_bytes from "user" where id = $1 for update`,
+			userID,
+		).Scan(&cur.Mode, &cur.Bytes)
+		if db.IsNoRows(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if cur.Equal(next) {
+			return nil
+		}
+		_, err = tx.Exec(ctx,
+			`update "user" set storage_quota_mode = $2, storage_quota_bytes = $3, updated_at = $4 where id = $1`,
+			userID, next.Mode, next.Bytes, s.now(),
+		)
+		if err != nil {
+			return err
+		}
+		changed = true
+		return nil
+	})
+	if err == nil && changed {
 		s.InvalidateUserSessions(userID)
 	}
 	return err

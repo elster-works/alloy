@@ -45,6 +45,7 @@ func TestEnvDefaults(t *testing.T) {
 		"ALLOY_OIDC_ALLOW_SIGN_UP":     {"true", func(v Values) bool { return v.OIDC.AllowSignUp }},
 		"ALLOY_OIDC_MANAGE_USERNAMES":  {"on", func(v Values) bool { return v.OIDC.ManageUsernames }},
 		"ALLOY_OIDC_MANAGE_GROUPS":     {"on", func(v Values) bool { return v.OIDC.ManageGroups }},
+		"ALLOY_OIDC_MANAGE_QUOTAS":     {"on", func(v Values) bool { return v.OIDC.ManageQuotas }},
 		"ALLOY_OIDC_PKCE":              {"no", func(v Values) bool { return !v.OIDC.PKCE }},
 		"ALLOY_OIDC_TOKEN_AUTH_METHOD": {"client_secret_basic", func(v Values) bool { return v.OIDC.TokenAuthMethod == TokenAuthClientSecretBasic }},
 		"ALLOY_OIDC_FETCH_USERINFO":    {"false", func(v Values) bool { return !v.OIDC.FetchUserInfo }},

@@ -8,6 +8,7 @@ import (
 	"github.com/zekurio/alloy/server/internal/auth"
 	"github.com/zekurio/alloy/server/internal/httpx"
 	"github.com/zekurio/alloy/server/internal/identity"
+	"github.com/zekurio/alloy/server/internal/storage"
 )
 
 func (a *API) listGroups(w http.ResponseWriter, r *http.Request) error {
@@ -19,11 +20,12 @@ func (a *API) listGroups(w http.ResponseWriter, r *http.Request) error {
 }
 
 type createGroupRequest struct {
-	Slug           *string                `json:"slug"`
-	Name           *string                `json:"name"`
-	Permissions    []string               `json:"permissions"`
-	IsDefault      httpx.Optional[bool]   `json:"isDefault"`
-	OIDCClaimValue httpx.Optional[string] `json:"oidcClaimValue"`
+	Slug           *string                        `json:"slug"`
+	Name           *string                        `json:"name"`
+	Permissions    []string                       `json:"permissions"`
+	IsDefault      httpx.Optional[bool]           `json:"isDefault"`
+	OIDCClaimValue httpx.Optional[string]         `json:"oidcClaimValue"`
+	StorageQuota   httpx.Optional[quotaRuleInput] `json:"storageQuota"`
 }
 
 func (a *API) createGroup(w http.ResponseWriter, r *http.Request) error {
@@ -61,6 +63,14 @@ func (a *API) createGroup(w http.ResponseWriter, r *http.Request) error {
 			claimVal = &trimmed
 		}
 	}
+	quota := storage.InheritQuotaRule()
+	if body.StorageQuota.Set {
+		if v.Check(!body.StorageQuota.Null, "storageQuota", "Expected an object") {
+			if parsed, ok := parseQuotaRuleInput(v, "storageQuota", body.StorageQuota.Value); ok {
+				quota = parsed
+			}
+		}
+	}
 	if err := v.Err(); err != nil {
 		return err
 	}
@@ -71,6 +81,7 @@ func (a *API) createGroup(w http.ResponseWriter, r *http.Request) error {
 		Permissions:    body.Permissions,
 		IsDefault:      isDefault,
 		OIDCClaimValue: claimVal,
+		StorageQuota:   quota,
 	})
 	if err != nil {
 		return err
@@ -79,10 +90,11 @@ func (a *API) createGroup(w http.ResponseWriter, r *http.Request) error {
 }
 
 type updateGroupRequest struct {
-	Name           httpx.Optional[string]   `json:"name"`
-	Permissions    httpx.Optional[[]string] `json:"permissions"`
-	IsDefault      httpx.Optional[bool]     `json:"isDefault"`
-	OIDCClaimValue httpx.Optional[string]   `json:"oidcClaimValue"`
+	Name           httpx.Optional[string]         `json:"name"`
+	Permissions    httpx.Optional[[]string]       `json:"permissions"`
+	IsDefault      httpx.Optional[bool]           `json:"isDefault"`
+	OIDCClaimValue httpx.Optional[string]         `json:"oidcClaimValue"`
+	StorageQuota   httpx.Optional[quotaRuleInput] `json:"storageQuota"`
 }
 
 func (a *API) updateGroup(w http.ResponseWriter, r *http.Request, id string) error {
@@ -127,10 +139,17 @@ func (a *API) updateGroup(w http.ResponseWriter, r *http.Request, id string) err
 			}
 		}
 	}
+	if body.StorageQuota.Set {
+		if v.Check(!body.StorageQuota.Null, "storageQuota", "Expected an object") {
+			if parsed, ok := parseQuotaRuleInput(v, "storageQuota", body.StorageQuota.Value); ok {
+				patch.StorageQuota = &parsed
+			}
+		}
+	}
 	if err := v.Err(); err != nil {
 		return err
 	}
-	if !body.Name.Set && !body.Permissions.Set && !body.IsDefault.Set && !body.OIDCClaimValue.Set {
+	if !body.Name.Set && !body.Permissions.Set && !body.IsDefault.Set && !body.OIDCClaimValue.Set && !body.StorageQuota.Set {
 		return httpx.ValidationFailed("request body", httpx.Issue{Message: "No updates provided"})
 	}
 	updated, err := a.Identity.UpdateGroup(r.Context(), id, patch)

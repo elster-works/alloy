@@ -12,6 +12,7 @@ import (
 	"github.com/zekurio/alloy/server/internal/auth"
 	"github.com/zekurio/alloy/server/internal/db"
 	"github.com/zekurio/alloy/server/internal/httpx"
+	"github.com/zekurio/alloy/server/internal/storage"
 )
 
 const (
@@ -33,16 +34,17 @@ type PermissionGroupSummary struct {
 
 // PermissionGroup is the AdminPermissionGroup schema.
 type PermissionGroup struct {
-	ID             string     `json:"id"`
-	Slug           string     `json:"slug"`
-	Name           string     `json:"name"`
-	Permissions    []string   `json:"permissions"`
-	IsSystem       bool       `json:"isSystem"`
-	IsDefault      bool       `json:"isDefault"`
-	OIDCClaimValue *string    `json:"oidcClaimValue"`
-	MemberCount    int        `json:"memberCount"`
-	CreatedAt      httpx.Time `json:"createdAt"`
-	UpdatedAt      httpx.Time `json:"updatedAt"`
+	ID             string            `json:"id"`
+	Slug           string            `json:"slug"`
+	Name           string            `json:"name"`
+	Permissions    []string          `json:"permissions"`
+	IsSystem       bool              `json:"isSystem"`
+	IsDefault      bool              `json:"isDefault"`
+	OIDCClaimValue *string           `json:"oidcClaimValue"`
+	StorageQuota   storage.QuotaRule `json:"storageQuota"`
+	MemberCount    int               `json:"memberCount"`
+	CreatedAt      httpx.Time        `json:"createdAt"`
+	UpdatedAt      httpx.Time        `json:"updatedAt"`
 }
 
 // CreateGroupInput is a validated createAdminGroup body.
@@ -55,6 +57,7 @@ type CreateGroupInput struct {
 	Permissions    []string
 	IsDefault      bool
 	OIDCClaimValue *string
+	StorageQuota   storage.QuotaRule
 }
 
 // UpdateGroupPatch is a validated updateAdminGroup body.
@@ -66,11 +69,12 @@ type UpdateGroupPatch struct {
 	Permissions    *[]string
 	IsDefault      *bool
 	OIDCClaimValue httpx.Optional[string]
+	StorageQuota   *storage.QuotaRule
 }
 
 const permissionGroupSelect = `
 	select g.id, g.slug, g.name, g.permissions, g.is_system, g.is_default,
-	       g.oidc_claim_value,
+	       g.oidc_claim_value, g.storage_quota_mode, g.storage_quota_bytes,
 	       (select count(*)::int from user_group ug where ug.group_id = g.id),
 	       g.created_at, g.updated_at
 	from permission_group g`
@@ -78,7 +82,7 @@ const permissionGroupSelect = `
 func scanPermissionGroup(g *PermissionGroup) []any {
 	return []any{
 		&g.ID, &g.Slug, &g.Name, &g.Permissions, &g.IsSystem, &g.IsDefault,
-		&g.OIDCClaimValue, &g.MemberCount, &g.CreatedAt, &g.UpdatedAt,
+		&g.OIDCClaimValue, &g.StorageQuota.Mode, &g.StorageQuota.Bytes, &g.MemberCount, &g.CreatedAt, &g.UpdatedAt,
 	}
 }
 
@@ -132,13 +136,20 @@ func (s *Service) CreateGroup(ctx context.Context, in CreateGroupInput) (Permiss
 	if err := checkDefaultGroup(in.IsDefault, set); err != nil {
 		return PermissionGroup{}, err
 	}
+	quota := in.StorageQuota
+	if quota.Mode == "" {
+		quota = storage.InheritQuotaRule()
+	}
+	if !quota.Valid() {
+		return PermissionGroup{}, httpx.ValidationFailed("request body", httpx.Issue{Path: "storageQuota", Message: "Invalid storage quota rule"})
+	}
 	now := s.now()
 	var created PermissionGroup
 	err := s.pool.QueryRow(ctx,
-		`insert into permission_group (slug, name, permissions, is_system, is_default, oidc_claim_value, created_at, updated_at)
-		 values ($1, $2, $3, false, $4, $5, $6, $6)
-		 returning id, slug, name, permissions, is_system, is_default, oidc_claim_value, 0, created_at, updated_at`,
-		in.Slug, in.Name, set.Names(), in.IsDefault, in.OIDCClaimValue, now,
+		`insert into permission_group (slug, name, permissions, is_system, is_default, oidc_claim_value, storage_quota_mode, storage_quota_bytes, created_at, updated_at)
+		 values ($1, $2, $3, false, $4, $5, $6, $7, $8, $8)
+		 returning id, slug, name, permissions, is_system, is_default, oidc_claim_value, storage_quota_mode, storage_quota_bytes, 0, created_at, updated_at`,
+		in.Slug, in.Name, set.Names(), in.IsDefault, in.OIDCClaimValue, quota.Mode, quota.Bytes, now,
 	).Scan(scanPermissionGroup(&created)...)
 	if db.IsUniqueViolation(err) {
 		return PermissionGroup{}, httpx.NewError(http.StatusConflict, "group_slug_taken", "A permission group with that slug already exists.")
@@ -166,11 +177,14 @@ func (s *Service) UpdateGroup(ctx context.Context, groupID string, patch UpdateG
 		nextPerms = set.Names()
 		nextPermSet = set
 	}
+	if patch.StorageQuota != nil && !patch.StorageQuota.Valid() {
+		return nil, httpx.ValidationFailed("request body", httpx.Issue{Path: "storageQuota", Message: "Invalid storage quota rule"})
+	}
 	var updated *PermissionGroup
 	err := s.adminAccessTx(ctx, func(tx pgx.Tx) error {
 		var cur PermissionGroup
 		err := tx.QueryRow(ctx,
-			`select id, slug, name, permissions, is_system, is_default, oidc_claim_value, 0, created_at, updated_at
+			`select id, slug, name, permissions, is_system, is_default, oidc_claim_value, storage_quota_mode, storage_quota_bytes, 0, created_at, updated_at
 			 from permission_group where id = $1 for update`,
 			groupID,
 		).Scan(scanPermissionGroup(&cur)...)
@@ -212,12 +226,17 @@ func (s *Service) UpdateGroup(ctx context.Context, groupID string, patch UpdateG
 		if patch.OIDCClaimValue.Set {
 			claimVal = patch.OIDCClaimValue.Ptr()
 		}
+		quota := cur.StorageQuota
+		if patch.StorageQuota != nil {
+			quota = patch.StorageQuota.Normalized()
+		}
 		now := s.now()
 		if _, err := tx.Exec(ctx,
 			`update permission_group
-			 set name = $2, permissions = $3, is_default = $4, oidc_claim_value = $5, updated_at = $6
+			 set name = $2, permissions = $3, is_default = $4, oidc_claim_value = $5,
+			     storage_quota_mode = $6, storage_quota_bytes = $7, updated_at = $8
 			 where id = $1`,
-			groupID, name, perms, isDefault, claimVal, now,
+			groupID, name, perms, isDefault, claimVal, quota.Mode, quota.Bytes, now,
 		); err != nil {
 			return err
 		}
@@ -324,16 +343,18 @@ func (s *Service) UserGroups(ctx context.Context, q db.Querier, userID string) (
 	return groups, perms, rows.Err()
 }
 
-// LoadUserGroupsBatch returns group summaries and combined PermSets for a slice
-// of user IDs in one query.
-func LoadUserGroupsBatch(ctx context.Context, q db.Querier, userIDs []string) (map[string][]PermissionGroupSummary, map[string]auth.PermSet, error) {
+// LoadUserGroupsBatch returns group summaries, combined PermSets, and combined
+// group QuotaRules for a slice of user IDs in one query.
+func LoadUserGroupsBatch(ctx context.Context, q db.Querier, userIDs []string) (map[string][]PermissionGroupSummary, map[string]auth.PermSet, map[string]storage.QuotaRule, error) {
 	groups := make(map[string][]PermissionGroupSummary, len(userIDs))
 	perms := make(map[string]auth.PermSet, len(userIDs))
+	quotaLists := make(map[string][]storage.QuotaRule, len(userIDs))
+	quotas := make(map[string]storage.QuotaRule, len(userIDs))
 	if len(userIDs) == 0 {
-		return groups, perms, nil
+		return groups, perms, quotas, nil
 	}
 	rows, err := q.Query(ctx,
-		`select ug.user_id, g.id, g.slug, g.name, g.permissions
+		`select ug.user_id, g.id, g.slug, g.name, g.permissions, g.storage_quota_mode, g.storage_quota_bytes
 		 from user_group ug
 		 join permission_group g on g.id = ug.group_id
 		 where ug.user_id = any($1::uuid[])
@@ -341,21 +362,29 @@ func LoadUserGroupsBatch(ctx context.Context, q db.Querier, userIDs []string) (m
 		userIDs,
 	)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var userID string
 		var g PermissionGroupSummary
 		var raw []string
-		if err := rows.Scan(&userID, &g.ID, &g.Slug, &g.Name, &raw); err != nil {
-			return nil, nil, err
+		var rule storage.QuotaRule
+		if err := rows.Scan(&userID, &g.ID, &g.Slug, &g.Name, &raw, &rule.Mode, &rule.Bytes); err != nil {
+			return nil, nil, nil, err
 		}
 		p, _ := auth.ParsePermSet(raw)
 		perms[userID] |= p
 		groups[userID] = append(groups[userID], g)
+		quotaLists[userID] = append(quotaLists[userID], rule)
 	}
-	return groups, perms, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, nil, nil, err
+	}
+	for userID, rules := range quotaLists {
+		quotas[userID] = storage.CombineGroupQuotaRules(rules)
+	}
+	return groups, perms, quotas, nil
 }
 
 func assignDefaultGroups(ctx context.Context, tx pgx.Tx, userID string) error {

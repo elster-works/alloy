@@ -1160,7 +1160,7 @@ func TestEndToEnd(t *testing.T) {
 		// A quota below usage + size refuses the next upload.
 		quota := usage.UsedBytes + int64(len(shot)) - 1
 		spectest.Check(t, admin.c.Do("PATCH", "/api/v1/admin/users/"+alice.id,
-			spectest.Request(t, "updateAdminUser", map[string]any{"storageQuotaBytes": quota})).Expect(t, 200), "updateAdminUser")
+			spectest.Request(t, "updateAdminUser", map[string]any{"storageQuotaOverride": map[string]any{"mode": "limit", "bytes": quota}})).Expect(t, 200), "updateAdminUser")
 		res = spectest.Check(t, alice.c.Do("POST", "/api/v1/clips", map[string]any{
 			"contentType": "image/png", "sizeBytes": len(shot), "title": "over quota",
 		}), "createClip").ExpectError(t, 413, "storage_quota_exceeded")
@@ -1182,7 +1182,7 @@ func TestEndToEnd(t *testing.T) {
 		}
 		// Finalize checks again, catching a quota lowered mid-upload.
 		spectest.Check(t, admin.c.Do("PATCH", "/api/v1/admin/users/"+alice.id,
-			map[string]any{"storageQuotaBytes": nil}).Expect(t, 200), "updateAdminUser")
+			map[string]any{"storageQuotaOverride": map[string]any{"mode": "inherit"}}).Expect(t, 200), "updateAdminUser")
 		var pending struct {
 			ClipID string `json:"clipId"`
 		}
@@ -1196,7 +1196,7 @@ func TestEndToEnd(t *testing.T) {
 		spectest.Check(t, alice.c.Do("PUT", "/api/v1/clips/"+pending.ClipID+"/upload/parts/1", shot).Expect(t, 204), "uploadClipPart")
 		spectest.Check(t, alice.c.Do("POST", "/api/v1/clips/"+pending.ClipID+"/upload/complete", nil).Expect(t, 204), "completeClipUpload")
 		spectest.Check(t, admin.c.Do("PATCH", "/api/v1/admin/users/"+alice.id,
-			map[string]any{"storageQuotaBytes": quota}).Expect(t, 200), "updateAdminUser")
+			map[string]any{"storageQuotaOverride": map[string]any{"mode": "limit", "bytes": quota}}).Expect(t, 200), "updateAdminUser")
 		spectest.Check(t, alice.c.Do("POST", "/api/v1/clips/"+pending.ClipID+"/finalize", nil), "finalizeClip").ExpectError(t, 413, "storage_quota_exceeded")
 		if squeezed := getClip(t, alice.c, pending.ClipID); squeezed.Status != "failed" {
 			t.Errorf("clip refused at finalize: %s", squeezed.state())
@@ -1209,12 +1209,12 @@ func TestEndToEnd(t *testing.T) {
 
 		// One byte more fits exactly.
 		spectest.Check(t, admin.c.Do("PATCH", "/api/v1/admin/users/"+alice.id,
-			map[string]any{"storageQuotaBytes": quota + 1}).Expect(t, 200), "updateAdminUser")
+			map[string]any{"storageQuotaOverride": map[string]any{"mode": "limit", "bytes": quota + 1}}).Expect(t, 200), "updateAdminUser")
 		fits := uploadClip(t, alice.c, shot, "image/png", map[string]any{"title": "fits"})
 		waitSettled(t, alice.c, fits.ID)
 		spectest.Check(t, alice.c.Do("DELETE", "/api/v1/clips/"+fits.ID, nil).Expect(t, 204), "deleteClip")
 		spectest.Check(t, admin.c.Do("PATCH", "/api/v1/admin/users/"+alice.id,
-			map[string]any{"storageQuotaBytes": nil}).Expect(t, 200), "updateAdminUser")
+			map[string]any{"storageQuotaOverride": map[string]any{"mode": "inherit"}}).Expect(t, 200), "updateAdminUser")
 
 		// The default quota applies to accounts created afterwards.
 		spectest.Check(t, admin.c.Do("PUT", "/api/v1/admin/config/limits",

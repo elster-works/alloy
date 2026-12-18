@@ -6,6 +6,8 @@ import type {
   AdminPermissionGroup,
   CreateAdminPermissionGroupRequest,
   Permission,
+  StorageQuotaMode,
+  StorageQuotaRuleInput,
   UpdateAdminPermissionGroupRequest,
 } from "@/api/schema.gen"
 import {
@@ -18,6 +20,12 @@ import { errorMessage } from "@/lib/error-message"
 import { ALL_PERMISSIONS, coversAllPermissions } from "@/lib/permissions"
 import { publicConfig } from "@/lib/public-config"
 import { currentUser } from "@/lib/session"
+import {
+  formatQuotaGiB,
+  formatQuotaRuleLabel,
+  parseRequiredQuotaGiB,
+} from "@/lib/storage-format"
+import { invalidateStorageUsage } from "@/lib/user-queries"
 import { Badge } from "@/ui/components/badge"
 import { Button } from "@/ui/components/button"
 import { Callout } from "@/ui/components/callout"
@@ -44,6 +52,7 @@ import { Switch } from "@/ui/components/switch"
 import { MoreVerticalIcon, PencilIcon, PlusIcon, Trash2Icon } from "@/ui/icons"
 
 import { adminLoadError } from "./admin-load-error"
+import { QuotaRuleField } from "./quota-rule-field"
 
 export const getAdminGroups = query(
   async () => (await api.listAdminGroups()).items,
@@ -100,6 +109,11 @@ function AdminGroupsContent() {
                   <Show when={group().oidcClaimValue}>
                     {(claim) => (
                       <Badge>{t("OIDC: {claim}", { claim: claim() })}</Badge>
+                    )}
+                  </Show>
+                  <Show when={formatQuotaRuleLabel(group().storageQuota)}>
+                    {(quota) => (
+                      <Badge>{t("Quota: {quota}", { quota: quota() })}</Badge>
                     )}
                   </Show>
                 </div>
@@ -181,6 +195,7 @@ function AdminGroupsContent() {
             onSaved={() => {
               setEditing(null)
               revalidate(getAdminGroups.key)
+              invalidateStorageUsage()
             }}
           />
         )}
@@ -205,6 +220,7 @@ function AdminGroupsContent() {
         onSettled={() => {
           setDeleting(null)
           revalidate(getAdminGroups.key)
+          invalidateStorageUsage()
         }}
       />
     </div>
@@ -239,6 +255,14 @@ function GroupEditorDialog(props: {
   const [oidcClaim, setOidcClaim] = createSignal(
     props.group?.oidcClaimValue ?? "",
   )
+  const [quotaMode, setQuotaMode] = createSignal<StorageQuotaMode>(
+    props.group?.storageQuota.mode ?? "inherit",
+  )
+  const [quotaGiB, setQuotaGiB] = createSignal(
+    props.group?.storageQuota.mode === "limit"
+      ? formatQuotaGiB(props.group.storageQuota.bytes)
+      : "",
+  )
   const [permissions, setPermissions] = createSignal<Permission[]>(
     props.group ? [...props.group.permissions] : ["clips:read"],
   )
@@ -271,11 +295,16 @@ function GroupEditorDialog(props: {
     setError(null)
     try {
       const claim = oidcClaim().trim()
+      const storageQuota: StorageQuotaRuleInput =
+        quotaMode() === "limit"
+          ? { mode: "limit", bytes: parseRequiredQuotaGiB(quotaGiB()) }
+          : { mode: quotaMode(), bytes: null }
       if (props.group) {
         const body: UpdateAdminPermissionGroupRequest = {
           name: name().trim(),
           permissions: permissions(),
           isDefault: isDefault(),
+          storageQuota,
         }
         // A hidden field keeps whatever mapping the group already has.
         if (oidcEnabled()) body.oidcClaimValue = claim ? claim : null
@@ -286,6 +315,7 @@ function GroupEditorDialog(props: {
           name: name().trim(),
           permissions: permissions(),
           isDefault: isDefault(),
+          storageQuota,
         }
         if (claim) body.oidcClaimValue = claim
         await api.createAdminGroup({ body })
@@ -369,6 +399,19 @@ function GroupEditorDialog(props: {
                 </FieldDescription>
               </Field>
             </Show>
+            <QuotaRuleField
+              id="group-quota"
+              label={t("Storage quota")}
+              inheritLabel={t("Inherit default")}
+              description={t(
+                "When a user belongs to multiple groups, the most generous quota applies.",
+              )}
+              mode={quotaMode()}
+              quotaGiB={quotaGiB()}
+              disabled={busy()}
+              onModeChange={setQuotaMode}
+              onQuotaGiBChange={setQuotaGiB}
+            />
             <Field>
               <FieldLabel>{t("Permissions")}</FieldLabel>
               <PermissionChecklist

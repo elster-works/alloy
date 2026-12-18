@@ -33,6 +33,7 @@ const TOGGLES = [
   "allowSignUp",
   "manageUsernames",
   "manageGroups",
+  "manageQuotas",
   "pkce",
   "fetchUserInfo",
 ] as const
@@ -60,7 +61,7 @@ const CLAIMS = [
   [
     "quotaClaim",
     message("Quota claim"),
-    message("Storage quota in GiB for new accounts."),
+    message('Per-user storage quota override in GiB, or "unlimited".'),
   ],
   [
     "groupsClaim",
@@ -194,6 +195,13 @@ export function OidcSettings(props: { config: AdminConfig }) {
               "Set linked users' permission groups from the groups claim on every sign-in. A claim that names no group leaves them in the default groups.",
             )}
             {...toggle("manageGroups")}
+          />
+          <ToggleRow
+            title={t("Manage quotas")}
+            description={t(
+              "Sync linked users' per-user storage quota override from the quota claim on every sign-in. Omitting the claim falls back to their permission groups.",
+            )}
+            {...toggle("manageQuotas")}
           />
           <TextRow
             {...textField("displayName")}

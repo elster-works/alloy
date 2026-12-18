@@ -273,7 +273,11 @@ func (a *API) deleteTheme(w http.ResponseWriter, r *http.Request) error {
 
 func (a *API) getStorage(w http.ResponseWriter, r *http.Request) error {
 	viewer := auth.Viewer(r)
-	usage, err := a.Accounts.StorageUsage(r.Context(), viewer.User.ID, viewer.User.StorageQuotaBytes)
+	quota, err := a.Identity.EffectiveStorageQuota(r.Context(), &viewer.User)
+	if err != nil {
+		return err
+	}
+	usage, err := a.Accounts.StorageUsage(r.Context(), viewer.User.ID, quota)
 	return httpx.OKResult(w, usage, err)
 }
 

@@ -41,6 +41,7 @@ var envSettings = []envSetting{
 	{"ALLOY_OIDC_ALLOW_SIGN_UP", SectionOIDC, "allowSignUp", boolean(func(v *Values) *bool { return &v.OIDC.AllowSignUp })},
 	{"ALLOY_OIDC_MANAGE_USERNAMES", SectionOIDC, "manageUsernames", boolean(func(v *Values) *bool { return &v.OIDC.ManageUsernames })},
 	{"ALLOY_OIDC_MANAGE_GROUPS", SectionOIDC, "manageGroups", boolean(func(v *Values) *bool { return &v.OIDC.ManageGroups })},
+	{"ALLOY_OIDC_MANAGE_QUOTAS", SectionOIDC, "manageQuotas", boolean(func(v *Values) *bool { return &v.OIDC.ManageQuotas })},
 	{"ALLOY_OIDC_PKCE", SectionOIDC, "pkce", boolean(func(v *Values) *bool { return &v.OIDC.PKCE })},
 	{"ALLOY_OIDC_TOKEN_AUTH_METHOD", SectionOIDC, "tokenAuthMethod", text(func(v *Values) *string { return &v.OIDC.TokenAuthMethod })},
 	{"ALLOY_OIDC_FETCH_USERINFO", SectionOIDC, "fetchUserInfo", boolean(func(v *Values) *bool { return &v.OIDC.FetchUserInfo })},

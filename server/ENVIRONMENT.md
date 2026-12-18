@@ -58,6 +58,7 @@ an admin resets it, which hands the setting back to the variable.
 | `ALLOY_OIDC_ALLOW_SIGN_UP`      | boolean                                       | `false`              | No       | Creates an account on the first sign-in of an unlinked identity.                      |
 | `ALLOY_OIDC_MANAGE_USERNAMES`   | boolean                                       | `false`              | No       | Sets linked users' usernames from the username claim on every sign-in and locks them. |
 | `ALLOY_OIDC_MANAGE_GROUPS`      | boolean                                       | `false`              | No       | Sets linked users' permission groups from the groups claim on every sign-in.          |
+| `ALLOY_OIDC_MANAGE_QUOTAS`      | boolean                                       | `false`              | No       | Syncs linked users' per-user storage quota override from the quota claim on sign-in.  |
 | `ALLOY_OIDC_PKCE`               | boolean                                       | `true`               | No       | Sends a PKCE challenge.                                                               |
 | `ALLOY_OIDC_TOKEN_AUTH_METHOD`  | `client_secret_post` or `client_secret_basic` | `client_secret_post` | No       | How the client authenticates at the token endpoint.                                   |
 | `ALLOY_OIDC_FETCH_USERINFO`     | boolean                                       | `true`               | No       | Fetches the userinfo endpoint after the code exchange.                                |
@@ -65,7 +66,7 @@ an admin resets it, which hands the setting back to the variable.
 | `ALLOY_OIDC_UID_CLAIM`          | string                                        | `sub`                | No       | Claim that holds the identity's unique ID.                                            |
 | `ALLOY_OIDC_USERNAME_CLAIM`     | string                                        | `preferred_username` | No       | Claim that holds the username.                                                        |
 | `ALLOY_OIDC_AVATAR_CLAIM`       | string                                        | `picture`            | No       | Claim that holds the avatar URL.                                                      |
-| `ALLOY_OIDC_QUOTA_CLAIM`        | string                                        | `alloy_quota`        | No       | Claim that holds the account's storage quota.                                         |
+| `ALLOY_OIDC_QUOTA_CLAIM`        | string                                        | `alloy_quota`        | No       | Claim that holds a per-user storage quota override in GiB or `unlimited`.             |
 | `ALLOY_OIDC_GROUPS_CLAIM`       | string                                        | `alloy_groups`       | No       | Claim whose values name permission groups. `ALLOY_OIDC_ROLE_CLAIM` is its old name.   |
 | `ALLOY_OIDC_CLIENT_SECRET`      | string                                        | none                 | No       | OAuth client secret; mutually exclusive with the `_FILE` form.                        |
 | `ALLOY_OIDC_CLIENT_SECRET_FILE` | path                                          | none                 | No       | File whose trimmed content is the client secret.                                      |
@@ -108,10 +109,10 @@ queue probes older clips and rebuilds the ladder for HDR sources.
 
 ### Limits
 
-| Variable                            | Type                 | Default | Required | Purpose                                                   |
-| ----------------------------------- | -------------------- | ------- | -------- | --------------------------------------------------------- |
-| `ALLOY_DEFAULT_STORAGE_QUOTA_BYTES` | integer              | none    | No       | Storage quota of new accounts; unset means unlimited.     |
-| `ALLOY_UPLOAD_TTL_SEC`              | integer, 60 to 86400 | `900`   | No       | How long an upload ticket stays valid after it is issued. |
+| Variable                            | Type                 | Default | Required | Purpose                                                                                              |
+| ----------------------------------- | -------------------- | ------- | -------- | ---------------------------------------------------------------------------------------------------- |
+| `ALLOY_DEFAULT_STORAGE_QUOTA_BYTES` | integer              | none    | No       | Fallback storage quota when neither a user override nor their groups set one; unset means unlimited. |
+| `ALLOY_UPLOAD_TTL_SEC`              | integer, 60 to 86400 | `900`   | No       | How long an upload ticket stays valid after it is issued.                                            |
 
 ### Game identification
 

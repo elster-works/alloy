@@ -124,7 +124,7 @@ func TestFinalizeClip(t *testing.T) {
 	f.setQuota(alice.ID, 3)
 	check(finalize(c, over), http.StatusRequestEntityTooLarge, "storage_quota_exceeded", "")
 	failedWith(over, "Storage quota exceeded")
-	f.Exec(`update "user" set storage_quota_bytes = null where id = $1`, alice.ID)
+	f.Exec(`update "user" set storage_quota_mode = 'inherit', storage_quota_bytes = null where id = $1`, alice.ID)
 
 	// After recovery, the staged object must also match the clip.
 	resized := stage("abc")
@@ -183,7 +183,7 @@ func TestFailClipUpload(t *testing.T) {
 	}
 
 	// A processing clip can be failed too.
-	f.Exec(`update "user" set storage_quota_bytes = null where id = $1`, alice.ID)
+	f.Exec(`update "user" set storage_quota_mode = 'inherit', storage_quota_bytes = null where id = $1`, alice.ID)
 	processing := uploadSmall(t, c, []byte("xyz"))
 	finalize(c, processing).Expect(t, http.StatusOK)
 	spectest.Check(t, fail(c, processing).Expect(t, http.StatusNoContent), "failClipUpload")

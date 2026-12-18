@@ -332,7 +332,7 @@ func TestThemeRateLimit(t *testing.T) {
 func TestGetMyStorage(t *testing.T) {
 	f := newFixture(t, nil)
 	user, client := f.NewUser(testutil.UserOptions{})
-	f.Exec(`update "user" set storage_quota_bytes = 1000000 where id = $1`, user.ID)
+	f.Exec(`update "user" set storage_quota_mode = 'limit', storage_quota_bytes = 1000000 where id = $1`, user.ID)
 	now := time.Now()
 	f.insertClip(user.ID, "a", "k/a.mp4", "video/mp4", 1000, now)
 	f.insertClip(user.ID, "b", "k/b.mp4", "video/mp4", 234, now)

@@ -119,9 +119,9 @@ func TestQuota(t *testing.T) {
 		t.Fatalf("empty usage = %v, %v", usage, err)
 	}
 
-	testutil.Exec(t, pool, `update "user" set storage_quota_bytes = 150 where id = $1`, alice.ID)
+	testutil.Exec(t, pool, `update "user" set storage_quota_mode = 'limit', storage_quota_bytes = 150 where id = $1`, alice.ID)
 	err = db.Tx(ctx, pool, func(tx pgx.Tx) error {
-		state, err := LockedQuotaState(ctx, tx, alice.ID)
+		state, err := LockedQuotaState(ctx, tx, alice.ID, nil)
 		if err != nil {
 			return err
 		}
@@ -159,7 +159,7 @@ func TestQuota(t *testing.T) {
 	if UploadWouldExceedQuota(0, 0, 0, 0) || !UploadWouldExceedQuota(0, 0, 1, 0) {
 		t.Error("zero quota should only allow zero bytes")
 	}
-	state, err := LockedQuotaState(ctx, pool, bob.ID)
+	state, err := LockedQuotaState(ctx, pool, bob.ID, nil)
 	if err != nil || state.QuotaBytes != nil || state.UsedBytes != 5 {
 		t.Fatalf("bob state = %+v, %v", state, err)
 	}

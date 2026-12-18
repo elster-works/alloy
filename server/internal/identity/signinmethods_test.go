@@ -5,6 +5,7 @@ import (
 
 	"github.com/zekurio/alloy/server/internal/config"
 	"github.com/zekurio/alloy/server/internal/identity/identitytest"
+	"github.com/zekurio/alloy/server/internal/storage"
 	"github.com/zekurio/alloy/server/internal/testutil"
 )
 
@@ -92,8 +93,8 @@ func TestLastAdminRules(t *testing.T) {
 	expectCode(t, "startup", f.svc.CheckSignInConfig(f.ctx), "")
 
 	// A quota change alone is no access change.
-	quota := AdminUserPatch{}
-	quota.StorageQuotaBytes.Set, quota.StorageQuotaBytes.Value = true, 1<<30
+	limit := storage.LimitQuotaRule(1 << 30)
+	quota := AdminUserPatch{StorageQuotaOverride: &limit}
 	if _, err := f.svc.UpdateUserAsAdmin(f.ctx, admin.ID, quota); err != nil {
 		t.Fatalf("quota: %v", err)
 	}

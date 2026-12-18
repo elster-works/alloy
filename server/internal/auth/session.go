@@ -45,6 +45,7 @@ type User struct {
 	Status                   string // "active" | "disabled"
 	DisabledAt               *time.Time
 	AdminSuspendedAt         *time.Time
+	StorageQuotaMode         string // "inherit" | "limit" | "unlimited"
 	StorageQuotaBytes        *int64
 	ClipAnnouncementsEnabled bool
 	// ThemePreferences is the stored JSON, or nil.
@@ -72,14 +73,14 @@ func (u *User) IsAdmin() bool { return u.Perms.IsAdmin() }
 // UserColumns lists the "user" columns in the order UserScanTargets reads them,
 // qualified with the alias u.
 const UserColumns = `u.id, u.username, u.display_name, u.image, u.banner, u.status,
-	u.disabled_at, u.admin_suspended_at, u.storage_quota_bytes, u.clip_announcements_enabled,
+	u.disabled_at, u.admin_suspended_at, u.storage_quota_mode, u.storage_quota_bytes, u.clip_announcements_enabled,
 	u.theme_preferences, u.created_at, u.updated_at`
 
 // UserScanTargets returns the destinations for UserColumns.
 func UserScanTargets(u *User) []any {
 	return []any{
 		&u.ID, &u.Username, &u.DisplayName, &u.Image, &u.Banner, &u.Status,
-		&u.DisabledAt, &u.AdminSuspendedAt, &u.StorageQuotaBytes, &u.ClipAnnouncementsEnabled,
+		&u.DisabledAt, &u.AdminSuspendedAt, &u.StorageQuotaMode, &u.StorageQuotaBytes, &u.ClipAnnouncementsEnabled,
 		&u.ThemePreferences, &u.CreatedAt, &u.UpdatedAt,
 	}
 }

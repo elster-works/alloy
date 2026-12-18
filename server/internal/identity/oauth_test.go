@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/zekurio/alloy/server/internal/identity/identitytest"
+	"github.com/zekurio/alloy/server/internal/storage"
 	"github.com/zekurio/alloy/server/internal/testutil"
 )
 
@@ -240,5 +241,105 @@ func TestPendingLinkPayload(t *testing.T) {
 			t.Errorf("payload %s accepted", bad)
 		}
 	}
+}
 
+func TestOAuthQuotaSyncAndPrecedence(t *testing.T) {
+	f := newFixture(t)
+	f.settings.Update(func(s *identitytest.Values) {
+		s.OIDC.Enabled = true
+		s.OIDC.AllowSignUp = true
+		s.OIDC.ManageGroups = true
+		s.OIDC.ManageQuotas = true
+		s.DefaultQuota = new(int64(10 << 30))
+	})
+
+	// Configure group quotas: member = 20 GiB, supporter = 100 GiB.
+	testutil.Exec(t, f.pool, `update permission_group set storage_quota_mode = 'limit', storage_quota_bytes = $1 where slug = 'member'`, int64(20<<30))
+	testutil.Exec(t, f.pool, `insert into permission_group (slug, name, permissions, storage_quota_mode, storage_quota_bytes) values ('supporter', 'Supporter', ARRAY['clips:read']::text[], 'limit', $1)`, int64(100<<30))
+
+	effectiveQuota := func(userID string) *int64 {
+		t.Helper()
+		var mode string
+		var bytes *int64
+		testutil.NoError(t, f.pool.QueryRow(f.ctx, `select storage_quota_mode, storage_quota_bytes from "user" where id = $1`, userID).Scan(&mode, &bytes))
+		q, err := storage.EffectiveQuota(f.ctx, f.pool, userID, storage.QuotaRule{Mode: mode, Bytes: bytes}, f.svc.DefaultStorageQuotaBytes())
+		testutil.NoError(t, err)
+		return q
+	}
+
+	// 1. Signup with no user quota claim inherits group quota (member = 20 GiB).
+	p := profile("sub-q", new("alice"))
+	p.Groups = []string{"member"}
+	res, err := f.svc.OAuthSignIn(f.ctx, request(), "/", p)
+	testutil.NoError(t, err)
+	if q := effectiveQuota(res.UserID); q == nil || *q != 20<<30 {
+		t.Fatalf("signup member quota = %v, want 20 GiB", q)
+	}
+
+	// 2. Adding supporter group bumps effective quota to 100 GiB while user claim is absent.
+	p = profile("sub-q", new("alice"))
+	p.Groups = []string{"member", "supporter"}
+	if _, err := f.svc.OAuthSignIn(f.ctx, request(), "/", p); err != nil {
+		t.Fatal(err)
+	}
+	if q := effectiveQuota(res.UserID); q == nil || *q != 100<<30 {
+		t.Fatalf("supporter group quota = %v, want 100 GiB", q)
+	}
+
+	// 3. Explicit user quota claim overrides group quota (even when different/smaller).
+	userLimit := storage.LimitQuotaRule(50 << 30)
+	p = profile("sub-q", new("alice"))
+	p.Groups = []string{"member", "supporter"}
+	p.StorageQuota = &userLimit
+	if _, err := f.svc.OAuthSignIn(f.ctx, request(), "/", p); err != nil {
+		t.Fatal(err)
+	}
+	if q := effectiveQuota(res.UserID); q == nil || *q != 50<<30 {
+		t.Fatalf("user claim over group = %v, want 50 GiB", q)
+	}
+
+	// 4. Invalid user quota claim leaves existing override untouched.
+	p = profile("sub-q", new("alice"))
+	p.Groups = []string{"member", "supporter"}
+	p.StorageQuotaInvalid = true
+	if _, err := f.svc.OAuthSignIn(f.ctx, request(), "/", p); err != nil {
+		t.Fatal(err)
+	}
+	if q := effectiveQuota(res.UserID); q == nil || *q != 50<<30 {
+		t.Fatalf("invalid claim changed override = %v, want 50 GiB", q)
+	}
+
+	// 5. Explicit "unlimited" user claim overrides finite groups.
+	unlim := storage.UnlimitedQuotaRule()
+	p = profile("sub-q", new("alice"))
+	p.Groups = []string{"member"}
+	p.StorageQuota = &unlim
+	if _, err := f.svc.OAuthSignIn(f.ctx, request(), "/", p); err != nil {
+		t.Fatal(err)
+	}
+	if q := effectiveQuota(res.UserID); q != nil {
+		t.Fatalf("unlimited user claim = %d, want nil", *q)
+	}
+
+	// 6. Omitting quota claim when ManageQuotas is on resets override to inherit (member = 20 GiB).
+	p = profile("sub-q", new("alice"))
+	p.Groups = []string{"member"}
+	if _, err := f.svc.OAuthSignIn(f.ctx, request(), "/", p); err != nil {
+		t.Fatal(err)
+	}
+	if q := effectiveQuota(res.UserID); q == nil || *q != 20<<30 {
+		t.Fatalf("omitted claim reset to group = %v, want 20 GiB", q)
+	}
+
+	// 7. When ManageQuotas is off, subsequent logins do not alter the user's quota override.
+	f.settings.Update(func(s *identitytest.Values) { s.OIDC.ManageQuotas = false })
+	p = profile("sub-q", new("alice"))
+	p.Groups = []string{"member"}
+	p.StorageQuota = &userLimit
+	if _, err := f.svc.OAuthSignIn(f.ctx, request(), "/", p); err != nil {
+		t.Fatal(err)
+	}
+	if q := effectiveQuota(res.UserID); q == nil || *q != 20<<30 {
+		t.Fatalf("unmanaged quota claim applied = %v, want 20 GiB", q)
+	}
 }
