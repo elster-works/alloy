@@ -78,16 +78,15 @@ type DialogContentProps = WithClass<
   ComponentProps<typeof DialogContentPrimitive>
 > & {
   disableZoom?: boolean
-  overlayClass?: string
   variant?: "default" | "secondary"
 }
 
 function DialogContent(props: DialogContentProps) {
-  const rest = omit(props, "class", "disableZoom", "overlayClass", "variant")
+  const rest = omit(props, "class", "disableZoom", "variant")
   const variant = (): DialogVariant => props.variant ?? "default"
   return (
     <>
-      <DialogOverlay class={props.overlayClass} />
+      <DialogOverlay />
       <DialogVariantContext value={variant}>
         <DialogContentPrimitive
           data-variant={variant()}
@@ -110,9 +109,12 @@ function DialogContent(props: DialogContentProps) {
 }
 
 function DialogViewportContent(props: DialogContentProps) {
+  // The viewer mounts into an already open dialog. Keep it hidden until
+  // UI SDK calls showPopover() and applies the entrance styles.
   return (
     <DialogContent
       disableZoom
+      popover="manual"
       {...styledProps(
         props,
         "h-[calc(100vh-32px)] w-[calc(100vw-32px)] max-w-none overflow-hidden rounded-[28px] p-0",
