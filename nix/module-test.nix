@@ -63,6 +63,17 @@ let
     ) (throw "Alloy assertion not found: ${message}") config.assertions).assertion;
   requiresPublicUrl = "Set services.alloy-server.publicServerUrl or services.alloy-server.environment.PUBLIC_SERVER_URL for production deployments.";
   requiresHttps = "The effective services.alloy-server PUBLIC_SERVER_URL must be an HTTPS origin in production.";
+  mlStaticAccountCollision = "services.alloy-server.machineLearning runs alloy-server-ml.service with DynamicUser=true and an explicit User/Group that collides with a static users.users or users.groups entry.";
+  mlUnitAccountCollision = "services.alloy-server.machineLearning runs alloy-server-ml.service as the dynamic alloy-ml account, which collides with systemd.services.alloy-ml.";
+  evaluateModules =
+    modules:
+    (nixpkgs.lib.nixosSystem {
+      inherit system;
+      modules = [
+        { system.stateVersion = "26.05"; }
+      ]
+      ++ modules;
+    }).config;
   environmentUrl = server {
     publicServerUrl = null;
     environment = {
@@ -201,6 +212,10 @@ let
       && !(mlLocalUnit.environment ? MACHINE_LEARNING_PRELOAD_MODEL);
     mlUnitSandboxed =
       mlLocalUnit.serviceConfig.DynamicUser
+      && mlLocalUnit.serviceConfig.User == "alloy-ml"
+      && mlLocalUnit.serviceConfig.Group == "alloy-ml"
+      && holds mlStaticAccountCollision mlLocalConfig
+      && holds mlUnitAccountCollision mlLocalConfig
       && mlLocalUnit.serviceConfig.Restart == "on-failure"
       && mlLocalUnit.serviceConfig.CapabilityBoundingSet == ""
       && mlLocalUnit.serviceConfig.PrivateDevices
@@ -227,12 +242,90 @@ let
       mlNamed.alloy-next.environment.ALLOY_ML_URL == "http://127.0.0.1:3004"
       && mlNamed.alloy-next.environment.ALLOY_ML_MODEL == "other/model@v2"
       && builtins.elem "alloy-next-ml.service" mlNamed.alloy-next.wants
+      && mlNamedUnit.serviceConfig.DynamicUser
+      && !(mlNamedUnit.serviceConfig ? User)
+      && !(mlNamedUnit.serviceConfig ? Group)
       && mlNamedUnit.environment.MACHINE_LEARNING_CACHE_FOLDER == "/var/cache/alloy-next-ml/models"
       && mlNamedUnit.environment.MACHINE_LEARNING_DEFAULT_MODEL == "other/model@v2"
       && mlNamedUnit.environment.HF_HUB_OFFLINE == "true"
       && mlNamedUnit.serviceConfig.CacheDirectory == "alloy-next-ml::ro"
       # The loopback-only filter would drop remote clients, offline or not.
       && !(mlNamedUnit.serviceConfig ? IPAddressDeny);
+    mlStaticUserCollisionRejected =
+      !holds mlStaticAccountCollision (
+        evaluate alloyModule "alloy-server" {
+          user = "alloy-ml";
+          machineLearning.enable = true;
+        }
+      );
+    mlStaticGroupCollisionRejected =
+      !holds mlStaticAccountCollision (
+        evaluateModules [
+          alloyModule
+          {
+            users.groups.alloy-ml = { };
+            services.alloy-server = {
+              enable = true;
+              database.enable = false;
+              publicServerUrl = "https://alloy.example";
+              machineLearning.enable = true;
+            };
+          }
+        ]
+      );
+    mlNamedAlloyCollisionRejected =
+      !holds mlUnitAccountCollision (
+        evaluateModules [
+          alloyModule
+          (self.lib.nixosModule { name = "alloy"; })
+          {
+            disabledModules = [ "services/monitoring/alloy.nix" ];
+            services.alloy-server = {
+              enable = true;
+              database.enable = false;
+              publicServerUrl = "https://alloy.example";
+              machineLearning.enable = true;
+            };
+            services.alloy = {
+              enable = true;
+              user = "alloy-alt";
+              group = "alloy-alt";
+              port = 2553;
+              stateDir = "/var/lib/alloy-alt";
+              database.enable = false;
+              publicServerUrl = "https://alt.alloy.example";
+              machineLearning = {
+                enable = true;
+                port = 3004;
+              };
+            };
+          }
+        ]
+      );
+    mlOverrideEscapesStaticCollision =
+      let
+        overridden = evaluateModules [
+          alloyModule
+          {
+            users.groups.alloy-ml = { };
+            users.users.alloy-ml = {
+              isSystemUser = true;
+              group = "alloy-ml";
+            };
+            services.alloy-server = {
+              enable = true;
+              database.enable = false;
+              publicServerUrl = "https://alloy.example";
+              machineLearning.enable = true;
+            };
+            systemd.services.alloy-server-ml.serviceConfig = {
+              User = lib.mkForce "alloy-classifier";
+              Group = lib.mkForce "alloy-classifier";
+            };
+          }
+        ];
+      in
+      holds mlStaticAccountCollision overridden && holds mlUnitAccountCollision overridden;
   };
   failed = lib.attrNames (lib.filterAttrs (_: passed: !passed) checks);
 
@@ -393,7 +486,10 @@ in
 
       # The first instance's classifier is offline, the second's downloads
       # from the stand-in Hub.
-      classifiers = [("alloy-server-ml", 3003), ("alloy-next-ml", 3004)]
+      classifiers = [
+          ("alloy-server-ml", 3003, "alloy-ml"),
+          ("alloy-next-ml", 3004, "alloy-next-ml"),
+      ]
 
       def classify(port):
           status = machine.succeed(
@@ -417,13 +513,29 @@ in
           # Neither unit has its model: one may not download it and the
           # other's Hub is down. Both say so at once (503); no request waits
           # for a download.
-          for unit, port in classifiers:
+          ml_uids = set()
+          ml_gids = set()
+          server_uids = {
+              int(machine.succeed(f"id -u {user}").strip())
+              for user in ("alloy", "alloy-next")
+          }
+          for unit, port, expected_account in classifiers:
               machine.wait_for_unit(f"{unit}.service")
               machine.wait_until_succeeds(
                   f"test \"$(curl --fail --silent http://127.0.0.1:{port}/ping)\" = pong", timeout=120
               )
+              pid = machine.succeed(f"systemctl show --value -p MainPID {unit}.service").strip()
+              owner, uid_str, gid_str = machine.succeed(f"stat -c '%U:%G %u %g' /proc/{pid}").strip().split()
+              uid, gid = int(uid_str), int(gid_str)
+              assert owner == f"{expected_account}:{expected_account}", f"{unit} runs as {owner}, not {expected_account}:{expected_account}"
+              assert 61184 <= uid <= 65519 and 61184 <= gid <= 65519, f"{unit} UID/GID {uid}:{gid} outside dynamic range"
+              ml_uids.add(uid)
+              ml_gids.add(gid)
               status, body = classify(port)
               assert status == "503", f"{unit}: {status} {body}"
+          assert len(ml_uids) == len(classifiers), f"classifiers share dynamic UID: {ml_uids}"
+          assert len(ml_gids) == len(classifiers), f"classifiers share dynamic GID: {ml_gids}"
+          assert ml_uids.isdisjoint(server_uids), f"classifier UID collides with server: {ml_uids} vs {server_uids}"
           # A cache directory each, closed to everyone but root and the unit.
           machine.succeed("test \"$(stat -c %a /var/cache/private)\" = 700")
           machine.succeed("test -d /var/cache/private/alloy-server-ml -a -d /var/cache/private/alloy-next-ml")
@@ -535,7 +647,7 @@ in
           assert classifies(3004), machine.succeed("cat /tmp/predict.json")
           # Neither classifier crashed on the way. NRestarts counts only the
           # restarts systemd makes itself.
-          for unit, _ in classifiers:
+          for unit, _, _ in classifiers:
               restarts = machine.succeed(f"systemctl show --value -p NRestarts {unit}.service").strip()
               assert restarts == "0", f"{unit} restarted {restarts} times"
 

@@ -86,6 +86,14 @@ let
       ml.host;
   mlListensOnLoopback = lib.hasPrefix "127." ml.host || ml.host == "::1" || ml.host == "localhost";
   mlCacheDir = "/var/cache/${mlUnit}";
+  mlServiceConfig = config.systemd.services.${mlUnit}.serviceConfig;
+  mlDynamicUser = ml.enable && (mlServiceConfig.DynamicUser or false);
+  mlEffectiveUser = mlServiceConfig.User or null;
+  mlEffectiveGroup = mlServiceConfig.Group or null;
+  mlAccountIsStatic =
+    account:
+    builtins.isString account
+    && (config.users.users ? ${account} || config.users.groups ? ${account});
   hasAccelerationDevices = cfg.accelerationDevices != [ ];
   # Sandboxing the server runs under. Everything here also holds for the
   # ffmpeg children, which inherit it; nix/module-test.nix transcodes an
@@ -505,6 +513,22 @@ in
           || cfg.user == cfg.database.user;
         message = "services.${name}.user must match services.${name}.database.user when creating a peer-authenticated local PostgreSQL database.";
       }
+      {
+        assertion =
+          !mlDynamicUser
+          || (!(mlAccountIsStatic mlEffectiveUser) && !(mlAccountIsStatic mlEffectiveGroup));
+        message = "services.${name}.machineLearning runs ${mlUnit}.service with DynamicUser=true and an explicit User/Group that collides with a static users.users or users.groups entry.";
+      }
+      {
+        assertion =
+          !(
+            mlDynamicUser
+            && name == "alloy-server"
+            && (mlEffectiveUser == "alloy-ml" || mlEffectiveGroup == "alloy-ml")
+          )
+          || !(config.systemd.services ? alloy-ml);
+        message = "services.${name}.machineLearning runs ${mlUnit}.service as the dynamic alloy-ml account, which collides with systemd.services.alloy-ml.";
+      }
     ];
 
     users.groups.${cfg.group} = { };
@@ -705,6 +729,15 @@ in
           "~@privileged"
         ];
         RemoveIPC = true;
+      }
+      # The default instance's server runs as `alloy` rather than `alloy-server`,
+      # so pair it with a dynamic `alloy-ml` account instead of `alloy-server-ml`.
+      # Named instances (lib.nixosModule) omit User/Group so systemd keeps
+      # deriving distinct dynamic accounts from `<name>-ml` and hashing names
+      # longer than 31 characters.
+      // lib.optionalAttrs (name == "alloy-server") {
+        User = "alloy-ml";
+        Group = "alloy-ml";
       }
       # Offline the classifier makes no connections of its own, so it may
       # only talk to loopback. IPAddressDeny also filters by the peer's
