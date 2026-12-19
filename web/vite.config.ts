@@ -33,6 +33,27 @@ const PREVIEW_STREAM =
   /[\\/]web[\\/]src[\\/]lib[\\/](?:mp4-fragment|preview-stream)\.ts$/
 
 const PRIMARY_FONT_ASSET = /^assets\/mona-sans-latin-wght-normal-.*\.woff2$/
+const BOOT_MARK_PATH = fileURLToPath(
+  new URL("./src/ui/brand/mark.svg", import.meta.url),
+)
+const BOOT_MARK_MARKER = "<!-- alloy:boot-mark -->"
+
+/**
+ * Inlines the synced brand mark into the boot splash so index.html stays in
+ * lockstep with `web/src/ui/brand/mark.svg` without an extra network fetch.
+ */
+function inlineBootMark(): Plugin {
+  return {
+    name: "alloy:inline-boot-mark",
+    async transformIndexHtml(html) {
+      const mark = (await readFile(BOOT_MARK_PATH, "utf8")).trim()
+      if (!html.includes(BOOT_MARK_MARKER)) {
+        throw new Error(`Missing ${BOOT_MARK_MARKER} in web/index.html`)
+      }
+      return html.replace(BOOT_MARK_MARKER, mark)
+    },
+  }
+}
 
 /**
  * Preloads the primary Latin UI font so the browser fetches it in parallel
@@ -235,5 +256,11 @@ export default defineConfig(({ mode }) => ({
       },
     },
   },
-  plugins: [tailwindcss(), solid(), preloadPrimaryFont(), precompressAssets()],
+  plugins: [
+    tailwindcss(),
+    solid(),
+    inlineBootMark(),
+    preloadPrimaryFont(),
+    precompressAssets(),
+  ],
 }))
