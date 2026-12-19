@@ -331,7 +331,6 @@ function ClipViewerDialogBody(props: ClipViewerBodyProps & { row: ClipRow }) {
   return (
     <DialogViewportContent
       initialFocus={() => initialFocus ?? null}
-      overlayClass="backdrop-blur-none bg-background/90 supports-[backdrop-filter]:bg-background/90"
       style={cssVariables({
         "--clip-modal-margin-x": "24px",
         "--clip-modal-margin-y": "40px",
