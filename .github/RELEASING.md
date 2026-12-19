@@ -43,7 +43,7 @@ and stores uploads in the `/data` volume. Three kinds of tag exist:
 | ---------- | ------------------------ | -------------------------------------------------------------------------------------- |
 | `X.Y.Z`    | **publish**, `image` job | The release `vX.Y.Z` (no `v` prefix). Built from the tagged commit; never overwritten. |
 | `latest`   | **publish**, `promote`   | Points at the newest stable release. Moves only after the GitHub Release is published. |
-| `unstable` | **dev image** workflow   | The head of `main`. Rebuilt on every merge that touches server inputs.                  |
+| `unstable` | **dev image** workflow   | The head of `main`. Rebuilt on every merge that touches server inputs.                 |
 
 `unstable` is not a release: it carries the version checked into `main` (the
 last release's version), so it is not a pinned or reproducible reference.
