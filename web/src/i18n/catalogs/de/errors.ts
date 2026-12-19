@@ -4,7 +4,7 @@ export const ERRORS_MESSAGES = {
   "Account not found.": "Konto nicht gefunden.",
   "Account recovery failed": "Kontowiederherstellung fehlgeschlagen",
   "Account state changed during sign-in. Try again.":
-    "Der Kontostatus hat sich während der Anmeldung geändert. Versuche es erneut.",
+    "Kontostatus während der Anmeldung geändert. Versuche es erneut.",
   "Copy error": "Fehler kopieren",
   "Could not allocate a unique username":
     "Ein eindeutiger Nutzername konnte nicht vergeben werden",
@@ -20,8 +20,7 @@ export const ERRORS_MESSAGES = {
   "Could not start upload.": "Upload konnte nicht gestartet werden.",
   "Couldn't copy error details": "Fehlerdetails konnten nicht kopiert werden",
   "Enter the setup token first.": "Gib zuerst den Setup-Token ein.",
-  "Failed to fetch":
-    "Der Server ist nicht erreichbar. Bitte versuche es erneut.",
+  "Failed to fetch": "Server nicht erreichbar. Versuche es erneut.",
   "Internal Server Error": "Interner Serverfehler",
   "Missing OAuth state.": "OAuth-Status fehlt.",
   "NetworkError when attempting to fetch resource.":

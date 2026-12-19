@@ -258,7 +258,7 @@ const CATEGORIES = [
     label: message("Groups"),
     title: message("Permission groups"),
     description: message(
-      "Define permission groups, storage quotas, and OIDC claim mappings.",
+      "Define permissions, quotas, and OIDC claim mappings.",
     ),
     keywords: [
       message("Permission groups"),

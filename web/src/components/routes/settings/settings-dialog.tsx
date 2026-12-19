@@ -558,9 +558,23 @@ function SettingsSectionView(props: {
           when={props.isMobile}
           fallback={
             <header class="border-border bg-background flex h-14 shrink-0 items-center justify-between gap-4 border-b pr-4 pl-6 lg:pl-10">
-              <h2 class="text-foreground min-w-0 truncate text-lg leading-6 font-semibold tracking-[var(--tracking-tight)]">
-                {title()}
-              </h2>
+              {/* The description shares the title's row, so the header stays
+                  one slim line. Below lg there is no room for it. */}
+              <div class="flex min-w-0 items-baseline gap-3">
+                <h2 class="text-foreground max-w-full shrink-0 truncate text-lg leading-6 font-semibold tracking-[var(--tracking-tight)]">
+                  {title()}
+                </h2>
+                <span
+                  aria-hidden="true"
+                  class="bg-border hidden h-4 w-px shrink-0 self-center lg:block"
+                />
+                <p
+                  title={props.active.description}
+                  class="text-foreground-dim hidden min-w-0 truncate text-sm lg:block"
+                >
+                  {props.active.description}
+                </p>
+              </div>
               <DialogClose
                 aria-label={t("Close settings")}
                 class="text-foreground-dim hover:bg-surface-raised hover:text-foreground focus-visible:ring-ring grid size-9 shrink-0 place-items-center rounded-full transition-colors focus-visible:ring-2 focus-visible:outline-none"
@@ -598,13 +612,6 @@ function SettingsSectionView(props: {
           <Show when={props.active} keyed>
             {(category) => (
               <div class="animate-in fade-in-0 animation-duration-[var(--duration-base)] @container/panel motion-reduce:animate-none">
-                {/* Opens the panel rather than sitting in the header, so the
-                    header stays one slim row and this scrolls away. */}
-                <Show when={!props.isMobile}>
-                  <p class="text-foreground-dim mb-5 text-sm leading-5">
-                    {category.description}
-                  </p>
-                </Show>
                 <Errored fallback={panelErrorFallback}>
                   <Loading fallback={<LoadingState variant="panel" />}>
                     <category.Panel />

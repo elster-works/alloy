@@ -62,7 +62,7 @@ export const COMMON_MESSAGES = {
   "Start typing to search": "Tippe los, um zu suchen",
   "This can't be undone.": "Das kann nicht rückgängig gemacht werden.",
   "This server now runs a newer version of Alloy. Reload to use it.":
-    "Dieser Server läuft jetzt mit einer neueren Version von Alloy. Lade neu, um sie zu verwenden.",
+    "Auf dem Server läuft jetzt eine neuere Alloy-Version. Lade neu, um sie zu nutzen.",
   Today: "Heute",
   "Try again": "Erneut versuchen",
   Unavailable: "Nicht verfügbar",

@@ -17,7 +17,7 @@ export const SETTINGS_MESSAGES = {
     "Die „appearance“ einer Variante muss „light“ oder „dark“ sein.",
   Accent: "Akzent",
   "Accent color": "Akzentfarbe",
-  "Accent hover": "Akzent beim Überfahren",
+  "Accent hover": "Akzent (Hover)",
   "Accent pressed": "Akzent gedrückt",
   "Add a theme": "Theme hinzufügen",
   "Add theme": "Theme hinzufügen",
@@ -40,7 +40,7 @@ export const SETTINGS_MESSAGES = {
   Collapse: "Einklappen",
   "Color scheme": "Farbschema",
   "Choose a color scheme or create your own theme.":
-    "Wähle ein Farbschema oder erstelle dein eigenes Theme.",
+    "Farbschema wählen oder eigenes Theme erstellen.",
   Colors: "Farben",
   "Colors you leave out are derived from the background and accent.":
     "Fehlende Farben werden aus Hintergrund und Akzent abgeleitet.",
@@ -66,7 +66,7 @@ export const SETTINGS_MESSAGES = {
   "Edit theme": "Theme bearbeiten",
   "Emphasis border": "Betonter Rahmen",
   Expand: "Ausklappen",
-  "Expected a list of variants.": "Erwartet wurde eine Liste von Varianten.",
+  "Expected a list of variants.": "Liste von Varianten erwartet.",
   "Expected a theme object.": "Erwartet wurde ein Theme-Objekt.",
   "Expected an Alloy theme.": "Erwartet wurde ein Alloy-Theme.",
   "Expected {appearance} colors to be an object.":
@@ -124,8 +124,7 @@ export const SETTINGS_MESSAGES = {
   "This isn't valid JSON.": "Das ist kein gültiges JSON.",
   'Unknown theme color "{key}".': "Unbekannte Theme-Farbe „{key}“.",
   "Unsaved changes": "Ungespeicherte Änderungen",
-  "Unsupported theme file version.":
-    "Diese Version der Theme-Datei wird nicht unterstützt.",
+  "Unsupported theme file version.": "Theme-Dateiversion nicht unterstützt.",
   "Use {theme} for light and dark mode":
     "{theme} für hellen und dunklen Modus verwenden",
   "Used in dark mode": "Im dunklen Modus verwendet",
