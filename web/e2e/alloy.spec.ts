@@ -236,6 +236,63 @@ test("browse filtered screenshots across pages without losing an edit", async ({
   ).toBeVisible()
 })
 
+test("pick library clips on a phone, then clear the selection", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 640 })
+  await page.goto("/library")
+  const card = page.getByRole("button", { name: "Edit Victory screen" })
+  await expect(card).toBeInViewport()
+  await page.getByRole("button", { name: "Select", exact: true }).click()
+
+  // Phone thumbnails bleed past the page padding; their edge picks too.
+  const box = await card.boundingBox()
+  if (!box) throw new Error("Missing thumbnail")
+  await page.mouse.click(box.x + 4, box.y + box.height - 4)
+  await expect(
+    page.getByRole("checkbox", { name: "Select Victory screen" }),
+  ).toBeChecked()
+  await expect(page).toHaveURL(/\/library$/)
+
+  const toolbar = page.getByRole("toolbar", { name: "Selected clips" })
+  await expect(toolbar).toContainText("1 selected")
+  const clear = toolbar.getByRole("button", { name: "Clear selection" })
+  for (const control of [toolbar, clear])
+    await expect(control).toBeInViewport({ ratio: 1 })
+  await clear.click()
+  await expect(toolbar).toBeHidden()
+  await expect(
+    page.getByRole("button", { name: "Select", exact: true }),
+  ).toBeVisible()
+})
+
+test("pick a game from the phone menu in place of the chip rail", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 640 })
+  await page.goto("/library")
+  await expect(
+    page.getByRole("button", { name: "Edit Overtime" }),
+  ).toBeVisible()
+  await page.getByRole("button", { name: "All games" }).click()
+  await page.getByRole("menuitem", { name: "Avalanche" }).click()
+  await expect(page.getByRole("button", { name: "Edit Overtime" })).toHaveCount(
+    0,
+  )
+  await expect(
+    page.getByRole("button", { name: "Avalanche", exact: true }),
+  ).toBeInViewport({ ratio: 1 })
+
+  // Link rails stay links: the choice is a navigation.
+  await page.goto("/u/alice/all")
+  await page.getByRole("button", { name: "All games" }).click()
+  await page.getByRole("menuitem", { name: "Avalanche" }).click()
+  await expect(page).toHaveURL(/[?&]game=avalanche/)
+  await expect(
+    page.getByRole("button", { name: "Avalanche", exact: true }),
+  ).toBeVisible()
+})
+
 const profile = "/u/alice/all?game=avalanche"
 const continuation = /\/api\/v1\/users\/alice\/clips\?.*cursor=/
 

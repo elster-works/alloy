@@ -43,6 +43,12 @@ type ClipCardProps = ComponentProps<"article"> &
     duration?: string
     /** Status shown over the thumbnail's top-left corner, such as "Unlisted". */
     thumbnailTag?: JSX.Element
+    /**
+     * Drawn over the thumbnail in its frame, such as a selection layer. The
+     * frame bleeds to the screen edges on phones, so an overlay positioned
+     * here lines up with the picture at every width.
+     */
+    thumbnailOverlay?: JSX.Element
     thumbnail?: string
     /** Low-res thumbnail (`w=320`) used for blurred letterbox washes. */
     thumbnailBlur?: string
@@ -109,6 +115,7 @@ const OWN_PROPS = [
   "postedAt",
   "duration",
   "thumbnailTag",
+  "thumbnailOverlay",
   "thumbnail",
   "thumbnailSrcSet",
   "thumbnailBlurHash",
@@ -232,6 +239,7 @@ function ClipCard(props: ClipCardProps) {
           badge={props.duration}
           tag={props.thumbnailTag}
         />
+        {props.thumbnailOverlay}
       </div>
       <Show
         when={compact()}

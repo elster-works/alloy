@@ -45,8 +45,8 @@ import { useLibraryEntries } from "./library-entries"
 import { UploadedClipCard } from "./library-entry-cards"
 import { libraryClipHref } from "./library-entry-navigation"
 import {
+  ClipPickOverlay,
   LibrarySelectionBar,
-  SelectableClip,
   useLibrarySelection,
   type LibrarySelection,
 } from "./library-selection"
@@ -78,7 +78,7 @@ export function LibraryPage(props: { search: LibrarySearch }) {
   // Everything but the game chips and the Select toggle is known before the
   // first page lands, so the loading frame shows the same toolbar.
   const toolbarControls = (selectButton: JSX.Element) => (
-    <div class="flex shrink-0 items-center gap-2">
+    <div class="flex shrink-0 items-center gap-1 md:gap-2">
       <MediaFilterControl
         value={props.search.media}
         onChange={(media) => navigate(href({ media }))}
@@ -136,9 +136,16 @@ export function LibraryPage(props: { search: LibrarySearch }) {
             <Show when={!selection.selecting()}>{selectButton()}</Show>,
           )}
         </PageToolbar>
-        {/* While picking, the scroll end clears the floating action bar so the
-            last row's pick boxes stay reachable. */}
-        <AppMainScroll class={selection.selecting() ? "!pt-0 !pb-24" : "!pt-0"}>
+        {/* While picking, the scroll end clears the floating action bar (on
+            phones, the bar and the bottom nav under it) so the last row's
+            pick boxes stay reachable. */}
+        <AppMainScroll
+          class={
+            selection.selecting()
+              ? "!pt-0 !pb-24 max-md:!pb-[calc(var(--bottomnav-h)+env(safe-area-inset-bottom)+6rem)]"
+              : "!pt-0"
+          }
+        >
           <section class="flex w-full flex-col gap-6">
             <LibraryBody
               rows={rows()}
@@ -176,7 +183,7 @@ function LibraryToolbar(props: {
     ...props.groups.map((group) => ({
       key: group.key,
       label: group.label,
-      icon:
+      renderIcon: () =>
         group.key === "none" ? (
           <BanIcon />
         ) : (
@@ -239,19 +246,20 @@ function LibraryBody(props: {
       <ClipGrid>
         <For each={props.rows} keyed={(row) => row.id}>
           {(row) => (
-            <SelectableClip
-              title={row().title}
-              selected={props.selection.ids().has(row().id)}
-              selecting={props.selection.selecting()}
-              onToggle={() => props.selection.toggle(row().id)}
-            >
-              <UploadedClipCard
-                row={row()}
-                transfer={props.transferByClipId.get(row().id)}
-                onOpen={() => props.onOpen(row())}
-                onIntent={() => props.onIntent(row())}
-              />
-            </SelectableClip>
+            <UploadedClipCard
+              row={row()}
+              transfer={props.transferByClipId.get(row().id)}
+              onOpen={() => props.onOpen(row())}
+              onIntent={() => props.onIntent(row())}
+              overlay={
+                <ClipPickOverlay
+                  title={row().title}
+                  selected={props.selection.ids().has(row().id)}
+                  selecting={props.selection.selecting()}
+                  onToggle={() => props.selection.toggle(row().id)}
+                />
+              }
+            />
           )}
         </For>
       </ClipGrid>

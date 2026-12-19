@@ -1,4 +1,4 @@
-import { Dynamic, type JSX } from "@solidjs/web"
+import { Dynamic } from "@solidjs/web"
 import { createMemo, createSignal, For, Show, type Accessor } from "solid-js"
 
 import type { ClipPrivacy } from "@/api/schema.gen"
@@ -90,22 +90,20 @@ export function useLibrarySelection(
 }
 
 /**
- * A library card with its pick box, shown only while Select is on. Then the
- * whole thumbnail toggles the pick instead of opening the editor.
+ * The pick layer over a library card's thumbnail: a ring once picked and,
+ * while Select is on, a pick box and a cover that makes the whole thumbnail
+ * toggle the pick instead of opening the editor. Pass it as the card's
+ * thumbnail overlay so it covers the picture's own frame, which bleeds to
+ * the screen edges on phones.
  */
-export function SelectableClip(props: {
+export function ClipPickOverlay(props: {
   title: string
   selected: boolean
   selecting: boolean
   onToggle: () => void
-  children?: JSX.Element
 }) {
   return (
-    <div
-      class="group/select relative"
-      data-selected={props.selected ? "" : undefined}
-    >
-      {props.children}
+    <>
       <Show when={props.selecting}>
         <button
           type="button"
@@ -144,11 +142,17 @@ export function SelectableClip(props: {
           <CheckIcon class="size-3" stroke-width={3.5} />
         </button>
       </Show>
-    </div>
+    </>
   )
 }
 
 const PRIVACY_CHOICES = Object.values(PRIVACY_BY_VALUE)
+
+/** On phones the bar's actions keep only their icons, as square buttons. */
+const BAR_ACTION_CLASS = "max-sm:w-9 max-sm:px-0"
+const BAR_LABEL_CLASS = "max-sm:sr-only"
+/** Phones drop the dividers between actions to fit the row. */
+const BAR_DIVIDER_CLASS = "bg-border mx-1 h-5 w-px max-sm:hidden"
 
 /** Bulk actions for the picked clips, floating over the bottom of the grid. */
 export function LibrarySelectionBar(props: {
@@ -224,32 +228,40 @@ export function LibrarySelectionBar(props: {
           "border-white/15 bg-surface-raised/95 shadow-[0_0_0_1px_oklch(0_0_0/0.6),0_24px_56px_-8px_oklch(0_0_0/0.95)] backdrop-blur-md",
           "animate-in fade-in-0 slide-in-from-bottom-2 duration-[var(--duration-base)]",
           "max-md:bottom-[calc(var(--bottomnav-h)+env(safe-area-inset-bottom)+12px)]",
+          // A centred bar with labelled actions is wider than a phone, so
+          // there it spans the content column with the count on the left.
+          "max-sm:inset-x-[var(--app-content-padding)] max-sm:translate-x-0",
         )}
       >
-        <span class="text-foreground pr-2 text-sm font-semibold whitespace-nowrap tabular-nums">
+        <span class="text-foreground min-w-0 truncate pr-2 text-sm font-semibold whitespace-nowrap tabular-nums max-sm:flex-1">
           {t("{count} selected", { count: count() })}
         </span>
         <Show when={count() < props.total}>
-          <Button variant="ghost" onClick={() => props.selection.selectAll()}>
+          <Button
+            variant="ghost"
+            class={BAR_ACTION_CLASS}
+            onClick={() => props.selection.selectAll()}
+          >
             <ListChecksIcon class="size-4" />
-            {t("Select all")}
+            <span class={BAR_LABEL_CLASS}>{t("Select all")}</span>
           </Button>
         </Show>
         <Show when={props.selection.access.canEdit()}>
-          <span aria-hidden="true" class="bg-border mx-1 h-5 w-px" />
+          <span aria-hidden="true" class={BAR_DIVIDER_CLASS} />
           <DropdownMenu>
             <DropdownMenuTrigger
               render={(triggerProps) => (
                 <Button
                   {...triggerProps}
                   variant="ghost"
+                  class={BAR_ACTION_CLASS}
                   disabled={busy() || count() === 0}
                 />
               )}
             >
               <EyeIcon class="size-4" />
-              {t("Visibility")}
-              <ChevronDownIcon class="size-4" />
+              <span class={BAR_LABEL_CLASS}>{t("Visibility")}</span>
+              <ChevronDownIcon class="size-4 max-sm:hidden" />
             </DropdownMenuTrigger>
             <DropdownMenuContent side="top" align="center" sideOffset={8}>
               <For each={PRIVACY_CHOICES}>
@@ -264,15 +276,18 @@ export function LibrarySelectionBar(props: {
           </DropdownMenu>
         </Show>
         <Show when={props.selection.access.canDelete()}>
-          <span aria-hidden="true" class="bg-border mx-1 h-5 w-px" />
+          <span aria-hidden="true" class={BAR_DIVIDER_CLASS} />
           <Button
             variant="ghost"
-            class="hover:bg-danger-soft text-[color-mix(in_oklab,var(--danger)_75%,white)] hover:text-[color-mix(in_oklab,var(--danger)_75%,white)]"
+            class={cn(
+              "hover:bg-danger-soft text-[color-mix(in_oklab,var(--danger)_75%,white)] hover:text-[color-mix(in_oklab,var(--danger)_75%,white)]",
+              BAR_ACTION_CLASS,
+            )}
             disabled={busy() || count() === 0}
             onClick={() => setConfirmOpen(true)}
           >
             <Trash2Icon class="size-4" />
-            {t("Delete")}
+            <span class={BAR_LABEL_CLASS}>{t("Delete")}</span>
           </Button>
         </Show>
         <span aria-hidden="true" class="bg-border mx-1 h-5 w-px" />
