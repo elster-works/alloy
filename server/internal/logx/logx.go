@@ -18,7 +18,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zekurio/alloy/server/internal/jsonx"
+	"github.com/elster-works/alloy/server/internal/jsonx"
 )
 
 const timeLayout = "2006-01-02T15:04:05.000Z"

@@ -9,9 +9,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/zekurio/alloy/server/internal/db"
-	"github.com/zekurio/alloy/server/internal/httpx"
-	"github.com/zekurio/alloy/server/internal/storage"
+	"github.com/elster-works/alloy/server/internal/db"
+	"github.com/elster-works/alloy/server/internal/httpx"
+	"github.com/elster-works/alloy/server/internal/storage"
 )
 
 // ticketLookup: "unused" admits only a ticket that can still take bytes;

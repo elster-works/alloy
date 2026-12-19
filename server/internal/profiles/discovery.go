@@ -10,11 +10,11 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/zekurio/alloy/server/internal/clips"
-	"github.com/zekurio/alloy/server/internal/db"
-	"github.com/zekurio/alloy/server/internal/games"
-	"github.com/zekurio/alloy/server/internal/httpx"
-	"github.com/zekurio/alloy/server/internal/users"
+	"github.com/elster-works/alloy/server/internal/clips"
+	"github.com/elster-works/alloy/server/internal/db"
+	"github.com/elster-works/alloy/server/internal/games"
+	"github.com/elster-works/alloy/server/internal/httpx"
+	"github.com/elster-works/alloy/server/internal/users"
 )
 
 // Feed filters (the filter parameter of listFeed).

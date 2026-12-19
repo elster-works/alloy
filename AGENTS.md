@@ -50,7 +50,7 @@ changes alone.
 
 ## Pull requests
 
-Target `dev` and diff against it. Follow `.github/CONTRIBUTING.md` for branch,
+Target `main` and diff against it. Follow `.github/CONTRIBUTING.md` for branch,
 commit, and PR conventions. Attach before/after screenshots to UI PRs rather
 than committing them. Use one `changelog:*` label, or `changelog:skip` when no
 release note is needed.

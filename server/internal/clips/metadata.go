@@ -7,8 +7,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/zekurio/alloy/server/internal/games"
-	"github.com/zekurio/alloy/server/internal/httpx"
+	"github.com/elster-works/alloy/server/internal/games"
+	"github.com/elster-works/alloy/server/internal/httpx"
 )
 
 // MentionsMax caps how many users may be mentioned on a single clip.

@@ -38,7 +38,7 @@ buildGoModule (finalAttrs: {
   ldflags = [
     "-s"
     "-w"
-    "-X github.com/zekurio/alloy/server/internal/server.Version=${finalAttrs.version}"
+    "-X github.com/elster-works/alloy/server/internal/server.Version=${finalAttrs.version}"
   ];
 
   nativeBuildInputs = [ makeBinaryWrapper ];
@@ -66,7 +66,7 @@ buildGoModule (finalAttrs: {
 
   meta = {
     description = "Open-source and self-hostable alternative to Medal.tv";
-    homepage = "https://github.com/zekurio/alloy";
+    homepage = "https://github.com/elster-works/alloy";
     license = lib.licenses.mit;
     mainProgram = "alloy";
     platforms = [ "x86_64-linux" ];

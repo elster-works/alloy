@@ -7,8 +7,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/zekurio/alloy/server/internal/logx"
-	"github.com/zekurio/alloy/server/internal/testutil"
+	"github.com/elster-works/alloy/server/internal/logx"
+	"github.com/elster-works/alloy/server/internal/testutil"
 )
 
 func TestHubConcurrentPublishers(t *testing.T) {

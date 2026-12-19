@@ -9,10 +9,10 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/zekurio/alloy/server/internal/auth"
-	"github.com/zekurio/alloy/server/internal/db"
-	"github.com/zekurio/alloy/server/internal/httpx"
-	"github.com/zekurio/alloy/server/internal/webauthn"
+	"github.com/elster-works/alloy/server/internal/auth"
+	"github.com/elster-works/alloy/server/internal/db"
+	"github.com/elster-works/alloy/server/internal/httpx"
+	"github.com/elster-works/alloy/server/internal/webauthn"
 )
 
 // PasskeyNameMaxLength bounds a passkey's display name, in UTF-16 code

@@ -9,11 +9,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zekurio/alloy/server/internal/games"
-	"github.com/zekurio/alloy/server/internal/httpx"
-	"github.com/zekurio/alloy/server/internal/spectest"
-	"github.com/zekurio/alloy/server/internal/storage"
-	"github.com/zekurio/alloy/server/internal/testutil"
+	"github.com/elster-works/alloy/server/internal/games"
+	"github.com/elster-works/alloy/server/internal/httpx"
+	"github.com/elster-works/alloy/server/internal/spectest"
+	"github.com/elster-works/alloy/server/internal/storage"
+	"github.com/elster-works/alloy/server/internal/testutil"
 )
 
 const unknownGame = "00000000-0000-4000-8000-000000000000"

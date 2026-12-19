@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zekurio/alloy/server/internal/httpx"
+	"github.com/elster-works/alloy/server/internal/httpx"
 )
 
 // wildcard matches a ServeMux path wildcard; `{name...}` and `{name}` are

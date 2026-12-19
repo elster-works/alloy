@@ -15,14 +15,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zekurio/alloy/server/internal/auth"
-	"github.com/zekurio/alloy/server/internal/clips"
-	"github.com/zekurio/alloy/server/internal/config"
-	"github.com/zekurio/alloy/server/internal/cursor"
-	"github.com/zekurio/alloy/server/internal/games"
-	"github.com/zekurio/alloy/server/internal/httpx"
-	"github.com/zekurio/alloy/server/internal/ml"
-	"github.com/zekurio/alloy/server/internal/profiles"
+	"github.com/elster-works/alloy/server/internal/auth"
+	"github.com/elster-works/alloy/server/internal/clips"
+	"github.com/elster-works/alloy/server/internal/config"
+	"github.com/elster-works/alloy/server/internal/cursor"
+	"github.com/elster-works/alloy/server/internal/games"
+	"github.com/elster-works/alloy/server/internal/httpx"
+	"github.com/elster-works/alloy/server/internal/ml"
+	"github.com/elster-works/alloy/server/internal/profiles"
 )
 
 // API is the discovery handler set.

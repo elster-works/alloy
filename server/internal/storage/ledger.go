@@ -8,7 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/zekurio/alloy/server/internal/db"
+	"github.com/elster-works/alloy/server/internal/db"
 )
 
 const (

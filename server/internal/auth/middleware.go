@@ -4,7 +4,7 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/zekurio/alloy/server/internal/httpx"
+	"github.com/elster-works/alloy/server/internal/httpx"
 )
 
 type viewerKey struct{}

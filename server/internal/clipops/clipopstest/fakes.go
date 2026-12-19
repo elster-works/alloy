@@ -10,11 +10,11 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/zekurio/alloy/server/internal/clips"
-	"github.com/zekurio/alloy/server/internal/db"
-	"github.com/zekurio/alloy/server/internal/storage"
-	"github.com/zekurio/alloy/server/internal/testutil"
-	"github.com/zekurio/alloy/server/internal/uploads"
+	"github.com/elster-works/alloy/server/internal/clips"
+	"github.com/elster-works/alloy/server/internal/db"
+	"github.com/elster-works/alloy/server/internal/storage"
+	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/alloy/server/internal/uploads"
 )
 
 // Media tracks worker wake-ups and cancellations without starting a worker.

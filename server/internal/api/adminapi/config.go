@@ -4,9 +4,9 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/zekurio/alloy/server/internal/config"
-	"github.com/zekurio/alloy/server/internal/httpx"
-	"github.com/zekurio/alloy/server/internal/media"
+	"github.com/elster-works/alloy/server/internal/config"
+	"github.com/elster-works/alloy/server/internal/httpx"
+	"github.com/elster-works/alloy/server/internal/media"
 )
 
 // Request bodies here only shape the input; the config store validates the

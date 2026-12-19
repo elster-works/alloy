@@ -6,11 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zekurio/alloy/server/internal/clips"
-	"github.com/zekurio/alloy/server/internal/config"
-	"github.com/zekurio/alloy/server/internal/httpx"
-	"github.com/zekurio/alloy/server/internal/media"
-	"github.com/zekurio/alloy/server/internal/testutil"
+	"github.com/elster-works/alloy/server/internal/clips"
+	"github.com/elster-works/alloy/server/internal/config"
+	"github.com/elster-works/alloy/server/internal/httpx"
+	"github.com/elster-works/alloy/server/internal/media"
+	"github.com/elster-works/alloy/server/internal/testutil"
 )
 
 func TestHDRTierReconciliation(t *testing.T) {

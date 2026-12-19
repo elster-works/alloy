@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zekurio/alloy/server/internal/logx"
+	"github.com/elster-works/alloy/server/internal/logx"
 )
 
 func decodeError(t *testing.T, rec *httptest.ResponseRecorder) errorPayload {

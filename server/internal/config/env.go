@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/zekurio/alloy/server/internal/env"
+	"github.com/elster-works/alloy/server/internal/env"
 )
 
 // envSetting is one ALLOY_* variable and the section field it sets.

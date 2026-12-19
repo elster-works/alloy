@@ -6,11 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zekurio/alloy/server/internal/clips"
-	"github.com/zekurio/alloy/server/internal/db"
-	"github.com/zekurio/alloy/server/internal/logx"
-	"github.com/zekurio/alloy/server/internal/storage"
-	"github.com/zekurio/alloy/server/internal/testutil"
+	"github.com/elster-works/alloy/server/internal/clips"
+	"github.com/elster-works/alloy/server/internal/db"
+	"github.com/elster-works/alloy/server/internal/logx"
+	"github.com/elster-works/alloy/server/internal/storage"
+	"github.com/elster-works/alloy/server/internal/testutil"
 )
 
 // stopMedia is a MediaQueue that only records which clips it stopped.

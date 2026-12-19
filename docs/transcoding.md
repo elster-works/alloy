@@ -92,7 +92,7 @@ the rest of the systemd sandbox intact. For `vaapi`, set
 
 ### Container image
 
-The published `ghcr.io/zekurio/alloy` image bundles `ffmpeg-headless` (software
+The published `ghcr.io/elster-works/alloy` image bundles `ffmpeg-headless` (software
 encoding only). To use hardware acceleration in Docker, either:
 
 - Mount a host `jellyfin-ffmpeg` build (and its shared libraries / DRI drivers)

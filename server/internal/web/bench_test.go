@@ -9,9 +9,9 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/zekurio/alloy/server/internal/config"
-	"github.com/zekurio/alloy/server/internal/identity"
-	"github.com/zekurio/alloy/server/internal/testutil"
+	"github.com/elster-works/alloy/server/internal/config"
+	"github.com/elster-works/alloy/server/internal/identity"
+	"github.com/elster-works/alloy/server/internal/testutil"
 )
 
 // discardWriter is a reusable ResponseWriter. Its ReadFrom stands in for

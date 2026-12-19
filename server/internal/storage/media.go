@@ -6,7 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/zekurio/alloy/server/internal/media"
+	"github.com/elster-works/alloy/server/internal/media"
 )
 
 func (s *Storage) mediaWorkRoot() string {

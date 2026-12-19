@@ -7,7 +7,7 @@ run-name: "dev image ${{ github.sha }}"
 on:
   push:
     branches:
-      - dev
+      - main
     paths:
       - "server/**"
       - "api/**"
@@ -56,7 +56,7 @@ jobs:
         run: nix build .#dockerImage --print-build-logs --out-link result
 
       - name: publish packages to binary cache
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/dev'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         shell: bash
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}

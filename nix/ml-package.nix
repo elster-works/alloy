@@ -68,7 +68,7 @@ python3Packages.buildPythonApplication {
 
   meta = {
     description = "Open-source and self-hostable alternative to Medal.tv (game classifier)";
-    homepage = "https://github.com/zekurio/alloy";
+    homepage = "https://github.com/elster-works/alloy";
     license = lib.licenses.mit;
     mainProgram = "alloy-ml";
     platforms = [ "x86_64-linux" ];

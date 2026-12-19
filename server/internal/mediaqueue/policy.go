@@ -4,7 +4,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/zekurio/alloy/server/internal/media"
+	"github.com/elster-works/alloy/server/internal/media"
 )
 
 // action is what a claimed run does.

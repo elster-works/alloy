@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zekurio/alloy/server/internal/auth"
-	"github.com/zekurio/alloy/server/internal/httpx"
+	"github.com/elster-works/alloy/server/internal/auth"
+	"github.com/elster-works/alloy/server/internal/httpx"
 )
 
 // The anonymous viewer cookie (api/README.md, Cookies).

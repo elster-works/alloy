@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/zekurio/alloy/server/internal/auth"
+	"github.com/elster-works/alloy/server/internal/auth"
 )
 
 func TestPermSetImplicationsAndIntersection(t *testing.T) {

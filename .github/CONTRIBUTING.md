@@ -7,7 +7,7 @@ the repository map in [AGENTS.md](../AGENTS.md).
 ## Before You Start
 
 - Bug reports and feature requests go through the
-  [issue templates](https://github.com/zekurio/alloy/issues/new/choose).
+  [issue templates](https://github.com/elster-works/alloy/issues/new/choose).
 - For anything beyond a small fix, open an issue first so the approach can be
   discussed before you invest time in it.
 - Security issues must be reported privately; see [SECURITY.md](SECURITY.md).
@@ -39,8 +39,8 @@ Never use npm, yarn, or Bun in this repo.
 
 ## Branches and Commits
 
-- `dev` is the only long-lived branch; feature branches target `dev`.
-  Releases are tagged from `dev` by maintainers (see
+- `main` is the only long-lived branch; feature branches target `main`.
+  Releases are tagged from `main` by maintainers (see
   [RELEASING.md](RELEASING.md)).
 - Keep branch names short and hyphen-separated: `session-recovery`,
   `fix/scroll-state`. A prefix such as `fix/` or `feat/` is optional.
@@ -77,7 +77,7 @@ See [the server README](../server/README.md) for Go test setup.
 
 1. Run `pnpm verify` for formatting, lint and type checking. For
    server changes, also run the Go checks above.
-2. Open the PR against `dev` and fill in the pull request template, including
+2. Open the PR against `main` and fill in the pull request template, including
    how you verified the change.
 3. The PR gets one `changelog:*` label, which picks its section in the
    release notes, or `changelog:skip` when it needs no release note. A
@@ -90,5 +90,5 @@ See [the server README](../server/README.md) for Go test setup.
    run `nix flake check`, enter the development shell, and boot the
    container image.
 
-Releases are tagged from `dev` by maintainers; see
+Releases are tagged from `main` by maintainers; see
 [RELEASING.md](RELEASING.md) for the release process.

@@ -5,8 +5,8 @@ package games
 import (
 	"time"
 
-	"github.com/zekurio/alloy/server/internal/blurhash"
-	"github.com/zekurio/alloy/server/internal/httpx"
+	"github.com/elster-works/alloy/server/internal/blurhash"
+	"github.com/elster-works/alloy/server/internal/httpx"
 )
 
 // Ref is a game as it appears on the wire wherever a game is referenced

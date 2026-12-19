@@ -9,9 +9,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/zekurio/alloy/server/internal/db"
-	"github.com/zekurio/alloy/server/internal/testutil"
-	"github.com/zekurio/alloy/server/migrations"
+	"github.com/elster-works/alloy/server/internal/db"
+	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/alloy/server/migrations"
 )
 
 func emptyDatabase(t *testing.T) *pgx.Conn {

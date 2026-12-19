@@ -4,9 +4,9 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/zekurio/alloy/server/internal/blurhash"
-	"github.com/zekurio/alloy/server/internal/db"
-	"github.com/zekurio/alloy/server/internal/httpx"
+	"github.com/elster-works/alloy/server/internal/blurhash"
+	"github.com/elster-works/alloy/server/internal/db"
+	"github.com/elster-works/alloy/server/internal/httpx"
 )
 
 // queueRecentLimit is how many recent clips the queue snapshot lists besides

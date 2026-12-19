@@ -1,4 +1,4 @@
-module github.com/zekurio/alloy/server
+module github.com/elster-works/alloy/server
 
 go 1.26.0
 

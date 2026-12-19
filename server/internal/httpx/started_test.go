@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zekurio/alloy/server/internal/logx"
+	"github.com/elster-works/alloy/server/internal/logx"
 )
 
 // A handler that fails after writing its response must not get a second,

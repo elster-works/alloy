@@ -19,8 +19,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zekurio/alloy/server/internal/httpx"
-	"github.com/zekurio/alloy/server/internal/testutil"
+	"github.com/elster-works/alloy/server/internal/httpx"
+	"github.com/elster-works/alloy/server/internal/testutil"
 )
 
 // SyncBuffer collects log output from concurrent handlers.

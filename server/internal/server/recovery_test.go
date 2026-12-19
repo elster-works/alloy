@@ -5,11 +5,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zekurio/alloy/server/internal/httpx"
-	"github.com/zekurio/alloy/server/internal/identity"
-	"github.com/zekurio/alloy/server/internal/logx"
-	"github.com/zekurio/alloy/server/internal/server"
-	"github.com/zekurio/alloy/server/internal/testutil"
+	"github.com/elster-works/alloy/server/internal/httpx"
+	"github.com/elster-works/alloy/server/internal/identity"
+	"github.com/elster-works/alloy/server/internal/logx"
+	"github.com/elster-works/alloy/server/internal/server"
+	"github.com/elster-works/alloy/server/internal/testutil"
 )
 
 func TestAccountDeletionSurvivesRestart(t *testing.T) {

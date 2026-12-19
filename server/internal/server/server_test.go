@@ -11,8 +11,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/zekurio/alloy/server/internal/spectest"
-	"github.com/zekurio/alloy/server/internal/testutil"
+	"github.com/elster-works/alloy/server/internal/spectest"
+	"github.com/elster-works/alloy/server/internal/testutil"
 )
 
 func TestRoutesMatchSpec(t *testing.T) {

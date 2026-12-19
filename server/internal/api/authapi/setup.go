@@ -3,7 +3,7 @@ package authapi
 import (
 	"net/http"
 
-	"github.com/zekurio/alloy/server/internal/httpx"
+	"github.com/elster-works/alloy/server/internal/httpx"
 )
 
 func (a *API) getSetupStatus(w http.ResponseWriter, r *http.Request) error {

@@ -1,7 +1,7 @@
 # Deployment
 
 Alloy can run via the NixOS module (recommended) or the published container
-image (`ghcr.io/zekurio/alloy`). Both bundle the Go server, the built web app,
+image (`ghcr.io/elster-works/alloy`). Both bundle the Go server, the built web app,
 embedded SQL migrations, and `ffmpeg`.
 
 For NixOS module options, multi-instance setups, and systemd sandboxing, see
@@ -14,7 +14,7 @@ The container image listens on port `2552`, forces production mode
 (`ALLOY_ENV=production`), and stores clips, thumbnails, and artwork under
 `/data`. Production mode requires an HTTPS, non-loopback `PUBLIC_SERVER_URL`.
 
-Image tags (`X.Y.Z`, `latest`, and `unstable` for `dev`) are documented in
+Image tags (`X.Y.Z`, `latest`, and `unstable` for `main`) are documented in
 [`.github/RELEASING.md`](../.github/RELEASING.md#container-images).
 
 ```yaml
@@ -35,7 +35,7 @@ services:
       retries: 10
 
   alloy:
-    image: ghcr.io/zekurio/alloy:latest
+    image: ghcr.io/elster-works/alloy:latest
     restart: unless-stopped
     depends_on:
       postgres:

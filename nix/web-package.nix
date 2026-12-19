@@ -68,7 +68,7 @@ stdenvNoCC.mkDerivation {
 
   meta = {
     description = "Open-source and self-hostable alternative to Medal.tv (web app)";
-    homepage = "https://github.com/zekurio/alloy";
+    homepage = "https://github.com/elster-works/alloy";
     license = lib.licenses.mit;
     platforms = lib.platforms.all;
   };

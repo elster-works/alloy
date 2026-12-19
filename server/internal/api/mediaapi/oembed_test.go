@@ -4,7 +4,7 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/zekurio/alloy/server/internal/clips"
+	"github.com/elster-works/alloy/server/internal/clips"
 )
 
 func TestOEmbed(t *testing.T) {

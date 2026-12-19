@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zekurio/alloy/server/internal/testutil"
+	"github.com/elster-works/alloy/server/internal/testutil"
 )
 
 // startFlow builds the authorization URL and returns the callback the

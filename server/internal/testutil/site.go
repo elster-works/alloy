@@ -6,7 +6,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/zekurio/alloy/server/internal/auth"
+	"github.com/elster-works/alloy/server/internal/auth"
 )
 
 // Site pairs an API test server with the database its routes use.

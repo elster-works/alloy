@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zekurio/alloy/server/internal/httpx"
-	"github.com/zekurio/alloy/server/internal/storage"
+	"github.com/elster-works/alloy/server/internal/httpx"
+	"github.com/elster-works/alloy/server/internal/storage"
 )
 
 // Response headers are assigned as single-element slices directly, which

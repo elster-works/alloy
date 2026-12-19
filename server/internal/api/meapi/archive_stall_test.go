@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zekurio/alloy/server/internal/api/meapi"
-	"github.com/zekurio/alloy/server/internal/httpx"
-	"github.com/zekurio/alloy/server/internal/httpx/httpxtest"
-	"github.com/zekurio/alloy/server/internal/storage"
-	"github.com/zekurio/alloy/server/internal/testutil"
+	"github.com/elster-works/alloy/server/internal/api/meapi"
+	"github.com/elster-works/alloy/server/internal/httpx"
+	"github.com/elster-works/alloy/server/internal/httpx/httpxtest"
+	"github.com/elster-works/alloy/server/internal/storage"
+	"github.com/elster-works/alloy/server/internal/testutil"
 )
 
 const archivePath = "/api/v1/me/clips/archive"

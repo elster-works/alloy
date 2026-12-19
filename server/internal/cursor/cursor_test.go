@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zekurio/alloy/server/internal/httpx"
+	"github.com/elster-works/alloy/server/internal/httpx"
 )
 
 func raw(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }

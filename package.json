@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "pnpm build:web && pnpm build:server",
-    "build:server": "cd server && go build -ldflags \"-X github.com/zekurio/alloy/server/internal/server.Version=$npm_package_version\" -o dist/alloy ./cmd/alloy",
+    "build:server": "cd server && go build -ldflags \"-X github.com/elster-works/alloy/server/internal/server.Version=$npm_package_version\" -o dist/alloy ./cmd/alloy",
     "build:web": "pnpm --filter @alloy/web build",
     "dev": "pnpm run \"/^dev:(server|web)$/\"",
     "dev:server": "cd server && ALLOY_ENV=development go run ./cmd/alloy",

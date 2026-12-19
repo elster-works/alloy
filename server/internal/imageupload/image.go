@@ -11,8 +11,8 @@ import (
 	"os"
 	"strconv"
 
-	"github.com/zekurio/alloy/server/internal/httpx"
-	"github.com/zekurio/alloy/server/internal/media"
+	"github.com/elster-works/alloy/server/internal/httpx"
+	"github.com/elster-works/alloy/server/internal/media"
 )
 
 // File is a spooled upload with its declared media type.

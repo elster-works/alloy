@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zekurio/alloy/server/internal/identity/identitytest"
-	"github.com/zekurio/alloy/server/internal/spectest"
-	"github.com/zekurio/alloy/server/internal/testutil"
-	"github.com/zekurio/alloy/server/internal/webauthn"
+	"github.com/elster-works/alloy/server/internal/identity/identitytest"
+	"github.com/elster-works/alloy/server/internal/spectest"
+	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/alloy/server/internal/webauthn"
 )
 
 type passkey struct {

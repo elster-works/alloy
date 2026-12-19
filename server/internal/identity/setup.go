@@ -13,8 +13,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/zekurio/alloy/server/internal/env"
-	"github.com/zekurio/alloy/server/internal/httpx"
+	"github.com/elster-works/alloy/server/internal/env"
+	"github.com/elster-works/alloy/server/internal/httpx"
 )
 
 // Setup access cookie: set by verifySetupToken, read by the passkey sign-up

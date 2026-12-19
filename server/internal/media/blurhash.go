@@ -7,7 +7,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/zekurio/alloy/server/internal/blurhash"
+	"github.com/elster-works/alloy/server/internal/blurhash"
 )
 
 // blurHashSampleSize bounds the sample a BlurHash is computed from: the

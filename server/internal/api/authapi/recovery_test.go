@@ -4,9 +4,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zekurio/alloy/server/internal/auth"
-	"github.com/zekurio/alloy/server/internal/identity/identitytest"
-	"github.com/zekurio/alloy/server/internal/testutil"
+	"github.com/elster-works/alloy/server/internal/auth"
+	"github.com/elster-works/alloy/server/internal/identity/identitytest"
+	"github.com/elster-works/alloy/server/internal/testutil"
 )
 
 const (

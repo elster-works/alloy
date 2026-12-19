@@ -10,9 +10,9 @@ import (
 	"unicode"
 	"unicode/utf16"
 
-	"github.com/zekurio/alloy/server/internal/cursor"
-	"github.com/zekurio/alloy/server/internal/db"
-	"github.com/zekurio/alloy/server/internal/httpx"
+	"github.com/elster-works/alloy/server/internal/cursor"
+	"github.com/elster-works/alloy/server/internal/db"
+	"github.com/elster-works/alloy/server/internal/httpx"
 )
 
 // MediaKind narrows a listing to one media kind; MediaAll adds nothing.

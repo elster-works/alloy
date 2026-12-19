@@ -3,8 +3,8 @@ package clips
 import (
 	"context"
 
-	"github.com/zekurio/alloy/server/internal/httpx"
-	"github.com/zekurio/alloy/server/internal/web/linkpreview"
+	"github.com/elster-works/alloy/server/internal/httpx"
+	"github.com/elster-works/alloy/server/internal/web/linkpreview"
 )
 
 // PreviewRenditionSQL selects the first social rendition in playback order.

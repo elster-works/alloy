@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zekurio/alloy/server/internal/testutil"
-	"github.com/zekurio/alloy/server/internal/web/linkpreview"
+	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/alloy/server/internal/web/linkpreview"
 )
 
 // The link preview of a loaded clip must carry the same versions the Clip

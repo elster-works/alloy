@@ -10,7 +10,7 @@ import (
 
 	"golang.org/x/text/unicode/norm"
 
-	"github.com/zekurio/alloy/server/internal/db"
+	"github.com/elster-works/alloy/server/internal/db"
 )
 
 const (

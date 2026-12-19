@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zekurio/alloy/server/internal/testutil"
+	"github.com/elster-works/alloy/server/internal/testutil"
 )
 
 var testCtx = Context{Origin: "https://alloy.example", RPID: "alloy.example"}

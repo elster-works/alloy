@@ -8,7 +8,7 @@ on:
       - ".github/ISSUE_TEMPLATE/**"
   push:
     branches:
-      - dev
+      - main
     paths-ignore:
       - "**.md"
       - "LICENSE"
@@ -148,7 +148,7 @@ jobs:
         run: go vet ./...
 
       - name: build server
-        run: go build -ldflags "-X github.com/zekurio/alloy/server/internal/server.Version=$(jq -r .version ../package.json)" -o alloy ./cmd/alloy
+        run: go build -ldflags "-X github.com/elster-works/alloy/server/internal/server.Version=$(jq -r .version ../package.json)" -o alloy ./cmd/alloy
 
       - name: run tests
         run: go test -count=1 ./...

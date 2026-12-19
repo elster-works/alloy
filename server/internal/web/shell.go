@@ -7,8 +7,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/zekurio/alloy/server/internal/httpx"
-	"github.com/zekurio/alloy/server/internal/identity"
+	"github.com/elster-works/alloy/server/internal/httpx"
+	"github.com/elster-works/alloy/server/internal/identity"
 )
 
 // Markers the web build leaves in index.html for the server.

@@ -4,8 +4,8 @@ import (
 	"math"
 	"net/http"
 
-	"github.com/zekurio/alloy/server/internal/httpx"
-	"github.com/zekurio/alloy/server/internal/web/linkpreview"
+	"github.com/elster-works/alloy/server/internal/httpx"
+	"github.com/elster-works/alloy/server/internal/web/linkpreview"
 )
 
 // oEmbedLink is the OEmbedLink schema; the field names are the oEmbed

@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/zekurio/alloy/server/internal/httpx"
+	"github.com/elster-works/alloy/server/internal/httpx"
 )
 
 // DismissFromQueue hides authorID's clip from their upload queue. Only the

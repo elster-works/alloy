@@ -14,8 +14,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/zekurio/alloy/server/internal/games/gamestest"
-	"github.com/zekurio/alloy/server/internal/testutil"
+	"github.com/elster-works/alloy/server/internal/games/gamestest"
+	"github.com/elster-works/alloy/server/internal/testutil"
 )
 
 func fakeClient(fake *gamestest.SteamGridDB, opts ClientOptions) *Client {
