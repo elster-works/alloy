@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zekurio/alloy/server/internal/media"
-	"github.com/zekurio/alloy/server/internal/media/mediatest"
-	"github.com/zekurio/alloy/server/internal/spectest"
-	"github.com/zekurio/alloy/server/internal/storage"
-	"github.com/zekurio/alloy/server/internal/testutil"
-	"github.com/zekurio/alloy/server/internal/users"
+	"github.com/elster-works/alloy/server/internal/media"
+	"github.com/elster-works/alloy/server/internal/media/mediatest"
+	"github.com/elster-works/alloy/server/internal/spectest"
+	"github.com/elster-works/alloy/server/internal/storage"
+	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/alloy/server/internal/users"
 )
 
 // storedImage reads the header of a stored asset.

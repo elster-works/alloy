@@ -18,7 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/zekurio/alloy/server/internal/httpx"
+	"github.com/elster-works/alloy/server/internal/httpx"
 )
 
 // DefaultSteamGridDBBaseURL is the API root every endpoint path is appended to.

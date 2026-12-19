@@ -3,7 +3,7 @@ package authapi
 import (
 	"net/http"
 
-	"github.com/zekurio/alloy/server/internal/httpx"
+	"github.com/elster-works/alloy/server/internal/httpx"
 )
 
 // getSession runs on every page load, so a request without a cookie costs

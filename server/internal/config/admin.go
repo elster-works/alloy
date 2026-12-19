@@ -7,7 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/zekurio/alloy/server/internal/httpx"
+	"github.com/elster-works/alloy/server/internal/httpx"
 )
 
 // SecretSource says where the OIDC client secret in use comes from. The

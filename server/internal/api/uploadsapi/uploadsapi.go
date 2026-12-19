@@ -8,10 +8,10 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/zekurio/alloy/server/internal/auth"
-	"github.com/zekurio/alloy/server/internal/httpx"
-	"github.com/zekurio/alloy/server/internal/storage"
-	"github.com/zekurio/alloy/server/internal/uploads"
+	"github.com/elster-works/alloy/server/internal/auth"
+	"github.com/elster-works/alloy/server/internal/httpx"
+	"github.com/elster-works/alloy/server/internal/storage"
+	"github.com/elster-works/alloy/server/internal/uploads"
 )
 
 // API serves the upload operations.

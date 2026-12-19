@@ -5,8 +5,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/zekurio/alloy/server/internal/media"
-	"github.com/zekurio/alloy/server/internal/storage"
+	"github.com/elster-works/alloy/server/internal/media"
+	"github.com/elster-works/alloy/server/internal/storage"
 )
 
 // screenshotFingerprint marks a committed screenshot; screenshots have no

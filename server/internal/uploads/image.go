@@ -8,10 +8,10 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/zekurio/alloy/server/internal/auth"
-	"github.com/zekurio/alloy/server/internal/clips"
-	"github.com/zekurio/alloy/server/internal/httpx"
-	"github.com/zekurio/alloy/server/internal/media"
+	"github.com/elster-works/alloy/server/internal/auth"
+	"github.com/elster-works/alloy/server/internal/clips"
+	"github.com/elster-works/alloy/server/internal/httpx"
+	"github.com/elster-works/alloy/server/internal/media"
 )
 
 // ImageEdit is a replaceClipImage request.

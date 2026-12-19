@@ -10,7 +10,7 @@ import (
 	"net/url"
 	"syscall"
 
-	"github.com/zekurio/alloy/server/internal/remoteimage"
+	"github.com/elster-works/alloy/server/internal/remoteimage"
 )
 
 const remoteImageMaxBytes = 10 << 20

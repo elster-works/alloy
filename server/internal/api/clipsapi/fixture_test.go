@@ -9,15 +9,15 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/zekurio/alloy/server/internal/api/clipsapi"
-	"github.com/zekurio/alloy/server/internal/clipops"
-	"github.com/zekurio/alloy/server/internal/clipops/clipopstest"
-	"github.com/zekurio/alloy/server/internal/clips"
-	"github.com/zekurio/alloy/server/internal/games"
-	"github.com/zekurio/alloy/server/internal/httpx"
-	"github.com/zekurio/alloy/server/internal/logx"
-	"github.com/zekurio/alloy/server/internal/storage"
-	"github.com/zekurio/alloy/server/internal/testutil"
+	"github.com/elster-works/alloy/server/internal/api/clipsapi"
+	"github.com/elster-works/alloy/server/internal/clipops"
+	"github.com/elster-works/alloy/server/internal/clipops/clipopstest"
+	"github.com/elster-works/alloy/server/internal/clips"
+	"github.com/elster-works/alloy/server/internal/games"
+	"github.com/elster-works/alloy/server/internal/httpx"
+	"github.com/elster-works/alloy/server/internal/logx"
+	"github.com/elster-works/alloy/server/internal/storage"
+	"github.com/elster-works/alloy/server/internal/testutil"
 )
 
 // statementCounter counts every statement any connection of the pool runs,

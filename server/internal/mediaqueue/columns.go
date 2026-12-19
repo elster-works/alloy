@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/zekurio/alloy/server/internal/db"
+	"github.com/elster-works/alloy/server/internal/db"
 )
 
 // A failed attempt and a run interrupted by a crash wait the same time.

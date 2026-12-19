@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zekurio/alloy/server/internal/httpx"
+	"github.com/elster-works/alloy/server/internal/httpx"
 )
 
 // Fields is a decoded cursor: its top-level JSON members, undecoded.

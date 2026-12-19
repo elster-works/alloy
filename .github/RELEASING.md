@@ -1,6 +1,6 @@
 # Releasing
 
-Alloy has a single long-lived branch (`dev`) for stable releases and release candidates.
+Alloy has a single long-lived branch (`main`) for stable releases and release candidates.
 Releases are cut on demand by the **publish** workflow, tagged `vX.Y.Z` or `vX.Y.Z-rc.N`, and
 named after the tag.
 
@@ -11,16 +11,16 @@ published as a container image (see [Container images](#container-images)).
 ## Cutting a release
 
 Dispatch the **publish** workflow from the Actions tab (it only runs on
-`dev`). Pick a `bump` of `patch`, `minor`, or `major`, or set an exact
+`main`). Pick a `bump` of `patch`, `minor`, or `major`, or set an exact
 `version` override. The workflow then:
 
-1. Prepares the version commit locally on `dev`. When resuming an unpublished
+1. Prepares the version commit locally on `main`. When resuming an unpublished
    tag, it checks out the existing tagged commit.
 2. Checks formatting, lint, types and the generated API client. It runs Go vet,
    the server tests against PostgreSQL, and the Chromium workflows against the
    production web build on that same commit.
 3. For a new tag, pushes the verified commit and tag `vX.Y.Z` atomically.
-   If `dev` moved ahead during testing, the push fails and the next dispatch
+   If `main` moved ahead during testing, the push fails and the next dispatch
    tests the new head.
 4. Builds and pushes the server container image tagged with the release
    version, then publishes the GitHub Release with categorized generated notes.
@@ -36,16 +36,16 @@ for example `1.0.0-rc.2` or `1.0.0`.
 ## Container images
 
 The server image is built from the flake's `dockerImage` output and pushed to
-`ghcr.io/zekurio/alloy` (the lowercased repository name). It exposes port 2552
+`ghcr.io/elster-works/alloy` (the lowercased repository name). It exposes port 2552
 and stores uploads in the `/data` volume. Three kinds of tag exist:
 
 | Tag        | Pushed by                | Meaning                                                                                |
 | ---------- | ------------------------ | -------------------------------------------------------------------------------------- |
 | `X.Y.Z`    | **publish**, `image` job | The release `vX.Y.Z` (no `v` prefix). Built from the tagged commit; never overwritten. |
 | `latest`   | **publish**, `promote`   | Points at the newest stable release. Moves only after the GitHub Release is published. |
-| `unstable` | **dev image** workflow   | The head of `dev`. Rebuilt on every merge that touches server inputs.                  |
+| `unstable` | **dev image** workflow   | The head of `main`. Rebuilt on every merge that touches server inputs.                  |
 
-`unstable` is not a release: it carries the version checked into `dev` (the
+`unstable` is not a release: it carries the version checked into `main` (the
 last release's version), so it is not a pinned or reproducible reference.
 Docs-only merges do not rebuild it. Pin `X.Y.Z` (or an image digest) for
 anything you want to stay put.
@@ -60,7 +60,7 @@ The publish workflow asks GitHub for notes on the pull requests merged since
 the last release, sorted into the categories in `.github/release.yml`. Give
 each pull request one `changelog:*` label; `changelog:skip` excludes it from
 release notes, and a pull request without a label is listed under "Other
-changes". Commits pushed to `dev` without a pull request appear only in the
+changes". Commits pushed to `main` without a pull request appear only in the
 notes' "Full Changelog" comparison.
 
 ## Version policy
@@ -77,7 +77,7 @@ The workflow converges on finishing a pending release instead of duplicating
 it:
 
 - If validation fails, the workflow leaves the remote branch and tags
-  unchanged. Fix `dev` and dispatch again.
+  unchanged. Fix `main` and dispatch again.
 - A run fails after the release commit and tag were pushed: dispatch again.
   Preflight detects that the checked-in version has no published release and
   rebuilds it from the exact tagged commit instead of bumping again.

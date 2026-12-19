@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/zekurio/alloy/server/internal/httpx"
+	"github.com/elster-works/alloy/server/internal/httpx"
 )
 
 // RateLimits holds the two per-IP buckets the auth and account operations

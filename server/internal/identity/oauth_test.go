@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zekurio/alloy/server/internal/identity/identitytest"
-	"github.com/zekurio/alloy/server/internal/storage"
-	"github.com/zekurio/alloy/server/internal/testutil"
+	"github.com/elster-works/alloy/server/internal/identity/identitytest"
+	"github.com/elster-works/alloy/server/internal/storage"
+	"github.com/elster-works/alloy/server/internal/testutil"
 )
 
 func profile(sub string, hint *string) OAuthProfile {

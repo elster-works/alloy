@@ -13,11 +13,11 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/zekurio/alloy/server/internal/accounts"
-	"github.com/zekurio/alloy/server/internal/auth"
-	"github.com/zekurio/alloy/server/internal/httpx"
-	"github.com/zekurio/alloy/server/internal/identity"
-	"github.com/zekurio/alloy/server/internal/storage"
+	"github.com/elster-works/alloy/server/internal/accounts"
+	"github.com/elster-works/alloy/server/internal/auth"
+	"github.com/elster-works/alloy/server/internal/httpx"
+	"github.com/elster-works/alloy/server/internal/identity"
+	"github.com/elster-works/alloy/server/internal/storage"
 )
 
 // API serves the admin user operations.

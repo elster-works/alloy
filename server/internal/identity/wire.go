@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"regexp"
 
-	"github.com/zekurio/alloy/server/internal/auth"
-	"github.com/zekurio/alloy/server/internal/config"
-	"github.com/zekurio/alloy/server/internal/httpx"
+	"github.com/elster-works/alloy/server/internal/auth"
+	"github.com/elster-works/alloy/server/internal/config"
+	"github.com/elster-works/alloy/server/internal/httpx"
 )
 
 // OIDCManagedProfile is the OidcManagedProfile schema.

@@ -3,8 +3,8 @@ package uploads
 import (
 	"strconv"
 
-	"github.com/zekurio/alloy/server/internal/httpx"
-	"github.com/zekurio/alloy/server/internal/storage"
+	"github.com/elster-works/alloy/server/internal/httpx"
+	"github.com/elster-works/alloy/server/internal/storage"
 )
 
 // StorageQuotaExceededDetails is error.details of 413 storage_quota_exceeded.

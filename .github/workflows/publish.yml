@@ -29,7 +29,7 @@ concurrency:
 jobs:
   preflight:
     name: preflight
-    if: github.ref == 'refs/heads/dev'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     services:
@@ -195,7 +195,7 @@ jobs:
           git diff --exit-code "$RELEASE_REF"
           git tag "$RELEASE_TAG" "$RELEASE_REF"
           git push --atomic "https://x-access-token:${GH_TOKEN}@${GITHUB_SERVER_URL#https://}/${GITHUB_REPOSITORY}.git" \
-            "$RELEASE_REF:refs/heads/dev" "refs/tags/$RELEASE_TAG"
+            "$RELEASE_REF:refs/heads/main" "refs/tags/$RELEASE_TAG"
 
   image:
     name: publish container image

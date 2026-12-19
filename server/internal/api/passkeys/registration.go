@@ -8,9 +8,9 @@ import (
 	"context"
 	"errors"
 
-	"github.com/zekurio/alloy/server/internal/db"
-	"github.com/zekurio/alloy/server/internal/httpx"
-	"github.com/zekurio/alloy/server/internal/webauthn"
+	"github.com/elster-works/alloy/server/internal/db"
+	"github.com/elster-works/alloy/server/internal/httpx"
+	"github.com/elster-works/alloy/server/internal/webauthn"
 )
 
 // Registration is the WebAuthnRegistrationOptions response.

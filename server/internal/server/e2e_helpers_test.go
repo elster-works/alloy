@@ -19,10 +19,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zekurio/alloy/server/internal/logx"
-	"github.com/zekurio/alloy/server/internal/server"
-	"github.com/zekurio/alloy/server/internal/spectest"
-	"github.com/zekurio/alloy/server/internal/testutil"
+	"github.com/elster-works/alloy/server/internal/logx"
+	"github.com/elster-works/alloy/server/internal/server"
+	"github.com/elster-works/alloy/server/internal/spectest"
+	"github.com/elster-works/alloy/server/internal/testutil"
 )
 
 // End-to-end fixtures: the whole app on a test database, temp-dir storage

@@ -4,9 +4,9 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/zekurio/alloy/server/internal/config"
-	"github.com/zekurio/alloy/server/internal/spectest"
-	"github.com/zekurio/alloy/server/internal/testutil"
+	"github.com/elster-works/alloy/server/internal/config"
+	"github.com/elster-works/alloy/server/internal/spectest"
+	"github.com/elster-works/alloy/server/internal/testutil"
 )
 
 func TestWellKnownDiscovery(t *testing.T) {

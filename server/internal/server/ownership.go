@@ -11,7 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/zekurio/alloy/server/internal/env"
+	"github.com/elster-works/alloy/server/internal/env"
 )
 
 // Startup recovery assumes exclusive access to both the work queues and

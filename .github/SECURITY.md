@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-Only the latest stable release and the current `dev` branch receive security
+Only the latest stable release and the current `main` branch receive security
 fixes. Older releases are not patched; update to the newest release before
 reporting.
 
@@ -14,7 +14,7 @@ run code unexpectedly, escape filesystem boundaries, or compromise an Alloy
 server.
 
 Report vulnerabilities privately through
-[GitHub security advisories](https://github.com/zekurio/alloy/security/advisories/new).
+[GitHub security advisories](https://github.com/elster-works/alloy/security/advisories/new).
 
 Use this outline so we can understand and reproduce the report quickly:
 

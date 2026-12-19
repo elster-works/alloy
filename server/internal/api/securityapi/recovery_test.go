@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zekurio/alloy/server/internal/identity/identitytest"
-	"github.com/zekurio/alloy/server/internal/spectest"
-	"github.com/zekurio/alloy/server/internal/testutil"
+	"github.com/elster-works/alloy/server/internal/identity/identitytest"
+	"github.com/elster-works/alloy/server/internal/spectest"
+	"github.com/elster-works/alloy/server/internal/testutil"
 )
 
 func TestRecoveryKey(t *testing.T) {

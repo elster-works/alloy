@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zekurio/alloy/server/internal/testutil"
+	"github.com/elster-works/alloy/server/internal/testutil"
 )
 
 func TestExpiryBatches(t *testing.T) {

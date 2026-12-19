@@ -12,7 +12,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/zekurio/alloy/server/internal/remoteimage"
+	"github.com/elster-works/alloy/server/internal/remoteimage"
 )
 
 // ErrNonPublicAddress: the avatar host is, or resolves to, an address the

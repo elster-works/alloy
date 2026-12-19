@@ -3,8 +3,8 @@ package clipops
 import (
 	"context"
 
-	"github.com/zekurio/alloy/server/internal/auth"
-	"github.com/zekurio/alloy/server/internal/clips"
+	"github.com/elster-works/alloy/server/internal/auth"
+	"github.com/elster-works/alloy/server/internal/clips"
 )
 
 // Delete deletes a clip as its author or an admin, in any status. A clip

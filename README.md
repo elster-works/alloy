@@ -33,7 +33,7 @@ The NixOS module is the recommended deployment path. Add Alloy to your flake
 inputs:
 
 ```nix
-inputs.alloy.url = "github:zekurio/alloy/vX.Y.Z";
+inputs.alloy.url = "github:elster-works/alloy/vX.Y.Z";
 ```
 
 Import and enable the module:
@@ -62,8 +62,8 @@ ALLOY_STEAMGRIDDB_API_KEY=replace-with-your-steamgriddb-api-key
 
 ### Container image
 
-The same server build is published at `ghcr.io/zekurio/alloy` with `X.Y.Z`
-release tags, `latest` for the newest release, and `unstable` tracking `dev`.
+The same server build is published at `ghcr.io/elster-works/alloy` with `X.Y.Z`
+release tags, `latest` for the newest release, and `unstable` tracking `main`.
 The image listens on port `2552` and stores clips, thumbnails, and assets under
 `/data` (mount a persistent volume there). See
 [`docs/deployment.md`](docs/deployment.md) for a Docker Compose setup and
@@ -191,7 +191,7 @@ subsystem details.
 ## Contributing
 
 Found a bug or have an idea?
-[Open an issue](https://github.com/zekurio/alloy/issues/new/choose). For security
+[Open an issue](https://github.com/elster-works/alloy/issues/new/choose). For security
 reports, follow the [security policy](.github/SECURITY.md).
 
 ## License

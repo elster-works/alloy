@@ -8,10 +8,10 @@ import (
 	"net/http"
 	"os"
 
-	"github.com/zekurio/alloy/server/internal/games"
-	"github.com/zekurio/alloy/server/internal/httpx"
-	"github.com/zekurio/alloy/server/internal/imageupload"
-	"github.com/zekurio/alloy/server/internal/media"
+	"github.com/elster-works/alloy/server/internal/games"
+	"github.com/elster-works/alloy/server/internal/httpx"
+	"github.com/elster-works/alloy/server/internal/imageupload"
+	"github.com/elster-works/alloy/server/internal/media"
 )
 
 const (

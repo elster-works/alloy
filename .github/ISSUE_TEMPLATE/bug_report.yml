@@ -6,7 +6,7 @@ body:
       value: >-
         Thanks for helping improve Alloy. If this issue could expose user data,
         bypass authentication, or compromise a server, stop here and
-        [report it privately](https://github.com/zekurio/alloy/security/advisories/new).
+        [report it privately](https://github.com/elster-works/alloy/security/advisories/new).
   - type: dropdown
     id: area
     attributes:

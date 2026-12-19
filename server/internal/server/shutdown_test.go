@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zekurio/alloy/server/internal/spectest"
-	"github.com/zekurio/alloy/server/internal/testutil"
+	"github.com/elster-works/alloy/server/internal/spectest"
+	"github.com/elster-works/alloy/server/internal/testutil"
 )
 
 var (
@@ -102,7 +102,7 @@ func appGoroutines() []string {
 	}
 	var out []string
 	for _, g := range strings.Split(string(buf), "\n\n") {
-		if strings.Contains(g, "github.com/zekurio/alloy/server/internal/") &&
+		if strings.Contains(g, "github.com/elster-works/alloy/server/internal/") &&
 			!strings.Contains(g, "internal/server_test.") {
 			out = append(out, g)
 		}
