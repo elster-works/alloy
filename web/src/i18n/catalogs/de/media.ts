@@ -78,7 +78,7 @@ export const MEDIA_MESSAGES = {
   Cover: "Cover",
   "Create Link": "Link erstellen",
   "Create custom games and manage their artwork.":
-    "Eigene Spiele erstellen und ihr Artwork verwalten.",
+    "Eigene Spiele und ihr Artwork verwalten.",
   "Creating link...": "Link wird erstellt...",
   Crop: "Zuschneiden",
   "Delete all clips?": "Alle Clips löschen?",
@@ -95,7 +95,7 @@ export const MEDIA_MESSAGES = {
   "Download clips": "Clips herunterladen",
   Downloading: "Wird heruntergeladen",
   "Drag image to reposition crop":
-    "Zieh das Bild, um den Ausschnitt neu zu positionieren",
+    "Bild ziehen, um den Ausschnitt zu verschieben",
   "Drag to scrub, pinch to zoom": "Zum Spulen ziehen, zum Zoomen kneifen",
   "Edit cover": "Cover bearbeiten",
   "Edit icon": "Symbol bearbeiten",
@@ -140,7 +140,7 @@ export const MEDIA_MESSAGES = {
     "Neue Uploads und Verarbeitungsaufträge erscheinen hier.",
   Newest: "Neueste",
   "Next clip": "Nächster Clip",
-  "Next library item": "Nächstes Bibliothekselement",
+  "Next library item": "Nächster Eintrag",
   "Next month": "Nächster Monat",
   "Next slide": "Nächste Folie",
   "No audio track": "Keine Audiospur",
@@ -160,7 +160,7 @@ export const MEDIA_MESSAGES = {
   "No screenshots yet": "Noch keine Screenshots",
   Normal: "Normal",
   "Nothing found for {query}. Try a different title, game, file, or user.":
-    "Keine Treffer für {query}. Probiere einen anderen Titel, ein anderes Spiel, eine andere Datei oder einen anderen Nutzer.",
+    "Keine Treffer für {query}. Such nach Titel, Spiel, Datei oder Nutzer.",
   "Nothing in the queue": "Nichts in der Warteschlange",
   Oldest: "Älteste",
   "On Server": "Auf dem Server",
@@ -176,7 +176,7 @@ export const MEDIA_MESSAGES = {
   "Play (Space)": "Abspielen (Leertaste)",
   "Play clip: {title}": "Clip abspielen: {title}",
   "Playback failed": "Wiedergabe fehlgeschlagen",
-  "Playback speed": "Wiedergabegeschwindigkeit",
+  "Playback speed": "Geschwindigkeit",
   "Playback unavailable.": "Wiedergabe nicht verfügbar.",
   Post: "Posten",
   "Posted, but couldn't copy the link":
@@ -189,7 +189,7 @@ export const MEDIA_MESSAGES = {
   "Preview unavailable in this browser — scrubbing and trimming still work.":
     "Vorschau in diesem Browser nicht verfügbar — Scrubbing und Zuschneiden funktionieren weiterhin.",
   "Previous clip": "Vorheriger Clip",
-  "Previous library item": "Vorheriges Bibliothekselement",
+  "Previous library item": "Vorheriger Eintrag",
   "Previous month": "Vorheriger Monat",
   "Previous slide": "Vorherige Folie",
   Processing: "Wird verarbeitet",
@@ -260,7 +260,7 @@ export const MEDIA_MESSAGES = {
   Undo: "Rückgängig",
   "Undo (Ctrl+Z)": "Rückgängig (Strg+Z)",
   Unlisted: "Nicht gelistet",
-  Unmute: "Stummschaltung aufheben",
+  Unmute: "Ton an",
   Unpost: "Zurückziehen",
   "Unposting...": "Wird zurückgezogen...",
   Untitled: "Ohne Titel",
@@ -272,7 +272,7 @@ export const MEDIA_MESSAGES = {
   "Upload failed": "Upload fehlgeschlagen",
   "Upload media": "Medien hochladen",
   "Upload started, but the clip link couldn't be copied.":
-    "Der Upload wurde gestartet, aber der Clip-Link konnte nicht kopiert werden.",
+    "Upload gestartet, aber der Clip-Link konnte nicht kopiert werden.",
   Uploaded: "Hochgeladen",
   Uploading: "Wird hochgeladen",
   "Uploading...": "Wird hochgeladen...",

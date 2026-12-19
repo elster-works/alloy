@@ -63,13 +63,13 @@ export const ACCOUNT_MESSAGES = {
   "Couldn't delete account": "Konto konnte nicht gelöscht werden",
   "Couldn't disable account": "Konto konnte nicht deaktiviert werden",
   "Couldn't finish passkey account setup":
-    "Einrichtung deines Passkey-Kontos konnte nicht abgeschlossen werden",
+    "Passkey-Konto konnte nicht eingerichtet werden",
   "Couldn't link account": "Konto konnte nicht verknüpft werden",
   "Couldn't load API tokens": "API-Token konnten nicht geladen werden",
   "Couldn't load passkeys": "Passkeys konnten nicht geladen werden",
   "Couldn't load sessions": "Sitzungen konnten nicht geladen werden",
   "Couldn't make your recovery key":
-    "Dein Wiederherstellungsschlüssel konnte nicht erstellt werden",
+    "Wiederherstellungsschlüssel konnte nicht erstellt werden",
   "Couldn't reactivate account": "Konto konnte nicht reaktiviert werden",
   "Couldn't refresh linked accounts":
     "Verknüpfte Konten konnten nicht aktualisiert werden",
@@ -156,8 +156,7 @@ export const ACCOUNT_MESSAGES = {
   "Lost your passkey?": "Passkey verloren?",
   "Make your profile and clips visible again.":
     "Mach dein Profil und deine Clips wieder sichtbar.",
-  "Making your recovery key…":
-    "Dein Wiederherstellungsschlüssel wird erstellt…",
+  "Making your recovery key…": "Wiederherstellungsschlüssel wird erstellt…",
   "Manage accounts, quotas, bans, invites, and groups.":
     "Konten, Kontingente, Sperren, Einladungen und Gruppen verwalten.",
   "Manage games": "Spiele verwalten",
@@ -219,7 +218,7 @@ export const ACCOUNT_MESSAGES = {
   "Replace recovery key": "Wiederherstellungsschlüssel ersetzen",
   "Replace your recovery key?": "Wiederherstellungsschlüssel ersetzen?",
   "Review your storage and manage your clips.":
-    "Prüfe deinen Speicher und verwalte deine Clips.",
+    "Speicherplatz und Clips verwalten.",
   Revoke: "Widerrufen",
   "Revoke API token": "API-Token widerrufen",
   "Revoke API token?": "API-Token widerrufen?",
@@ -266,7 +265,7 @@ export const ACCOUNT_MESSAGES = {
   "Sign-in": "Anmeldung",
   "Sign-in methods": "Anmeldemethoden",
   "Manage your preferences, sign-in methods, and sessions.":
-    "Verwalte deine Einstellungen, Anmeldemethoden und Sitzungen.",
+    "Einstellungen, Anmeldemethoden und Sitzungen.",
   "Sign-up page preview": "Vorschau der Registrierungsseite",
   "Sign-ups are disabled": "Registrierungen sind deaktiviert",
   "Signed in as": "Angemeldet als",
@@ -297,7 +296,7 @@ export const ACCOUNT_MESSAGES = {
   "This is your last enabled sign-in method. Link another before removing it.":
     "Das ist deine letzte aktive Anmeldemethode. Verknüpfe eine andere, bevor du sie entfernst.",
   "This key gets you back in if you lose every passkey, and it won't be shown again.":
-    "Mit diesem Schlüssel kommst du wieder in dein Konto, wenn du alle Passkeys verlierst. Er wird nicht noch einmal angezeigt.",
+    "Dieser Schlüssel hilft dir, wenn du alle Passkeys verlierst. Er wird nur einmal angezeigt.",
   "This link doesn't work anymore": "Dieser Link funktioniert nicht mehr",
   "This link signs you in as {username}. Create a passkey now, and sign in with it from then on.":
     "Dieser Link meldet dich als {username} an. Erstelle jetzt einen Passkey und melde dich künftig damit an.",
@@ -355,7 +354,7 @@ export const ACCOUNT_MESSAGES = {
   "You can revoke access anytime in account settings.":
     "Du kannst den Zugriff jederzeit in den Kontoeinstellungen widerrufen.",
   "You may need another sign-in method to access your account.":
-    "Vielleicht brauchst du eine andere Anmeldemethode, um auf dein Konto zuzugreifen.",
+    "Eventuell brauchst du eine andere Anmeldemethode für dein Konto.",
   "You're not signed in anywhere else.": "Du bist nirgendwo sonst angemeldet.",
   "You're signed in as @{username}, but this account has no permissions. Ask a server administrator to grant access, then check again.":
     "Du bist als @{username} angemeldet, aber dieses Konto hat keine Berechtigungen. Bitte einen Serveradministrator um Zugriff und versuche es dann erneut.",
@@ -368,7 +367,7 @@ export const ACCOUNT_MESSAGES = {
   "You've reached the limit of {limit} API tokens. Revoke a token before creating another.":
     "Du hast das Limit von {limit} API-Token erreicht. Widerrufe ein Token, bevor du ein weiteres erstellst.",
   "Choose how you appear on your profile and clips.":
-    "So erscheinst du auf deinem Profil und in deinen Clips.",
+    "So erscheinst du auf deinem Profil und in Clips.",
   "Your account does not hold any of the requested permissions.":
     "Dein Konto besitzt keine der angeforderten Berechtigungen.",
   "Your account doesn't have this permission.":

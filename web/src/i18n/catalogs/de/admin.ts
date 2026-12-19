@@ -27,8 +27,8 @@ export const ADMIN_MESSAGES = {
   "Custom limit": "Eigenes Limit",
   Default: "Standard",
   "Default for new users": "Standard für neue Nutzer",
-  "Define permission groups, storage quotas, and OIDC claim mappings.":
-    "Berechtigungsgruppen, Speicherkontingente und OIDC-Claim-Zuordnungen definieren.",
+  "Define permissions, quotas, and OIDC claim mappings.":
+    "Berechtigungen, Kontingente und OIDC-Claim-Zuordnungen.",
   "Delete group": "Gruppe löschen",
   "Delete {name}?": "{name} löschen?",
   "e.g. game-curators": "z. B. game-curators",
@@ -55,7 +55,7 @@ export const ADMIN_MESSAGES = {
   "Manage groups": "Gruppen verwalten",
   "Manage quotas": "Kontingente verwalten",
   "Manage permission groups, storage quotas, and account access.":
-    "Verwalte Berechtigungsgruppen, Speicherkontingente und Kontozugriff.",
+    "Gruppen, Speicherkontingente und Kontozugriff.",
   "Matches permission group slugs or OIDC claim values on sign-in.":
     "Gleicht bei der Anmeldung Gruppen-Slugs oder OIDC-Claim-Werte ab.",
   member: "Mitglied",
@@ -63,7 +63,7 @@ export const ADMIN_MESSAGES = {
   "Members hold every permission checked here.":
     "Mitglieder besitzen jede hier ausgewählte Berechtigung.",
   "Members will lose any permissions granted only by this group.":
-    "Mitglieder verlieren alle Berechtigungen, die nur durch diese Gruppe erteilt wurden.",
+    "Mitglieder verlieren Berechtigungen, die nur diese Gruppe erteilt.",
   "New accounts join every default group.":
     "Neue Konten treten jeder Standardgruppe bei.",
   "No permissions": "Keine Berechtigungen",
@@ -76,7 +76,7 @@ export const ADMIN_MESSAGES = {
   Permissions: "Berechtigungen",
   "Quota: {quota}": "Kontingent: {quota}",
   "Send new clips to Discord, Fluxer, or another service.":
-    "Sende neue Clips an Discord, Fluxer oder einen anderen Dienst.",
+    "Neue Clips an Discord, Fluxer oder andere Dienste senden.",
   "Announces public clips once per webhook. Authors can opt out.":
     "Kündigt öffentliche Clips einmal pro Webhook an. Autoren können das abwählen.",
   "Apple VideoToolbox": "Apple VideoToolbox",
@@ -87,7 +87,7 @@ export const ADMIN_MESSAGES = {
   Authentication: "Authentifizierung",
   "Authorization URL": "Autorisierungs-URL",
   "Avatar URL imported if none is set.":
-    "Avatar-URL, die importiert wird, falls kein Avatar gesetzt ist.",
+    "Avatar-URL, falls noch kein Avatar gesetzt ist.",
   "Avatar claim": "Avatar-Claim",
   "Avatar size (MiB)": "Avatar-Größe (MiB)",
   Ban: "Sperren",
@@ -159,7 +159,7 @@ export const ADMIN_MESSAGES = {
   "Delete {username}?": "{username} löschen?",
   "Delivered {time}": "Zugestellt {time}",
   "Demote yourself from the profile page after promoting another admin first.":
-    "Stuf dich selbst auf der Profilseite herab, nachdem du zuerst einen anderen Admin befördert hast.",
+    "Befördere zuerst einen anderen Admin und stuf dich dann auf der Profilseite herab.",
   Detected: "Erkannt",
   "Detecting...": "Wird erkannt …",
   "Disable Link": "Link deaktivieren",
@@ -246,7 +246,7 @@ export const ADMIN_MESSAGES = {
   "Max bitrate must be from 100 to 100000 kbps.":
     "Die max. Bitrate muss zwischen 100 und 100000 kbps liegen.",
   "Maximum width × height, including rotated edits.":
-    "Maximales Produkt aus Breite und Höhe, auch bei gedrehten Bearbeitungen.",
+    "Maximal Breite × Höhe, auch nach dem Drehen.",
   Model: "Modell",
   "NVIDIA NVENC": "NVIDIA NVENC",
   "Never used": "Nie verwendet",
@@ -291,7 +291,7 @@ export const ADMIN_MESSAGES = {
     "Registriere diese Redirect-URI beim Anbieter.",
   Registration: "Registrierung",
   "Control who can register, sign in, and browse clips.":
-    "Lege fest, wer sich registrieren, anmelden und Clips ansehen kann.",
+    "Wer sich registrieren, anmelden und Clips ansehen darf.",
   "Release date": "Erscheinungsdatum",
   Released: "Veröffentlicht",
   Remove: "Entfernen",
@@ -307,7 +307,7 @@ export const ADMIN_MESSAGES = {
   "Screenshot resolution (megapixels)": "Screenshot-Auflösung (Megapixel)",
   "Screenshot size (MiB)": "Screenshot-Größe (MiB)",
   "Set image limits, storage quotas, and upload link lifetimes.":
-    "Lege Bildgrößen, Speicherlimits und die Gültigkeit von Upload-Links fest.",
+    "Bildgrößen, Kontingente und Gültigkeit von Upload-Links.",
   "Search games": "Spiele suchen",
   "Send test": "Test senden",
   "Sends clip frames to alloy-ml to suggest the game on upload.":
@@ -332,9 +332,9 @@ export const ADMIN_MESSAGES = {
   "Single sign-on": "Single Sign-on",
   "Single sign-on group": "Single-Sign-on-Gruppe",
   "Single sign-on sets this user's groups each time they sign in, so a change here lasts until their next sign-in.":
-    "Single Sign-on setzt die Gruppen dieses Nutzers bei jeder Anmeldung, daher gilt eine Änderung hier nur bis zur nächsten Anmeldung.",
+    "Single Sign-on setzt die Gruppen dieses Nutzers bei jeder Anmeldung neu. Änderungen hier gelten bis zur nächsten Anmeldung.",
   "Single sign-on sets this user's storage quota override each time they sign in, so a change here lasts until their next sign-in.":
-    "Single Sign-on setzt die Speicherkontingent-Überschreibung dieses Nutzers bei jeder Anmeldung, daher gilt eine Änderung hier nur bis zur nächsten Anmeldung.",
+    "Single Sign-on setzt das Kontingent dieses Nutzers bei jeder Anmeldung neu. Änderungen hier gelten bis zur nächsten Anmeldung.",
   "Single-use, expires in 1 hour. Won't be shown again.":
     "Einmal gültig, läuft nach 1 Stunde ab. Wird nicht erneut angezeigt.",
   "Single-use, expires in 7 days. Won't be shown again.":
@@ -350,7 +350,7 @@ export const ADMIN_MESSAGES = {
   "Storage & uploads": "Speicher & Uploads",
   "Storage quota": "Speicherkontingent",
   "Storage quota (GiB)": "Speicherkontingent (GiB)",
-  "Storage quota override": "Speicherkontingent-Überschreibung",
+  "Storage quota override": "Individuelles Speicherkontingent",
   "Sync linked users' per-user storage quota override from the quota claim on every sign-in. Omitting the claim falls back to their permission groups.":
     "Übernimmt bei jeder Anmeldung die Speicherkontingent-Überschreibung aus dem Kontingent-Claim. Ohne Claim gelten die Berechtigungsgruppen.",
   "Sync usernames from the provider on sign-in and lock local edits.":
@@ -361,7 +361,7 @@ export const ADMIN_MESSAGES = {
   "Tagged in clip": "Im Clip getaggt",
   "Test delivered": "Test zugestellt",
   "Choose the classifier and model used to identify games in clips.":
-    "Wähle den Klassifikator und das Modell für die Spielerkennung.",
+    "Klassifikator und Modell für die Spielerkennung.",
   "The Admin group always keeps this permission.":
     "Die Admin-Gruppe behält diese Berechtigung immer.",
   "The first account becomes the admin. Enter the setup token from the server log, or the value of ALLOY_SETUP_TOKEN if you set one.":
@@ -371,7 +371,7 @@ export const ADMIN_MESSAGES = {
   "The selected {backend} encoder isn't available for {codec} on this server.":
     "Der ausgewählte {backend}-Encoder ist für {codec} auf diesem Server nicht verfügbar.",
   "Customize the sign-in page backdrop.":
-    "Passe den Hintergrund der Anmeldeseite an.",
+    "Hintergrund der Anmeldeseite anpassen.",
   "The value in the provider's groups claim that puts someone in this group. Leave empty to match the slug.":
     "Der Wert im Gruppen-Claim des Anbieters, der jemanden dieser Gruppe zuordnet. Leer lassen, um den Slug zu verwenden.",
   "The {backend} encoder for {codec} failed its test on this server. Pick another backend or check the GPU drivers.":
@@ -386,11 +386,11 @@ export const ADMIN_MESSAGES = {
     "Jede Stufe enthält SDR. Aktiviere HDR für eine zusätzliche 10-Bit-Version bei HDR-Clips. AV1-Stufen nutzen dafür AV1, alle anderen HEVC.",
   "HDR for {tier}": "HDR für {tier}",
   "This group grants permissions you don't hold, so you can't change it.":
-    "Diese Gruppe erteilt Berechtigungen, die du nicht besitzt, daher kannst du sie nicht ändern.",
+    "Diese Gruppe erteilt Berechtigungen, die dir fehlen. Du kannst sie nicht ändern.",
   "This removes your own access to user management. You won't be able to undo it yourself.":
     "Damit entziehst du dir selbst den Zugriff auf die Nutzerverwaltung. Du kannst das nicht selbst rückgängig machen.",
   "This user holds permissions you don't, so you can't manage them.":
-    "Dieser Nutzer besitzt Berechtigungen, die du nicht hast, daher kannst du ihn nicht verwalten.",
+    "Dieser Nutzer hat Berechtigungen, die dir fehlen. Du kannst ihn nicht verwalten.",
   "Tiers must differ in height, max FPS, or codec.":
     "Stufen müssen sich in Höhe, max. FPS oder Codec unterscheiden.",
   "Time before a clip upload link expires.":
@@ -422,7 +422,7 @@ export const ADMIN_MESSAGES = {
   "Use the secret from the environment": "Secret aus der Umgebung verwenden",
   "Use this {label} artwork": "Dieses Bild für {label} verwenden",
   "Used to sign each payload so your endpoint can verify it.":
-    "Wird verwendet, um jede Nutzlast zu signieren, damit dein Endpunkt sie verifizieren kann.",
+    "Signiert jede Nutzlast, damit dein Endpunkt sie prüfen kann.",
   "User info URL": "Userinfo-URL",
   "Username claim": "Nutzername-Claim",
   "Username for new accounts, and synced on sign-in when managed.":
@@ -433,7 +433,7 @@ export const ADMIN_MESSAGES = {
     "Bestätige, dass du diesen Server betreibst",
   "Video codec": "Videocodec",
   "Choose how Alloy encodes video and audio for playback.":
-    "Lege fest, wie Alloy Video und Audio für die Wiedergabe kodiert.",
+    "Wie Alloy Video und Audio für die Wiedergabe kodiert.",
   "View on Hugging Face": "Auf Hugging Face ansehen",
   Webhooks: "Webhooks",
   "You can view these settings, but changing single sign-on also needs the Manage users permission.":
