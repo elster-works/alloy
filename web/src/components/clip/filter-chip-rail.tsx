@@ -3,21 +3,35 @@ import { createSignal, createUniqueId, For, onSettled, Show } from "solid-js"
 
 import { t } from "@/i18n"
 import { Chip, ChipLink } from "@/ui/components/chip"
-import { ChevronLeftIcon, ChevronRightIcon } from "@/ui/icons"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/ui/components/dropdown-menu"
+import { useIsMobile } from "@/ui/hooks/use-mobile"
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+} from "@/ui/icons"
 import { buttonVariants } from "@/ui/lib/button-variants"
 import { cn } from "@/ui/lib/utils"
 
 export type FilterChipOption = {
   key: string | null
   label: string
-  icon?: JSX.Element
+  /**
+   * Called for each place the option shows (its chip, or on phones the menu
+   * trigger and its menu item), since one element can't sit in two places.
+   */
+  renderIcon?: () => JSX.Element
 }
 
-const responsiveChipClass = cn(
-  "h-9 px-3 text-sm leading-4",
-  "[&_svg:not([class*='size-'])]:size-[18px] [&_[data-slot=game-icon]]:size-[18px]",
-  "md:h-8 md:px-2.5 md:text-sm md:leading-4",
-  "md:[&_svg:not([class*='size-'])]:size-4 md:[&_[data-slot=game-icon]]:size-4",
+const chipClass = cn(
+  "h-8 px-2.5 text-sm leading-4",
+  "[&_svg:not([class*='size-'])]:size-4 [&_[data-slot=game-icon]]:size-4",
 )
 
 /**
@@ -27,7 +41,7 @@ const responsiveChipClass = cn(
  * `aria-current` set here instead (the router leaves an authored one alone).
  */
 const linkChipClass = cn(
-  responsiveChipClass,
+  chipClass,
   "data-active:bg-transparent data-active:text-foreground-muted",
   "data-active:hover:bg-surface-raised data-active:hover:text-foreground",
   "aria-[current=page]:bg-input! aria-[current=page]:text-foreground!",
@@ -41,38 +55,32 @@ type FilterChipRailProps = {
   | { href?: never; onSelect: (key: string | null) => void }
 )
 
+/**
+ * One chip per option, the active one lit. Phones get a single menu in the
+ * row's place instead: beside a toolbar's other controls, a row of chips
+ * leaves a phone room for one or two options.
+ */
 export function FilterChipRail(props: FilterChipRailProps) {
+  const isMobile = useIsMobile()
   return (
-    <ChipScroller class="min-w-0 flex-1">
-      <For each={props.options} keyed={(option) => option.key}>
-        {(option) => {
-          const active = () => option().key === props.activeKey
-          // Phones show idle chips as their icon alone; a chip without one
-          // keeps its label, or it would be an empty, invisible target.
-          const content = () => (
-            <>
-              {option().icon}
-              <span
-                class={
-                  active() || !option().icon ? undefined : "max-md:sr-only"
-                }
-              >
-                {option().label}
-              </span>
-            </>
-          )
-          return (
+    <Show when={!isMobile()} fallback={<FilterChipMenu {...props} />}>
+      <ChipScroller class="min-w-0 flex-1">
+        <For each={props.options} keyed={(option) => option.key}>
+          {(option) => (
             <div class="relative min-w-0 shrink-0 grow-0 basis-auto pl-0.5">
               <Show
                 when={props.href}
                 fallback={
                   <Chip
                     variant="ghost"
-                    class={responsiveChipClass}
-                    data-active={active() ? "true" : undefined}
+                    class={chipClass}
+                    data-active={
+                      option().key === props.activeKey ? "true" : undefined
+                    }
                     onClick={() => props.onSelect?.(option().key)}
                   >
-                    {content()}
+                    {option().renderIcon?.()}
+                    {option().label}
                   </Chip>
                 }
               >
@@ -80,18 +88,88 @@ export function FilterChipRail(props: FilterChipRailProps) {
                   <ChipLink
                     variant="ghost"
                     class={linkChipClass}
-                    aria-current={active() ? "page" : undefined}
+                    aria-current={
+                      option().key === props.activeKey ? "page" : undefined
+                    }
                     href={href()(option().key)}
                   >
-                    {content()}
+                    {option().renderIcon?.()}
+                    {option().label}
                   </ChipLink>
                 )}
               </Show>
             </div>
-          )
-        }}
-      </For>
-    </ChipScroller>
+          )}
+        </For>
+      </ChipScroller>
+    </Show>
+  )
+}
+
+/**
+ * The phone form of the rail: a trigger lit like the rail's active chip,
+ * showing the current option, and a menu of all of them. Link rails keep
+ * links, so a choice is still a navigation.
+ */
+function FilterChipMenu(props: FilterChipRailProps) {
+  const current = () =>
+    props.options.find((option) => option.key === props.activeKey) ??
+    props.options[0]
+  return (
+    <div class="min-w-0 flex-1">
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          render={(triggerProps) => (
+            <Chip
+              {...triggerProps}
+              variant="ghost"
+              data-active="true"
+              class={cn(
+                "h-9 max-w-full min-w-0 gap-1.5 px-3 text-sm leading-4",
+                "[&_svg:not([class*='size-'])]:size-[18px] [&_[data-slot=game-icon]]:size-[18px]",
+              )}
+            />
+          )}
+        >
+          {current()?.renderIcon?.()}
+          <span class="min-w-0 truncate">{current()?.label}</span>
+          <ChevronDownIcon class="size-3.5" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          align="start"
+          sideOffset={6}
+          class="w-max! max-w-[calc(100vw-2rem)] min-w-48!"
+        >
+          <For each={props.options} keyed={(option) => option.key}>
+            {(option) => {
+              const active = () => option().key === props.activeKey
+              return (
+                <DropdownMenuItem
+                  class={cn(
+                    "w-full pr-8 text-left [&_[data-slot=game-icon]]:size-[18px]",
+                    active() && "text-foreground",
+                  )}
+                  onSelect={() => props.onSelect?.(option().key)}
+                  render={
+                    props.href
+                      ? (link) => (
+                          <a {...link} href={props.href?.(option().key)} />
+                        )
+                      : undefined
+                  }
+                >
+                  {option().renderIcon?.()}
+                  <span class="min-w-0 truncate">{option().label}</span>
+                  <Show when={active()}>
+                    <CheckIcon class="absolute right-2.5" />
+                  </Show>
+                </DropdownMenuItem>
+              )
+            }}
+          </For>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
   )
 }
 

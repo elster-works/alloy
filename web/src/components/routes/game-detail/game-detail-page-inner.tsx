@@ -133,7 +133,9 @@ function GameCreatorChips(props: {
       return {
         key: row.id,
         label: chip.name,
-        icon: <TintedAvatar size="sm" avatar={chip.avatar} fallbackOnly />,
+        renderIcon: () => (
+          <TintedAvatar size="sm" avatar={chip.avatar} fallbackOnly />
+        ),
       }
     }),
   ])

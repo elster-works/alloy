@@ -29,7 +29,9 @@ export function GameFilterRail<G extends GameChip>(props: {
     ...props.games.map((game) => ({
       key: props.gameKey(game),
       label: game.name,
-      icon: <GameIcon src={game.iconUrl ?? game.logoUrl} name={game.name} />,
+      renderIcon: () => (
+        <GameIcon src={game.iconUrl ?? game.logoUrl} name={game.name} />
+      ),
     })),
   ])
 

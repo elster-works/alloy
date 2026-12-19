@@ -1,4 +1,4 @@
-import { Dynamic } from "@solidjs/web"
+import { Dynamic, type JSX } from "@solidjs/web"
 import { createMemo } from "solid-js"
 
 import { useClipCardGameLink } from "@/components/clip/clip-card-links"
@@ -50,6 +50,8 @@ export function UploadedClipCard(props: {
   transfer?: QueueItem
   onOpen: () => void
   onIntent?: () => void
+  /** Drawn over the thumbnail, such as the selection layer. */
+  overlay?: JSX.Element
 }) {
   const card = createMemo(() => toClipCardData(props.row))
   const source = () => librarySourceForPrivacy(props.row.privacy)
@@ -93,6 +95,7 @@ export function UploadedClipCard(props: {
       onThumbnailClick={() => props.onOpen()}
       onThumbnailIntent={() => props.onIntent?.()}
       thumbnailTag={thumbnailTag()}
+      thumbnailOverlay={props.overlay}
       // Published, or uploaded if it never was, as other cards date it.
       postedAt={formatRelativeTime(
         props.row.publishedAt ?? props.row.createdAt,

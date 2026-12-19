@@ -41,7 +41,10 @@ type ToolbarChipProps = ComponentProps<typeof Chip> & {
   menu?: boolean
 }
 
-/** On mobile the label stays available to screen readers. */
+/**
+ * On mobile the chip is its icon alone, leaving the row to the filter rail
+ * beside it; the label stays available to screen readers.
+ */
 export function ToolbarChipButton(props: ToolbarChipProps) {
   const rest = omit(props, "icon", "label", "menu", "class")
   return (
@@ -51,7 +54,7 @@ export function ToolbarChipButton(props: ToolbarChipProps) {
         {props.label}
       </span>
       <Show when={props.menu}>
-        <ChevronDownIcon class="size-3.5" />
+        <ChevronDownIcon class="size-3.5 max-md:hidden" />
       </Show>
     </Chip>
   )
