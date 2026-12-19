@@ -166,8 +166,9 @@ chown -R --reference=/var/cache/alloy-server-ml/ /var/cache/alloy-server-ml/mode
 
 ### Sandbox
 
-The unit runs as a dynamic user under the server's sandbox, with these
-differences:
+The unit runs as a dynamic user under the server's sandbox (`alloy-ml` for the
+default `alloy-server-ml.service`, and `<name>-ml` for named instances), with
+these differences:
 
 - It may map writable executable memory, because OpenVINO compiles its
   kernels at run time.
