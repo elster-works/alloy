@@ -23,6 +23,84 @@ test.beforeEach(async ({ context, baseURL }) => {
   ])
 })
 
+test("keep primary navigation in the desktop header and phone bottom bar", async ({
+  page,
+}) => {
+  await page.goto("/")
+  const header = page.getByRole("banner")
+  const nav = page.getByRole("navigation", { name: "Primary" })
+  await expect(header.getByRole("navigation")).toBeVisible()
+  const link = (name: string) => nav.getByRole("link", { name, exact: true })
+  await expect(link("Clips")).toHaveAttribute("aria-current", "page")
+  await link("Screenshots").click()
+  await expect(link("Screenshots")).toHaveAttribute("aria-current", "page")
+
+  await page.setViewportSize({ width: 360, height: 740 })
+  await expect(header.getByRole("navigation")).toBeHidden()
+  await expect(
+    page.getByRole("button", { name: /^Upload center/ }),
+  ).toHaveCount(0)
+  await link("Games").click()
+  await expect(link("Games")).toHaveAttribute("aria-current", "page")
+  await link("Library").click()
+  await expect(link("Library")).toHaveAttribute("aria-current", "page")
+  await expect(
+    nav.getByRole("button", { name: "Upload", exact: true }),
+  ).toBeVisible()
+  await expect(
+    header.getByRole("button", { name: /Open account menu/ }),
+  ).toBeVisible()
+})
+
+test("open profile and settings from the desktop account menu", async ({
+  page,
+}) => {
+  await page.goto("/")
+  const account = page.getByRole("button", { name: /Open account menu/ })
+  await account.click()
+  await page.getByRole("menuitem", { name: "Profile" }).click()
+  await expect(page).toHaveURL(/\/u\/alice(\/all)?$/)
+  await account.press("Enter")
+  await page.getByRole("menuitem", { name: "Settings" }).press("Enter")
+  await expect(page.getByRole("dialog")).toBeVisible()
+  await expect(page.getByRole("menu")).toHaveCount(0)
+})
+
+test("follow encoding progress while browsing and keep Upload available", async ({
+  page,
+}) => {
+  const clip = {
+    id: "encoding-clip",
+    title: "Final round",
+    status: "processing",
+    encodeActive: true,
+    encodeStage: "encoding",
+    encodeProgress: 42,
+  }
+  await page.route("**/api/v1/me/clip-queue/events", (route) =>
+    route.fulfill({
+      contentType: "text/event-stream",
+      body: `event: snapshot\ndata: ${JSON.stringify([clip])}\n\n`,
+    }),
+  )
+  await page.goto("/")
+  const center = page.getByRole("button", {
+    name: /^Upload center: Processing/,
+  })
+  await expect(center).toContainText("42%")
+  await page
+    .getByRole("navigation", { name: "Primary" })
+    .getByRole("link", { name: "Games" })
+    .click()
+  await center.click()
+  await expect(page.getByText("Final round", { exact: true })).toBeVisible()
+  await expect(page.getByText("Encoding", { exact: true })).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(
+    page.getByRole("button", { name: "Upload", exact: true }),
+  ).toBeEnabled()
+})
+
 test("jump between transcoding sections without scrolling the settings shell", async ({
   page,
 }) => {
@@ -719,11 +797,8 @@ test("a session refresh arriving after sign-out cannot restore the account", asy
     document.dispatchEvent(new Event("visibilitychange")),
   )
   await started
-  await page.getByRole("button", { name: "Settings", exact: true }).click()
-  await page
-    .getByRole("dialog")
-    .getByRole("button", { name: "Sign out", exact: true })
-    .click()
+  await page.getByRole("button", { name: /Open account menu/ }).click()
+  await page.getByRole("menuitem", { name: "Sign out" }).click()
   await expect(page).toHaveURL(/\/login$/)
   const refreshed = page.waitForResponse(
     (response) =>
@@ -732,7 +807,9 @@ test("a session refresh arriving after sign-out cannot restore the account", asy
   )
   release()
   await (await refreshed).finished()
-  await expect(page.getByRole("link", { name: /alice/ })).toHaveCount(0)
+  await expect(
+    page.getByRole("button", { name: /Open account menu/ }),
+  ).toHaveCount(0)
   await expect(page).toHaveURL(/\/login$/)
 })
 

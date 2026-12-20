@@ -1,6 +1,6 @@
 import { useLocation } from "@solidjs/router"
 import type { JSX } from "@solidjs/web"
-import { createEffect, createSignal, lazy, Loading, Show } from "solid-js"
+import { createEffect, createSignal, Show } from "solid-js"
 
 import { HeaderSearch } from "@/components/search/header-search"
 import { t } from "@/i18n"
@@ -18,33 +18,25 @@ import {
 import { useEventListener } from "@/ui/hooks/use-event-listener"
 import { ChevronLeftIcon, ChevronRightIcon } from "@/ui/icons"
 
+import { HeaderNav } from "./header-nav"
 import { UserMenu } from "./user-menu"
 
-const UploadCenter = lazy(() =>
-  import("@/components/upload/upload-center").then((m) => ({
-    default: m.UploadCenter,
-  })),
-)
-
-/**
- * `uploads` adds the Upload button and the upload activity center; the shell
- * passes it for signed-in viewers while no editor is open.
- */
-export function HomeHeader(props: { uploads?: boolean }) {
+export function HomeHeader() {
   return (
     <AppHeader>
       <AppHeaderBrand class="max-md:hidden">
-        {/* A flex link keeps the logo centred without a text baseline. */}
-        <a href="/" aria-label={t("Home")} class="flex shrink-0 items-center">
+        <a
+          href="/"
+          aria-label={t("Home")}
+          class="focus-visible:ring-ring flex items-center rounded-sm outline-none focus-visible:ring-2"
+        >
           <AlloyLogo
             size={28}
             showText
             spacing={8}
-            class="shrink-0"
-            textClassName="max-md:hidden"
+            textClassName="max-xl:hidden"
           />
         </a>
-        <HeaderNavigation />
       </AppHeaderBrand>
       <a
         href="/"
@@ -54,17 +46,11 @@ export function HomeHeader(props: { uploads?: boolean }) {
       >
         <AlloyLogo size={32} />
       </a>
+      <HeaderNav />
       <HeaderSearch />
       <AppHeaderActions class="h-full gap-2">
-        <Show when={props.uploads}>
-          <div class="hidden items-center md:flex">
-            <Loading fallback={null}>
-              <UploadCenter />
-            </Loading>
-          </div>
-        </Show>
-        {/* Wide layouts keep the account menu at the foot of the sidebar. */}
-        <UserMenu class="md:hidden" />
+        <HeaderNavigation />
+        <UserMenu />
       </AppHeaderActions>
     </AppHeader>
   )
@@ -77,7 +63,7 @@ function HeaderNavigation() {
   // broken controls, so they appear once there is history to move through.
   return (
     <Show when={history.canGoBack() || history.canGoForward()}>
-      <div class="hidden items-center gap-1 pl-4 md:flex">
+      <div class="hidden items-center gap-1 xl:flex">
         <HeaderNavigationButton
           label={t("Go back")}
           disabled={!history.canGoBack()}

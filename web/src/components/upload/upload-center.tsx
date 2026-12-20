@@ -1,6 +1,7 @@
 import { createSignal, For, Match, Show, Switch } from "solid-js"
 
 import { t, tp } from "@/i18n"
+import { hasPermission } from "@/lib/auth-access"
 import { NumberBadge } from "@/ui/components/badge"
 import { Button } from "@/ui/components/button"
 import {
@@ -11,20 +12,19 @@ import {
   PopoverTrigger,
 } from "@/ui/components/popover"
 import { Spinner } from "@/ui/components/spinner"
-import { ArrowRightIcon, CheckIcon, TriangleAlertIcon } from "@/ui/icons"
-import { cssVariables } from "@/ui/lib/css-properties"
+import {
+  ArrowRightIcon,
+  CheckIcon,
+  ListChecksIcon,
+  TriangleAlertIcon,
+} from "@/ui/icons"
 import { cn } from "@/ui/lib/utils"
 
 import { GlobalUploadControl } from "./global-upload-control"
 import { QueueItemRow, QueueProgressBar } from "./queue-progress"
 import { useUploadQueueSummary } from "./use-upload-queue-summary"
 
-/**
- * The header's one upload control. Idle, it is the Upload button. While
- * anything transfers, processes or has failed, it turns into a status pill
- * with a progress line, and opens the queue, which has its own Upload
- * button.
- */
+/** Keep the file picker available while other clips transfer or encode. */
 export function UploadCenter() {
   const [open, setOpen] = createSignal(false)
   const summary = useUploadQueueSummary()
@@ -34,12 +34,11 @@ export function UploadCenter() {
   const progress = () => summary()?.progress ?? null
 
   return (
-    // Finished clips are in the Library, so only live or failed work takes
-    // the button over.
-    <Show
-      when={activeCount() > 0 || failedCount() > 0 || open()}
-      fallback={<GlobalUploadControl variant="header" />}
+    <div
+      data-slot="upload-center"
+      class="bg-popover border-border fixed right-[var(--app-content-padding)] bottom-6 z-30 flex items-center gap-1 rounded-full border p-1 shadow-lg"
     >
+      <GlobalUploadControl variant="floating" />
       <Popover open={open()} onOpenChange={setOpen}>
         <PopoverTrigger
           render={(triggerProps) => (
@@ -55,25 +54,26 @@ export function UploadCenter() {
               }
               title={t("Upload center")}
               class={cn(
-                "relative inline-flex h-9 shrink-0 appearance-none items-center gap-2 overflow-hidden rounded-lg border px-3.5 text-sm font-semibold outline-none",
-                "border-border-strong text-foreground transition-colors duration-[var(--duration-fast)] ease-[var(--ease-out)]",
+                "relative inline-flex h-11 min-w-11 shrink-0 items-center justify-center gap-2 overflow-hidden rounded-full px-3 text-sm font-semibold outline-none",
+                "text-foreground transition-colors duration-[var(--duration-fast)] ease-[var(--ease-out)]",
                 "hover:bg-surface-raised data-open:bg-surface-raised",
                 "focus-visible:ring-ring focus-visible:ring-offset-background focus-visible:ring-2 focus-visible:ring-offset-2",
               )}
             >
-              <Switch fallback={<CheckIcon class="text-success size-4" />}>
+              <Switch fallback={<ListChecksIcon class="size-5" />}>
                 <Match when={activeCount() > 0}>
                   <Spinner class="text-accent size-4" />
                 </Match>
                 <Match when={failedCount() > 0}>
                   <TriangleAlertIcon class="text-warning size-4" />
                 </Match>
+                <Match when={itemCount() > 0}>
+                  <CheckIcon class="text-success size-5" />
+                </Match>
               </Switch>
-              <span>
-                {activeCount() > 0 || failedCount() > 0
-                  ? summary()?.label
-                  : t("Uploads")}
-              </span>
+              <Show when={activeCount() > 0 || failedCount() > 0}>
+                <span>{summary()?.label}</span>
+              </Show>
               <Show when={activeCount() > 0 && progress() !== null}>
                 <span class="text-foreground-dim tabular-nums">
                   {Math.round(progress() ?? 0)}%
@@ -98,12 +98,9 @@ export function UploadCenter() {
         />
         <PopoverContent
           align="end"
-          side="bottom"
+          side="top"
           sideOffset={10}
-          class="max-h-[calc(100dvh-var(--header-h)-var(--app-content-padding)-var(--app-content-padding))] w-[420px] max-w-[calc(100vw-var(--sidebar-rail)-var(--app-content-padding)-var(--app-content-padding))] gap-0 overflow-hidden border p-0 ring-0"
-          style={cssVariables({
-            "transform-origin": "top right",
-          })}
+          class="max-h-[calc(100dvh-var(--header-h)-6rem)] w-[420px] max-w-[calc(100vw-2rem)] gap-0 overflow-hidden border p-0 ring-0"
         >
           <PopoverHeader>
             <PopoverTitle class="text-sm font-semibold">
@@ -139,28 +136,27 @@ export function UploadCenter() {
               )}
             </Show>
           </div>
-          <div class="border-border grid shrink-0 grid-cols-2 items-center gap-2 border-t p-2">
-            <Button
-              variant="ghost"
-              size="sm"
-              class="text-foreground-muted w-full justify-between"
-              render={(linkProps) => (
-                <a
-                  {...linkProps}
-                  href="/library"
-                  onClick={() => setOpen(false)}
-                >
-                  <span>{t("Open library")}</span>
-                  <ArrowRightIcon class="text-foreground-dim size-4" />
-                </a>
-              )}
-            />
-            <div class="[&>button]:w-full">
-              <GlobalUploadControl variant="center" />
+          <Show when={hasPermission("clips:read")}>
+            <div class="border-border shrink-0 border-t p-2">
+              <Button
+                variant="ghost"
+                size="sm"
+                class="text-foreground-muted w-full justify-between"
+                render={(linkProps) => (
+                  <a
+                    {...linkProps}
+                    href="/library"
+                    onClick={() => setOpen(false)}
+                  >
+                    <span>{t("Open library")}</span>
+                    <ArrowRightIcon class="text-foreground-dim size-4" />
+                  </a>
+                )}
+              />
             </div>
-          </div>
+          </Show>
         </PopoverContent>
       </Popover>
-    </Show>
+    </div>
   )
 }

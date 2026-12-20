@@ -7,7 +7,7 @@ import { PlusIcon, UploadIcon } from "@/ui/icons"
 import { ACCEPT_LIST } from "./new-clip-helpers"
 import { useWebUploadActionContext } from "./upload-flow-controls"
 
-type GlobalUploadControlVariant = "center" | "header" | "mobile"
+type GlobalUploadControlVariant = "floating" | "mobile"
 
 /**
  * Global "Upload" entry point, mounted wherever the app exposes the upload
@@ -24,9 +24,7 @@ export function GlobalUploadControl(props: {
   const triggerClassName = () =>
     props.variant === "mobile"
       ? "size-12 place-self-center rounded-full p-0 [&_svg]:!size-[22px]"
-      : props.variant === "header"
-        ? "h-9 shrink-0 px-3.5 text-sm [&_svg]:!size-4"
-        : "shrink-0"
+      : "h-11 rounded-full px-5 text-sm [&_svg]:!size-[18px]"
   const triggerLabel = t("Upload media")
 
   const pending = () => webUploadAction.picking || webUploadAction.publishing
@@ -45,8 +43,7 @@ export function GlobalUploadControl(props: {
       />
       <FeedbackButton
         type="button"
-        // The header has no loud fill: the accent belongs to selection.
-        variant={props.variant === "header" ? "outline" : "primary"}
+        variant="primary"
         size="sm"
         class={triggerClassName()}
         disabled={

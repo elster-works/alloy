@@ -204,13 +204,7 @@
   --shadow-lg: 0 16px 40px -8px oklch(0 0 0 / 0.6);
 
   /* Layout dims */
-  /* Sidebar width: 12px insets around a row of glyph and label. */
-  --sidebar-rail: 224px;
   --header-h: 56px;
-  /* Brand, search, actions: two equal outer tracks centre the search on the
-     window. Neither outer track shrinks below its content, so a narrow window
-     narrows the search instead of overlapping the brand or the actions. */
-  --header-grid: 1fr minmax(0, 36rem) 1fr;
   --bottomnav-h: 60px;
 
   --background: var(--neutral-0);
@@ -619,6 +613,17 @@ html[data-theme-inspecting] *:not([data-theme-editor], [data-theme-editor] *) {
   height: var(--toast-front-height, 0px);
   font-family: var(--font-sans);
   transition: height 400ms var(--ease-out);
+}
+
+/* Allow the last row to scroll clear of the desktop upload controls. */
+@media (width >= 48rem) {
+  [data-slot="app-shell"]:has([data-slot="upload-center"]) {
+    --app-scroll-bottom: 6rem;
+  }
+
+  body:has([data-slot="upload-center"]) .alloy-toaster {
+    bottom: calc(6rem + env(safe-area-inset-bottom, 0px));
+  }
 }
 
 .alloy-toaster[data-expanded] {

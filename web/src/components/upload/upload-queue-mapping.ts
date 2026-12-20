@@ -76,7 +76,8 @@ export function serverToQueueItem(row: QueueClip): QueueItem {
   return {
     id: row.id,
     title: row.title,
-    phase: row.encodeActive ? "processing" : "upload",
+    phase:
+      row.status === "processing" || row.encodeActive ? "processing" : "upload",
     ...serverProgress(row),
     hue: stableHue(row.gameId ?? row.id),
     thumbUrl: row.hasThumb ? clipThumbnailUrl(row.id, row.thumbVersion) : null,

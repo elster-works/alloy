@@ -24,8 +24,7 @@ const chipVariants = cva(
           "hover:border-border-strong hover:bg-surface-raised",
           "data-active:border-transparent data-active:bg-border-strong data-active:hover:bg-border-strong",
         ),
-        // Bare until hovered or chosen, then lit like the sidebar's current
-        // item: for toolbars, where an edge on every chip crowds the row.
+        // Keep toolbar chips borderless to avoid crowding the row.
         ghost: cn(
           "rounded-lg border-transparent bg-transparent",
           "hover:bg-surface-raised",
