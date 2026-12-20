@@ -23,6 +23,70 @@ test.beforeEach(async ({ context, baseURL }) => {
   ])
 })
 
+test("keep primary navigation in the desktop header and phone bottom bar", async ({
+  page,
+}) => {
+  await page.goto("/")
+  const header = page.getByRole("banner")
+  const nav = page.getByRole("navigation", { name: "Primary" })
+  await expect(header.getByRole("navigation")).toBeVisible()
+  const link = (name: string) => nav.getByRole("link", { name, exact: true })
+  await expect(link("Clips")).toHaveAttribute("aria-current", "page")
+  await link("Screenshots").click()
+  await expect(link("Screenshots")).toHaveAttribute("aria-current", "page")
+
+  await page.setViewportSize({ width: 360, height: 740 })
+  await expect(header.getByRole("navigation")).toBeHidden()
+  await expect(
+    page.getByRole("button", { name: /^Upload center/ }),
+  ).toHaveCount(0)
+  await link("Games").click()
+  await expect(link("Games")).toHaveAttribute("aria-current", "page")
+  await link("Library").click()
+  await expect(link("Library")).toHaveAttribute("aria-current", "page")
+  await expect(
+    nav.getByRole("button", { name: "Upload", exact: true }),
+  ).toBeVisible()
+  await expect(
+    header.getByRole("button", { name: /Open account menu/ }),
+  ).toBeVisible()
+})
+
+test("follow encoding progress while browsing and keep Upload available", async ({
+  page,
+}) => {
+  const clip = {
+    id: "encoding-clip",
+    title: "Final round",
+    status: "processing",
+    encodeActive: true,
+    encodeStage: "encoding",
+    encodeProgress: 42,
+  }
+  await page.route("**/api/v1/me/clip-queue/events", (route) =>
+    route.fulfill({
+      contentType: "text/event-stream",
+      body: `event: snapshot\ndata: ${JSON.stringify([clip])}\n\n`,
+    }),
+  )
+  await page.goto("/")
+  const center = page.getByRole("button", {
+    name: /^Upload center: Processing/,
+  })
+  await expect(center).toContainText("42%")
+  await page
+    .getByRole("navigation", { name: "Primary" })
+    .getByRole("link", { name: "Games" })
+    .click()
+  await center.click()
+  await expect(page.getByText("Final round", { exact: true })).toBeVisible()
+  await expect(page.getByText("Encoding", { exact: true })).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(
+    page.getByRole("button", { name: "Upload", exact: true }),
+  ).toBeEnabled()
+})
+
 test("jump between transcoding sections without scrolling the settings shell", async ({
   page,
 }) => {

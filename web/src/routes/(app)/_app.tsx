@@ -8,7 +8,7 @@ import type { JSX } from "@solidjs/web"
 import { createMemo, lazy, Show } from "solid-js"
 
 import { parseAppSearch } from "@/lib/app-search"
-import { hasNoAccess, hasPermission } from "@/lib/auth-access"
+import { hasNoAccess } from "@/lib/auth-access"
 import { useOpenClipDialog } from "@/lib/clip-navigation"
 import { useRouteSearch } from "@/lib/route-search"
 import { currentSession } from "@/lib/session"
@@ -22,7 +22,7 @@ import {
 import { AppShell } from "@/ui/components/app-shell"
 
 import {
-  AppChrome,
+  HomeHeader,
   AppProviders,
   AppShellExtras,
   ClipViewerSlot,
@@ -43,7 +43,7 @@ const NoAccessScreen = lazy(
 )
 
 /**
- * The `(app)` layout: the shell (sidebar, header, bottom nav, upload flow)
+ * The `(app)` layout: the shell (header and upload flow)
  * around every browsing page, plus the overlays any page can open: the clip
  * viewer (`?clip=`), the settings dialog, and the welcome prompt
  * (`?welcome=true`). Its guard (`browseGate`, in router.tsx) mirrors the
@@ -176,17 +176,13 @@ function AppShellContent(props: { session: boolean; children?: JSX.Element }) {
 
   return (
     <AppShell>
-      <AppChrome
-        uploads={
-          props.session && hasPermission("clips:upload_draft") && !editorOpen()
-        }
-      />
+      <HomeHeader />
       <UploadEditorHost>
         <RouteBoundary variant="panel" inShell>
           {props.children}
         </RouteBoundary>
       </UploadEditorHost>
-      <AppShellExtras session={props.session} />
+      <AppShellExtras session={props.session} editorOpen={editorOpen()} />
     </AppShell>
   )
 }

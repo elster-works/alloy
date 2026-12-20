@@ -18,15 +18,9 @@ function AppShell(props: ComponentProps<"div">) {
         // Desktop gutters match the header's right edge, so the grid, the
         // toolbar, and the header controls end on one line.
         "[--app-content-padding:0.75rem] md:[--app-content-padding:1.5rem] xl:[--app-content-padding:2rem]",
-        // Mobile: single column; navigation lives in a fixed bottom nav.
         "[grid-template-columns:1fr]",
         "[grid-template-rows:var(--header-h)_1fr]",
         "[grid-template-areas:'header''main']",
-        // Desktop (md+): icon-only sidebar rail + main, header spans both.
-        "md:[grid-template-columns:var(--sidebar-rail)_1fr]",
-        "md:[grid-template-rows:var(--header-h)_1fr]",
-        "md:[grid-template-areas:'header_header''sidebar_main']",
-        "[&_[data-slot=app-sidebar]]:[grid-area:sidebar]",
         "[&_[data-slot=app-header]]:[grid-area:header]",
         "[&_[data-slot=app-main]]:[grid-area:main]",
         props.class,
@@ -71,6 +65,7 @@ function skipToMain(event: MouseEvent) {
 
 const scrollRegionClass = cn(
   "overflow-x-hidden overflow-y-auto p-[var(--app-content-padding)]",
+  "md:pb-[var(--app-scroll-bottom,var(--app-content-padding))]",
   // Clear the fixed mobile bottom-nav (hidden on md+) so the last row of
   // content isn't trapped behind it.
   "max-md:pb-[calc(var(--bottomnav-h)+env(safe-area-inset-bottom)+var(--app-content-padding))]",

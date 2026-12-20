@@ -10,7 +10,6 @@ interface NavFlags {
 
 /**
  * Active-section flags for the primary nav, derived from the current path.
- * Shared by the desktop rail and the mobile bar so both highlight in sync.
  */
 export function useNavFlags(): Accessor<NavFlags> {
   const location = useLocation()

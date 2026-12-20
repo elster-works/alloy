@@ -11,8 +11,6 @@ import {
 } from "solid-js"
 
 import { loadClipViewer } from "@/components/clip/load-clip-viewer"
-import { HomeHeader } from "@/components/layout/home-header"
-import { HomeSidebar } from "@/components/layout/home-sidebar"
 import { MobileBottomNav } from "@/components/layout/mobile-bottom-nav"
 import { loadLibraryEditorPage } from "@/components/routes/library/load-library-editor-page"
 import { appSearch } from "@/components/search/app-search"
@@ -20,8 +18,9 @@ import {
   useWebUploadActionContext,
   UploadFlowProvider,
 } from "@/components/upload/upload-flow-controls"
-import { hasAnyPermission } from "@/lib/auth-access"
+import { hasAnyPermission, hasPermission } from "@/lib/auth-access"
 import { getClip } from "@/lib/clip-queries"
+import { useIsMobile } from "@/ui/hooks/use-mobile"
 import { animateWithMotionTokens } from "@/ui/lib/motion"
 
 /**
@@ -37,18 +36,13 @@ export function AppProviders(props: { children: JSX.Element }) {
   return <UploadFlowProvider>{props.children}</UploadFlowProvider>
 }
 
-/**
- * The shell's navigation: `HomeSidebar` and `HomeHeader`
- * (components/layout). `uploads` shows the header's upload button.
- */
-export function AppChrome(props: { uploads: boolean }) {
-  return (
-    <>
-      <HomeSidebar />
-      <HomeHeader uploads={props.uploads} />
-    </>
-  )
-}
+export { HomeHeader } from "@/components/layout/home-header"
+
+const UploadCenter = lazy(() =>
+  import("@/components/upload/upload-center").then((m) => ({
+    default: m.UploadCenter,
+  })),
+)
 
 const UploadFlow = lazy(() =>
   import("@/components/upload/upload-flow").then((m) => ({
@@ -56,12 +50,11 @@ const UploadFlow = lazy(() =>
   })),
 )
 
-/**
- * The shell's floating parts after the page: `UploadFlow`
- * (components/upload/upload-flow) and `MobileBottomNav`
- * (components/layout/mobile-bottom-nav, which takes `session`).
- */
-export function AppShellExtras(props: { session: boolean }) {
+export function AppShellExtras(props: {
+  session: boolean
+  editorOpen: boolean
+}) {
+  const isMobile = useIsMobile()
   return (
     <>
       {/* The upload queue reads the clip queue, which needs one of these. */}
@@ -74,6 +67,17 @@ export function AppShellExtras(props: { session: boolean }) {
         <Loading fallback={null}>
           <UploadFlow />
         </Loading>
+        <Show
+          when={
+            !isMobile() &&
+            !props.editorOpen &&
+            hasPermission("clips:upload_draft")
+          }
+        >
+          <Loading fallback={null}>
+            <UploadCenter />
+          </Loading>
+        </Show>
       </Show>
       <MobileBottomNav session={props.session} />
     </>

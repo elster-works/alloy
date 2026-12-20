@@ -20,7 +20,7 @@ const GlobalUploadControl = lazy(() =>
 )
 
 /**
- * Mobile primary navigation. Hidden on md+, where the sidebar rail takes over.
+ * Mobile primary navigation. Hidden on md+, where the header takes over.
  * Account access lives in the header. This icon-only bar stays focused on
  * navigation.
  */

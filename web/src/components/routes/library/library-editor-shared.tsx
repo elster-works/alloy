@@ -47,7 +47,7 @@ function leavesPath(event: BeforeLeaveEventArgs): boolean {
 
 /**
  * Asks before an editor with unsaved edits is left: the prev/next arrows,
- * sidebar links and the browser's back button all go through the router, so
+ * header links and the browser's back button all go through the router, so
  * one leave handler covers them. Closing or reloading the window gets the
  * browser's own prompt.
  */

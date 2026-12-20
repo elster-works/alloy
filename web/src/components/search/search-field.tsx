@@ -56,9 +56,7 @@ export function SearchField(props: {
       data-expanded={expanded() ? "true" : undefined}
       class={cn(
         "relative w-full min-w-0 justify-self-stretch",
-        // Centred on the window between two equal tracks. Equal margins keep
-        // it off the neighbours without moving its centre.
-        "md:col-start-2 md:mx-3 md:w-auto",
+        "md:col-start-3 md:max-w-[32rem] md:justify-self-end",
         "max-sm:data-[expanded=true]:z-30",
       )}
     >
