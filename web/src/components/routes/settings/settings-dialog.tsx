@@ -464,8 +464,7 @@ function SettingsSectionView(props: {
 
   return (
     <SettingsSectionsProvider>
-      {/* Sign-out and the build line sit under the scrolling menu, so a long
-          menu can't push them out of view. */}
+      {/* Keep the build version visible below the scrolling menu. */}
       <div class="border-border bg-surface hidden min-h-0 w-60 shrink-0 flex-col border-r md:flex lg:w-72">
         {/* As tall as the section header, so the search field and the
             section title share a line. */}
@@ -541,15 +540,7 @@ function SettingsSectionView(props: {
             <EmptySearch />
           </Show>
         </ScrollArea>
-        <div class="flex shrink-0 flex-col gap-3 px-3 pt-2 pb-4">
-          <SettingsSignOutButton
-            class={cn(
-              navButtonClass,
-              "text-danger hover:bg-danger-soft hover:text-danger disabled:opacity-60",
-            )}
-          />
-          <SettingsBuildInfo class="text-foreground-faint px-3" />
-        </div>
+        <SettingsBuildInfo class="text-foreground-faint shrink-0 px-6 pt-2 pb-4" />
       </div>
 
       {/* On a phone a section replaces the menu, so it pushes in over it. */}

@@ -52,6 +52,20 @@ test("keep primary navigation in the desktop header and phone bottom bar", async
   ).toBeVisible()
 })
 
+test("open profile and settings from the desktop account menu", async ({
+  page,
+}) => {
+  await page.goto("/")
+  const account = page.getByRole("button", { name: /Open account menu/ })
+  await account.click()
+  await page.getByRole("menuitem", { name: "Profile" }).click()
+  await expect(page).toHaveURL(/\/u\/alice(\/all)?$/)
+  await account.press("Enter")
+  await page.getByRole("menuitem", { name: "Settings" }).press("Enter")
+  await expect(page.getByRole("dialog")).toBeVisible()
+  await expect(page.getByRole("menu")).toHaveCount(0)
+})
+
 test("follow encoding progress while browsing and keep Upload available", async ({
   page,
 }) => {
@@ -783,11 +797,8 @@ test("a session refresh arriving after sign-out cannot restore the account", asy
     document.dispatchEvent(new Event("visibilitychange")),
   )
   await started
-  await page.getByRole("button", { name: "Settings", exact: true }).click()
-  await page
-    .getByRole("dialog")
-    .getByRole("button", { name: "Sign out", exact: true })
-    .click()
+  await page.getByRole("button", { name: /Open account menu/ }).click()
+  await page.getByRole("menuitem", { name: "Sign out" }).click()
   await expect(page).toHaveURL(/\/login$/)
   const refreshed = page.waitForResponse(
     (response) =>
@@ -796,7 +807,9 @@ test("a session refresh arriving after sign-out cannot restore the account", asy
   )
   release()
   await (await refreshed).finished()
-  await expect(page.getByRole("link", { name: /alice/ })).toHaveCount(0)
+  await expect(
+    page.getByRole("button", { name: /Open account menu/ }),
+  ).toHaveCount(0)
   await expect(page).toHaveURL(/\/login$/)
 })
 

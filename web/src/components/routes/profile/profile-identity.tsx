@@ -17,8 +17,7 @@ type ProfileIdentityProps = {
 
 export function ProfileIdentity(props: ProfileIdentityProps) {
   const avatar = createMemo(() => userAvatar(props.profile.user))
-  // Your own profile carries no button: Settings is one click away in the
-  // header.
+  // Account settings are available from the avatar menu.
   const actionViewer = createMemo(() => {
     const viewer = props.viewer
     if (!viewer || viewer.isSelf || !viewer.isBlocked || viewer.isBlockedBy) {
