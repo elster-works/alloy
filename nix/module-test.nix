@@ -335,7 +335,7 @@ let
   # <repository>/resolve/main. The bundle is the three-class one the
   # classifier's tests use.
   mlPackage = self.packages.${system}.funkbild.machine-learning;
-  mlDefaultModel = "zekurio/alloy-game-classifier-v1";
+  mlDefaultModel = "elster-works/funkbild-game-classifier-v1";
   mlBundle = "${mlHub}/${mlDefaultModel}/resolve/main";
   mlHub =
     pkgs.runCommand "funkbild-ml-test-hub"

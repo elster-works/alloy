@@ -17,9 +17,9 @@ VALID_NAMES = {
     "  alloy-game-v1\n": "alloy-game-v1",
     "A.b_c-d": "A.b_c-d",
     "x" * 128: "x" * 128,
-    "zekurio/alloy-game-classifier-v1": "_hf/zekurio/alloy-game-classifier-v1",
-    "zekurio/alloy-game-classifier-v1@main": "_hf/zekurio/alloy-game-classifier-v1@main",
-    "zekurio/alloy-game-classifier-v1@v1.0": "_hf/zekurio/alloy-game-classifier-v1@v1.0",
+    "elster-works/funkbild-game-classifier-v1": "_hf/elster-works/funkbild-game-classifier-v1",
+    "elster-works/funkbild-game-classifier-v1@main": "_hf/elster-works/funkbild-game-classifier-v1@main",
+    "elster-works/funkbild-game-classifier-v1@v1.0": "_hf/elster-works/funkbild-game-classifier-v1@v1.0",
     "a/b@0123456789abcdef0123456789abcdef01234567": (
         "_hf/a/b@0123456789abcdef0123456789abcdef01234567"
     ),

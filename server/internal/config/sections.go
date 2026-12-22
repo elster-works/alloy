@@ -354,7 +354,7 @@ func builtinValues() Values {
 		Limits: Limits{UploadTTLSec: 900},
 		GameIdentification: GameIdentification{
 			Enabled: true,
-			Model:   "zekurio/alloy-game-classifier-v1",
+			Model:   "elster-works/funkbild-game-classifier-v1",
 		},
 	}
 }

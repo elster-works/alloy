@@ -146,12 +146,12 @@ func TestGameIdentificationFollowsSettings(t *testing.T) {
 	// No variables: on by default, but there is no classifier.
 	plain := start(nil)
 	expectDisabled(plain, "without FUNKBILD_ML_URL")
-	if got := state(plain); got != "unconfigured zekurio/alloy-game-classifier-v1" {
+	if got := state(plain); got != "unconfigured elster-works/funkbild-game-classifier-v1" {
 		t.Fatalf("status without FUNKBILD_ML_URL = %q", got)
 	}
 	// An admin points the running server at a classifier.
 	save(plain, map[string]any{"url": classifier.URL + "/"})
-	expectIdentified(plain, "after saving a url", "zekurio/alloy-game-classifier-v1")
+	expectIdentified(plain, "after saving a url", "elster-works/funkbild-game-classifier-v1")
 	save(plain, map[string]any{"model": "owner/name@main"})
 	expectIdentified(plain, "after saving a model", "owner/name@main")
 	if got, request := state(plain), lastRequest(); got != "ready owner/name@main" || request != `/models/prepare {"modelName":"owner/name@main"}` {

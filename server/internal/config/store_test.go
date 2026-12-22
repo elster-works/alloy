@@ -322,7 +322,7 @@ func TestGameIdentificationLayers(t *testing.T) {
 
 	// Built in: on, but without a classifier, and the published model.
 	s := f.load(nil)
-	builtin := GameIdentification{Enabled: true, Model: "zekurio/alloy-game-classifier-v1"}
+	builtin := GameIdentification{Enabled: true, Model: "elster-works/funkbild-game-classifier-v1"}
 	if got := s.GameIdentification(); !reflect.DeepEqual(got, builtin) || got.Active() {
 		t.Fatalf("built-in = %+v, active %v", got, got.Active())
 	}
@@ -394,7 +394,7 @@ func TestGameIdentificationLayers(t *testing.T) {
 func TestGameIdentificationIgnoresInvalidSavedValues(t *testing.T) {
 	f := newFixture(t)
 	vars := map[string]string{"FUNKBILD_ML_URL": "http://ml.internal:3003"}
-	fromEnv := GameIdentification{Enabled: true, URL: new("http://ml.internal:3003"), Model: "zekurio/alloy-game-classifier-v1"}
+	fromEnv := GameIdentification{Enabled: true, URL: new("http://ml.internal:3003"), Model: "elster-works/funkbild-game-classifier-v1"}
 
 	// A value the rules refuse, a value of the wrong type, and a row that is
 	// valid once normalized.
@@ -854,7 +854,7 @@ func TestAdminConfigJSON(t *testing.T) {
 		t.Errorf("limits = %v", got["limits"])
 	}
 	// No classifier is a null url, not a missing one.
-	identification := map[string]any{"enabled": true, "url": nil, "model": "zekurio/alloy-game-classifier-v1"}
+	identification := map[string]any{"enabled": true, "url": nil, "model": "elster-works/funkbild-game-classifier-v1"}
 	if !reflect.DeepEqual(got["gameIdentification"], identification) || !reflect.DeepEqual(defaults["gameIdentification"], identification) {
 		t.Errorf("gameIdentification = %v, defaults = %v", got["gameIdentification"], defaults["gameIdentification"])
 	}

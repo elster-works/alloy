@@ -23,7 +23,7 @@ import (
 const (
 	identificationConfigPath = "/api/v1/admin/config/game-identification"
 	identificationStatusPath = "/api/v1/admin/game-identification/status"
-	defaultModel             = "zekurio/alloy-game-classifier-v1"
+	defaultModel             = "elster-works/funkbild-game-classifier-v1"
 )
 
 // fakeClassifier stands in for funkbild-ml: it answers with a scripted status

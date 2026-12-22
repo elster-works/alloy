@@ -97,15 +97,15 @@ them. Each worker loads its own copy of a model. After five idle minutes
 `MACHINE_LEARNING_MODEL_TTL` evicts the model. Set it to zero to keep models
 warm. Use `MACHINE_LEARNING_PRELOAD_MODEL` to load a model at startup.
 
-| Option under `machineLearning` | Default                                         |                                                                                              |
-| ------------------------------ | ----------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `enable`                       | `false`                                         | Run the local unit.                                                                          |
-| `package`                      | `package.machine-learning`                      |                                                                                              |
-| `host`, `port`                 | `127.0.0.1`, `3003`                             | Listen address. A second instance needs its own port.                                        |
-| `model`                        | `null`                                          | `FUNKBILD_ML_MODEL`. `null` leaves the server's default, `zekurio/alloy-game-classifier-v1`. |
-| `offline`                      | `false`                                         | Forbid downloads; see [Offline](#offline).                                                   |
-| `environment`                  | `{ }`                                           | Extra variables for the unit, such as `MACHINE_LEARNING_MODEL_TTL` or `HF_ENDPOINT`.         |
-| `url`                          | the local unit's URL when `enable`, else `null` | `FUNKBILD_ML_URL`. Set it alone to use a classifier that runs elsewhere.                     |
+| Option under `machineLearning` | Default                                         |                                                                                                      |
+| ------------------------------ | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `enable`                       | `false`                                         | Run the local unit.                                                                                  |
+| `package`                      | `package.machine-learning`                      |                                                                                                      |
+| `host`, `port`                 | `127.0.0.1`, `3003`                             | Listen address. A second instance needs its own port.                                                |
+| `model`                        | `null`                                          | `FUNKBILD_ML_MODEL`. `null` leaves the server's default, `elster-works/funkbild-game-classifier-v1`. |
+| `offline`                      | `false`                                         | Forbid downloads; see [Offline](#offline).                                                           |
+| `environment`                  | `{ }`                                           | Extra variables for the unit, such as `MACHINE_LEARNING_MODEL_TTL` or `HF_ENDPOINT`.                 |
+| `url`                          | the local unit's URL when `enable`, else `null` | `FUNKBILD_ML_URL`. Set it alone to use a classifier that runs elsewhere.                             |
 
 `url` and `model` are defaults. An admin can change the classifier URL and
 the model under **Settings → Administration**, and a saved value wins until
