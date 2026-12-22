@@ -33,6 +33,8 @@ test("a tier's bitrate is the only setting for the size of its renditions", asyn
     expect(
       body.tiers.map((tier: { maxrateKbps: number }) => tier.maxrateKbps),
     ).toContain(Number(value))
-    await expect(save).toBeHidden()
+    // A value typed before the answer arrives is replaced by the saved ones.
+    // The message stays in the page after it fades out.
+    await expect(page.getByText("Changes saved.")).toBeAttached()
   }
 })
