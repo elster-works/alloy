@@ -30,6 +30,8 @@ function GameHeroBanner(props: { game: GameListItem }) {
     props.game.heroUrl && !failedUrls().includes(props.game.heroUrl)
       ? props.game.heroUrl
       : null
+  const hasArt = () =>
+    !!(headerUrl() ?? props.game.heroBlurHash ?? props.game.gridBlurHash)
   const logoUrl = () =>
     props.game.logoUrl && !failedUrls().includes(props.game.logoUrl)
       ? props.game.logoUrl
@@ -52,6 +54,7 @@ function GameHeroBanner(props: { game: GameListItem }) {
       <MediaPlaceholder
         seed={props.game.slug ?? props.game.id}
         blurHash={props.game.heroBlurHash ?? props.game.gridBlurHash}
+        shape="banner"
       />
       <Show when={headerUrl()}>
         {(url) => (
@@ -67,22 +70,29 @@ function GameHeroBanner(props: { game: GameListItem }) {
       </Show>
       <div
         aria-hidden="true"
-        // Dark themes fade the hero into the page itself so no seam shows
-        // above the toolbar; light ones keep a dark scrim under white text.
-        class="dark:from-background dark:via-background/60 absolute inset-x-0 bottom-0 h-2/3 bg-gradient-to-t from-black/90 via-black/50 to-transparent"
+        // The banner fades into the page so no seam shows above the toolbar;
+        // over art, light themes keep a dark scrim under the white text.
+        class={cn(
+          "absolute inset-x-0 bottom-0 h-2/3 bg-gradient-to-t to-transparent",
+          hasArt()
+            ? "dark:from-background dark:via-background/60 from-black/90 via-black/50"
+            : "from-background via-background/60",
+        )}
       />
-      {/* Shades the corner behind the logo and stats, so they hold up over
-          bright key art. */}
-      <div
-        aria-hidden="true"
-        class="absolute inset-y-0 left-0 w-2/3 bg-gradient-to-r from-black/60 via-black/25 to-transparent"
-      />
-      {/* A matching edge on the right, so key art with dark bands reads as
-          framed rather than letterboxed. */}
-      <div
-        aria-hidden="true"
-        class="absolute inset-y-0 right-0 w-1/4 bg-gradient-to-l from-black/45 to-transparent"
-      />
+      <Show when={hasArt()}>
+        {/* Shades the corner behind the logo and stats, so they hold up over
+            bright key art. */}
+        <div
+          aria-hidden="true"
+          class="absolute inset-y-0 left-0 w-2/3 bg-gradient-to-r from-black/60 via-black/25 to-transparent"
+        />
+        {/* A matching edge on the right, so key art with dark bands reads as
+            framed rather than letterboxed. */}
+        <div
+          aria-hidden="true"
+          class="absolute inset-y-0 right-0 w-1/4 bg-gradient-to-l from-black/45 to-transparent"
+        />
+      </Show>
 
       <div class="absolute inset-x-0 bottom-0 flex items-end gap-3 px-[var(--app-content-padding)] pb-7 sm:gap-4">
         <div class="flex min-w-0 flex-1 flex-col gap-3">
@@ -92,8 +102,10 @@ function GameHeroBanner(props: { game: GameListItem }) {
               fallback={
                 <h1
                   class={cn(
-                    "font-display min-w-0 truncate text-2xl text-white",
-                    "drop-shadow-[0_2px_12px_oklch(0_0_0_/_0.65)] max-sm:text-xl sm:text-3xl",
+                    "font-display min-w-0 truncate text-2xl max-sm:text-xl sm:text-3xl",
+                    hasArt()
+                      ? "text-white drop-shadow-[0_2px_12px_oklch(0_0_0_/_0.65)]"
+                      : "text-foreground",
                   )}
                 >
                   {name()}
@@ -111,7 +123,14 @@ function GameHeroBanner(props: { game: GameListItem }) {
             </Show>
           </div>
 
-          <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-[15px] font-medium text-white/80 drop-shadow-[0_1px_6px_oklch(0_0_0_/_0.6)]">
+          <div
+            class={cn(
+              "flex flex-wrap items-center gap-x-2 gap-y-1 text-[15px] font-medium",
+              hasArt()
+                ? "text-white/80 drop-shadow-[0_1px_6px_oklch(0_0_0_/_0.6)]"
+                : "text-foreground-muted",
+            )}
+          >
             {/* The logo art shows the name as artwork; the heading carries it
                 for assistive tech, so the page title never depends on an
                 image and the name isn't printed twice. */}
@@ -149,5 +168,5 @@ function HeroStat(props: { value: number; label: string }) {
 }
 
 function HeroDot() {
-  return <span class="text-white/45">{"·"}</span>
+  return <span class="opacity-55">{"·"}</span>
 }

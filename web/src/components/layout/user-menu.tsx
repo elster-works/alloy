@@ -7,7 +7,7 @@ import { useSignOut } from "@/lib/auth-flow"
 import { currentUser } from "@/lib/session"
 import { useOpenSettings } from "@/lib/use-open-settings"
 import { userChipData } from "@/lib/user-display"
-import { TintedAvatar } from "@/ui/components/avatar"
+import { PersonAvatar } from "@/ui/components/avatar"
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -76,7 +76,7 @@ export function UserMenu() {
                   aria-label={triggerLabel()}
                   class="group focus-visible:ring-ring focus-visible:ring-offset-background flex items-center gap-1.5 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-offset-2"
                 >
-                  <TintedAvatar avatar={labels().chip.avatar} size="nav" />
+                  <PersonAvatar avatar={labels().chip.avatar} size="nav" />
                   <ChevronDownIcon class="text-foreground-muted group-hover:text-foreground size-4 group-data-open:rotate-180" />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" sideOffset={10} class="w-56">
@@ -128,7 +128,7 @@ export function UserMenu() {
                   "focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
                 )}
                 triggerContent={
-                  <TintedAvatar
+                  <PersonAvatar
                     avatar={labels().chip.avatar}
                     size="nav"
                     class="shrink-0"

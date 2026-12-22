@@ -4,7 +4,7 @@ import { omit, Show } from "solid-js"
 import { tp } from "@/i18n"
 import { CLIP_GRID_THUMBNAIL_SIZES } from "@/lib/clip-urls"
 import type { UserChipData } from "@/lib/user-display"
-import { TintedAvatar } from "@/ui/components/avatar"
+import { PersonAvatar } from "@/ui/components/avatar"
 import { ClipCardThumb } from "@/ui/components/clip-card-thumb"
 import { GameIcon } from "@/ui/components/game-icon"
 import { isPlainPrimaryClick } from "@/ui/lib/link-click"
@@ -346,7 +346,7 @@ function ClipCardAuthor(props: {
   href: string | null | undefined
 }) {
   const avatar = () => (
-    <TintedAvatar
+    <PersonAvatar
       aria-hidden="true"
       size="sm"
       class="flex size-5 shrink-0"

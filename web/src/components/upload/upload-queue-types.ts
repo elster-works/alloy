@@ -15,8 +15,8 @@ export interface QueueItem {
   progress: number | null
   label: string
   detail?: string
-  /** Hue 0-360, retained for thumbnail placeholders where needed. */
-  hue: number
+  /** Picks the placeholder's waves while there is no thumbnail. */
+  seed: string
   thumbUrl?: string | null
   /** Resized copies of a server `thumbUrl`, for a responsive `<img>`. */
   thumbSrcSet?: string | null

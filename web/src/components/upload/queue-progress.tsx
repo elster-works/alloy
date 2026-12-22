@@ -190,7 +190,7 @@ function QueueThumb(props: { item: QueueItem }) {
       )}
     >
       <MediaPlaceholder
-        seed={props.item.hue}
+        seed={props.item.seed}
         blurHash={props.item.thumbBlurHash}
       />
       <Show when={props.item.thumbUrl}>

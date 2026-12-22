@@ -72,8 +72,7 @@ export function UserCard(props: {
           fallback={
             <div
               aria-hidden="true"
-              class="grid size-full place-items-center"
-              style={{ background: avatar().bg, color: avatar().fg }}
+              class="text-foreground grid size-full place-items-center bg-neutral-200"
             >
               <UserIcon class="size-1/2" />
             </div>

@@ -21,7 +21,7 @@ import { searchHref } from "@/lib/route-search"
 import { currentUser } from "@/lib/session"
 import { userChipData } from "@/lib/user-display"
 import { AppMain } from "@/ui/components/app-shell"
-import { TintedAvatar } from "@/ui/components/avatar"
+import { PersonAvatar } from "@/ui/components/avatar"
 import { PageToolbar } from "@/ui/components/page-toolbar"
 
 import { GameHeader } from "./game-header"
@@ -133,9 +133,7 @@ function GameCreatorChips(props: {
       return {
         key: row.id,
         label: chip.name,
-        renderIcon: () => (
-          <TintedAvatar size="sm" avatar={chip.avatar} fallbackOnly />
-        ),
+        renderIcon: () => <PersonAvatar size="sm" avatar={chip.avatar} />,
       }
     }),
   ])

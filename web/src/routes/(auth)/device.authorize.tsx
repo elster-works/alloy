@@ -26,7 +26,7 @@ import { publicConfig } from "@/lib/public-config"
 import { useRouteSearch } from "@/lib/route-search"
 import { currentUser } from "@/lib/session"
 import { userAvatar } from "@/lib/user-display"
-import { TintedAvatar } from "@/ui/components/avatar"
+import { PersonAvatar } from "@/ui/components/avatar"
 import { Button } from "@/ui/components/button"
 import { Switch } from "@/ui/components/switch"
 import { buttonVariants } from "@/ui/lib/button-variants"
@@ -186,7 +186,7 @@ export default function DeviceAuthorizePage() {
                         manyPermissions() && "md:max-w-[16rem] md:shrink-0",
                       )}
                     >
-                      <TintedAvatar
+                      <PersonAvatar
                         avatar={userAvatar(user())}
                         size="nav"
                         aria-hidden="true"

@@ -1,7 +1,6 @@
 import type { QueueClip } from "@/api/schema.gen"
 import { t } from "@/i18n"
 import { clipThumbnailUrl, clipThumbnailSrcSet } from "@/lib/clip-urls"
-import { stableHue } from "@/lib/contracts"
 
 import { encodeProgress } from "./queue-progress"
 import type { ActiveUpload } from "./upload-queue-store"
@@ -49,7 +48,7 @@ export function localToQueueItem(entry: ActiveUpload): QueueItem {
   return {
     id: entry.clipId,
     title,
-    hue: stableHue(title),
+    seed: title,
     phase: "upload",
     ...localProgress(entry),
   }
@@ -79,7 +78,7 @@ export function serverToQueueItem(row: QueueClip): QueueItem {
     phase:
       row.status === "processing" || row.encodeActive ? "processing" : "upload",
     ...serverProgress(row),
-    hue: stableHue(row.gameId ?? row.id),
+    seed: row.gameId ?? row.id,
     thumbUrl: row.hasThumb ? clipThumbnailUrl(row.id, row.thumbVersion) : null,
     thumbSrcSet: row.hasThumb
       ? clipThumbnailSrcSet(row.id, row.thumbVersion)

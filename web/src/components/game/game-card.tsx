@@ -38,6 +38,8 @@ function GameCardBody(props: { game: GameCardData; name: string }) {
   // Scoped to the URL, so a card reused for another game retries its logo.
   const [failedLogoUrl, setFailedLogoUrl] = createSignal<string | null>(null)
   const heroSrc = () => (hero.status() === "error" ? null : props.game.heroUrl)
+  const hasArt = () =>
+    !!(heroSrc() ?? props.game.heroBlurHash ?? props.game.gridBlurHash)
   const logoSrc = () =>
     props.game.logoUrl && failedLogoUrl() !== props.game.logoUrl
       ? props.game.logoUrl
@@ -70,7 +72,13 @@ function GameCardBody(props: { game: GameCardData; name: string }) {
       </Show>
       <div
         aria-hidden="true"
-        class="absolute inset-0 bg-gradient-to-t from-black/70 via-black/25 to-black/15"
+        // Without art, only the middle clears up, so the name stands on it.
+        class={cn(
+          "absolute inset-0",
+          hasArt()
+            ? "bg-gradient-to-t from-black/70 via-black/25 to-black/15"
+            : "bg-[radial-gradient(closest-side,var(--surface)_25%,transparent)]",
+        )}
       />
       <div class="absolute inset-0 flex items-center justify-center p-4">
         <Show
@@ -78,8 +86,10 @@ function GameCardBody(props: { game: GameCardData; name: string }) {
           fallback={
             <span
               class={cn(
-                "px-2 text-center text-lg font-semibold tracking-[-0.02em] text-white",
-                "line-clamp-2 drop-shadow-[0_2px_12px_oklch(0_0_0_/_0.65)] sm:text-xl",
+                "line-clamp-2 px-2 text-center text-lg font-semibold tracking-[-0.02em] sm:text-xl",
+                hasArt()
+                  ? "text-white drop-shadow-[0_2px_12px_oklch(0_0_0_/_0.65)]"
+                  : "text-foreground",
               )}
             >
               {props.name}

@@ -18,7 +18,7 @@ import { refreshAfterWrite } from "@/lib/refresh-after-write"
 import { setCurrentUser } from "@/lib/session"
 import { useActionFeedback } from "@/lib/use-action-feedback"
 import { displayName, userAvatar, UserBanner } from "@/lib/user-display"
-import { TintedAvatar } from "@/ui/components/avatar"
+import { PersonAvatar } from "@/ui/components/avatar"
 import { Callout } from "@/ui/components/callout"
 import { FeedbackButton } from "@/ui/components/feedback-button"
 import { CameraIcon, CircleAlertIcon, ImageIcon, LinkIcon } from "@/ui/icons"
@@ -208,7 +208,7 @@ export function ProfileCard(props: ProfileCardProps) {
                     </span>
                   }
                 >
-                  <TintedAvatar
+                  <PersonAvatar
                     avatar={avatar()}
                     alt=""
                     size="2xl"

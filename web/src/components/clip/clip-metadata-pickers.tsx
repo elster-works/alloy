@@ -19,7 +19,7 @@ import { useDebouncedValue } from "@/lib/use-debounced-value"
 import { useSearchResults } from "@/lib/use-search-results"
 import { userAvatar } from "@/lib/user-display"
 import { searchUsers } from "@/lib/user-queries"
-import { TintedAvatar } from "@/ui/components/avatar"
+import { PersonAvatar } from "@/ui/components/avatar"
 import { Chip } from "@/ui/components/chip"
 import { useEventListener } from "@/ui/hooks/use-event-listener"
 import {
@@ -329,12 +329,11 @@ function InlinePicker<Option>(props: {
 
 function UserAvatar(props: { user: UserSummary; class?: string }) {
   return (
-    <TintedAvatar
+    <PersonAvatar
       size="sm"
       class={props.class}
       avatar={userAvatar(props.user)}
       alt={props.user.username}
-      fallbackOnly
     />
   )
 }

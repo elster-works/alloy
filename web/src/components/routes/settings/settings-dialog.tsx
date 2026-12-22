@@ -34,7 +34,7 @@ import { useSignOut } from "@/lib/auth-flow"
 import { errorMessage } from "@/lib/error-message"
 import { currentUser } from "@/lib/session"
 import { userChipData } from "@/lib/user-display"
-import { TintedAvatar } from "@/ui/components/avatar"
+import { PersonAvatar } from "@/ui/components/avatar"
 import { Callout } from "@/ui/components/callout"
 import {
   Dialog,
@@ -366,7 +366,7 @@ function SettingsProfile(props: { hint: string | null }) {
 
   return (
     <>
-      <TintedAvatar
+      <PersonAvatar
         size="lg"
         class="!size-10 shrink-0"
         avatar={chip().avatar}
