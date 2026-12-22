@@ -80,8 +80,7 @@ type Service struct {
 	assetLocks keyedMutex
 }
 
-// New builds the catalogue. Nothing runs until Start or a read that finds a
-// stale row.
+// New builds the catalogue. Nothing runs until a read finds a stale row.
 func New(opts Options) *Service {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
@@ -105,30 +104,6 @@ func New(opts Options) *Service {
 		s.wakeDeletions = opts.Storage.Deletions.Wake
 	}
 	return s
-}
-
-// Start computes the missing name keys in the background. Lookups are correct
-// before it finishes, only slower.
-func (s *Service) Start() {
-	s.refreshMu.Lock()
-	defer s.refreshMu.Unlock()
-	if s.background.Err() != nil {
-		return
-	}
-	s.refreshWG.Go(func() {
-		for {
-			err := s.fillNameKeys(s.background)
-			if err == nil || s.background.Err() != nil {
-				return
-			}
-			s.log.Error("could not store missing game name keys; retrying", "err", err)
-			select {
-			case <-s.background.Done():
-				return
-			case <-time.After(time.Minute):
-			}
-		}
-	})
 }
 
 // Close stops starting refreshes, cancels the running ones and waits for

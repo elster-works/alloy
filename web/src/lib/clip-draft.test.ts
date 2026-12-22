@@ -1,10 +1,7 @@
 import assert from "node:assert/strict"
-import { join } from "node:path"
 import { after, before, describe, it } from "node:test"
 
-import solidPlugin from "@solidjs/vite-plugin"
 import type * as SolidModule from "solid-js"
-import { createServer, type ViteDevServer } from "vite"
 
 import type * as DraftModule from "@/components/clip-editor/use-clip-metadata-draft"
 import type * as ScreenshotEditModule from "@/components/media/screenshot-edit"
@@ -12,9 +9,9 @@ import type { ClipMetadata } from "@/lib/clip-fields"
 import type * as ContractsModule from "@/lib/contracts"
 import type * as TextLengthModule from "@/lib/text-length"
 
-const srcDir = join(import.meta.dirname, "..")
+import { createTestVite, type TestVite } from "./test-vite.ts"
 
-let server: ViteDevServer
+let vite: TestVite
 let solid: typeof SolidModule
 let draftMod: typeof DraftModule
 let screenshots: typeof ScreenshotEditModule
@@ -22,39 +19,19 @@ let contracts: typeof ContractsModule
 let text: typeof TextLengthModule
 
 before(async () => {
-  server = await createServer({
-    root: join(srcDir, ".."),
-    configFile: false,
-    logLevel: "silent",
-    optimizeDeps: { noDiscovery: true },
-    plugins: [solidPlugin()],
-    resolve: { alias: { "@": srcDir }, conditions: ["browser"] },
-    ssr: {
-      noExternal: ["solid-js", "@solidjs/router", "@solidjs/web"],
-      resolve: { conditions: ["browser"] },
-    },
-    server: { middlewareMode: true, ws: false },
-  })
-  const load = (file: string) => server.ssrLoadModule(join(srcDir, file))
-  // SAFETY: ssrLoadModule returns the evaluated module namespace for this exact module.
-  solid = (await server.ssrLoadModule("solid-js")) as typeof SolidModule
-  // SAFETY: as above, for this exact file.
-  draftMod = (await load(
-    "components/clip-editor/use-clip-metadata-draft.ts",
-  )) as typeof DraftModule
-  // SAFETY: as above, for this exact file.
-  screenshots = (await load(
-    "components/media/screenshot-edit.ts",
-  )) as typeof ScreenshotEditModule
-  // SAFETY: as above, for this exact file.
-  contracts = (await load("lib/contracts.ts")) as typeof ContractsModule
-  // SAFETY: as above, for this exact file.
-  text = (await load("lib/text-length.ts")) as typeof TextLengthModule
+  vite = await createTestVite({ solidPlugin: true })
+  solid = await vite.load<typeof SolidModule>("solid-js")
+  draftMod = await vite.load<typeof DraftModule>(
+    "@/components/clip-editor/use-clip-metadata-draft.ts",
+  )
+  screenshots = await vite.load<typeof ScreenshotEditModule>(
+    "@/components/media/screenshot-edit.ts",
+  )
+  contracts = await vite.load<typeof ContractsModule>("@/lib/contracts.ts")
+  text = await vite.load<typeof TextLengthModule>("@/lib/text-length.ts")
 })
 
-after(async () => {
-  await server.close()
-})
+after(() => vite.close())
 
 const saved: ClipMetadata = {
   title: "Opening round",

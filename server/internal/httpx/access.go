@@ -16,20 +16,19 @@ type Access struct {
 	Required bool
 	// Permissions is what the session must hold: one permission of each group.
 	Permissions [][]string
-	// BrowsePermissions has the same form and applies only while the instance
-	// requires sign-in to browse. It is empty when the operation is not
-	// browse-gated.
-	BrowsePermissions [][]string
+	// BrowseGated is true when the public operation requires an active session
+	// holding clips:read while the instance requires sign-in to browse.
+	BrowseGated bool
 }
 
 // and combines the rules of two middlewares that a request must both pass.
 func (a Access) and(b Access) Access {
 	return Access{
-		Cookie:            a.Cookie && b.Cookie,
-		Bearer:            a.Bearer && b.Bearer,
-		Required:          a.Required || b.Required,
-		Permissions:       slices.Concat(a.Permissions, b.Permissions),
-		BrowsePermissions: slices.Concat(a.BrowsePermissions, b.BrowsePermissions),
+		Cookie:      a.Cookie && b.Cookie,
+		Bearer:      a.Bearer && b.Bearer,
+		Required:    a.Required || b.Required,
+		Permissions: slices.Concat(a.Permissions, b.Permissions),
+		BrowseGated: a.BrowseGated || b.BrowseGated,
 	}
 }
 

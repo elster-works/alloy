@@ -56,33 +56,10 @@ call (`machine-learning`), and `.#mlDockerImage` is its container image.
   `.env` from `.env.example` with generated local secrets. The second runs
   the repo-local Postgres from `data/postgres` on a Unix socket under
   `$XDG_RUNTIME_DIR`; the shell exposes it as `funkbild-postgres start|stop`.
-  New clusters are UTF-8; see
-  [Development database encoding](#development-database-encoding) for older
-  ones.
 
 The top-level `pnpmConfigHook` uses the pnpm executable in `nativeBuildInputs`.
 `fetchPnpmDeps` receives that same pinned package explicitly. Neither should
 select nixpkgs' default pnpm independently.
-
-## Development database encoding
-
-Deployments store text as UTF-8. Dev clusters created before the script asked
-for it are `SQL_ASCII`, where SQL counts and compares bytes instead of
-characters. The Go tests create UTF-8 databases on either kind, but `pnpm dev`
-uses the cluster's own encoding. Inside the dev shell,
-`psql -Atc 'show server_encoding'` prints it. To replace an old cluster and
-keep its data, stop `pnpm dev` and run this from the repository root:
-
-```sh
-pg_dump -Fc -f data/funkbild-dev.dump
-funkbild-postgres stop
-mv data/postgres data/postgres-old
-funkbild-postgres start
-pg_restore --no-owner -d funkbild data/funkbild-dev.dump
-```
-
-Leave out the first and last command to start with an empty database. Delete
-`data/postgres-old` once the new cluster works.
 
 ## Database port
 
@@ -101,10 +78,9 @@ otherwise.
 
 `storage.fs.clipsPath`, `thumbnailsPath` and `assetsPath` may be anywhere.
 Before each start, the unit creates those outside `stateDir` that are missing,
-with mode `0750` for the service user, and creates missing parents as root. An
-existing directory gets that owner and mode at boot and on a switch. Its
-contents are never changed, so files placed there earlier must be readable for
-the service user.
+with mode `0750` for the service user, and creates missing parents as root.
+Existing directories and their contents are left alone, so pre-existing
+directories must be writable by the service user.
 
 Declare the file system a path is on in `fileSystems`. The unit then waits for
 the mount and does not start without it, instead of storing files in the empty

@@ -3,8 +3,7 @@ name: nix
 # Runs only when packaging-relevant inputs change. `nix/server-package.nix`
 # builds the server from `server/**` and `api/**`, `nix/web-package.nix` the
 # web app from `web/**` and the root `public/` directory, and
-# `nix/ml-package.nix` the classifier from `machine-learning/**`.
-# `nix/server-tests.nix` also reads `docs/environment.md`. The
+# `nix/ml-package.nix` the classifier from `machine-learning/**`. The
 # builds in the checks workflow do not run the Nix derivations, so those
 # inputs are listed here.
 on:
@@ -26,7 +25,6 @@ on:
       - ".env.example"
       - ".github/workflows/nix.yml"
       - "!**/*.md"
-      - "docs/environment.md"
   workflow_dispatch:
 
 permissions:

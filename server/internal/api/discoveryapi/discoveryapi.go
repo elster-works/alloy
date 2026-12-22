@@ -39,19 +39,13 @@ type API struct {
 
 // Register adds every discovery operation to r.
 func (a API) Register(r *httpx.Router) {
-	// The instance-wide browse gate runs before any session requirement, so
-	// a disabled session on a gated instance gets 401 from the gate.
-	gate := a.Sessions.BrowseGate(a.Config.RequireAuthToBrowse, auth.PermClipsRead)
-	gameSearchGate := a.Sessions.BrowseGate(a.Config.RequireAuthToBrowse, auth.PermClipsRead, auth.PermClipsUploadDraft, auth.PermClipsWrite, auth.PermGamesManage)
-	gameLookupGate := a.Sessions.BrowseGate(a.Config.RequireAuthToBrowse, auth.PermClipsUploadDraft, auth.PermClipsWrite, auth.PermGamesManage)
+	gate := a.Sessions.BrowseGate(a.Config.RequireAuthToBrowse)
 	public := httpx.Use(gate)
-	requireProfileWrite := a.Sessions.RequirePerm(auth.PermProfileWrite)
-	requireGameSearch := a.Sessions.RequireAnyPerm(auth.PermClipsRead, auth.PermClipsUploadDraft, auth.PermClipsWrite, auth.PermGamesManage)
+	requireProfileWrite := httpx.Use(a.Sessions.RequirePerm(auth.PermProfileWrite))
+	requireGameSearch := httpx.Use(a.Sessions.RequireAnyPerm(auth.PermClipsRead, auth.PermClipsUploadDraft, auth.PermClipsWrite, auth.PermGamesManage))
 	requireGameLookup := a.Sessions.RequireAnyPerm(auth.PermClipsUploadDraft, auth.PermClipsWrite, auth.PermGamesManage)
-	blockSignedIn := httpx.Use(gate, requireProfileWrite)
-	gameSearchSignedIn := httpx.Use(gameSearchGate, requireGameSearch)
 	gameLookupLimited := func(perMinute int) httpx.RouteOption {
-		return httpx.Use(gameLookupGate, requireGameLookup, httpx.NewRateLimiter(time.Minute, perMinute).Limit(auth.ViewerID))
+		return httpx.Use(requireGameLookup, httpx.NewRateLimiter(time.Minute, perMinute).Limit(auth.ViewerID))
 	}
 	// Creating catalogue rows costs several SteamGridDB calls per game.
 	// Resolve and lookup share one bucket. Existing rows cost nothing.
@@ -70,7 +64,7 @@ func (a API) Register(r *httpx.Router) {
 
 	r.Handle("listGames", "GET", "/games", a.listGames, public)
 	r.Handle("searchGameCatalog", "GET", "/games/catalog/search", a.searchGameCatalog, catalog)
-	r.Handle("searchGames", "GET", "/games/search", a.searchGames, gameSearchSignedIn)
+	r.Handle("searchGames", "GET", "/games/search", a.searchGames, requireGameSearch)
 	r.Handle("resolveGame", "POST", "/games/resolve", a.resolveGame, creating)
 	r.Handle("lookupGames", "POST", "/games/lookup", a.lookupGames, creating)
 	r.Handle("identifyGame", "POST", "/games/identify", a.identifyGame, identifying, httpx.MaxBody(identifyMaxBodyBytes))
@@ -82,8 +76,8 @@ func (a API) Register(r *httpx.Router) {
 	r.Handle("getUserRelationship", "GET", "/users/{username}/relationship", a.getUserRelationship, public)
 	r.Handle("listUserClips", "GET", "/users/{username}/clips", a.listUserClips, public)
 	r.Handle("listUserGames", "GET", "/users/{username}/games", a.listUserGames, public)
-	r.Handle("blockUser", "PUT", "/users/{username}/block", a.blockUser, blockSignedIn)
-	r.Handle("unblockUser", "DELETE", "/users/{username}/block", a.unblockUser, blockSignedIn)
+	r.Handle("blockUser", "PUT", "/users/{username}/block", a.blockUser, requireProfileWrite)
+	r.Handle("unblockUser", "DELETE", "/users/{username}/block", a.unblockUser, requireProfileWrite)
 }
 
 // ---- feed, search, tags ----

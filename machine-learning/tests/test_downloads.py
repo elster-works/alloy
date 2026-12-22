@@ -118,11 +118,10 @@ def test_prepare_downloads_a_repository_then_predict_uses_it(
         assert {path.name for path in model_dir.iterdir()} == BUNDLE_FILES
         assert not any(path.is_symlink() for path in model_dir.iterdir())
         assert staging_dirs(cache_root) == []
-        # The branch is looked up once. The bundle's files come from its commit.
+        # The branch is looked up once. The remaining files come from its commit.
         commit = hub.commit(REPO_MODEL)
         assert hub.calls == [
             (REPO_MODEL, "model_config.json"),
-            (f"{REPO_MODEL}@{commit}", "model_config.json"),
             (f"{REPO_MODEL}@{commit}", "labels.json"),
             (f"{REPO_MODEL}@{commit}", "model.onnx"),
             (f"{REPO_MODEL}@{commit}", "model.onnx.data"),
@@ -143,7 +142,7 @@ def test_prepare_downloads_a_repository_then_predict_uses_it(
         assert client.get("/info").json()["loadedModels"] == [REPO_MODEL]
 
         # Nothing is fetched again once the bundle is on disk.
-        assert len(hub.calls) == 5
+        assert len(hub.calls) == 4
 
 
 def test_predict_answers_503_while_downloading_and_200_afterwards(
@@ -429,8 +428,8 @@ def test_failed_download_is_held_for_60_seconds_then_retried(
         wait_for_state(client, REPO_MODEL, "cached")
         assert predict(client, REPO_MODEL).status_code == 200
 
-    # The failed lookup, then a lookup and the file itself.
-    assert hub.downloads_of("model_config.json") == 3
+    # The failed lookup, then the successful download.
+    assert hub.downloads_of("model_config.json") == 2
     assert hub.downloads_of("model.onnx") == 1
 
 

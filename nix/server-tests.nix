@@ -11,13 +11,10 @@ funkbild-server.overrideAttrs (previous: {
   # Renaming would otherwise refetch the same modules under a new name.
   inherit (funkbild-server) goModules;
 
-  # The server package's source and the documentation the config tests compare
-  # with the parser.
   src = lib.fileset.toSource {
     root = ../.;
     fileset = lib.fileset.unions [
       ../api
-      ../docs/environment.md
       ../server
     ];
   };

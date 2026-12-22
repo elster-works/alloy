@@ -558,8 +558,11 @@ in
           };
         };
       };
-      # What the mount held before Funkbild first started.
-      systemd.tmpfiles.rules = [ "f ${assetsPath}/kept 0600 root root - before" ];
+      # An existing operator-owned storage mount and a file it already held.
+      systemd.tmpfiles.rules = [
+        "d ${assetsPath} 0750 funkbild funkbild - -"
+        "f ${assetsPath}/kept 0600 root root - before"
+      ];
 
       services.funkbild-server = {
         enable = true;

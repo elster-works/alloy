@@ -664,11 +664,11 @@ func TestReplaceOIDCRefusesAProviderThatCannotSignIn(t *testing.T) {
 		{`{"enabled":true,"clientId":"c","issuerUrl":"https:///realm"}`, []string{"issuerUrl"}},
 		{`{"enabled":true,"clientId":"c","authorizationUrl":"ftp://a/auth","tokenUrl":"idp:token","userInfoUrl":"ldap://a"}`,
 			[]string{"authorizationUrl", "tokenUrl", "userInfoUrl"}},
-		{`{"enabled":true,"clientId":"c",` + manual + `,"userInfoUrl":"ldap://a","fetchUserInfo":false}`, nil},
-		// Sign-in ignores the endpoints while there is an issuer.
-		{`{"enabled":true,"clientId":"c","issuerUrl":"https://i","tokenUrl":"idp:token"}`, nil},
-		// A provider that is off may be half filled in.
-		{`{"clientId":"c","issuerUrl":"urn:idp","scopes":["profile"]}`, nil},
+		{`{"enabled":true,"clientId":"c",` + manual + `,"userInfoUrl":"ldap://a","fetchUserInfo":false}`, []string{"userInfoUrl"}},
+		{`{"enabled":true,"clientId":"c","issuerUrl":"https://i","tokenUrl":"idp:token"}`, []string{"tokenUrl"}},
+		// A provider that is off may omit required fields, but any URL it sets must still be http(s).
+		{`{"clientId":"c","issuerUrl":"https://i","scopes":["profile"]}`, nil},
+		{`{"clientId":"c","issuerUrl":"urn:idp","scopes":["profile"]}`, []string{"issuerUrl"}},
 	}
 	for _, tc := range cases {
 		_, err := s.ReplaceOIDC(context.Background(), decode[OIDCRequest](t, tc.body), nil)
@@ -681,37 +681,6 @@ func TestReplaceOIDCRefusesAProviderThatCannotSignIn(t *testing.T) {
 		if got := issuePaths(t, err); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s: issues %v, want %v", tc.body, got, tc.want)
 		}
-	}
-}
-
-// Settings from before that rule, saved or in the environment, stay in effect
-// and must not keep the server from starting.
-func TestLoadReportsAProviderThatCannotSignIn(t *testing.T) {
-	const warning = "Single sign-on is enabled, but its settings cannot sign anyone in."
-	f := newFixture(t)
-	f.setRow("oidc", `{"clientId":"c","enabled":true,"issuerUrl":"https://i","scopes":["profile"]}`)
-	s := f.load(nil)
-	if got := s.OIDC(); !got.Enabled || !reflect.DeepEqual(got.Scopes, []string{"profile"}) {
-		t.Fatalf("saved provider was dropped: %+v", got)
-	}
-	if logs := f.logs.String(); !strings.Contains(logs, warning) || !strings.Contains(logs, "oidc.scopes") {
-		t.Fatalf("logs = %s", logs)
-	}
-
-	f.setRow("oidc", `{}`)
-	s = f.load(map[string]string{
-		"FUNKBILD_OIDC_ENABLED": "true", "FUNKBILD_OIDC_CLIENT_ID": "c",
-		"FUNKBILD_OIDC_ISSUER_URL": "https://i", "FUNKBILD_OIDC_SCOPES": "profile email",
-	})
-	if !s.OIDC().Enabled || !strings.Contains(f.logs.String(), warning) {
-		t.Fatalf("environment provider: %+v, logs %s", s.OIDC(), f.logs)
-	}
-
-	f.load(map[string]string{
-		"FUNKBILD_OIDC_ENABLED": "true", "FUNKBILD_OIDC_CLIENT_ID": "c", "FUNKBILD_OIDC_ISSUER_URL": "https://i",
-	})
-	if strings.Contains(f.logs.String(), warning) {
-		t.Fatalf("warned about a working provider: %s", f.logs)
 	}
 }
 
@@ -750,7 +719,7 @@ func TestLockoutChecks(t *testing.T) {
 	if s.OIDC().Enabled || f.row("oidc") != "" || f.row("oidcClientSecret") != "" {
 		t.Fatal("refused oidc save was applied")
 	}
-	want := []SignInMethods{{PasskeyEnabled: true}, {PasskeyEnabled: true, OIDCUsable: true, OIDCIssuerURL: "https://i", OIDCUIDClaim: "sub", OIDCOpenID: true}}
+	want := []SignInMethods{{PasskeyEnabled: true}, {PasskeyEnabled: true, OIDCUsable: true, OIDCIssuerURL: "https://i", OIDCUIDClaim: "sub"}}
 	if !reflect.DeepEqual(seen, want) {
 		t.Fatalf("checks saw %+v", seen)
 	}

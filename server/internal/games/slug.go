@@ -78,20 +78,16 @@ type SlugExclude struct {
 
 // AvailableSlug returns the slug for name, or the first free variant of it:
 // base, base-variant, base-variant-2, ... and a random suffix after 9999
-// taken variants. Reserved slugs are never free, except to the excluded row
-// that already has one: a refresh must not change the address of a game that
-// was reachable before its slug was reserved.
+// taken variants. Reserved slugs are never free.
 func AvailableSlug(ctx context.Context, q db.Querier, name string, exclude SlugExclude) (string, error) {
 	base := Slug(name)
 	// base holds only [a-z0-9-], none of which LIKE treats specially.
 	taken := make(map[string]bool)
-	own := make(map[string]bool)
 	var id, slug string
 	var steamgriddbID *int32
 	err := db.ForEach(ctx, q, []any{&id, &steamgriddbID, &slug}, func() {
 		if id == exclude.GameID ||
 			exclude.SteamGridDBID != nil && steamgriddbID != nil && *steamgriddbID == *exclude.SteamGridDBID {
-			own[slug] = true
 			return
 		}
 		taken[slug] = true
@@ -101,7 +97,7 @@ func AvailableSlug(ctx context.Context, q db.Querier, name string, exclude SlugE
 		return "", fmt.Errorf("load taken slugs: %w", err)
 	}
 	return pickSlug(base, func(slug string) bool {
-		return !taken[slug] && (own[slug] || !IsReservedSlug(slug))
+		return !taken[slug] && !IsReservedSlug(slug)
 	}), nil
 }
 

@@ -44,9 +44,9 @@ type Service struct {
 	sender *Sender
 	worker *work.SerialWorker
 
-	// unrecorded holds the outcomes Postgres would not store. Only the
-	// worker uses it.
-	unrecorded []*outcome
+	// pendingRecord holds an outcome whose DB write failed, retried with
+	// backpressure before sending another delivery. Only the worker uses it.
+	pendingRecord *outcome
 }
 
 // New builds a stopped service.

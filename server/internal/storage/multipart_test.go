@@ -218,18 +218,17 @@ func TestFailedJoinKeepsEveryPart(t *testing.T) {
 	for _, step := range []string{"append", "sync", "close"} {
 		t.Run(step, func(t *testing.T) {
 			store, full := staged(t)
-			store.openJoin = func(path string) (joinFile, error) {
+			err := joinPartsWith(func(path string) (joinFile, error) {
 				file, err := os.OpenFile(path, os.O_WRONLY, 0)
 				return &failingJoin{File: file, step: step}, err
-			}
-			if err := store.CompleteUpload(key, total, partSize); !errors.Is(err, errDisk) {
-				t.Fatalf("complete = %v", err)
+			}, full+".parts", 3, total, partSize)
+			if !errors.Is(err, errDisk) {
+				t.Fatalf("join = %v", err)
 			}
 			if ok, _ := store.Exists(key); ok {
 				t.Fatal("object published")
 			}
 			restored(t, full)
-			store.openJoin = openJoinFile
 			resume(t, store, full)
 		})
 	}

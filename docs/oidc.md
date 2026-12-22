@@ -31,10 +31,6 @@ For an OpenID Connect provider without discovery, leave the issuer empty and set
 tokens must be signed with `RS256`, and their `iss` claim must be the origin of
 the authorization URL, such as `https://id.example.com`.
 
-The admin settings refuse to save an enabled provider without the `openid` scope
-or a required `http(s)` URL. The server still starts with such settings from the
-environment, and logs an error that names the setting to fix.
-
 ## Claims
 
 Funkbild merges claims from the ID token and the userinfo endpoint (userinfo wins

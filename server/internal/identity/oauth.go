@@ -75,10 +75,9 @@ func (s *Service) ListLinkedAccounts(ctx context.Context, userID string) ([]Link
 	methods := s.currentSignInMethods()
 	return db.Collect(ctx, s.pool, func(row pgx.CollectableRow) (LinkedAccount, error) {
 		var account LinkedAccount
-		var issuer *string
-		var uidClaim string
+		var issuer, uidClaim string
 		err := row.Scan(&account.ID, &account.AccountID, &account.AccountLabel, &issuer, &uidClaim, &account.CreatedAt)
-		account.Usable = issuer != nil && uidClaim == methods.OIDCUIDClaim && matchIssuer(methods, *issuer) != oidc.IssuerDiffers
+		account.Usable = uidClaim == methods.OIDCUIDClaim && matchIssuer(methods, issuer) != oidc.IssuerDiffers
 		return account, err
 	}, `select id, provider_account_id, account_label, issuer, uid_claim, created_at from auth_account
 		where user_id = $1 and provider_id = $2 order by created_at`, userID, oidc.ProviderID)

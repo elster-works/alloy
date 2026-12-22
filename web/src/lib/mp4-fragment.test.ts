@@ -5,35 +5,19 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, before, describe, it } from "node:test"
 
-import { createServer, type ViteDevServer } from "vite"
-
 import type * as Mp4FragmentModule from "@/lib/mp4-fragment"
 
-const srcDir = join(import.meta.dirname, "..")
+import { createTestVite, type TestVite } from "./test-vite.ts"
 
-let server: ViteDevServer
+let vite: TestVite
 let mp4: typeof Mp4FragmentModule
 
 before(async () => {
-  server = await createServer({
-    root: join(srcDir, ".."),
-    configFile: false,
-    logLevel: "silent",
-    optimizeDeps: { noDiscovery: true },
-    resolve: {
-      alias: { "@": srcDir },
-    },
-    server: { middlewareMode: true, ws: false },
-  })
-  // SAFETY: ssrLoadModule returns the evaluated module namespace for this exact file.
-  mp4 = (await server.ssrLoadModule(
-    join(srcDir, "lib/mp4-fragment.ts"),
-  )) as typeof Mp4FragmentModule
+  vite = await createTestVite()
+  mp4 = await vite.load<typeof Mp4FragmentModule>("@/lib/mp4-fragment.ts")
 })
 
-after(async () => {
-  await server.close()
-})
+after(() => vite.close())
 
 function writeAscii(target: Uint8Array, offset: number, text: string): void {
   for (let i = 0; i < text.length; i++) {

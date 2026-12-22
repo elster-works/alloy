@@ -170,7 +170,7 @@ alongside Vite at <http://localhost:5173>.
 pnpm fmt           # format everything except Go
 pnpm lint          # type-aware linting and i18n catalog check
 pnpm typecheck     # check TypeScript packages
-pnpm test:unit     # unit tests of the web app and the release script
+pnpm test:unit     # web app unit tests
 pnpm verify        # format check, lint, typecheck, and unit tests
 ```
 

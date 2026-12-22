@@ -84,7 +84,7 @@ type Operation struct {
 	Statuses []string
 	Security Security
 	// Access is what the operation asks of its caller, in the form routes
-	// register it: security, x-permissions and x-browse-permissions.
+	// register it: security, x-permissions and x-browse-gated.
 	Access      httpx.Access
 	BrowseGated bool   // x-browse-gated
 	RateLimit   string // x-rate-limit
@@ -236,14 +236,10 @@ func (s *Spec) index() error {
 				op.Security, op.Access = parseSecurity(rootSecurity)
 			}
 			op.BrowseGated, _ = raw["x-browse-gated"].(bool)
-			for key, target := range map[string]*[][]string{
-				"x-permissions":        &op.Access.Permissions,
-				"x-browse-permissions": &op.Access.BrowsePermissions,
-			} {
-				if value, ok := raw[key]; ok {
-					if *target = parsePermissions(value); *target == nil {
-						return fmt.Errorf("%s %s: %s is not anyOf and allOf lists of permissions", op.Method, op.Path, key)
-					}
+			op.Access.BrowseGated = op.BrowseGated
+			if value, ok := raw["x-permissions"]; ok {
+				if op.Access.Permissions = parsePermissions(value); op.Access.Permissions == nil {
+					return fmt.Errorf("%s %s: x-permissions is not anyOf and allOf lists of permissions", op.Method, op.Path)
 				}
 			}
 			op.RateLimit, _ = raw["x-rate-limit"].(string)

@@ -3,7 +3,6 @@ package webhooks
 import (
 	"context"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -30,8 +29,7 @@ type pendingDelivery struct {
 // nextPendingSQL picks the delivery due first. A webhook accepts nothing before
 // its deliver_after, however long its own deliveries have been due, and its
 // oldest due delivery goes first. A paused webhook holds its queue; the admin
-// update wakes the worker when it is enabled again. $1 lists the deliveries
-// whose last outcome is still unrecorded.
+// update wakes the worker when it is enabled again.
 //
 // Message ids belong to a clip AND a configured webhook: each destination
 // can be edited or retried independently of the others. The subquery runs
@@ -51,7 +49,7 @@ from webhook w
 	cross join lateral (
 		select n.id, n.created_at, n.attempts, n.next_attempt_at, n.clip_id, n.event
 		from webhook_delivery n
-		where n.webhook_id = w.id and n.status = 'pending' and n.id <> all($1::uuid[])
+		where n.webhook_id = w.id and n.status = 'pending'
 		order by n.next_attempt_at, n.created_at
 		limit 1
 	) d
@@ -73,29 +71,36 @@ type outcome struct {
 
 // deliverNextPending is one step of the worker.
 func (s *Service) deliverNextPending(ctx context.Context) (work.RunResult, error) {
-	recordAt := s.recordOverdue(ctx)
-	unrecorded := make([]string, len(s.unrecorded))
-	for i, o := range s.unrecorded {
-		unrecorded[i] = o.row.id
+	if s.pendingRecord != nil {
+		now := s.now()
+		if s.pendingRecord.recordAt.After(now) {
+			return work.RunResult{NextRunAt: s.pendingRecord.recordAt}, nil
+		}
+		if err := s.record(ctx, s.pendingRecord); err != nil {
+			s.pendingRecord.recordAt = now.Add(retryBackoff)
+			s.log.Error("could not record webhook delivery; retrying later", "delivery", s.pendingRecord.row.id, "err", err)
+			return work.RunResult{NextRunAt: s.pendingRecord.recordAt}, nil
+		}
+		s.pendingRecord = nil
 	}
 	var row pendingDelivery
-	err := s.pool.QueryRow(ctx, nextPendingSQL, unrecorded).Scan(
+	err := s.pool.QueryRow(ctx, nextPendingSQL).Scan(
 		&row.id, &row.createdAt, &row.attempts, &row.due, &row.clipID, &row.event,
 		&row.webhookID, &row.target.Provider, &row.target.URL, &row.target.Secret, &row.previousMessageID,
 	)
 	if db.IsNoRows(err) {
-		return work.RunResult{NextRunAt: recordAt}, nil
+		return work.RunResult{}, nil
 	}
 	if err != nil {
 		return work.RunResult{}, fmt.Errorf("select pending webhook delivery: %w", err)
 	}
 	if row.due.After(s.now()) {
-		if recordAt.IsZero() || row.due.Before(recordAt) {
-			recordAt = row.due
-		}
-		return work.RunResult{NextRunAt: recordAt}, nil
+		return work.RunResult{NextRunAt: row.due}, nil
 	}
 	s.deliver(ctx, &row)
+	if s.pendingRecord != nil {
+		return work.RunResult{NextRunAt: s.pendingRecord.recordAt}, nil
+	}
 	return work.RunResult{Worked: true}, nil
 }
 
@@ -135,38 +140,16 @@ func (s *Service) deliver(ctx context.Context, row *pendingDelivery) {
 	}
 }
 
-// finish records an outcome. When that fails the delivery is still pending and
-// due, so it is set aside: selected again it would send its message twice and
-// keep every other destination waiting. The next steps retry the recording
-// alone.
+// finish records an outcome. If Postgres refuses the write, the worker holds
+// this single outcome and retries recording it before pulling another
+// delivery, so the message is never sent twice.
 func (s *Service) finish(ctx context.Context, o *outcome) {
 	o.at = s.now()
 	if err := s.record(ctx, o); err != nil {
 		o.recordAt = o.at.Add(retryBackoff)
-		s.unrecorded = append(s.unrecorded, o)
-		s.log.Error("could not record webhook delivery; it is set aside", "delivery", o.row.id, "err", err)
+		s.pendingRecord = o
+		s.log.Error("could not record webhook delivery; retrying later", "delivery", o.row.id, "err", err)
 	}
-}
-
-// recordOverdue records the outcomes set aside that are due for another try. It
-// returns when the next one is, or zero.
-func (s *Service) recordOverdue(ctx context.Context) (next time.Time) {
-	now := s.now()
-	s.unrecorded = slices.DeleteFunc(s.unrecorded, func(o *outcome) bool {
-		if !o.recordAt.After(now) {
-			err := s.record(ctx, o)
-			if err == nil {
-				return true
-			}
-			o.recordAt = now.Add(retryBackoff)
-			s.log.Error("could not record webhook delivery; it stays set aside", "delivery", o.row.id, "err", err)
-		}
-		if next.IsZero() || o.recordAt.Before(next) {
-			next = o.recordAt
-		}
-		return false
-	})
-	return next
 }
 
 // record stores an outcome on its delivery and, for an attempt, on its webhook.

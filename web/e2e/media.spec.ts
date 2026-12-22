@@ -1,14 +1,8 @@
 import { expect, test } from "@playwright/test"
 
-test.beforeEach(async ({ context, baseURL }) => {
-  const session = process.env.FUNKBILD_E2E_SESSION
-  if (!session || !baseURL)
-    throw new Error("Run pnpm test:e2e from the repository root")
-  await context.addCookies([
-    { name: "funkbild_session", value: session, httpOnly: true, url: baseURL },
-    { name: "funkbild_is_authenticated", value: "true", url: baseURL },
-  ])
-})
+import { signIn } from "./helpers"
+
+test.beforeEach(({ page }) => signIn(page))
 
 test("a tier's bitrate is the only setting for the size of its renditions", async ({
   page,

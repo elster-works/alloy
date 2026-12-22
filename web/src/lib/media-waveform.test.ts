@@ -1,51 +1,28 @@
 import assert from "node:assert/strict"
-import { join } from "node:path"
 import { after, before, describe, it } from "node:test"
 
 import type * as SolidModule from "solid-js"
-import { createServer, type ViteDevServer } from "vite"
 
 import type * as I18nModule from "@/i18n"
 import type * as MediaWaveformModule from "@/lib/media-waveform"
 
-const srcDir = join(import.meta.dirname, "..")
+import { createTestVite, type TestVite } from "./test-vite.ts"
 
-let server: ViteDevServer
+let vite: TestVite
 let solidMod: typeof SolidModule
 let waveformMod: typeof MediaWaveformModule
 let i18nMod: typeof I18nModule
 
 before(async () => {
-  server = await createServer({
-    root: join(srcDir, ".."),
-    configFile: false,
-    logLevel: "silent",
-    optimizeDeps: { noDiscovery: true },
-    resolve: {
-      alias: { "@": srcDir },
-      conditions: ["browser"],
-    },
-    ssr: {
-      noExternal: ["solid-js"],
-      resolve: { conditions: ["browser"] },
-    },
-    server: { middlewareMode: true, ws: false },
-  })
-  // SAFETY: ssrLoadModule returns the evaluated module namespace for these exact modules.
-  solidMod = (await server.ssrLoadModule("solid-js")) as typeof SolidModule
-  // SAFETY: ssrLoadModule returns the evaluated module namespace for these exact files.
-  waveformMod = (await server.ssrLoadModule(
-    join(srcDir, "lib/media-waveform.ts"),
-  )) as typeof MediaWaveformModule
-  // SAFETY: ssrLoadModule returns the evaluated module namespace for these exact files.
-  i18nMod = (await server.ssrLoadModule(
-    join(srcDir, "i18n/index.ts"),
-  )) as typeof I18nModule
+  vite = await createTestVite({ solid: true })
+  solidMod = await vite.load<typeof SolidModule>("solid-js")
+  waveformMod = await vite.load<typeof MediaWaveformModule>(
+    "@/lib/media-waveform.ts",
+  )
+  i18nMod = await vite.load<typeof I18nModule>("@/i18n/index.ts")
 })
 
-after(async () => {
-  await server.close()
-})
+after(() => vite.close())
 
 /** Builds a minimal MP4 byte buffer containing an ftyp box and a moov/hdlr box. */
 function buildMp4WithHandler(handler: string): Uint8Array<ArrayBuffer> {

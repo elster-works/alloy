@@ -67,9 +67,6 @@ func storedNameKey(name string) string {
 // Names that are equal but for case share their key, as lookups select rows by
 // it. Folding case first ensures that for letters whose compatibility form
 // depends on it.
-//
-// The keys are stored. A change here needs a migration that sets
-// game.name_key and clip.game_key to NULL, so the server computes them again.
 func normalizedNameKey(name string) string {
 	return nameWords(norm.NFKC.String(stripMarks.Replace(strings.ToLower(name))), false)
 }

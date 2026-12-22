@@ -60,7 +60,7 @@ func TestAccessMatrix(t *testing.T) {
 
 		const plain, invalid, narrow = `Bearer realm="funkbild"`,
 			`Bearer realm="funkbild", error="invalid_token"`, `Bearer realm="funkbild", error="insufficient_scope", scope="`
-		gated := len(access.BrowsePermissions) > 0
+		gated := access.BrowseGated
 		switch {
 		case access.Required && !access.Bearer:
 			refused("anonymous", x.browser(), 401, "")
@@ -75,26 +75,22 @@ func TestAccessMatrix(t *testing.T) {
 			refused("a browser session", asBrowser(t, x, admin.ID), 401, plain)
 		}
 		if access.Required && access.Cookie && access.Bearer {
-			// The gate comes first and answers 401 to any inactive account.
-			status, challenge := 403, ""
-			if gated {
-				status, challenge = 401, plain
-			}
-			refused("a disabled account", asBrowser(t, x, disabled.ID), status, challenge)
+			refused("a disabled account", asBrowser(t, x, disabled.ID), 403, "")
 		}
 		if !access.Bearer {
 			continue
 		}
 
-		enough := slices.Concat(access.BrowsePermissions, access.Permissions)
+		enough := access.Permissions
+		if gated {
+			enough = append([][]string{{auth.PermClipsRead}}, enough...)
+		}
 		for _, group := range enough {
 			// Every permission but this group's.
 			rest := slices.DeleteFunc(auth.PermAll.Names(), func(p string) bool { return implied(p, group) })
 			status := 403
-			if slices.ContainsFunc(access.BrowsePermissions, func(gate []string) bool {
-				return !slices.ContainsFunc(rest, func(p string) bool { return implied(p, gate) })
-			}) {
-				status = 401 // the gate comes first
+			if gated {
+				status = 401
 			}
 			token := testutil.APIToken(t, x.app.DB, admin.ID, rest...)
 			refused("a token without "+strings.Join(group, " or "), bearer(token), status, narrow+group[0]+`"`)

@@ -9,7 +9,6 @@ import {
 } from "@/components/media/screenshot-edit"
 import { loadLibraryEditorPage } from "@/components/routes/library/load-library-editor-page"
 import { t } from "@/i18n"
-import { clientLogger } from "@/lib/client-log"
 import type { ClipMetadata } from "@/lib/clip-fields"
 import { normalizeTags } from "@/lib/contracts"
 import { holdDeploymentReload } from "@/lib/deployment-recovery"
@@ -38,13 +37,9 @@ export interface WebUploadAction {
   readonly publishing: boolean
   readonly error: string | null
   readonly selected: SelectedFile | null
-  /** A picked file that waits because the editor's code didn't load. */
-  readonly blocked: SelectedFile | null
   /** Object URL for the picked file, driving the editor's preview + trimmer. */
   readonly previewUrl: string | null
   select: (file: File | null) => Promise<void>
-  /** Loads the editor again for the blocked file. */
-  retryEditor: () => Promise<void>
   discard: () => void
   publish: (metadata: WebUploadMetadata) => Promise<void>
 }
@@ -61,7 +56,6 @@ export interface WebUploadMetadata extends ClipMetadata {
 interface WebUploadState {
   picking: boolean
   selected: SelectedFile | null
-  blocked: SelectedFile | null
   previewUrl: string | null
   publishing: boolean
   error: string | null
@@ -70,7 +64,6 @@ interface WebUploadState {
 const initialState: WebUploadState = {
   picking: false,
   selected: null,
-  blocked: null,
   previewUrl: null,
   publishing: false,
   error: null,
@@ -100,61 +93,33 @@ export function useWebUploadAction(): WebUploadAction {
   const clear = () => {
     releaseReload()
     revokeObjectUrl(state.previewUrl, "upload preview URL")
-    update({ selected: null, blocked: null, previewUrl: null, error: null })
-  }
-
-  // Keep the current page, and the trigger's spinner, up until the editor's
-  // code is here instead of blanking the main area. When it doesn't come, the
-  // file waits for another try.
-  const openEditor = async (
-    file: SelectedFile,
-    editor: Promise<unknown> = loadLibraryEditorPage(),
-  ) => {
-    try {
-      await editor
-    } catch (cause) {
-      clientLogger.warn("[upload] Failed to load the upload editor.", cause)
-      if (!disposed) update({ picking: false, blocked: file })
-      return
-    }
-    // Unmounted while loading: nothing would ever revoke a new URL.
-    if (disposed) return
-    const previewUrl = createObjectUrl(file.file, "upload preview URL")
-    if (!previewUrl) throw new Error(t("Could not prepare clip."))
-    update({ picking: false, blocked: null, selected: file, previewUrl })
+    update({ selected: null, previewUrl: null, error: null })
   }
 
   const pickFailed = (cause: unknown) => {
     releaseReload()
     if (disposed) return
     const error = errorMessage(cause, t("Could not prepare clip."))
-    update({ picking: false, blocked: null, error })
+    update({ picking: false, error })
     // A phone's upload button has no room for the reason.
     toast.error(error)
   }
 
-  const busy = () =>
-    state.picking || state.publishing || state.selected || state.blocked
+  const busy = () => state.picking || state.publishing || state.selected
 
   const select = async (file: File | null) => {
     if (!file || busy()) return
     update({ picking: true, error: null })
     releaseReload = holdDeploymentReload()
-    // Fetch the editor while the picked file is still being probed.
-    const editor = loadLibraryEditorPage()
-    editor.catch(() => {})
     try {
-      await openEditor(await prepareSelectedClipFile(file), editor)
-    } catch (cause) {
-      pickFailed(cause)
-    }
-  }
-
-  const retryEditor = async () => {
-    if (!state.blocked || state.picking) return
-    update({ picking: true })
-    try {
-      await openEditor(state.blocked)
+      const [prepared] = await Promise.all([
+        prepareSelectedClipFile(file),
+        loadLibraryEditorPage(),
+      ])
+      if (disposed) return
+      const previewUrl = createObjectUrl(prepared.file, "upload preview URL")
+      if (!previewUrl) throw new Error(t("Could not prepare clip."))
+      update({ picking: false, selected: prepared, previewUrl })
     } catch (cause) {
       pickFailed(cause)
     }
@@ -178,13 +143,7 @@ export function useWebUploadAction(): WebUploadAction {
         link?.cancelled()
         return
       }
-      const payload = webUploadPayload(file, metadata)
-      publishClip({
-        title: payload.title,
-        sizeBytes: payload.sizeBytes,
-        prepare: () => Promise.resolve(payload),
-        link,
-      })
+      publishClip({ payload: webUploadPayload(file, metadata), link })
       clear()
     } catch (cause) {
       link?.failed()
@@ -208,14 +167,10 @@ export function useWebUploadAction(): WebUploadAction {
     get selected() {
       return current().selected
     },
-    get blocked() {
-      return current().blocked
-    },
     get previewUrl() {
       return current().previewUrl
     },
     select,
-    retryEditor,
     discard: () => {
       if (!state.publishing && !state.picking) clear()
     },
@@ -225,26 +180,21 @@ export function useWebUploadAction(): WebUploadAction {
 
 /**
  * The file to upload: the picked one, or a PNG of it when it was edited or
- * the server wouldn't take it. Rejects when that PNG, which the server also
- * makes of other images, is over the instance's limits.
+ * the server wouldn't accept its bytes as-is.
  */
 async function editedUploadFile(
   selected: SelectedFile,
   edit: ScreenshotEdit | undefined,
 ): Promise<SelectedFile> {
   if (!edit) return selected
-  const limits = await fetchUploadLimits()
   const unedited =
     isNeutralScreenshotEdit(edit) &&
     (await isUploadableImage(selected.file, selected.contentType))
-  // A PNG holds at most four bytes per pixel and little else, so most images
-  // need no trial export.
-  const mayOutgrow =
-    selected.contentType !== "image/png" &&
-    selected.width * selected.height * 4 > limits.screenshotMaxBytes
-  if (unedited && !mayOutgrow) return selected
-  const exported = await exportScreenshot(selected.file, edit, limits)
-  return unedited ? selected : prepareSelectedClipFile(exported)
+  if (unedited) return selected
+  const limits = await fetchUploadLimits()
+  return prepareSelectedClipFile(
+    await exportScreenshot(selected.file, edit, limits),
+  )
 }
 
 function webUploadPayload(

@@ -15,7 +15,7 @@ import { toast } from "@/ui/lib/toast"
 
 import { clientLogger } from "./client-log"
 import { type ClipBatchOutcome, runClipBatches } from "./clip-batches"
-import { clipEdits, clipListEdits } from "./clip-edits"
+import { clipListEdits } from "./clip-edits"
 import {
   cachedQueryValue,
   hasQueryEntry,
@@ -24,7 +24,6 @@ import {
 import { errorMessage } from "./error-message"
 import { getFeedChips } from "./feed-queries"
 import { getGame, getGameCreators, getGamesList } from "./game-queries"
-import { isHttpNotFound } from "./http-not-found"
 import { createInfiniteList, type InfiniteList } from "./infinite-list"
 import { queryPrefix } from "./query-keys"
 import { retryRateLimited } from "./retry-rate-limited"
@@ -49,15 +48,12 @@ import {
 /** A clip as lists, cards and the viewer hold it. */
 export type ClipRow = Clip
 
-/**
- * All clip lists share identity and in-place edits, regardless of the query.
- * `page` comes from the query cache, and may have been read before an edit.
- */
+/** All clip lists share identity and in-place edits, regardless of the query. */
 export function createClipList(
   page: (cursor: string | null) => Promise<ClipPage>,
 ): InfiniteList<Clip> {
   return createInfiniteList({
-    page: async (cursor) => clipEdits.replay(await page(cursor)),
+    page,
     id: (clip) => clip.id,
     edits: clipListEdits,
   })
@@ -185,11 +181,17 @@ export function warmClipDetailCache(row: Clip): void {
     .finally(() => warming.delete(row.id))
 }
 
-/** Shows a server-returned clip everywhere it is loaded. */
+/** Shows a server-returned clip everywhere it is loaded and marks cached list pages stale. */
 function applyClipRow(row: Clip): void {
   warmedAt.delete(row.id)
   clipListEdits.emit({ id: row.id, patch: row })
   if (hasQueryEntry(getClip, row.id)) setQueryValue(getClip, [row.id], row)
+  revalidate([
+    getUserClipsPage.key,
+    getProfileMediaPage.key,
+    queryPrefix.feed,
+    queryPrefix.tags,
+  ])
 }
 
 // ---------------------------------------------------------------------------
@@ -216,12 +218,10 @@ function userMediaPage(
   limit: number,
   cursor: string | null,
 ): Promise<ClipPage> {
-  return clipEdits.read(() =>
-    api.listUserClips({
-      path: { username },
-      query: { ...filters, limit, cursor: cursor ?? undefined },
-    }),
-  )
+  return api.listUserClips({
+    path: { username },
+    query: { ...filters, limit, cursor: cursor ?? undefined },
+  })
 }
 
 export const getProfileMediaPage = query(
@@ -287,9 +287,9 @@ function invalidateClipMembership(): void {
   revalidate([...listingKeys, ...derivedKeys, getProfileMediaPage.key])
 }
 
-/** Deleted clips have left the clip lists; the rest catches up here. */
+/** Deleted clips have left mounted lists; listings and counts catch up here. */
 function invalidateDeletedClips(): void {
-  revalidate([...derivedKeys, queryPrefix.search])
+  revalidate([...listingKeys, ...derivedKeys, getProfileMediaPage.key])
 }
 
 /** The fields of an update that are also clip fields, for the optimistic edit. */
@@ -334,16 +334,6 @@ export async function updateClip(
   return row
 }
 
-/** A clip as the server has it now, or null once it is gone. */
-async function readClip(clipId: string): Promise<Clip | null> {
-  try {
-    return await api.getClip({ path: { clipId } })
-  } catch (cause) {
-    if (isHttpNotFound(cause)) return null
-    throw cause
-  }
-}
-
 /** A 4xx turned the request down before it changed anything. */
 function isRefusal(cause: unknown): boolean {
   return isApiError(cause) && cause.status < 500
@@ -354,7 +344,7 @@ function isRefusal(cause: unknown): boolean {
  * finishes, and `onDone` gets its clips. Never rejects: the outcome says
  * which clips have the new privacy.
  */
-export function batchUpdateClips(
+export async function batchUpdateClips(
   clipIds: readonly string[],
   privacy: ClipPrivacy,
   onDone: (clipIds: string[]) => void,
@@ -368,12 +358,6 @@ export function batchUpdateClips(
       return { done: updatedIds, failed }
     },
     isRefusal,
-    check: async (clipId) => {
-      const row = await readClip(clipId)
-      if (row) applyClipRow(row)
-      else clipListEdits.emit({ id: clipId, remove: true })
-      return row?.privacy === privacy
-    },
     onDone: (updatedIds) => {
       for (const id of updatedIds) {
         warmedAt.delete(id)
@@ -391,7 +375,7 @@ export function batchUpdateClips(
  * leave the lists as their batch finishes, and `onDone` gets them. Never
  * rejects: the outcome says which clips are gone.
  */
-export function batchDeleteClips(
+export async function batchDeleteClips(
   clipIds: readonly string[],
   onDone: (clipIds: string[]) => void,
 ): Promise<ClipBatchOutcome> {
@@ -404,7 +388,7 @@ export function batchDeleteClips(
       return { done: deletedIds, failed }
     },
     isRefusal,
-    check: async (clipId) => (await readClip(clipId)) === null,
+    notFoundIsDone: true,
     onDone: (deletedIds) => {
       for (const id of deletedIds) {
         warmedAt.delete(id)
@@ -543,5 +527,6 @@ export async function deleteClip(clipId: string): Promise<void> {
   }
   // A list read while the request ran may still have the clip.
   clipListEdits.emit({ id: clipId, remove: true })
+  revalidate(getUserClipsPage.key)
   invalidateDeletedClips()
 }

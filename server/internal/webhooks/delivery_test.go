@@ -573,40 +573,24 @@ func TestBinaryErrorIsRecorded(t *testing.T) {
 	}
 }
 
-// Whatever keeps Postgres from storing an outcome, the message is out: it must
-// not be sent again, and the other destinations must not wait for it.
-func TestUnrecordedDeliveryIsSetAside(t *testing.T) {
+// Whatever keeps Postgres from storing an outcome, the message is out: the
+// worker retries recording it without sending the request again.
+func TestUnrecordedDeliveryRetriesWithoutResending(t *testing.T) {
 	f := queueDelivery(t, 0, "")
 	f.rc.setRespond(respondStatus(200, ""))
-	other := newReceiver(t)
-	otherID := insertWebhook(t, f.pool, ProviderGeneric, other.URL, "", true)
-	gone := seedClip(t, f.pool, clipSeed{})
-	claim(t, f.Service, gone.ID, "")
-	claim(t, f.Service, f.clipID, "")
-	testutil.Exec(t, f.pool, `update clip set privacy = 'private' where id = $1`, gone.ID)
 	testutil.Exec(t, f.pool, `alter table webhook_delivery add constraint refuse
 		check (webhook_id <> '`+f.hookID+`' or status = 'pending') not valid`)
 
-	for range 4 {
-		if res := runOnce(t, f.Service); !res.Worked {
-			t.Fatalf("a delivery is waiting: %+v", res)
-		}
-	}
-	if len(f.rc.got()) != 1 || len(other.got()) != 1 {
-		t.Fatalf("requests: %d and %d, want one each", len(f.rc.got()), len(other.got()))
-	}
-	for _, d := range deliveries(t, f.pool, otherID) {
-		if d.Status == "pending" {
-			t.Fatalf("other destination %+v", d)
-		}
-	}
 	sentAt := f.clock.Now()
 	if res := runOnce(t, f.Service); res.Worked || !res.NextRunAt.Equal(sentAt.Add(retryBackoff)) {
-		t.Fatalf("next recording: %+v", res)
+		t.Fatalf("first recording failure: %+v", res)
+	}
+	if len(f.rc.got()) != 1 {
+		t.Fatalf("requests = %d, want 1", len(f.rc.got()))
 	}
 	f.clock.Advance(retryBackoff)
 	if res := runOnce(t, f.Service); res.Worked || !res.NextRunAt.Equal(sentAt.Add(2*retryBackoff)) {
-		t.Fatalf("recording that failed again: %+v", res)
+		t.Fatalf("second recording failure: %+v", res)
 	}
 
 	testutil.Exec(t, f.pool, `alter table webhook_delivery drop constraint refuse`)
@@ -614,10 +598,9 @@ func TestUnrecordedDeliveryIsSetAside(t *testing.T) {
 	if res := runOnce(t, f.Service); res.Worked || !res.NextRunAt.IsZero() {
 		t.Fatalf("after recording: %+v", res)
 	}
-	rows := deliveries(t, f.pool, f.hookID)
-	if len(rows) != 2 || rows[0].Status != "succeeded" || rows[0].Attempts != 1 || !rows[0].DeliveredAt.Equal(sentAt) ||
-		rows[1].Status != "failed" || rows[1].Attempts != 0 {
-		t.Fatalf("recorded deliveries %+v", rows)
+	d := onlyDelivery(t, f.pool, f.hookID)
+	if d.Status != "succeeded" || d.Attempts != 1 || !d.DeliveredAt.Equal(sentAt) {
+		t.Fatalf("recorded delivery %+v", d)
 	}
 	if n := len(f.rc.got()); n != 1 {
 		t.Fatalf("endpoint got %d requests, want 1", n)

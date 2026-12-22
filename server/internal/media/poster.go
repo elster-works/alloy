@@ -38,6 +38,8 @@ type PosterOptions struct {
 	// At is the container timestamp of the frame to grab, as PickFrame finds
 	// it; nil tries the automatic candidates.
 	At *time.Duration
+	// Probe reuses an existing ffprobe result for videoPath when available.
+	Probe *ProbeOutput
 }
 
 // ExtractPoster grabs the requested frame, or one of the automatic
@@ -68,13 +70,16 @@ func (t *Tools) ExtractPoster(ctx context.Context, videoPath, workDir string, op
 		return nil, err
 	}
 	defer release()
-	probe, err := t.probeInput(ctx, videoInput(videoPath))
-	if err != nil {
-		if Kind(err) == FailureExit && ctx.Err() == nil {
-			t.logger().Warn("poster probe failed", "path", videoPath, "reason", err.Error())
-			return nil, nil
+	probe := opts.Probe
+	if probe == nil {
+		probe, err = t.probeInput(ctx, videoInput(videoPath), false)
+		if err != nil {
+			if Kind(err) == FailureExit && ctx.Err() == nil {
+				t.logger().Warn("poster probe failed", "path", videoPath, "reason", err.Error())
+				return nil, nil
+			}
+			return nil, err
 		}
-		return nil, err
 	}
 	filter := posterFilter(probe)
 	var blank *posterFrame

@@ -156,32 +156,6 @@ func TestOAuthIdentityIsIssuerAndSubject(t *testing.T) {
 	expectCode(t, "no issuer", err, "bad_request")
 }
 
-// A link without an issuer could be anyone's, so it signs nobody in.
-func TestLinkWithoutIssuer(t *testing.T) {
-	f := newFixture(t)
-	f.settings.Update(func(s *identitytest.Values) { s.OIDC.Enabled = true; s.OIDC.AllowSignUp = false })
-	user := f.user(testutil.UserOptions{})
-	identitytest.LinkFrom(t, f.pool, user.ID, "", "sub-old")
-
-	_, err := f.svc.OAuthSignIn(f.ctx, request(), "/", profile("sub-old", nil))
-	if errCode(err) != "bad_request" || !strings.Contains(err.Error(), "No Funkbild account is linked") {
-		t.Fatalf("a link without an issuer signed in: %v", err)
-	}
-	accounts, err := f.svc.ListLinkedAccounts(f.ctx, user.ID)
-	if err != nil || len(accounts) != 1 || accounts[0].Usable {
-		t.Fatalf("listed: %+v, %v", accounts, err)
-	}
-
-	testutil.Exec(t, f.pool, `update auth_account set issuer = $1`, identitytest.Issuer)
-	res, err := f.svc.OAuthSignIn(f.ctx, request(), "/", profile("sub-old", nil))
-	if err != nil || res.Kind != OAuthMatched || res.UserID != user.ID {
-		t.Fatalf("after setting the issuer: %+v, %v", res, err)
-	}
-	if accounts, err := f.svc.ListLinkedAccounts(f.ctx, user.ID); err != nil || !accounts[0].Usable {
-		t.Fatalf("listed after setting the issuer: %+v, %v", accounts, err)
-	}
-}
-
 // Only links the configured provider can sign in hand a profile to it.
 func TestOIDCManagedFollowsTheProvider(t *testing.T) {
 	f := newFixture(t)
@@ -193,7 +167,6 @@ func TestOIDCManagedFollowsTheProvider(t *testing.T) {
 	f.link(linked.ID, "sub-1")
 	elsewhere := f.user(testutil.UserOptions{})
 	identitytest.LinkFrom(t, f.pool, elsewhere.ID, "https://old.example.com", "sub-2")
-	identitytest.LinkFrom(t, f.pool, elsewhere.ID, "", "sub-3")
 
 	managed, err := f.svc.OIDCManaged(f.ctx, linked.ID, elsewhere.ID)
 	want := OIDCManagedProfile{Username: true, Groups: true, Quota: true}

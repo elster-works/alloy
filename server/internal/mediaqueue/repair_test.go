@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,7 +12,6 @@ import (
 
 	"github.com/elster-works/funkbild/server/internal/media"
 	"github.com/elster-works/funkbild/server/internal/testutil"
-	"github.com/elster-works/funkbild/server/migrations"
 )
 
 // The background repair of existing ready clips must leave current media
@@ -163,18 +161,7 @@ func (f *fixture) readyClipForRepair() (string, clipState) {
 	return id, s
 }
 
-func qualityMigration(t *testing.T) string {
-	t.Helper()
-	names, err := fs.Glob(migrations.FS, "*_drop_transcoding_quality.sql")
-	if err != nil || len(names) != 1 {
-		t.Fatalf("migration = %v, %v", names, err)
-	}
-	sql, err := fs.ReadFile(migrations.FS, names[0])
-	testutil.NoError(t, err)
-	return string(sql)
-}
-
-func TestRepairMatchesLegacyPolicy(t *testing.T) {
+func TestRepairPolicy(t *testing.T) {
 	t.Parallel()
 	staleSettings := func(f *fixture) string {
 		s := Settings(f.config.Transcoding())
@@ -190,10 +177,6 @@ func TestRepairMatchesLegacyPolicy(t *testing.T) {
 		removeThumb   bool
 		want          action
 		probeDuration bool
-		// upgrade runs the migration that takes the quality out of stored
-		// fingerprints after sql. The settings then have another signature,
-		// so that starting the queue advances the generation.
-		upgrade bool
 	}{
 		{name: "thumbnail key null", want: actionThumbnail, removeThumb: true,
 			sql: `update clip set thumb_key = null, thumb_blur_hash = null where id = $1`},
@@ -220,20 +203,6 @@ func TestRepairMatchesLegacyPolicy(t *testing.T) {
 				encode_failed_fingerprint = encode_fingerprint, encode_failed_generation = 1 where id = $1`},
 		{name: "older generation, media current", want: actionSkip,
 			sql: `update clip set encode_generation = 0 where id = $1`},
-		// Clips from a release that still had a quality setting, at any value.
-		{name: "encoded with a quality, media current", want: actionSkip, upgrade: true,
-			sql: `update clip set encode_generation = 0,
-				encode_fingerprint = replace(encode_fingerprint, '"a":', '"q":30,"a":') where id = $1`},
-		// The new generation must not retry the encodes that failed for good.
-		{name: "failed with a quality, same encode quarantined", want: actionQuarantine, removeThumb: true, upgrade: true,
-			sql: `update clip set thumb_key = null, thumb_blur_hash = null, encode_failed_generation = 1,
-				encode_fingerprint = replace(encode_fingerprint, '"a":', '"q":22,"a":'),
-				encode_failed_fingerprint = replace(encode_fingerprint, '"a":', '"q":22,"a":') where id = $1`},
-		{name: "failed with a quality, new ladder", want: actionFull, upgrade: true,
-			sql: `update clip set encode_failed_generation = 1,
-				encode_fingerprint = replace($2::text, '"a":', '"q":18,"a":'),
-				encode_failed_fingerprint = replace($2::text, '"a":', '"q":22,"a":') where id = $1`,
-			args: func(f *fixture) []any { return []any{staleSettings(f)} }},
 		// A run a killed process left behind, out of attempts: recovery
 		// requeues it at once, and the policy settles it as current media
 		// before the attempt cap is looked at.
@@ -265,13 +234,6 @@ func TestRepairMatchesLegacyPolicy(t *testing.T) {
 				args = append(args, tc.args(f)...)
 			}
 			testutil.Exec(t, f.pool, tc.sql, args...)
-			if tc.upgrade {
-				if fp := *f.state(id).EncodeFingerprint; !strings.Contains(fp, `"q":`) {
-					t.Fatalf("no quality in %s", fp)
-				}
-				testutil.Exec(t, f.pool, `update instance_setting set value = value || '{"signature":"old"}' where key = $1`, generationKey)
-				testutil.Exec(t, f.pool, qualityMigration(t))
-			}
 			before := f.repairSnapshot(id)
 			mutated := f.state(id)
 

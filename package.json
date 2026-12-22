@@ -17,7 +17,7 @@
     "fmt:check": "oxfmt --check",
     "lint": "oxlint && pnpm --filter @funkbild/web check:catalogs",
     "test:e2e": "pnpm build:web && cd server && go test -tags=browser -run '^TestBrowser$' -count=1 -v ./internal/server",
-    "test:unit": "pnpm --filter @funkbild/web test:unit && node --test scripts/*.test.mjs",
+    "test:unit": "pnpm --filter @funkbild/web test:unit",
     "typecheck": "pnpm --filter @funkbild/web typecheck && tsc -p tools/oxlint",
     "verify": "pnpm fmt:check && pnpm lint && pnpm typecheck && pnpm test:unit"
   },

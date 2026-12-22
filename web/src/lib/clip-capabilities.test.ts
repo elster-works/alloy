@@ -1,51 +1,29 @@
 import assert from "node:assert/strict"
-import { join } from "node:path"
 import { after, before, describe, it } from "node:test"
-
-import { createServer, type ViteDevServer } from "vite"
 
 import type * as CapabilitiesModule from "@/lib/clip-capabilities"
 import type * as FailureModule from "@/lib/clip-failure"
 
 import type * as I18nModule from "../i18n"
+import { createTestVite, type TestVite } from "./test-vite.ts"
 
-const srcDir = join(import.meta.dirname, "..")
-
-let server: ViteDevServer
+let vite: TestVite
 let clipCapabilities: typeof CapabilitiesModule.clipCapabilities
 let clipFailureText: typeof FailureModule.clipFailureText
 let i18n: typeof I18nModule
 
 before(async () => {
-  server = await createServer({
-    root: join(srcDir, ".."),
-    configFile: false,
-    logLevel: "silent",
-    optimizeDeps: { noDiscovery: true },
-    resolve: { alias: { "@": srcDir } },
-    server: { middlewareMode: true, ws: false },
-  })
-  // SAFETY: ssrLoadModule returns the evaluated module namespace for each of these exact files.
+  vite = await createTestVite()
   clipCapabilities = (
-    (await server.ssrLoadModule(
-      join(srcDir, "lib/clip-capabilities.ts"),
-    )) as typeof CapabilitiesModule
+    await vite.load<typeof CapabilitiesModule>("@/lib/clip-capabilities.ts")
   ).clipCapabilities
-  // SAFETY: as above.
   clipFailureText = (
-    (await server.ssrLoadModule(
-      join(srcDir, "lib/clip-failure.ts"),
-    )) as typeof FailureModule
+    await vite.load<typeof FailureModule>("@/lib/clip-failure.ts")
   ).clipFailureText
-  // SAFETY: as above.
-  i18n = (await server.ssrLoadModule(
-    join(srcDir, "i18n/index.ts"),
-  )) as typeof I18nModule
+  i18n = await vite.load<typeof I18nModule>("@/i18n/index.ts")
 })
 
-after(async () => {
-  await server.close()
-})
+after(() => vite.close())
 
 describe("clipCapabilities", () => {
   it("lets a draft-only account upload and nothing else", () => {

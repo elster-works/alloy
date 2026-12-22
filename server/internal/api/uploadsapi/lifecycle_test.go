@@ -75,11 +75,11 @@ func TestFinalizeClip(t *testing.T) {
 	}
 	check(finalize(c, id), http.StatusConflict, "clip_state_conflict", "Clip is already processing")
 
-	// Cancelled ticket.
-	cancelled := createOK(t, c, videoBody(3))
-	c.Do("DELETE", "/api/v1/clips/"+cancelled+"/upload", nil).Expect(t, http.StatusNoContent)
-	check(finalize(c, cancelled), http.StatusBadRequest, "bad_request", "Upload ticket missing")
-	failedWith(cancelled, "Upload ticket missing")
+	// Missing ticket.
+	missingTicket := createOK(t, c, videoBody(3))
+	f.Exec(`delete from upload_ticket where target_id = $1`, missingTicket)
+	check(finalize(c, missingTicket), http.StatusBadRequest, "bad_request", "Upload ticket missing")
+	failedWith(missingTicket, "Upload ticket missing")
 
 	// Never completed.
 	missing := createOK(t, c, videoBody(3))

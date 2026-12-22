@@ -138,14 +138,16 @@ class ModelCache:
         try:
             model_path = self._store.locate(ref)
             config, _labels = await asyncio.to_thread(read_bundle_metadata, model_path)
-            fingerprint = await asyncio.to_thread(bundle_fingerprint, model_path)
+            failure = self._load_failures.get(ref.name)
+            if failure is not None:
+                fingerprint = await asyncio.to_thread(bundle_fingerprint, model_path)
+                if failure.fingerprint == fingerprint:
+                    return ModelStatus(ref.name, "failed", error=failure.message)
+                self._load_failures.pop(ref.name, None)
         except ModelDownloadingError:
             return ModelStatus(ref.name, "downloading")
         except (ModelNotFoundError, ModelUnavailableError, InvalidBundleError) as exc:
             return ModelStatus(ref.name, "failed", error=str(exc))
-        failure = self._load_failures.get(ref.name)
-        if failure is not None and failure.fingerprint == fingerprint:
-            return ModelStatus(ref.name, "failed", error=failure.message)
         return ModelStatus(ref.name, "cached", config=config)
 
     def _unload(self, name: str) -> None:

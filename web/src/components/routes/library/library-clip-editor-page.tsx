@@ -162,7 +162,6 @@ function ClipEditorBody(props: {
     onDelete: () => {
       if (access.canDelete()) deleteFlow.openDialog()
     },
-    togglePlayback: () => trim().playback.togglePlayback(),
   })
 
   const details: ClipDetailsProps = {

@@ -179,22 +179,16 @@ func (s *Sessions) OptionalWeb() httpx.Middleware {
 }
 
 func optional(access httpx.Access) httpx.Middleware {
-	return httpx.Middleware{
-		Access: &access,
-		Wrap:   func(next httpx.HandlerFunc) httpx.HandlerFunc { return next },
-	}
+	return httpx.Middleware{Access: &access}
 }
 
-// BrowseGate guards routes marked x-browse-gated in the spec. While the
+// BrowseGate guards public routes marked x-browse-gated in the spec. While the
 // instance requires sign-in to browse (required returns true), they need an
-// active session whose effective permissions include at least one of perms
-// (defaulting to PermClipsRead when none are given) and answer 401 otherwise;
-// when it does not, they are public.
-func (s *Sessions) BrowseGate(required func() bool, perms ...string) httpx.Middleware {
-	if len(perms) == 0 {
-		perms = []string{PermClipsRead}
-	}
-	access := &httpx.Access{Cookie: true, Bearer: true, BrowsePermissions: [][]string{perms}}
+// active session holding clips:read and answer 401 otherwise; when it does not,
+// they are public.
+func (s *Sessions) BrowseGate(required func() bool) httpx.Middleware {
+	perms := []string{PermClipsRead}
+	access := &httpx.Access{Cookie: true, Bearer: true, BrowseGated: true}
 	return httpx.Middleware{Access: access, Wrap: func(next httpx.HandlerFunc) httpx.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) error {
 			if !required() {

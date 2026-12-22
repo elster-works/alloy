@@ -2,7 +2,7 @@ import { useLocation } from "@solidjs/router"
 import { createEffect, createSignal, For, Match, Show, Switch } from "solid-js"
 
 import { t, tp } from "@/i18n"
-import { ownClipCapabilities } from "@/lib/clip-capabilities"
+import { hasPermission } from "@/lib/auth-access"
 import { NumberBadge } from "@/ui/components/badge"
 import { Button } from "@/ui/components/button"
 import { ConfirmDeleteDialog } from "@/ui/components/confirm-delete-dialog"
@@ -49,13 +49,15 @@ export function UploadCenter(props: { compact: boolean }) {
   const [following, setFollowing] = createSignal(false)
   let seen = false
   // A failure that nobody can retry or remove stays in the queue for good.
-  const seenFailures = new Set<string>()
+  const [seenFailures, setSeenFailures] = createSignal<ReadonlySet<string>>(
+    new Set(),
+  )
   const failures = () =>
     (summary()?.items ?? [])
       .filter((item) => item.status === "failed")
       .map((item) => item.id)
   createEffect(
-    () => unsettled() || failures().some((id) => !seenFailures.has(id)),
+    () => unsettled() || failures().some((id) => !seenFailures().has(id)),
     (now) => {
       if (!now) return
       seen = false
@@ -71,7 +73,14 @@ export function UploadCenter(props: { compact: boolean }) {
   const changeOpen = (next: boolean) => {
     setOpen(next)
     if (next) return
-    for (const id of failures()) seenFailures.add(id)
+    const current = failures()
+    if (current.length > 0) {
+      setSeenFailures((previous) => {
+        const updated = new Set(previous)
+        for (const id of current) updated.add(id)
+        return updated
+      })
+    }
     if (!unsettled()) seen = true
   }
 
@@ -193,7 +202,7 @@ export function UploadCenter(props: { compact: boolean }) {
                   )}
                 </Show>
               </div>
-              <Show when={ownClipCapabilities().read}>
+              <Show when={hasPermission("clips:read")}>
                 <div class="border-border shrink-0 border-t p-2">
                   <Button
                     variant="ghost"

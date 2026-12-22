@@ -122,11 +122,20 @@ class GameClassifier:
                 model_dir,
                 f"ONNX model is missing expected input 'pixel_values'; found {sorted(inputs)}",
             )
+        pixel_shape = inputs["pixel_values"]
+        if len(pixel_shape) != 4 or (
+            isinstance(pixel_shape[1], int) and pixel_shape[1] != 3
+        ):
+            raise InvalidBundleError(
+                model_dir,
+                f"ONNX model expects pixel_values shape {pixel_shape}, "
+                f"expected 4D NCHW with 3 channels",
+            )
         # Either side may be open in the export, which then takes any size.
-        size = inputs["pixel_values"][-2:]
+        size = pixel_shape[-2:]
         if any(
             isinstance(side, int) and side != configured
-            for side, configured in zip(size, self.config.input_size)
+            for side, configured in zip(size, self.config.input_size, strict=True)
         ):
             raise InvalidBundleError(
                 model_dir,
@@ -138,8 +147,14 @@ class GameClassifier:
                 model_dir,
                 f"ONNX model is missing expected output 'logits'; found {sorted(outputs)}",
             )
+        logits_shape = outputs["logits"]
+        if len(logits_shape) != 2:
+            raise InvalidBundleError(
+                model_dir,
+                f"ONNX model outputs logits shape {logits_shape}, expected 2D [batch, classes]",
+            )
         # The export may leave the size open, in which case predict() checks it.
-        classes = outputs["logits"][-1] if outputs["logits"] else None
+        classes = logits_shape[-1]
         if isinstance(classes, int) and classes != self.config.num_classes:
             raise InvalidBundleError(
                 model_dir,

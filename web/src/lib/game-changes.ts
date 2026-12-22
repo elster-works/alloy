@@ -3,17 +3,13 @@ import { revalidate } from "@solidjs/router"
 import type { GameRef } from "@/api/schema.gen"
 
 import { clipListEdits } from "./clip-edits"
-import { getClip } from "./clip-queries"
-import { getFeedChips, getMoreClips } from "./feed-queries"
+import { getClip, getProfileMediaPage, getUserClipsPage } from "./clip-queries"
 import { queryPrefix } from "./query-keys"
-import { getTagSummary } from "./tag-queries"
 import { getProfileGamesPage } from "./user-queries"
 
 /**
  * Call after a game was created, edited (its artwork included) or deleted.
- * Clips carry their game's name, slug and artwork, so pass the edited game:
- * clip lists take it in place and keep their scroll position. Every other
- * read that shows games is fetched again.
+ * Mounted clip lists update in place immediately, and cached queries refetch.
  */
 export function publishGameChange(edited?: GameRef | null): void {
   if (edited) {
@@ -25,9 +21,10 @@ export function publishGameChange(edited?: GameRef | null): void {
   revalidate([
     queryPrefix.games,
     queryPrefix.search,
-    getFeedChips.key,
-    getMoreClips.key,
-    getTagSummary.key,
+    queryPrefix.feed,
+    queryPrefix.tags,
+    getUserClipsPage.key,
+    getProfileMediaPage.key,
     getProfileGamesPage.key,
     getClip.key,
   ])

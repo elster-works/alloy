@@ -131,13 +131,6 @@ func Load(ctx context.Context, pool *pgxpool.Pool, e *env.Env, log *slog.Logger)
 		}
 	}
 
-	var problems issues
-	next.values.OIDC.checkCanSignIn(&problems)
-	for _, problem := range problems {
-		s.log.Error("Single sign-on is enabled, but its settings cannot sign anyone in.",
-			"setting", "oidc."+problem.Path, "problem", problem.Message)
-	}
-
 	s.snapshot.Store(next)
 	return s, nil
 }

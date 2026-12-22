@@ -216,26 +216,6 @@ func TestPasskeyUserHandle(t *testing.T) {
 		inner["userHandle"] = malformed
 		f.call(c, "finishPasskeySignIn", "POST", signInVerify, body).ExpectError(t, 400, "validation_failed")
 	}
-
-	// A passkey from before handles were stored gets its handle from the
-	// first sign-in that verifies, and is held to it afterwards.
-	f.Exec(`update user_passkey set user_handle = null where credential_id = $1`, first.ID())
-	stored := func() *string {
-		return testutil.Value[*string](t, f.Pool, `select user_handle from user_passkey where credential_id = $1`, first.ID())
-	}
-	impostor := newAuthenticator(t)
-	impostor.CredentialID = first.CredentialID
-	signIn(impostor, foreign).ExpectError(t, 400, "passkey_verification_failed")
-	if got := stored(); got != nil {
-		t.Fatalf("an unverified sign-in recorded the handle %q", *got)
-	}
-	random := b64([]byte(httpx.NewUUID()))
-	signIn(first, random+"=").Expect(t, 200) // the padding browsers leave out
-	if got := stored(); got == nil || *got != random {
-		t.Fatalf("recorded handle %v, want %q", got, random)
-	}
-	signIn(first, handle).ExpectError(t, 400, "bad_request")
-	signIn(first, random).Expect(t, 200)
 }
 
 func TestPasskeySetupFirstAdmin(t *testing.T) {

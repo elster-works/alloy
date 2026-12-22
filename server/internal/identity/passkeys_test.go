@@ -52,15 +52,13 @@ func TestPasskeyStore(t *testing.T) {
 	if missing, err := f.svc.FindPasskey(f.ctx, "nope", handle); err != nil || missing != nil {
 		t.Fatalf("find unknown: %+v, %v", missing, err)
 	}
-	if recorded, err := f.svc.RecordPasskeyUse(f.ctx, stored.ID, handle, 7); err != nil || !recorded {
+	if recorded, err := f.svc.RecordPasskeyUse(f.ctx, stored.ID, 7); err != nil || !recorded {
 		t.Fatalf("record use: %v, %v", recorded, err)
 	}
-	// Older rows can contain trailing base64url padding.
-	testutil.Exec(t, f.pool, `update user_passkey set public_key = public_key || '=' where id = $1`, created.ID)
 	stored, err = f.svc.FindPasskey(f.ctx, c.CredentialID, handle)
 	testutil.NoError(t, err)
 	if stored.Counter != 7 || !bytes.Equal(stored.PublicKey, c.PublicKey) {
-		t.Fatalf("padded key after use: %+v", stored)
+		t.Fatalf("after use: %+v", stored)
 	}
 
 	// A credential can omit both optional metadata fields.
@@ -139,39 +137,26 @@ func TestPasskeyUserHandle(t *testing.T) {
 		testutil.NoError(t, err)
 		return p
 	}
-	record := func(p *StoredPasskey, handle string) bool {
-		t.Helper()
-		ok, err := f.svc.RecordPasskeyUse(f.ctx, p.ID, handle, 1)
-		testutil.NoError(t, err)
-		return ok
-	}
 
-	// A new passkey is tied to the account's handle from the start.
+	// A passkey is tied to the account's handle.
 	c := identitytest.Credential(t)
 	_, err := f.svc.AddPasskey(f.ctx, user.ID, testutil.WebSession(t, f.pool, user.ID), c, nil)
 	testutil.NoError(t, err)
 	if find(c, foreign) != nil {
 		t.Fatal("found a passkey under another account's handle")
 	}
-	if p := find(c, handle); p == nil || record(p, foreign) || !record(p, handle) {
-		t.Fatalf("the account's own handle: %+v", p)
+	p := find(c, handle)
+	if p == nil {
+		t.Fatal("did not find passkey under the account's handle")
 	}
-
-	// One stored without a handle takes the first that signs in.
-	old := identitytest.Credential(t)
-	oldKey, err := f.svc.AddPasskey(f.ctx, user.ID, testutil.WebSession(t, f.pool, user.ID), old, nil)
-	testutil.NoError(t, err)
-	testutil.Exec(t, f.pool, `update user_passkey set user_handle = null where id = $1`, oldKey.ID)
-	random := webauthn.UserHandle("c0b7a6c2-0000-4000-8000-000000000000")
-	first, second := find(old, random), find(old, foreign)
-	if first == nil || second == nil {
-		t.Fatal("a passkey without a handle was not found")
+	recorded, err := f.svc.RecordPasskeyUse(f.ctx, p.ID, 1)
+	if err != nil || !recorded {
+		t.Fatalf("record use: %v, %v", recorded, err)
 	}
-	if !record(first, random) || record(second, foreign) {
-		t.Fatal("the first handle did not win")
-	}
-	if find(old, foreign) != nil || find(old, handle) != nil || find(old, random) == nil {
-		t.Fatal("the recorded handle is not enforced")
+	testutil.Exec(t, f.pool, `delete from user_passkey where id = $1`, p.ID)
+	recorded, err = f.svc.RecordPasskeyUse(f.ctx, p.ID, 2)
+	if err != nil || recorded {
+		t.Fatalf("record use on deleted passkey: %v, %v", recorded, err)
 	}
 }
 

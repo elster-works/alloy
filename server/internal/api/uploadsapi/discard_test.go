@@ -41,8 +41,8 @@ func TestDiscardClipUpload(t *testing.T) {
 		t.Fatalf("staged files left: %v", files)
 	}
 
-	// A cancelled ticket leaves a pending clip that can still be discarded.
-	c.Do("DELETE", "/api/v1/clips/"+next+"/upload", nil).Expect(t, http.StatusNoContent)
+	// A pending clip whose ticket is already gone can still be discarded.
+	f.Exec(`delete from upload_ticket where target_id = $1`, next)
 	check(discard(c, next), http.StatusNoContent, "")
 	f.Exec(`update "user" set storage_quota_mode = 'inherit', storage_quota_bytes = null where id = $1`, alice.ID)
 

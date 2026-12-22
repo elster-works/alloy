@@ -120,7 +120,7 @@ func newSearchFixture(t *testing.T, seed uint64) *searchFixture {
 		slug := strings.ToLower(corpusText(r, 1)) + fmt.Sprintf("-%d", i)
 		var id string
 		testutil.NoError(t, pool.QueryRow(ctx,
-			`insert into game (source, name, slug) values ('custom', $1, $2) returning id`, name, slug,
+			`insert into game (source, name, name_key, slug) values ('custom', $1, $2, $3) returning id`, name, *games.NameKey(&name), slug,
 		).Scan(&id))
 		gameRows = append(gameRows, gameRow{id, name})
 		f.text = append(f.text, name, slug)
@@ -168,7 +168,11 @@ func newSearchFixture(t *testing.T, seed uint64) *searchFixture {
 		if r.IntN(6) == 0 {
 			kind = "image"
 		}
-		rows = append(rows, []any{userIDs[r.IntN(len(userIDs))], title, description, snapshot, gameID, kind, status, privacy, published})
+		var gameKey *string
+		if gameID != nil && snapshot != nil {
+			gameKey = games.NameKey(snapshot)
+		}
+		rows = append(rows, []any{userIDs[r.IntN(len(userIDs))], title, description, snapshot, gameID, gameKey, kind, status, privacy, published})
 		f.text = append(f.text, title)
 	}
 	// Each boundary token below is in no generated text. Its newest clip
@@ -181,7 +185,7 @@ func newSearchFixture(t *testing.T, seed uint64) *searchFixture {
 	}
 	var boundaryGame string
 	testutil.NoError(t, pool.QueryRow(ctx,
-		`insert into game (source, name, slug) values ('custom', 'jqg game', 'jqg-game') returning id`,
+		`insert into game (source, name, name_key, slug) values ('custom', 'jqg game', 'jqg game', 'jqg-game') returning id`,
 	).Scan(&boundaryGame))
 	plainAuthor := userIDs[1]
 	type boundaryClip struct {
@@ -218,17 +222,22 @@ func newSearchFixture(t *testing.T, seed uint64) *searchFixture {
 			if id, ok := authorIDs[author]; ok {
 				author = id
 			}
-			rows = append(rows, []any{author, c.title, c.description, c.snapshot, c.gameID, "video", "ready", "public",
+			var gameKey any
+			if c.gameID != nil && c.snapshot != nil {
+				s := c.snapshot.(string)
+				gameKey = games.NameKey(&s)
+			}
+			rows = append(rows, []any{author, c.title, c.description, c.snapshot, c.gameID, gameKey, "video", "ready", "public",
 				base.Add(time.Duration(100-i) * time.Hour)})
 		}
 	}
 	// Games 12 and 13 have only clips nobody may list; 14 and 15 none.
 	for i, hidden := range [][3]string{{"image", "ready", "public"}, {"video", "ready", "private"}, {"video", "processing", "public"}} {
 		g := gameRows[12+i%2]
-		rows = append(rows, []any{userIDs[1], "hidden", nil, g.name, g.id, hidden[0], hidden[1], hidden[2], base})
+		rows = append(rows, []any{userIDs[1], "hidden", nil, g.name, g.id, games.NameKey(&g.name), hidden[0], hidden[1], hidden[2], base})
 	}
 	if _, err := pool.CopyFrom(ctx, pgx.Identifier{"clip"},
-		[]string{"author_id", "title", "description", "game", "game_id", "media_kind", "status", "privacy", "published_at"},
+		[]string{"author_id", "title", "description", "game", "game_id", "game_key", "media_kind", "status", "privacy", "published_at"},
 		pgx.CopyFromRows(rows)); err != nil {
 		t.Fatal(err)
 	}
@@ -324,10 +333,10 @@ func TestSearchByOldGameNameCountsEveryClip(t *testing.T) {
 	author := testutil.CreateUser(t, pool, testutil.UserOptions{})
 	disabled := testutil.CreateUser(t, pool, testutil.UserOptions{Status: "disabled"})
 	testutil.Exec(t, pool, `update "user" set disabled_at = now() where id = $1`, disabled.ID)
-	game := testutil.Value[string](t, pool, `insert into game (source, name, slug) values ('custom', 'Counter-Strike 2', 'counter-strike-2') returning id`)
+	game := testutil.Value[string](t, pool, `insert into game (source, name, name_key, slug) values ('custom', 'Counter-Strike 2', 'counter strike 2', 'counter-strike-2') returning id`)
 	clip := func(authorID, snapshot, kind, status, privacy string) {
-		testutil.Exec(t, pool, `insert into clip (author_id, title, game_id, game, media_kind, status, privacy, published_at)
-			values ($1, 'clip', $2, $3, $4, $5, $6, now())`, authorID, game, snapshot, kind, status, privacy)
+		testutil.Exec(t, pool, `insert into clip (author_id, title, game_id, game, game_key, media_kind, status, privacy, published_at)
+			values ($1, 'clip', $2, $3, $4, $5, $6, $7, now())`, authorID, game, snapshot, games.NameKey(&snapshot), kind, status, privacy)
 	}
 	clip(author.ID, "Global Offensive", "video", "ready", "public")
 	for range 3 {

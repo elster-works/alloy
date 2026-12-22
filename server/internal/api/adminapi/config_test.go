@@ -206,9 +206,8 @@ func TestUpdateAdminTranscodingConfig(t *testing.T) {
 	const op = "updateAdminTranscodingConfig"
 	path := "/api/v1/admin/config/transcoding"
 
-	// Clients may still send the quality, which only the environment sets.
 	cfg := adminConfig(t, f.admin.Do(http.MethodPatch, path,
-		spectest.Request(t, op, map[string]any{"audioBitrateKbps": 192, "quality": 30})), op)
+		spectest.Request(t, op, map[string]any{"audioBitrateKbps": 192})), op)
 	if cfg.Transcoding.AudioBitrateKbps != 192 || f.hookRuns.Load() != 1 {
 		t.Errorf("transcoding %+v, hook runs %d", cfg.Transcoding, f.hookRuns.Load())
 	}

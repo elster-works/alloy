@@ -178,9 +178,7 @@ const failureReasonMax = 500
 // same transaction, which releases the quota reservation. A clip in another
 // state is left alone.
 func (s *Service) MarkUploadFailed(ctx context.Context, authorID, clipID, reason string) error {
-	if runes := []rune(reason); len(runes) > failureReasonMax {
-		reason = string(runes[:failureReasonMax])
-	}
+	reason = db.CleanText(reason, failureReasonMax)
 	var updated bool
 	var queued int
 	err := db.Tx(ctx, s.deps.Pool, func(tx pgx.Tx) error {

@@ -174,17 +174,7 @@ func (s *Service) adoptUpload(ctx context.Context, ticketID string, uploadTTLSec
 // owns, inside tx, and records the deletion of each. The caller wakes the
 // deletion worker after the commit. It returns how many it queued.
 func DeleteUploadTicketsWithStorageIntents(ctx context.Context, tx pgx.Tx, clipID, reason string) (int, error) {
-	return deleteTicketsWithIntents(ctx, tx, `delete from upload_ticket where target_id = $1 returning id, storage_key`, clipID, reason)
-}
-
-// deleteUploadTicketWithStorageIntent cancels one still-owned ticket by its
-// durable identity.
-func deleteUploadTicketWithStorageIntent(ctx context.Context, tx pgx.Tx, ticketID, reason string) (int, error) {
-	return deleteTicketsWithIntents(ctx, tx, `delete from upload_ticket where id = $1 returning id, storage_key`, ticketID, reason)
-}
-
-func deleteTicketsWithIntents(ctx context.Context, tx pgx.Tx, query, arg, reason string) (int, error) {
-	rows, err := tx.Query(ctx, query, arg)
+	rows, err := tx.Query(ctx, `delete from upload_ticket where target_id = $1 returning id, storage_key`, clipID)
 	if err != nil {
 		return 0, fmt.Errorf("delete upload tickets: %w", err)
 	}

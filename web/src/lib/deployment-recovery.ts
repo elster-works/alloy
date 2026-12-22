@@ -81,6 +81,9 @@ async function checkForDeployment(
   loadedAssetSignature: string,
   mode: "recover" | "notify",
 ): Promise<void> {
+  // Capture an active reload hold before the async fetch so releasing it
+  // while the check is in flight cannot force-reload the page unexpectedly.
+  const heldAtStart = reloadHolds > 0
   const latestAssetSignature = await fetchLatestAssetSignature().catch(
     (cause: unknown) => {
       clientLogger.warn(
@@ -94,7 +97,7 @@ async function checkForDeployment(
   if (!latestAssetSignature || latestAssetSignature === loadedAssetSignature)
     return
 
-  if (mode === "notify" || reloadHolds > 0) {
+  if (mode === "notify" || heldAtStart || reloadHolds > 0) {
     // One routine notice per build is enough. After a missing chunk only the
     // reload helps, so offer it each time.
     if (mode === "notify" && latestAssetSignature === notifiedAssetSignature)

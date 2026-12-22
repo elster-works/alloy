@@ -1,11 +1,6 @@
 import type { ClipPrivacy } from "@/api/schema.gen"
 
-type QueueItemStatus =
-  | "preparing"
-  | "uploading"
-  | "queued"
-  | "finished"
-  | "failed"
+type QueueItemStatus = "uploading" | "queued" | "finished" | "failed"
 
 export interface QueueItem {
   id: string

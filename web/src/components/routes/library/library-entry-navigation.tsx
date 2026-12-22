@@ -1,7 +1,7 @@
 import { useNavigate } from "@solidjs/router"
 import { createEffect, createMemo, Show, type Accessor } from "solid-js"
 
-import { ownsKeyboardInput } from "@/components/video/video-keyboard"
+import { isPageKeyPress } from "@/components/video/video-keyboard"
 import { t } from "@/i18n"
 import { type ClipRow, warmClipDetailCache } from "@/lib/clip-queries"
 import {
@@ -161,16 +161,9 @@ export function useLibraryEditorShortcuts(options: {
    */
   hasUnsavedEdits: Accessor<boolean>
   onDelete: () => void
-  togglePlayback: () => void
 }) {
   useEventListener(window, "keydown", (event) => {
-    if (event.defaultPrevented || isEditableTarget(event)) return
-    if (event.key === " ") {
-      event.preventDefault()
-      options.togglePlayback()
-      return
-    }
-    if (options.hasUnsavedEdits()) return
+    if (!isPageKeyPress(event) || options.hasUnsavedEdits()) return
     if (event.key === "Delete") {
       event.preventDefault()
       options.onDelete()
@@ -187,14 +180,4 @@ export function useLibraryEditorShortcuts(options: {
       options.navigation.moveTo(target)
     }
   })
-}
-
-function isEditableTarget(event: KeyboardEvent): boolean {
-  const target = event.target
-  return (
-    target instanceof HTMLElement &&
-    (ownsKeyboardInput(target) ||
-      target.matches("button") ||
-      target.closest('[role="dialog"]') !== null)
-  )
 }

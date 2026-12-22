@@ -9,7 +9,6 @@ import type {
   MediaKind,
 } from "@/api/schema.gen"
 
-import { clipEdits } from "./clip-edits"
 import { queryPrefix } from "./query-keys"
 
 /** Which clips a feed lists. */
@@ -45,20 +44,18 @@ export const getFeedPage = query(
     sort: FeedSort,
     cursor: string | null,
   ): Promise<ClipPage> =>
-    clipEdits.read(() =>
-      api.listFeed({
-        query: {
-          filter: filter.kind,
-          media: filter.media ?? "video",
-          sort,
-          gameId: filter.kind === "game" ? filter.gameId : undefined,
-          gameSlug: filter.kind === "game" ? filter.gameSlug : undefined,
-          authorId: filter.kind === "game" ? filter.authorId : undefined,
-          limit: DEFAULT_FEED_LIMIT,
-          cursor: cursor ?? undefined,
-        },
-      }),
-    ),
+    api.listFeed({
+      query: {
+        filter: filter.kind,
+        media: filter.media ?? "video",
+        sort,
+        gameId: filter.kind === "game" ? filter.gameId : undefined,
+        gameSlug: filter.kind === "game" ? filter.gameSlug : undefined,
+        authorId: filter.kind === "game" ? filter.authorId : undefined,
+        limit: DEFAULT_FEED_LIMIT,
+        cursor: cursor ?? undefined,
+      },
+    }),
   `${queryPrefix.feed}page`,
 )
 

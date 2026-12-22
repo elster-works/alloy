@@ -14,6 +14,18 @@ import (
 	"github.com/elster-works/funkbild/server/internal/oidc"
 )
 
+const activeFullAdminCondition = `u.status = 'active'
+  and exists (
+    select 1 from user_group ug
+    join permission_group g on g.id = ug.group_id
+    where ug.user_id = u.id and 'instance:manage' = any(g.permissions)
+  )
+  and exists (
+    select 1 from user_group ug
+    join permission_group g on g.id = ug.group_id
+    where ug.user_id = u.id and 'users:manage' = any(g.permissions)
+  )`
+
 // currentSignInMethods is the sign-in state as configured now.
 func (s *Service) currentSignInMethods() config.SignInMethods {
 	return config.NewSignInMethods(s.settings.PasskeyEnabled(), s.settings.OIDCUsable(), s.settings.OIDC())
@@ -25,12 +37,7 @@ func matchIssuer(methods config.SignInMethods, issuer string) oidc.IssuerMatch {
 	if !methods.OIDCUsable {
 		return oidc.IssuerDiffers
 	}
-	match := oidc.MatchIssuer(methods.OIDCIssuerURL, methods.OIDCAuthorizationURL, issuer)
-	if !methods.OIDCOpenID {
-		// The provider may leave out the ID token that sign-in depends on.
-		match = min(match, oidc.IssuerUnknown)
-	}
-	return match
+	return oidc.MatchIssuer(methods.OIDCIssuerURL, methods.OIDCAuthorizationURL, issuer)
 }
 
 type oidcLink struct {
@@ -48,7 +55,7 @@ func usableLinks(ctx context.Context, q db.Querier, methods config.SignInMethods
 	}
 	links, err := db.Collect(ctx, q, pgx.RowToStructByPos[oidcLink],
 		`select id, user_id, issuer, account_label from auth_account
-		 where user_id = any($1::uuid[]) and provider_id = $2 and issuer is not null and uid_claim = $3`,
+		 where user_id = any($1::uuid[]) and provider_id = $2 and uid_claim = $3`,
 		userIDs, oidc.ProviderID, methods.OIDCUIDClaim)
 	return slices.DeleteFunc(links, func(link oidcLink) bool {
 		return matchIssuer(methods, link.Issuer) == oidc.IssuerDiffers
@@ -85,37 +92,59 @@ func (w signInWays) keptBy(after signInWays) bool {
 	})
 }
 
+type adminLink struct {
+	UserID   string
+	Issuer   string
+	UIDClaim string
+}
+
+type adminCredentials struct {
+	passkeyUsers []string
+	links        []adminLink
+}
+
+func loadAdminCredentials(ctx context.Context, q db.Querier) (adminCredentials, error) {
+	var creds adminCredentials
+	var err error
+	creds.passkeyUsers, err = db.Collect(ctx, q, pgx.RowTo[string],
+		`select distinct u.id from "user" u
+		 join user_passkey p on p.user_id = u.id
+		 where `+activeFullAdminCondition)
+	if err != nil {
+		return creds, err
+	}
+	creds.links, err = db.Collect(ctx, q, pgx.RowToStructByPos[adminLink],
+		`select distinct u.id, a.issuer, a.uid_claim from "user" u
+		 join auth_account a on a.user_id = u.id
+		 where a.provider_id = $1 and `+activeFullAdminCondition,
+		oidc.ProviderID)
+	return creds, err
+}
+
+func (c adminCredentials) ways(methods config.SignInMethods, excludeUserID string) signInWays {
+	var ways signInWays
+	if methods.PasskeyEnabled {
+		ways.certain = slices.ContainsFunc(c.passkeyUsers, func(id string) bool { return id != excludeUserID })
+	}
+	if methods.OIDCUsable {
+		for _, link := range c.links {
+			if link.UserID != excludeUserID && link.UIDClaim == methods.OIDCUIDClaim {
+				ways.addIssuer(methods, link.Issuer)
+			}
+		}
+	}
+	return ways
+}
+
 // adminSignInWays returns how active full admins (holding both
 // instance:manage and users:manage), other than excludeUserID when given,
 // could sign in under methods.
 func adminSignInWays(ctx context.Context, q db.Querier, methods config.SignInMethods, excludeUserID string) (signInWays, error) {
-	var ways signInWays
-	var issuers []string
-	err := q.QueryRow(ctx,
-		`with admins as (
-		   select u.id from "user" u
-		   where u.status = 'active'
-		     and exists (
-		       select 1 from user_group ug
-		       join permission_group g on g.id = ug.group_id
-		       where ug.user_id = u.id and 'instance:manage' = any(g.permissions)
-		     )
-		     and exists (
-		       select 1 from user_group ug
-		       join permission_group g on g.id = ug.group_id
-		       where ug.user_id = u.id and 'users:manage' = any(g.permissions)
-		     )
-		     and ($1::uuid is null or u.id <> $1::uuid)
-		 )
-		 select $2 and exists (select 1 from user_passkey p join admins on admins.id = p.user_id),
-		        array(select distinct a.issuer from auth_account a join admins on admins.id = a.user_id
-		              where a.provider_id = $3 and a.issuer is not null and a.uid_claim = $4)`,
-		db.NullIfEmpty(excludeUserID), methods.PasskeyEnabled, oidc.ProviderID, methods.OIDCUIDClaim,
-	).Scan(&ways.certain, &issuers)
-	for _, issuer := range issuers {
-		ways.addIssuer(methods, issuer)
+	creds, err := loadAdminCredentials(ctx, q)
+	if err != nil {
+		return signInWays{}, err
 	}
-	return ways, err
+	return creds.ways(methods, excludeUserID), nil
 }
 
 // assertCanRemoveAdmin refuses with LastAdminSignIn when target is an
@@ -124,30 +153,21 @@ func adminSignInWays(ctx context.Context, q db.Querier, methods config.SignInMet
 func (s *Service) assertCanRemoveAdmin(ctx context.Context, tx pgx.Tx, targetUserID string) error {
 	var isActiveAdmin bool
 	err := tx.QueryRow(ctx,
-		`select exists (
-		   select 1 from "user" u
-		   where u.id = $1 and u.status = 'active'
-		     and exists (
-		       select 1 from user_group ug
-		       join permission_group g on g.id = ug.group_id
-		       where ug.user_id = u.id and 'instance:manage' = any(g.permissions)
-		     )
-		     and exists (
-		       select 1 from user_group ug
-		       join permission_group g on g.id = ug.group_id
-		       where ug.user_id = u.id and 'users:manage' = any(g.permissions)
-		     )
-		 )`,
+		`select exists (select 1 from "user" u where u.id = $1 and `+activeFullAdminCondition+`)`,
 		targetUserID,
 	).Scan(&isActiveAdmin)
 	if err != nil || !isActiveAdmin {
 		return err
 	}
-	before, err := adminSignInWays(ctx, tx, s.currentSignInMethods(), "")
+	creds, err := loadAdminCredentials(ctx, tx)
 	if err != nil {
 		return err
 	}
-	return s.assertAdminSignInKept(ctx, tx, before, targetUserID)
+	methods := s.currentSignInMethods()
+	if !creds.ways(methods, "").keptBy(creds.ways(methods, targetUserID)) {
+		return LastAdminSignIn()
+	}
+	return nil
 }
 
 // assertAdminSignInKept refuses with LastAdminSignIn when no active full
@@ -166,22 +186,19 @@ func (s *Service) assertAdminSignInKept(ctx context.Context, tx pgx.Tx, before s
 
 // LockoutCheck refuses a configuration that leaves no active admin able to sign in.
 func (s *Service) LockoutCheck(ctx context.Context, next config.SignInMethods) error {
-	current := s.currentSignInMethods()
-	before, err := adminSignInWays(ctx, s.pool, current, "")
+	creds, err := loadAdminCredentials(ctx, s.pool)
 	if err != nil {
 		return err
 	}
+	current := s.currentSignInMethods()
+	before := creds.ways(current, "")
 	current.PasskeyEnabled = next.PasskeyEnabled
 	if next != current {
 		// What was open about the old provider says nothing about the new
 		// one, so a link has to work with it for certain.
 		before.certain = true
 	}
-	after, err := adminSignInWays(ctx, s.pool, next, "")
-	if err != nil {
-		return err
-	}
-	if !before.keptBy(after) {
+	if !before.keptBy(creds.ways(next, "")) {
 		return config.AdminSignInMethodRequired()
 	}
 	return nil
@@ -209,26 +226,9 @@ func (s *Service) CheckSignInConfig(ctx context.Context) error {
 	return nil
 }
 
-// userSignInWays returns how the user can sign in without the passkey
-// excludePasskeyID and the linked account excludeLinkID, when given.
-func (s *Service) userSignInWays(ctx context.Context, q db.Querier, userID, excludePasskeyID, excludeLinkID string) (signInWays, error) {
-	methods := s.currentSignInMethods()
-	var ways signInWays
-	if methods.PasskeyEnabled {
-		if err := q.QueryRow(ctx,
-			`select exists (select 1 from user_passkey
-			                where user_id = $1 and id::text is distinct from $2)`,
-			userID, db.NullIfEmpty(excludePasskeyID)).Scan(&ways.certain); err != nil {
-			return ways, err
-		}
-	}
-	links, err := usableLinks(ctx, q, methods, []string{userID})
-	for _, link := range links {
-		if link.ID != excludeLinkID {
-			ways.addIssuer(methods, link.Issuer)
-		}
-	}
-	return ways, err
+type userLink struct {
+	ID     string
+	Issuer string
 }
 
 // credentialTx runs create, which stores a way to sign in or recover the
@@ -266,15 +266,38 @@ func (s *Service) removeSignInMethod(ctx context.Context, userID, excludePasskey
 		if err := lockUserSignInMethods(ctx, tx, userID); err != nil {
 			return err
 		}
-		before, err := s.userSignInWays(ctx, tx, userID, "", "")
-		if err != nil {
-			return err
+		methods := s.currentSignInMethods()
+		var passkeyIDs []string
+		if methods.PasskeyEnabled {
+			var err error
+			passkeyIDs, err = db.Collect(ctx, tx, pgx.RowTo[string],
+				`select id from user_passkey where user_id = $1`, userID)
+			if err != nil {
+				return err
+			}
 		}
-		after, err := s.userSignInWays(ctx, tx, userID, excludePasskeyID, excludeLinkID)
-		if err != nil {
-			return err
+		var links []userLink
+		if methods.OIDCUsable {
+			var err error
+			links, err = db.Collect(ctx, tx, pgx.RowToStructByPos[userLink],
+				`select id, issuer from auth_account
+				 where user_id = $1 and provider_id = $2 and uid_claim = $3`,
+				userID, oidc.ProviderID, methods.OIDCUIDClaim)
+			if err != nil {
+				return err
+			}
 		}
-		if !before.keptBy(after) {
+		ways := func(skipPasskey, skipLink string) signInWays {
+			var w signInWays
+			w.certain = slices.ContainsFunc(passkeyIDs, func(id string) bool { return id != skipPasskey })
+			for _, link := range links {
+				if link.ID != skipLink {
+					w.addIssuer(methods, link.Issuer)
+				}
+			}
+			return w
+		}
+		if !ways("", "").keptBy(ways(excludePasskeyID, excludeLinkID)) {
 			return lastSignInMethod(lastMethodMessage)
 		}
 		deleted, err := remove(tx)
@@ -314,6 +337,9 @@ func (s *Service) UnlinkOAuthAccount(ctx context.Context, userID, linkID string)
 	return s.removeSignInMethod(ctx, userID, "", linkID,
 		"Add another sign-in method before unlinking this account.", "",
 		func(tx pgx.Tx) (bool, error) {
+			if !httpx.IsUUID(linkID) {
+				return false, nil
+			}
 			tag, err := tx.Exec(ctx, `delete from auth_account where id = $1 and user_id = $2`, linkID, userID)
 			return tag.RowsAffected() > 0, err
 		})

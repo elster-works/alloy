@@ -61,7 +61,7 @@ func TestStatementsPerRead(t *testing.T) {
 	testutil.CreateUser(t, plain, testutil.UserOptions{Username: "empty"})
 	var gameID string
 	testutil.NoError(t, plain.QueryRow(ctx,
-		`insert into game (steamgriddb_id, name, slug, refresh_after) values (101, 'Alpha', 'alpha', now() + interval '1 day') returning id`,
+		`insert into game (steamgriddb_id, name, name_key, slug, refresh_after) values (101, 'Alpha', 'alpha', 'alpha', now() + interval '1 day') returning id`,
 	).Scan(&gameID))
 	for i := range 3 {
 		var clipID string

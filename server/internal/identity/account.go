@@ -332,11 +332,10 @@ func (s *Service) UpdateUserAsAdmin(ctx context.Context, userID string, patch Ad
 		}
 		return nil
 	})
-	if err != nil || !found {
-		return found, err
+	if found || err != nil {
+		s.InvalidateUserSessions(userID)
 	}
-	s.InvalidateUserSessions(userID)
-	return true, nil
+	return found, err
 }
 
 func deletionPending() *httpx.Error {

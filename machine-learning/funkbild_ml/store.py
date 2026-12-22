@@ -346,12 +346,12 @@ def _fetch_bundle(
 
     # A branch or tag can move between two requests, and labels in another
     # order still pass every check. So the revision is looked up once, through
-    # the smallest file, and every file of the bundle is fetched at its commit.
-    described = fetch("model_config.json", ref.revision, staging / "revision")
+    # the smallest file, and the rest of the bundle is fetched at its commit.
+    described = fetch("model_config.json", ref.revision, staging / "download")
     assert described is not None
     commit = described.parent.name
 
-    fetched: dict[str, Path] = {}
+    fetched: dict[str, Path] = {"model_config.json": described}
 
     def fetch_at_commit(filename: str) -> None:
         path = fetch(filename, commit, staging / "download")
@@ -366,10 +366,9 @@ def _fetch_bundle(
 
     # The small files first: a repository that holds no usable bundle fails
     # before the model itself is fetched.
-    fetch_at_commit("model_config.json")
     fetch_at_commit("labels.json")
     try:
-        read_bundle_metadata(fetched["model_config.json"].parent)
+        read_bundle_metadata(described.parent)
     except InvalidBundleError as exc:
         raise ModelUnavailableError(
             f"{repository} holds a bundle that cannot be used: {exc.reason}"

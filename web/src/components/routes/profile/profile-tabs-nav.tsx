@@ -37,9 +37,9 @@ const TABS: ReadonlyArray<Tab> = [
 export function activeProfileTabLabel(
   pathname: string,
   username: string,
-): string | undefined {
+): string {
   const active = activeProfileSegment(pathname, username)
-  return TABS.find((tab) => tab.segment === active)?.label
+  return TABS.find((tab) => tab.segment === active)?.label ?? t("Posts")
 }
 
 function activeProfileSegment(pathname: string, username: string): TabSegment {

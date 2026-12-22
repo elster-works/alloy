@@ -210,7 +210,7 @@ func TestGetBySteamGridDBIDEdgeCases(t *testing.T) {
 	}
 
 	// A custom game holds the slug: the new row takes the first variant.
-	testutil.Exec(t, env.pool, `insert into game (source, name, slug) values ('custom', 'Hades', 'hades')`)
+	testutil.Exec(t, env.pool, `insert into game (source, name, name_key, slug) values ('custom', 'Hades', 'hades', 'hades')`)
 	env.sgdbGame(7, "Hades", nil)
 	ref, err = env.svc.GetBySteamGridDBID(ctx, 7)
 	if err != nil || ref.Slug != "hades-variant" {
@@ -219,7 +219,7 @@ func TestGetBySteamGridDBIDEdgeCases(t *testing.T) {
 
 	// A lost insert race returns the winner's row.
 	env.sgdbGame(8, "Hollow Knight", nil)
-	testutil.Exec(t, env.pool, `insert into game (steamgriddb_id, source, name, slug) values (8, 'custom', 'HK (admin)', 'hk-admin')`)
+	testutil.Exec(t, env.pool, `insert into game (steamgriddb_id, source, name, name_key, slug) values (8, 'custom', 'HK (admin)', 'hk admin', 'hk-admin')`)
 	ref, err = env.svc.insertFromSteamGridDB(ctx, 8)
 	if err != nil || ref == nil || ref.Name != "HK (admin)" {
 		t.Fatalf("lost race = %v, %v", ref, err)
@@ -388,8 +388,8 @@ func TestCustomGamesNeverRefresh(t *testing.T) {
 	ctx := context.Background()
 	env.sgdbGame(300, "Upstream Name", nil)
 	id := testutil.Value[string](t, env.pool,
-		`insert into game (steamgriddb_id, source, name, slug, refresh_after)
-		 values (300, 'custom', 'Admin Name', 'admin-name', $1) returning id`,
+		`insert into game (steamgriddb_id, source, name, name_key, slug, refresh_after)
+		 values (300, 'custom', 'Admin Name', 'admin name', 'admin-name', $1) returning id`,
 		env.clock.Now().Add(-time.Hour))
 
 	author := testutil.CreateUser(t, env.pool, testutil.UserOptions{Username: "uploader"})
@@ -443,8 +443,8 @@ func TestBackgroundRefreshCap(t *testing.T) {
 			fmt.Fprintf(w, `{"success":true,"data":{"id":%d,"name":"Fresh %d"}}`, sgdbID, i)
 		})
 		id := testutil.Value[string](t, env.pool,
-			`insert into game (steamgriddb_id, name, slug, refresh_after) values ($1, $2, $3, $4) returning id`,
-			sgdbID, fmt.Sprintf("Game %d", i), fmt.Sprintf("game-%d", i), env.clock.Now().Add(-time.Minute))
+			`insert into game (steamgriddb_id, name, name_key, slug, refresh_after) values ($1, $2, $3, $4, $5) returning id`,
+			sgdbID, fmt.Sprintf("Game %d", i), fmt.Sprintf("game %d", i), fmt.Sprintf("game-%d", i), env.clock.Now().Add(-time.Minute))
 		insertClip(t, env.pool, clipSpec{author: author.ID, game: id})
 		ids = append(ids, sgdbID)
 	}

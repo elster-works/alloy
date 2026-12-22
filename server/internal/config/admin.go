@@ -104,8 +104,6 @@ type SignInMethods struct {
 	// OIDCUIDClaim names the claim that identifies a person. A link made with
 	// another one never matches.
 	OIDCUIDClaim string
-	// OIDCOpenID is whether sign-in requests the openid scope.
-	OIDCOpenID bool
 }
 
 // NewSignInMethods describes sign-in with these settings.
@@ -116,7 +114,6 @@ func NewSignInMethods(passkeyEnabled, oidcUsable bool, provider OIDC) SignInMeth
 		methods.OIDCIssuerURL = provider.IssuerURL
 		methods.OIDCAuthorizationURL = provider.AuthorizationURL
 		methods.OIDCUIDClaim = provider.UIDClaim
-		methods.OIDCOpenID = provider.requestsOpenID()
 	}
 	return methods
 }
@@ -128,7 +125,7 @@ func NewSignInMethods(passkeyEnabled, oidcUsable bool, provider OIDC) SignInMeth
 // (or any error, which aborts the save and is returned as is).
 //
 // The caller holds the admin-access lock around the whole save so the check
-// cannot interleave with role and status changes. The check may read the
+// cannot interleave with group and status changes. The check may read the
 // store but must not save config.
 type LockoutCheck func(ctx context.Context, next SignInMethods) error
 
@@ -316,8 +313,8 @@ func (s *Store) ReplaceOIDC(ctx context.Context, req OIDCRequest, lockout Lockou
 	take(&is, "clientId", req.ClientID, &next.ClientID)
 	// A URL sent as "" is invalid, even though unset URLs are stored as "".
 	takeURL := func(path string, field httpx.Optional[string], dst *string) {
-		if field.Set && !field.Null && !isURI(field.Value) {
-			is.add(path, "Expected a URL")
+		if field.Set && !field.Null && field.Value == "" {
+			is.add(path, "Expected an http or https URL")
 			return
 		}
 		take(&is, path, field, dst)
@@ -340,10 +337,8 @@ func (s *Store) ReplaceOIDC(ctx context.Context, req OIDCRequest, lockout Lockou
 	take(&is, "avatarClaim", req.AvatarClaim, &next.AvatarClaim)
 	take(&is, "quotaClaim", req.QuotaClaim, &next.QuotaClaim)
 	take(&is, "groupsClaim", req.GroupsClaim, &next.GroupsClaim)
-	next.normalizeAndValidate(&is)
-	next.checkCanSignIn(&is)
-	if len(is) > 0 {
-		return AdminConfig{}, httpx.ValidationFailed(requestBody, is...)
+	if err := checkRequest(&next, is); err != nil {
+		return AdminConfig{}, err
 	}
 
 	saved := s.savedSecretAfter(req.ClientSecret)

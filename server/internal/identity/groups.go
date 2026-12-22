@@ -230,9 +230,13 @@ func (s *Service) UpdateGroup(ctx context.Context, groupID string, patch UpdateG
 		if patch.StorageQuota != nil {
 			quota = patch.StorageQuota.Normalized()
 		}
-		before, err := adminSignInWays(ctx, tx, s.currentSignInMethods(), "")
-		if err != nil {
-			return err
+		var before signInWays
+		if patch.Permissions != nil {
+			var err error
+			before, err = adminSignInWays(ctx, tx, s.currentSignInMethods(), "")
+			if err != nil {
+				return err
+			}
 		}
 		now := s.now()
 		if _, err := tx.Exec(ctx,
@@ -258,13 +262,10 @@ func (s *Service) UpdateGroup(ctx context.Context, groupID string, patch UpdateG
 		updated = &out
 		return nil
 	})
-	if err != nil {
-		return nil, err
-	}
-	if updated != nil && s.sessions != nil {
+	if (updated != nil || err != nil) && s.sessions != nil {
 		s.sessions.InvalidateAll()
 	}
-	return updated, nil
+	return updated, err
 }
 
 // DeleteGroup deletes a custom permission group and invalidates cached
@@ -305,13 +306,10 @@ func (s *Service) DeleteGroup(ctx context.Context, actorPerms auth.PermSet, grou
 		deleted = true
 		return nil
 	})
-	if err != nil {
-		return false, err
-	}
-	if deleted && s.sessions != nil {
+	if (deleted || err != nil) && s.sessions != nil {
 		s.sessions.InvalidateAll()
 	}
-	return deleted, nil
+	return deleted, err
 }
 
 // UserGroups returns the groups a user belongs to and their combined PermSet.

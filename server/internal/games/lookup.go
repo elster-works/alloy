@@ -288,14 +288,12 @@ func (s *Service) lookupIndexed(ctx context.Context, queries []string, viewerID 
 			})
 		}
 	},
-		// A row whose key is still missing (see fillNameKeys) may match anything.
 		`with matched_games as (
 			select g.id from game g
-			where g.name_key = any($1) or g.name_key is null
+			where g.name_key = any($1)
 			union
 			select c.game_id from clip c
-			where c.game_id is not null and c.game is not null
-				and (c.game_key = any($1) or c.game_key is null)
+			where c.game_id is not null and c.game is not null and c.game_key = any($1)
 		 )
 		 select `+RefColumns+`,
 			coalesce(array_remove(array_agg(distinct c.game), null), array[]::text[]),
@@ -324,42 +322,4 @@ func (s *Service) lookupIndexed(ctx context.Context, queries []string, viewerID 
 		})
 	}
 	return matches, nil
-}
-
-// fillNameKeys computes the name keys of rows that have none: everything
-// written before the columns existed.
-func (s *Service) fillNameKeys(ctx context.Context) error {
-	const batch = 500
-	for _, table := range []struct{ missing, store string }{
-		{
-			`select id, name from game where name_key is null limit $1`,
-			`update game g set name_key = k.key
-			 from unnest($1::uuid[], $2::text[], $3::text[]) k(id, name, key)
-			 where g.id = k.id and g.name = k.name`,
-		},
-		{
-			`select id, game from clip
-			 where game_id is not null and game is not null and game_key is null limit $1`,
-			`update clip c set game_key = k.key
-			 from unnest($1::uuid[], $2::text[], $3::text[]) k(id, name, key)
-			 where c.id = k.id and c.game = k.name`,
-		},
-	} {
-		for more := true; more; {
-			var ids, names, keys []string
-			var id, name string
-			if err := db.ForEach(ctx, s.pool, []any{&id, &name}, func() {
-				ids, names, keys = append(ids, id), append(names, name), append(keys, storedNameKey(name))
-			}, table.missing, batch); err != nil {
-				return fmt.Errorf("list missing name keys: %w", err)
-			}
-			more = len(ids) == batch
-			// Comparing the name again leaves a row alone that got a new name
-			// meanwhile; its writer stored the key with it.
-			if _, err := s.pool.Exec(ctx, table.store, ids, names, keys); err != nil {
-				return fmt.Errorf("store name keys: %w", err)
-			}
-		}
-	}
-	return nil
 }

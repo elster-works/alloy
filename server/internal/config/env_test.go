@@ -132,7 +132,7 @@ func TestEnvDefaultsInvalid(t *testing.T) {
 		{map[string]string{"FUNKBILD_TRANSCODE_TIERS": `[{"height":720,"maxFps":30,"maxrateKbps":3000,"og":true},{"height":480,"maxFps":30,"maxrateKbps":2000,"og":true}]`},
 			"Invalid FUNKBILD_TRANSCODE_TIERS: only one tier can be the link preview tier"},
 		{map[string]string{"FUNKBILD_OIDC_TOKEN_AUTH_METHOD": "private_key_jwt"}, "Invalid FUNKBILD_OIDC_TOKEN_AUTH_METHOD"},
-		{map[string]string{"FUNKBILD_OIDC_ISSUER_URL": "not a url"}, "Invalid FUNKBILD_OIDC_ISSUER_URL: Expected a URL"},
+		{map[string]string{"FUNKBILD_OIDC_ISSUER_URL": "not a url"}, "Invalid FUNKBILD_OIDC_ISSUER_URL: Expected an http or https URL"},
 		{map[string]string{"FUNKBILD_OIDC_DISPLAY_NAME": strings.Repeat("x", 65)}, "Invalid FUNKBILD_OIDC_DISPLAY_NAME"},
 		{map[string]string{"FUNKBILD_OIDC_AUTH_PARAMS": `["prompt"]`}, "Invalid FUNKBILD_OIDC_AUTH_PARAMS: Expected a JSON object"},
 		{map[string]string{"FUNKBILD_OIDC_AUTH_PARAMS": `{"prompt":null}`}, "Invalid FUNKBILD_OIDC_AUTH_PARAMS: Expected a string, number, or boolean for prompt"},

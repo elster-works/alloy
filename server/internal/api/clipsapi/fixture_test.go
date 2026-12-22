@@ -192,7 +192,7 @@ func (f *fixture) rendition(clipID, name string, og bool) string {
 func (f *fixture) game(name, slug string) string {
 	f.T.Helper()
 	return testutil.Value[string](f.T, f.Pool,
-		`insert into game (source, name, slug) values ('custom', $1, $2) returning id`, name, slug)
+		`insert into game (source, name, name_key, slug) values ('custom', $1, $2, $3) returning id`, name, *games.NameKey(&name), slug)
 }
 
 // statements runs fn and returns how many statements it sent.

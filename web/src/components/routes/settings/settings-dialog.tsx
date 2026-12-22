@@ -126,10 +126,8 @@ function findCategory(
   section: string | null,
   isMobile: boolean,
 ): SettingsCategory | null {
-  // Keep old General bookmarks pointing at the preferences now in Account.
-  const id = section === "general" ? "account" : section
   return (
-    categories.find((category) => category.id === id) ??
+    categories.find((category) => category.id === section) ??
     (isMobile ? null : (categories[0] ?? null))
   )
 }

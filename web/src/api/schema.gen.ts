@@ -2021,13 +2021,6 @@ export interface Operations {
     }
     response: ClipUploadStatus
   }
-  /** Cancel the source upload — `DELETE /clips/{clipId}/upload` */
-  cancelClipUpload: {
-    path: {
-      clipId: string
-    }
-    response: void
-  }
   /** Finish the upload and start processing — `POST /clips/{clipId}/finalize` */
   finalizeClip: {
     path: {
@@ -2655,7 +2648,6 @@ export const OPERATIONS: Readonly<
   uploadClipPart: ["PUT", "/clips/{clipId}/upload/parts/{partNumber}"],
   completeClipUpload: ["POST", "/clips/{clipId}/upload/complete"],
   getClipUploadStatus: ["GET", "/clips/{clipId}/upload"],
-  cancelClipUpload: ["DELETE", "/clips/{clipId}/upload"],
   finalizeClip: ["POST", "/clips/{clipId}/finalize"],
   failClipUpload: ["POST", "/clips/{clipId}/fail"],
   discardClipUpload: ["POST", "/clips/{clipId}/discard"],

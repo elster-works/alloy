@@ -1,37 +1,22 @@
 import assert from "node:assert/strict"
-import { join } from "node:path"
 import { after, before, describe, it } from "node:test"
-
-import { createServer, type ViteDevServer } from "vite"
 
 import type * as SliderKeyboardModule from "@/lib/slider-keyboard"
 import type { SliderKeyPress, SliderRange } from "@/lib/slider-keyboard"
 
-const srcDir = join(import.meta.dirname, "..")
+import { createTestVite, type TestVite } from "./test-vite.ts"
 
-let server: ViteDevServer
+let vite: TestVite
 let sliderKeyValue: typeof SliderKeyboardModule.sliderKeyValue
 
 before(async () => {
-  server = await createServer({
-    root: join(srcDir, ".."),
-    configFile: false,
-    logLevel: "error",
-    resolve: {
-      alias: { "@": srcDir },
-    },
-    server: { middlewareMode: true, ws: false },
-  })
-  // SAFETY: ssrLoadModule returns the evaluated module namespace for this exact file.
-  const sliderMod = (await server.ssrLoadModule(
-    join(srcDir, "lib/slider-keyboard.ts"),
-  )) as typeof SliderKeyboardModule
-  sliderKeyValue = sliderMod.sliderKeyValue
+  vite = await createTestVite()
+  sliderKeyValue = (
+    await vite.load<typeof SliderKeyboardModule>("@/lib/slider-keyboard.ts")
+  ).sliderKeyValue
 })
 
-after(async () => {
-  await server.close()
-})
+after(() => vite.close())
 
 function press(
   key: string,

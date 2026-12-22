@@ -1,37 +1,26 @@
 import assert from "node:assert/strict"
-import { join } from "node:path"
 import { after, afterEach, before, beforeEach, describe, it } from "node:test"
-
-import { createServer, type ViteDevServer } from "vite"
 
 import type { UploadTicket } from "@/api/schema.gen"
 import type * as ClipUploadModule from "@/components/upload/clip-upload"
 
-const srcDir = join(import.meta.dirname, "..")
+import { createTestVite, type TestVite } from "./test-vite.ts"
+
 const CLIP = "11111111-1111-4111-8111-111111111111"
 
-let server: ViteDevServer
+let vite: TestVite
 let uploadClipSource: typeof ClipUploadModule.uploadClipSource
 
 before(async () => {
-  server = await createServer({
-    root: join(srcDir, ".."),
-    configFile: false,
-    logLevel: "silent",
-    optimizeDeps: { noDiscovery: true },
-    resolve: { alias: { "@": srcDir } },
-    server: { middlewareMode: true, ws: false },
-  })
-  // SAFETY: ssrLoadModule returns the evaluated module namespace for this exact file.
-  const mod = (await server.ssrLoadModule(
-    join(srcDir, "components/upload/clip-upload.ts"),
-  )) as typeof ClipUploadModule
-  uploadClipSource = mod.uploadClipSource
+  vite = await createTestVite()
+  uploadClipSource = (
+    await vite.load<typeof ClipUploadModule>(
+      "@/components/upload/clip-upload.ts",
+    )
+  ).uploadClipSource
 })
 
-after(async () => {
-  await server.close()
-})
+after(() => vite.close())
 
 type Send = (xhr: FakeXhr, body: Blob) => void
 

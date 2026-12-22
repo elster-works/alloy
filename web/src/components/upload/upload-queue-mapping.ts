@@ -19,8 +19,6 @@ function failed(detail: string): QueueProgress {
 
 function localProgress(entry: ActiveUpload): QueueProgress {
   switch (entry.status) {
-    case "preparing":
-      return { status: "preparing", label: t("Preparing…"), progress: null }
     case "initiating":
       return { status: "queued", label: t("Reserving slot…"), progress: null }
     case "uploading":
@@ -44,7 +42,7 @@ function localProgress(entry: ActiveUpload): QueueProgress {
 }
 
 export function localToQueueItem(entry: ActiveUpload): QueueItem {
-  const title = entry.draft.title
+  const { title } = entry.draft.payload
   return {
     id: entry.clipId,
     title,

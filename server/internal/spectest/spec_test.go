@@ -22,7 +22,7 @@ func TestOpenAPISpec(t *testing.T) {
 	report("response problems", s.responseProblems())
 	report("security problems", s.securityProblems())
 	for _, op := range s.ops {
-		if len(op.Tags) == 1 && op.Tags[0] == "discovery" && !op.BrowseGated {
+		if len(op.Tags) == 1 && op.Tags[0] == "discovery" && !op.Access.Required && !op.BrowseGated {
 			t.Errorf("%s is missing x-browse-gated", op.ID)
 		}
 	}

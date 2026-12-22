@@ -106,13 +106,17 @@ func insertClip(t *testing.T, pool *pgxpool.Pool, c clipSpec) string {
 	if c.media == "video" {
 		duration = new(int32(30000))
 	}
+	var gameKey *string
+	if c.gameID != nil && c.game != nil {
+		gameKey = games.NameKey(c.game)
+	}
 	id := testutil.Value[string](t, pool, `
-		insert into clip (author_id, title, description, privacy, status, media_kind, game_id, game,
+		insert into clip (author_id, title, description, privacy, status, media_kind, game_id, game, game_key,
 			view_count, published_at, created_at, source_key, source_content_type, duration_ms)
-		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now() - interval '1 day',
-			'clips/' || gen_random_uuid() || '/source', 'video/mp4', $11)
+		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now() - interval '1 day',
+			'clips/' || gen_random_uuid() || '/source', 'video/mp4', $12)
 		returning id`,
-		c.author, c.title, c.description, c.privacy, c.status, c.media, c.gameID, c.game,
+		c.author, c.title, c.description, c.privacy, c.status, c.media, c.gameID, c.game, gameKey,
 		c.views, c.published, duration)
 	for _, tag := range c.tags {
 		testutil.Exec(t, pool, `insert into clip_tag (clip_id, tag) values ($1, $2)`, id, tag)
@@ -126,9 +130,9 @@ func insertClip(t *testing.T, pool *pgxpool.Pool, c clipSpec) string {
 func insertGame(t *testing.T, pool *pgxpool.Pool, steamgriddbID *int32, source, name, slug string) string {
 	t.Helper()
 	return testutil.Value[string](t, pool, `
-		insert into game (steamgriddb_id, source, name, slug, icon_url, refresh_after)
-		values ($1, $2, $3, $4, 'https://cdn.example/' || $4 || '.png', now() + interval '7 days')
-		returning id`, steamgriddbID, source, name, slug)
+		insert into game (steamgriddb_id, source, name, name_key, slug, icon_url, refresh_after)
+		values ($1, $2, $3, $4, $5, 'https://cdn.example/' || $5 || '.png', now() + interval '7 days')
+		returning id`, steamgriddbID, source, name, *games.NameKey(&name), slug)
 }
 
 func ago(d time.Duration) *time.Time {

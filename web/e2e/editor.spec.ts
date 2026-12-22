@@ -1,20 +1,13 @@
 import { readFile } from "node:fs/promises"
-import { join } from "node:path"
 
 import { expect, test, type Page, type Request } from "@playwright/test"
+
+import { fixturePath, mockPermissions, signIn } from "./helpers"
 
 // These run before funkbild.spec.ts on the same library, so every test puts
 // back what it changes on a seeded clip and deletes what it uploads.
 
-test.beforeEach(async ({ context, baseURL }) => {
-  const session = process.env.FUNKBILD_E2E_SESSION
-  if (!session || !baseURL)
-    throw new Error("Run pnpm test:e2e from the repository root")
-  await context.addCookies([
-    { name: "funkbild_session", value: session, httpOnly: true, url: baseURL },
-    { name: "funkbild_is_authenticated", value: "true", url: baseURL },
-  ])
-})
+test.beforeEach(({ page }) => signIn(page))
 
 const unavailable = {
   status: 503,
@@ -24,12 +17,6 @@ const unavailable = {
 const isClipPath = (url: URL) => /^\/api\/v1\/clips\/[^/]+$/.test(url.pathname)
 const isBatch = (action: "update" | "delete") => (url: URL) =>
   url.pathname === `/api/v1/clips/batch-${action}`
-
-function fixture(file: string) {
-  const inputs = process.env.FUNKBILD_E2E_INPUTS
-  if (!inputs) throw new Error("Missing media fixtures")
-  return join(inputs, file)
-}
 
 async function pickUpload(
   page: Page,
@@ -206,7 +193,7 @@ async function selectWholeLibrary(page: Page) {
 
 const batchIds = (request: Request): string[] => request.postDataJSON().clipIds
 
-test("keep only unresolved clips selected when a later privacy batch fails", async ({
+test("keep unresolved clips selected when a later batch fails ambiguously", async ({
   page,
 }) => {
   const total = await selectWholeLibrary(page)
@@ -214,7 +201,6 @@ test("keep only unresolved clips selected when a later privacy batch fails", asy
   const toolbar = page.getByRole("toolbar", { name: "Selected clips" })
   await expect(toolbar).toContainText(`${total} selected`)
 
-  // No batch reaches the server, so reading a clip back shows its old state.
   const batches: string[][] = []
   await page.route(isBatch("update"), (route) => {
     const clipIds = batchIds(route.request())
@@ -226,32 +212,30 @@ test("keep only unresolved clips selected when a later privacy batch fails", asy
   await toolbar.getByRole("button", { name: "Visibility" }).click()
   await option(page, "Public").click()
 
-  // "Opening round" is public already, so the check finds it done.
-  const left = total - 100 - 1
+  const left = total - 100
   await expect(
     page.getByText(
-      left === 1 ? "Couldn't update 1 clip" : `Couldn't update ${left} clips`,
+      left === 1
+        ? "Couldn't confirm the result for 1 clip"
+        : `Couldn't confirm the result for ${left} clips`,
     ),
   ).toBeVisible()
-  await expect(
-    page.getByText(`${total - left} clips set to Public`),
-  ).toBeVisible()
+  await expect(page.getByText("100 clips set to Public")).toBeVisible()
   await expect(toolbar).toContainText(`${left} selected`)
   await expect(
     page.getByRole("checkbox", { name: "Select Practice 100", exact: true }),
   ).toBeChecked()
-  await expect(
-    page.getByRole("checkbox", { name: "Select Opening round" }),
-  ).not.toBeChecked()
 
   await toolbar.getByRole("button", { name: "Visibility" }).click()
   await option(page, "Public").click()
   await expect(toolbar).toBeHidden()
-  expect(batches.map((batch) => batch.length)).toEqual([100, total - 100, left])
-  expect(batches[1]).toEqual(expect.arrayContaining(batches[2] ?? []))
+  expect(batches.map((batch) => batch.length)).toEqual([100, left, left])
+  expect(batches[2]).toEqual(batches[1])
 })
 
-test("read clips back after a lost delete response", async ({ page }) => {
+test("keep unresolved clips selected after a lost delete response", async ({
+  page,
+}) => {
   const total = await selectWholeLibrary(page)
   const toolbar = page.getByRole("toolbar", { name: "Selected clips" })
   const batches: string[][] = []
@@ -262,40 +246,29 @@ test("read clips back after a lost delete response", async ({ page }) => {
       ? route.fulfill({ json: { deletedIds: clipIds, failed: [] } })
       : route.abort()
   })
-  // The connection dropped after one clip of the second batch was deleted,
-  // and another one can't be read back.
-  await page.route(isClipPath, (route) => {
-    const clipId = route.request().url().split("/").at(-1) ?? ""
-    const index = batches[1]?.indexOf(clipId)
-    if (index === 0)
-      return route.fulfill({
-        status: 404,
-        json: { error: { code: "not_found", message: "Clip not found" } },
-      })
-    return index === 1 ? route.fulfill(unavailable) : route.fallback()
-  })
   await toolbar.getByRole("button", { name: "Delete" }).click()
   await button(page, "Delete clips").click()
 
-  const kept = total - 100 - 2
+  const left = total - 100
   await expect(
     page.getByText(
-      kept === 1 ? "Couldn't delete 1 clip" : `Couldn't delete ${kept} clips`,
+      left === 1
+        ? "Couldn't confirm the result for 1 clip"
+        : `Couldn't confirm the result for ${left} clips`,
     ),
   ).toBeVisible()
-  await expect(
-    page.getByText("Couldn't confirm the result for 1 clip"),
-  ).toBeVisible()
-  await expect(page.getByText("101 clips deleted")).toBeVisible()
-  await expect(toolbar).toContainText(`${kept + 1} selected`)
+  await expect(page.getByText("100 clips deleted")).toBeVisible()
+  await expect(toolbar).toContainText(`${left} selected`)
   await expect(page.getByRole("alertdialog")).toHaveCount(0)
   await expect(page.getByRole("checkbox", { name: /^Select / })).toHaveCount(
-    kept + 1,
+    left,
   )
 })
 
-test("keep unsaved metadata while a phone trim processes", async ({ page }) => {
-  await pickUpload(page, fixture("video.mp4"))
+test("keep unsaved metadata while a phone trim processes and hide trim without write permission", async ({
+  page,
+}) => {
+  await pickUpload(page, fixturePath("video.mp4"))
   const title = page.getByRole("textbox", { name: "Title" })
   await title.fill("Ranked draft")
   await button(page, "More post options").click()
@@ -304,6 +277,15 @@ test("keep unsaved metadata while a phone trim processes", async ({ page }) => {
   await clipCard(page, "Ranked draft").click()
   await expect(button(page, "Trim clip")).toBeVisible({ timeout: 30_000 })
   const clipId = page.url().split("/").at(-1) ?? ""
+
+  // An owner who only has clips:read cannot edit or trim.
+  await mockPermissions(page, ["clips:read"])
+  await page.reload()
+  await expect(title).toBeDisabled()
+  await expect(button(page, "Trim clip")).toHaveCount(0)
+  await page.unroute("**/api/v1/auth/session")
+  await page.reload()
+  await expect(button(page, "Trim clip")).toBeVisible()
 
   const library = page
     .getByRole("navigation", { name: "Primary" })
@@ -345,38 +327,13 @@ test("keep unsaved metadata while a phone trim processes", async ({ page }) => {
   await removeUpload(page, "Ranked final")
 })
 
-test("offer no trim to an owner who may not change clips", async ({ page }) => {
-  await pickUpload(page, fixture("video.mp4"))
-  await page.getByRole("textbox", { name: "Title" }).fill("Look, don't cut")
-  await button(page, "More post options").click()
-  await option(page, "Save as draft").click()
-  await page.setViewportSize({ width: 360, height: 740 })
-  await clipCard(page, "Look, don't cut").click()
-  await expect(button(page, "Trim clip")).toBeVisible({ timeout: 30_000 })
-
-  const path = "**/api/v1/auth/session"
-  await page.route(path, async (route) => {
-    const response = await route.fetch()
-    const session = await response.json()
-    session.user.permissions = ["clips:read"]
-    await route.fulfill({ response, json: session })
-  })
-  await page.reload()
-  await expect(page.getByRole("textbox", { name: "Title" })).toBeDisabled()
-  await expect(button(page, "Trim clip")).toHaveCount(0)
-
-  await page.unroute(path)
-  await page.goto("/library")
-  await removeUpload(page, "Look, don't cut")
-})
-
 test("cut a long file name to a title that can be posted", async ({ page }) => {
   const name = `Ranked match ${"x".repeat(120)}`
   const cut = name.slice(0, 100)
   await pickUpload(page, {
     name: `${name}.png`,
     mimeType: "image/png",
-    buffer: await readFile(fixture("shot.png")),
+    buffer: await readFile(fixturePath("shot.png")),
   })
   const title = page.getByRole("textbox", { name: "Title" })
   await expect(title).toHaveValue(cut)
@@ -590,25 +547,6 @@ test("upload an image the server would refuse as a PNG of it", async ({
   }
 })
 
-test("say so before the editor closes when the stored PNG would be too large", async ({
-  page,
-}) => {
-  await page.goto("/library")
-  const buffer = await noiseJpeg(page)
-  await page.route("**/api/v1/instance", async (route) => {
-    const response = await route.fetch()
-    const json = await response.json()
-    json.uploadLimits.screenshotMaxBytes = buffer.length + 1
-    await route.fulfill({ response, json })
-  })
-  const uploads = recordUploads(page)
-  await pickUpload(page, { name: "Grows.jpg", mimeType: "image/jpeg", buffer })
-  await button(page, "Post").click()
-  await expect(page.getByText(/^Screenshot exceeds /)).toBeVisible()
-  await expect(button(page, "Try again")).toBeVisible()
-  expect(uploads).toEqual([])
-})
-
 /** The bodies of the uploads the page creates from here on. */
 function recordUploads(page: Page) {
   const bodies: unknown[] = []
@@ -659,7 +597,7 @@ test("repeat a failed draft upload as a draft", async ({ page }) => {
     }
   })
   const uploads = recordUploads(page)
-  await pickUpload(page, fixture("shot.png"))
+  await pickUpload(page, fixturePath("shot.png"))
   await page.getByRole("textbox", { name: "Title" }).fill("Flipped draft")
   await button(page, "Flip horizontal").click()
   await button(page, "More post options").click()
@@ -674,7 +612,7 @@ test("repeat a failed draft upload as a draft", async ({ page }) => {
 test("retry the poster frame that failed, not the one on screen", async ({
   page,
 }) => {
-  await pickUpload(page, fixture("video.mp4"))
+  await pickUpload(page, fixturePath("video.mp4"))
   await page.getByRole("textbox", { name: "Title" }).fill("Poster draft")
   await button(page, "More post options").click()
   await option(page, "Save as draft").click()

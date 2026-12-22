@@ -540,10 +540,7 @@ paths:
         Verifies the assertion against the challenge from `startPasskeySignIn`
         (single-use, consumed first) and the stored credential found by
         `response.id` and `response.response.userHandle` together, then stores
-        the authenticator's new signature counter and `last_used_at`. A
-        credential registered before the server stored user handles gets the
-        first one that comes with a valid assertion, and only that one works
-        from then on.
+        the authenticator's new signature counter and `last_used_at`.
 
         Then the account's state decides the result:
         - active: a session is created, the session cookies are set,
@@ -2849,10 +2846,6 @@ paths:
 
         `POST /clips/{clipId}/discard` cancels the upload: it deletes the
         clip and its staged bytes, but only while the clip is `pending`.
-        `DELETE /clips/{clipId}/upload` cancels just the open ticket and
-        discards its parts. The clip row stays `pending`, so call
-        `POST /clips/{clipId}/discard` or `POST /clips/{clipId}/fail`
-        afterwards.
 
         ## Expiry
 
@@ -3356,43 +3349,6 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "410": { $ref: "#/components/responses/Gone" }
         "500": { $ref: "#/components/responses/Internal" }
-    delete:
-      operationId: cancelClipUpload
-      tags: [clips]
-      summary: Cancel the source upload
-      description: |
-        Deletes the open upload ticket and queues its staged parts for
-        deletion. Only the user who created the clip may call this; anyone
-        else gets `404`. The ticket must still be open (unused and before
-        `expiresAt`), otherwise `410 gone`.
-
-        The clip row is not touched. It stays `pending`, and its declared
-        size still counts against the quota, until the client calls
-        `POST /clips/{clipId}/discard` or `POST /clips/{clipId}/fail`, or
-        the upload deadline passes and the expiry worker deletes it. A later
-        finalize fails with `400` ("Upload ticket missing") and marks the
-        clip `failed`. To drop the ticket and the clip together, call only
-        `discardClipUpload`.
-      security:
-        - sessionCookie: []
-        - bearerAuth: []
-      x-permissions:
-        anyOf: [clips:upload_draft]
-      responses:
-        "204":
-          description: Upload cancelled.
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "401":
-          $ref: "#/components/responses/BearerUnauthorized"
-        "403":
-          $ref: "#/components/responses/BearerForbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "410":
-          $ref: "#/components/responses/Gone"
-        "500":
-          $ref: "#/components/responses/Internal"
 
   /clips/{clipId}/finalize:
     parameters:
@@ -4295,8 +4251,6 @@ paths:
         "500":
           $ref: "#/components/responses/Internal"
       x-browse-gated: true
-      x-browse-permissions:
-        anyOf: [clips:read]
 
   /clips/{clipId}/media/waveform:
     get:
@@ -4349,8 +4303,6 @@ paths:
         "500":
           $ref: "#/components/responses/Internal"
       x-browse-gated: true
-      x-browse-permissions:
-        anyOf: [clips:read]
 
   /clips/{clipId}/media/renditions/{name}:
     get:
@@ -4557,8 +4509,6 @@ paths:
         - sessionCookie: []
         - bearerAuth: []
       x-browse-gated: true
-      x-browse-permissions:
-        anyOf: [clips:read]
       parameters:
         - $ref: "#/components/parameters/ClipId"
         - $ref: "#/components/parameters/MediaRange"
@@ -4803,8 +4753,6 @@ paths:
         - sessionCookie: []
         - bearerAuth: []
       x-browse-gated: true
-      x-browse-permissions:
-        anyOf: [clips:read]
       parameters:
         - name: filter
           in: query
@@ -4868,8 +4816,6 @@ paths:
         - sessionCookie: []
         - bearerAuth: []
       x-browse-gated: true
-      x-browse-permissions:
-        anyOf: [clips:read]
       parameters:
         - name: media
           in: query
@@ -4929,8 +4875,6 @@ paths:
         - sessionCookie: []
         - bearerAuth: []
       x-browse-gated: true
-      x-browse-permissions:
-        anyOf: [clips:read]
       parameters:
         - name: q
           in: query
@@ -4979,8 +4923,6 @@ paths:
         - sessionCookie: []
         - bearerAuth: []
       x-browse-gated: true
-      x-browse-permissions:
-        anyOf: [clips:read]
       parameters:
         - name: q
           in: query
@@ -5025,8 +4967,6 @@ paths:
         - sessionCookie: []
         - bearerAuth: []
       x-browse-gated: true
-      x-browse-permissions:
-        anyOf: [clips:read]
       parameters:
         - name: tag
           in: path
@@ -5077,8 +5017,6 @@ paths:
         - sessionCookie: []
         - bearerAuth: []
       x-browse-gated: true
-      x-browse-permissions:
-        anyOf: [clips:read]
       parameters:
         - name: tag
           in: path
@@ -5126,8 +5064,6 @@ paths:
         - sessionCookie: []
         - bearerAuth: []
       x-browse-gated: true
-      x-browse-permissions:
-        anyOf: [clips:read]
       parameters:
         - name: media
           in: query
@@ -5186,9 +5122,6 @@ paths:
         - bearerAuth: []
       x-permissions:
         anyOf: [clips:upload_draft, clips:write, games:manage]
-      x-browse-gated: true
-      x-browse-permissions:
-        anyOf: [clips:upload_draft, clips:write, games:manage]
       x-rate-limit: "120 per minute per user"
       parameters:
         - name: q
@@ -5229,9 +5162,6 @@ paths:
         - sessionCookie: []
         - bearerAuth: []
       x-permissions:
-        anyOf: [clips:read, clips:upload_draft, clips:write, games:manage]
-      x-browse-gated: true
-      x-browse-permissions:
         anyOf: [clips:read, clips:upload_draft, clips:write, games:manage]
       parameters:
         - name: q
@@ -5275,9 +5205,6 @@ paths:
         - sessionCookie: []
         - bearerAuth: []
       x-permissions:
-        anyOf: [clips:upload_draft, clips:write, games:manage]
-      x-browse-gated: true
-      x-browse-permissions:
         anyOf: [clips:upload_draft, clips:write, games:manage]
       x-rate-limit: "30 per minute per user (one bucket shared with lookupGames)"
       requestBody:
@@ -5341,9 +5268,6 @@ paths:
         - sessionCookie: []
         - bearerAuth: []
       x-permissions:
-        anyOf: [clips:upload_draft, clips:write, games:manage]
-      x-browse-gated: true
-      x-browse-permissions:
         anyOf: [clips:upload_draft, clips:write, games:manage]
       x-rate-limit: "30 per minute per user (one bucket shared with resolveGame)"
       requestBody:
@@ -5414,9 +5338,6 @@ paths:
         - bearerAuth: []
       x-permissions:
         anyOf: [clips:upload_draft, clips:write, games:manage]
-      x-browse-gated: true
-      x-browse-permissions:
-        anyOf: [clips:upload_draft, clips:write, games:manage]
       x-rate-limit: "20 per minute per user"
       requestBody:
         required: true
@@ -5466,8 +5387,6 @@ paths:
         - sessionCookie: []
         - bearerAuth: []
       x-browse-gated: true
-      x-browse-permissions:
-        anyOf: [clips:read]
       parameters:
         - name: slug
           in: path
@@ -5515,8 +5434,6 @@ paths:
         - sessionCookie: []
         - bearerAuth: []
       x-browse-gated: true
-      x-browse-permissions:
-        anyOf: [clips:read]
       parameters:
         - name: slug
           in: path
@@ -5565,8 +5482,6 @@ paths:
         - sessionCookie: []
         - bearerAuth: []
       x-browse-gated: true
-      x-browse-permissions:
-        anyOf: [clips:read]
       parameters:
         - name: q
           in: query
@@ -5606,8 +5521,6 @@ paths:
         - sessionCookie: []
         - bearerAuth: []
       x-browse-gated: true
-      x-browse-permissions:
-        anyOf: [clips:read]
       parameters:
         - $ref: "#/components/parameters/Username"
         - $ref: "#/components/parameters/MediaIfNoneMatch"
@@ -5649,8 +5562,6 @@ paths:
         - sessionCookie: []
         - bearerAuth: []
       x-browse-gated: true
-      x-browse-permissions:
-        anyOf: [clips:read]
       parameters:
         - $ref: "#/components/parameters/Username"
       responses:
@@ -5704,8 +5615,6 @@ paths:
         - sessionCookie: []
         - bearerAuth: []
       x-browse-gated: true
-      x-browse-permissions:
-        anyOf: [clips:read]
       parameters:
         - $ref: "#/components/parameters/Username"
         - name: tab
@@ -5761,8 +5670,6 @@ paths:
         - sessionCookie: []
         - bearerAuth: []
       x-browse-gated: true
-      x-browse-permissions:
-        anyOf: [clips:read]
       parameters:
         - $ref: "#/components/parameters/Username"
         - name: limit
@@ -5799,9 +5706,6 @@ paths:
         - bearerAuth: []
       x-permissions:
         anyOf: [profile:write]
-      x-browse-gated: true
-      x-browse-permissions:
-        anyOf: [clips:read]
       parameters:
         - $ref: "#/components/parameters/Username"
       responses:
@@ -5826,9 +5730,6 @@ paths:
         - bearerAuth: []
       x-permissions:
         anyOf: [profile:write]
-      x-browse-gated: true
-      x-browse-permissions:
-        anyOf: [clips:read]
       parameters:
         - $ref: "#/components/parameters/Username"
       responses:
@@ -6895,7 +6796,7 @@ paths:
           to turn off the passkeys admins have.
 
         Validation, the lockout check and the save run under the
-        admin-access lock shared with user role/status changes, so they
+        admin-access lock shared with user group and status changes, so they
         cannot interleave.
       security:
         - sessionCookie: []
@@ -7612,7 +7513,7 @@ components:
       description: |
         `unauthorized`: the request has no live session or Bearer token. On a
         browse-gated operation, while sign-in is required to browse, also a
-        session without one of the `x-browse-permissions`.
+        session without `clips:read`.
       headers:
         WWW-Authenticate:
           $ref: "#/components/headers/BearerChallenge"

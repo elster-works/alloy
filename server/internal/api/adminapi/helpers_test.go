@@ -133,9 +133,9 @@ func (f *fixture) insertGame(name, slug string, steamgriddbID int32) string {
 		sgdb, source = &steamgriddbID, games.SourceSteamGridDB
 	}
 	return testutil.Value[string](f.T, f.Pool,
-		`insert into game (steamgriddb_id, source, name, slug, refresh_after)
-		 values ($1, $2, $3, $4, now() + interval '30 days') returning id::text`,
-		sgdb, source, name, slug)
+		`insert into game (steamgriddb_id, source, name, name_key, slug, refresh_after)
+		 values ($1, $2, $3, $4, $5, now() + interval '30 days') returning id::text`,
+		sgdb, source, name, *games.NameKey(&name), slug)
 }
 
 // insertClip adds a clip by authorID and returns its id.

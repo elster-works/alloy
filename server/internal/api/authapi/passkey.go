@@ -236,7 +236,7 @@ func (a *API) finishPasskeySignIn(w http.ResponseWriter, r *http.Request) error 
 	if err != nil {
 		return passkeys.VerificationFailed(err)
 	}
-	recorded, err := a.Identity.RecordPasskeyUse(ctx, stored.ID, body.Response.UserHandle, int64(verified.NewCounter))
+	recorded, err := a.Identity.RecordPasskeyUse(ctx, stored.ID, int64(verified.NewCounter))
 	if err != nil {
 		return err
 	}

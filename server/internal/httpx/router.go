@@ -110,7 +110,9 @@ func (rt *Router) Handle(operationID, method, path string, handler HandlerFunc, 
 
 	chain := handler
 	for i := len(config.middleware) - 1; i >= 0; i-- {
-		chain = config.middleware[i].Wrap(chain)
+		if config.middleware[i].Wrap != nil {
+			chain = config.middleware[i].Wrap(chain)
+		}
 	}
 
 	access := combinedAccess(config.middleware)

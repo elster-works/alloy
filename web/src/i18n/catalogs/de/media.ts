@@ -1,8 +1,6 @@
 import type { TranslationCatalog } from "../catalog"
 
 export const MEDIA_MESSAGES = {
-  '"{name}" is still selected. Check your connection and try again.':
-    "„{name}“ ist noch ausgewählt. Prüfe deine Verbindung und versuche es erneut.",
   '"{title}" will be removed from the server. This can\'t be undone.':
     "„{title}“ wird vom Server entfernt. Das kann nicht rückgängig gemacht werden.",
   "1 linked clip": "1 verknüpfter Clip",
@@ -252,7 +250,6 @@ export const MEDIA_MESSAGES = {
   "The browser could not decode this video.":
     "Der Browser konnte dieses Video nicht dekodieren.",
   "The clip link changed": "Der Clip-Link hat sich geändert",
-  "The editor didn't load": "Der Editor wurde nicht geladen",
   "The upload had already finished, so the clip was kept.":
     "Der Upload war schon fertig, deshalb bleibt der Clip erhalten.",
   "The upload had to start over. A link you copied before no longer works.":

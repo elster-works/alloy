@@ -113,19 +113,16 @@ func describeAccess(a httpx.Access) string {
 	if !a.Required {
 		out = "optional " + out
 	}
-	for _, rule := range []struct {
-		label  string
-		groups [][]string
-	}{{"permissions", a.Permissions}, {"browse permissions", a.BrowsePermissions}} {
-		if len(rule.groups) == 0 {
-			continue
-		}
-		parts := make([]string, len(rule.groups))
-		for i, group := range rule.groups {
+	if len(a.Permissions) > 0 {
+		parts := make([]string, len(a.Permissions))
+		for i, group := range a.Permissions {
 			parts[i] = strings.Join(slices.Sorted(slices.Values(group)), " or ")
 		}
 		slices.Sort(parts)
-		out += ", " + rule.label + " (" + strings.Join(parts, ") and (") + ")"
+		out += ", permissions (" + strings.Join(parts, ") and (") + ")"
+	}
+	if a.BrowseGated {
+		out += ", browse-gated"
 	}
 	return out
 }

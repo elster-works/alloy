@@ -509,6 +509,9 @@ func (s *Sessions) resolveSession(r *http.Request, token string) (*SessionData, 
 	cached, epoch := s.cacheGet(hash, now)
 	if cached != nil {
 		if live, err := s.touch(ctx, r, &cached.Session, now); err != nil || !live {
+			if err == nil {
+				s.InvalidateTokenHash(hash)
+			}
 			return nil, err
 		}
 		if cached.Session.UpdatedAt.Equal(now) {

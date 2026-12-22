@@ -42,7 +42,7 @@ func JSON(w http.ResponseWriter, status int, v any) error {
 	} else if err := b.enc.Encode(v); err != nil {
 		return err
 	}
-	writeBody(w, status, jsonContentType, b.data, responseAcceptsGzip(w))
+	writeBody(w, status, jsonContentType, b.data, func() bool { return responseAcceptsGzip(w) })
 	return nil
 }
 

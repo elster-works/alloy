@@ -1,41 +1,26 @@
 import assert from "node:assert/strict"
-import { join } from "node:path"
 import { after, before, describe, it } from "node:test"
-
-import { createServer, type ViteDevServer } from "vite"
 
 import type * as DeviceAuthorizeModule from "@/lib/device-authorize"
 import type * as LoginRedirectModule from "@/lib/login-redirect"
 
-const srcDir = join(import.meta.dirname, "..")
+import { createTestVite, type TestVite } from "./test-vite.ts"
 
-let server: ViteDevServer
+let vite: TestVite
 let deviceMod: typeof DeviceAuthorizeModule
 let redirectMod: typeof LoginRedirectModule
 
 before(async () => {
-  server = await createServer({
-    root: join(srcDir, ".."),
-    configFile: false,
-    logLevel: "error",
-    resolve: {
-      alias: { "@": srcDir },
-    },
-    server: { middlewareMode: true, ws: false },
-  })
-  // SAFETY: ssrLoadModule returns the evaluated module namespace for this exact file.
-  deviceMod = (await server.ssrLoadModule(
-    join(srcDir, "lib/device-authorize.ts"),
-  )) as typeof DeviceAuthorizeModule
-  // SAFETY: as above.
-  redirectMod = (await server.ssrLoadModule(
-    join(srcDir, "lib/login-redirect.ts"),
-  )) as typeof LoginRedirectModule
+  vite = await createTestVite()
+  deviceMod = await vite.load<typeof DeviceAuthorizeModule>(
+    "@/lib/device-authorize.ts",
+  )
+  redirectMod = await vite.load<typeof LoginRedirectModule>(
+    "@/lib/login-redirect.ts",
+  )
 })
 
-after(async () => {
-  await server.close()
-})
+after(() => vite.close())
 
 function consentPath(changes: Record<string, string> = {}): string {
   return (

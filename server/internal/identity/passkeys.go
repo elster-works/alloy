@@ -80,8 +80,7 @@ func scanStoredPasskey(row pgx.Row) (StoredPasskey, error) {
 	if err != nil {
 		return p, err
 	}
-	// Older rows may include trailing base64url padding.
-	p.PublicKey, err = base64.RawURLEncoding.DecodeString(strings.TrimRight(publicKey, "="))
+	p.PublicKey, err = base64.RawURLEncoding.DecodeString(publicKey)
 	if err != nil {
 		return p, fmt.Errorf("passkey %s: public key: %w", p.ID, err)
 	}
@@ -97,44 +96,42 @@ func (s *Service) PasskeyCredentials(ctx context.Context, userID string) ([]weba
 	}, `select `+storedPasskeyColumns+` from user_passkey where user_id = $1`, userID)
 }
 
-// A passkey stored without its user handle takes any: RecordPasskeyUse stores
-// the first one that comes with a valid signature.
-const userHandleMatches = `(user_handle is null or user_handle = $2)`
-
 // FindPasskey returns the passkey a sign-in assertion names by credential id
 // and user handle, or nil ("Passkey is not registered.").
 func (s *Service) FindPasskey(ctx context.Context, credentialID, userHandle string) (*StoredPasskey, error) {
 	p, err := scanStoredPasskey(s.pool.QueryRow(ctx,
-		`select `+storedPasskeyColumns+` from user_passkey where credential_id = $1 and `+userHandleMatches,
-		credentialID, userHandle))
+		`select `+storedPasskeyColumns+` from user_passkey where credential_id = $1`,
+		credentialID))
 	if db.IsNoRows(err) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	if webauthn.UserHandle(p.UserID) != userHandle {
+		return nil, nil
+	}
 	return &p, nil
 }
 
-// RecordPasskeyUse stores the authenticator's new signature counter, and the
-// user handle if none was stored, after a verified sign-in. False means that
-// since FindPasskey the passkey was removed or got another handle, which must
-// stop the sign-in.
-func (s *Service) RecordPasskeyUse(ctx context.Context, passkeyID, userHandle string, counter int64) (bool, error) {
+// RecordPasskeyUse stores the authenticator's new signature counter after a
+// verified sign-in. False means the passkey was removed since FindPasskey,
+// which must stop the sign-in.
+func (s *Service) RecordPasskeyUse(ctx context.Context, passkeyID string, counter int64) (bool, error) {
 	tag, err := s.pool.Exec(ctx,
-		`update user_passkey set user_handle = $2, counter = $3, last_used_at = $4, updated_at = $4
-		 where id = $1 and `+userHandleMatches,
-		passkeyID, userHandle, counter, s.now())
+		`update user_passkey set counter = $2, last_used_at = $3, updated_at = $3
+		 where id = $1`,
+		passkeyID, counter, s.now())
 	return tag.RowsAffected() > 0, err
 }
 
 func insertPasskey(ctx context.Context, q db.Querier, userID string, c webauthn.Registration, name *string) (Passkey, error) {
 	return scanPasskey(q.QueryRow(ctx,
 		`insert into user_passkey
-		   (user_id, user_handle, credential_id, public_key, counter, device_type, backed_up, transports, aaguid, name)
-		 values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		   (user_id, credential_id, public_key, counter, device_type, backed_up, transports, aaguid, name)
+		 values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		 returning `+passkeyColumns,
-		userID, webauthn.UserHandle(userID), c.CredentialID, base64.RawURLEncoding.EncodeToString(c.PublicKey), int64(c.Counter),
+		userID, c.CredentialID, base64.RawURLEncoding.EncodeToString(c.PublicKey), int64(c.Counter),
 		c.DeviceType, c.BackedUp, db.NullIfEmpty(strings.Join(c.Transports, ",")), db.NullIfEmpty(c.AAGUID), name))
 }
 

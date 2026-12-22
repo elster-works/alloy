@@ -33,8 +33,12 @@
       # calls once it has a classifier URL (FUNKBILD_ML_URL or the admin setting).
       funkbild-ml = pkgs.callPackage ./nix/ml-package.nix { };
       # The commit an image is built from; a tree with uncommitted changes has
-      # none. The publish workflow checks it before it reuses a pushed image.
-      revisionLabel = pkgs.lib.optionalAttrs (self ? rev) {
+      # none.
+      imageLabels = {
+        "org.opencontainers.image.source" = "https://github.com/elster-works/funkbild";
+        "org.opencontainers.image.licenses" = "MIT";
+      }
+      // pkgs.lib.optionalAttrs (self ? rev) {
         "org.opencontainers.image.revision" = self.rev;
       };
       dockerImage = pkgs.dockerTools.buildLayeredImage {
@@ -59,7 +63,7 @@
             "FUNKBILD_STORAGE_FS_ASSETS_PATH=/data/assets"
           ];
           Volumes."/data" = { };
-          Labels = revisionLabel;
+          Labels = imageLabels;
         };
       };
       mlDockerImage = pkgs.dockerTools.buildLayeredImage {
@@ -101,11 +105,7 @@
             "HF_HOME=/cache/huggingface"
           ];
           Volumes."/cache" = { };
-          Labels = {
-            "org.opencontainers.image.source" = "https://github.com/elster-works/funkbild";
-            "org.opencontainers.image.licenses" = "MIT";
-          }
-          // revisionLabel;
+          Labels = imageLabels;
           Healthcheck = {
             Test = [
               "CMD"

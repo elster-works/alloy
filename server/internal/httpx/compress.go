@@ -44,22 +44,14 @@ const (
 // A client that names no weight for identity gets it only when nothing else is
 // acceptable. One that refuses it still does, rather than an error.
 func NegotiateEncoding(accept []string, available ...Encoding) Encoding {
-	best := Identity
-	bestWeight := encodingWeight(accept, Identity)
-	for _, coding := range available {
-		weight := encodingWeight(accept, coding)
-		if weight > bestWeight || weight == bestWeight && weight > 0 && best == Identity {
-			best, bestWeight = coding, weight
-		}
+	if len(accept) == 0 || len(available) == 0 {
+		return Identity
 	}
-	return best
-}
-
-// encodingWeight is the weight the fields give coding: from its own entry,
-// else from "*", else 0, which also means refused.
-func encodingWeight(accept []string, coding Encoding) float64 {
-	var named, wildcard float64
-	listed := false
+	const maxTracked = 4
+	var named [maxTracked]float64
+	var listed [maxTracked]bool
+	var identityWeight, wildcard float64
+	var identityListed bool
 	for _, field := range accept {
 		for field != "" {
 			var entry string
@@ -67,17 +59,35 @@ func encodingWeight(accept []string, coding Encoding) float64 {
 			token, params, _ := strings.Cut(entry, ";")
 			token = strings.TrimSpace(token)
 			switch {
-			case strings.EqualFold(token, string(coding)):
-				named, listed = max(named, weightParam(params)), true
+			case token == "":
 			case token == "*":
-				wildcard = weightParam(params)
+				wildcard = max(wildcard, weightParam(params))
+			case strings.EqualFold(token, string(Identity)):
+				identityWeight, identityListed = max(identityWeight, weightParam(params)), true
+			default:
+				for i, coding := range available {
+					if i < maxTracked && strings.EqualFold(token, string(coding)) {
+						named[i], listed[i] = max(named[i], weightParam(params)), true
+					}
+				}
 			}
 		}
 	}
-	if listed {
-		return named
+	best := Identity
+	bestWeight := wildcard
+	if identityListed {
+		bestWeight = identityWeight
 	}
-	return wildcard
+	for i, coding := range available {
+		weight := wildcard
+		if i < maxTracked && listed[i] {
+			weight = named[i]
+		}
+		if weight > bestWeight || weight == bestWeight && weight > 0 && best == Identity {
+			best, bestWeight = coding, weight
+		}
+	}
+	return best
 }
 
 // weightParam reads the q parameter, which defaults to 1. An unreadable weight
@@ -138,10 +148,10 @@ func appendVaryAcceptEncoding(header http.Header) {
 // accepts gzip, and Content-Encoding is unset. Compression happens before
 // WriteHeader so Content-Length stays exact and sendfile/ReaderFrom wrappers
 // are never needed.
-func writeBody(w http.ResponseWriter, status int, contentType []string, body []byte, allowGzip bool) {
+func writeBody(w http.ResponseWriter, status int, contentType []string, body []byte, allowGzip func() bool) {
 	header := w.Header()
 	header["Content-Type"] = contentType
-	if allowGzip && len(body) >= gzipMinBytes && len(header["Content-Encoding"]) == 0 {
+	if len(body) >= gzipMinBytes && len(header["Content-Encoding"]) == 0 && allowGzip() {
 		appendVaryAcceptEncoding(header)
 		buf := gzipBufferPool.Get().(*bytes.Buffer)
 		buf.Reset()
@@ -172,5 +182,5 @@ func writeBody(w http.ResponseWriter, status int, contentType []string, body []b
 // WriteCompressed writes a buffered response body, gzip-compressing it when r
 // accepts gzip and the body is large enough to benefit. Used by the app shell.
 func WriteCompressed(w http.ResponseWriter, r *http.Request, status int, contentType []string, body []byte) {
-	writeBody(w, status, contentType, body, requestAcceptsGzip(r))
+	writeBody(w, status, contentType, body, func() bool { return requestAcceptsGzip(r) })
 }

@@ -64,7 +64,7 @@ mkShell {
     PUBLIC_SERVER_URL = "http://localhost:2552";
     # Dev serves the web app from Vite (5173); the server adds its own public
     # origin to the trusted set on top of this.
-    TRUSTED_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173";
+    TRUSTED_ORIGINS = "http://localhost:5173";
     # The PG* variables let psql and the pg_* tools connect without flags.
     PGUSER = "postgres";
     PGDATABASE = "funkbild";

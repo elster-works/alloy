@@ -59,10 +59,8 @@ func TestUnusableLinksAreNoSignInMethod(t *testing.T) {
 	member := testutil.Value[string](t, f.pool, `select id from permission_group where slug = 'member'`)
 	demote := AdminUserPatch{GroupIDs: &[]string{member}}
 
-	for _, issuer := range []string{"", "https://old.example.com"} {
-		identitytest.LinkFrom(t, f.pool, admin.ID, issuer, "sub-admin")
-		identitytest.LinkFrom(t, f.pool, other.ID, issuer, "sub-other")
-	}
+	identitytest.LinkFrom(t, f.pool, admin.ID, "https://old.example.com", "sub-admin")
+	identitytest.LinkFrom(t, f.pool, other.ID, "https://old.example.com", "sub-other")
 	expectCode(t, "last passkey", f.svc.DeletePasskey(f.ctx, admin.ID, adminKey.ID), "last_sign_in_method")
 	expectCode(t, "passkeys off", f.svc.LockoutCheck(f.ctx, config.NewSignInMethods(false, true, f.settings.OIDC())), "admin_sign_in_method_required")
 	testutil.Exec(t, f.pool, `delete from user_passkey where id = $1`, otherKey.ID)

@@ -104,8 +104,8 @@ func (s *Spec) securityProblems() []string {
 		if len(access.Permissions) > 0 && !access.Required {
 			add(op, "x-permissions on an operation that does not require a session")
 		}
-		if op.BrowseGated != (len(access.BrowsePermissions) > 0) {
-			add(op, "x-browse-gated and x-browse-permissions must appear together")
+		if op.BrowseGated && access.Required {
+			add(op, "x-browse-gated on an operation that already requires a session")
 		}
 		if op.BrowseGated && !(access.Cookie && access.Bearer) {
 			add(op, "x-browse-gated, but security does not list both credentials")

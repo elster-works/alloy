@@ -1,4 +1,5 @@
 import { useNavigate } from "@solidjs/router"
+import { onSettled } from "solid-js"
 
 import { PasskeyField, PasskeyForm } from "@/components/auth/passkey-form"
 import { message, t } from "@/i18n"
@@ -25,6 +26,7 @@ interface PasskeySignUpFormProps {
 
 export function PasskeySignUpForm(props: PasskeySignUpFormProps) {
   const navigate = useNavigate()
+  onSettled(() => () => holdSignedInRedirect(false))
 
   const form = createForm({
     defaultValues: { username: "" },

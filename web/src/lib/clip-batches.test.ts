@@ -1,35 +1,20 @@
 import assert from "node:assert/strict"
-import { join } from "node:path"
 import { after, before, describe, it } from "node:test"
-
-import { createServer, type ViteDevServer } from "vite"
 
 import type { BatchClipFailure } from "@/api/schema.gen"
 import type * as ClipBatchesModule from "@/lib/clip-batches"
 
-const srcDir = join(import.meta.dirname, "..")
+import { createTestVite, type TestVite } from "./test-vite.ts"
 
-let server: ViteDevServer
+let vite: TestVite
 let batches: typeof ClipBatchesModule
 
 before(async () => {
-  server = await createServer({
-    root: join(srcDir, ".."),
-    configFile: false,
-    logLevel: "silent",
-    optimizeDeps: { noDiscovery: true },
-    resolve: { alias: { "@": srcDir } },
-    server: { middlewareMode: true, ws: false },
-  })
-  // SAFETY: ssrLoadModule returns the evaluated module namespace for this exact file.
-  batches = (await server.ssrLoadModule(
-    join(srcDir, "lib/clip-batches.ts"),
-  )) as typeof ClipBatchesModule
+  vite = await createTestVite()
+  batches = await vite.load<typeof ClipBatchesModule>("@/lib/clip-batches.ts")
 })
 
-after(async () => {
-  await server.close()
-})
+after(() => vite.close())
 
 const ids = (count: number) => Array.from({ length: count }, (_, i) => `c${i}`)
 
@@ -45,7 +30,7 @@ async function run(
     batch: string[],
     index: number,
   ) => { done: string[]; failed: BatchClipFailure[] },
-  check: (clipId: string) => boolean = () => assert.fail("unexpected check"),
+  notFoundIsDone = false,
 ) {
   const log: string[] = []
   let index = 0
@@ -56,7 +41,7 @@ async function run(
       return reply(batch, index++)
     },
     isRefusal: (cause) => cause instanceof RangeError,
-    check: async (clipId) => check(clipId),
+    notFoundIsDone,
     onDone: (done) => log.push(`done ${done.length}`),
   })
   return { outcome, log }
@@ -89,47 +74,40 @@ describe("runClipBatches", () => {
     assert.deepEqual(log, ["send 100", "done 100", "send 100"])
     assert.deepEqual(outcome.done, ids(100))
     assert.deepEqual(outcome.failed, ids(250).slice(100))
+    assert.deepEqual(outcome.unknown, [])
     assert.equal(outcome.error, refusal)
   })
 
-  it("reads back every clip of a batch whose answer was lost", async () => {
-    const { outcome, log } = await run(
-      103,
-      (batch, index) => {
-        if (index === 1) throw new TypeError("Failed to fetch")
-        return all(batch)
-      },
-      (clipId) => {
-        if (clipId === "c102") throw new TypeError("Failed to fetch")
-        return clipId === "c100"
-      },
-    )
-    assert.deepEqual(log, ["send 100", "done 100", "send 3", "done 1"])
-    assert.deepEqual(outcome.done, ids(101))
-    assert.deepEqual(outcome.failed, ["c101"])
-    assert.deepEqual(outcome.unknown, ["c102"])
+  it("marks an ambiguous batch unknown and unsent batches failed", async () => {
+    const lost = new TypeError("Failed to fetch")
+    const { outcome, log } = await run(205, (batch, index) => {
+      if (index === 1) throw lost
+      return all(batch)
+    })
+    assert.deepEqual(log, ["send 100", "done 100", "send 100"])
+    assert.deepEqual(outcome.done, ids(100))
+    assert.deepEqual(outcome.unknown, ids(200).slice(100))
+    assert.deepEqual(outcome.failed, ids(205).slice(200))
+    assert.equal(outcome.error, lost)
   })
 
-  it("reads back a clip only when its own failure is unclear", async () => {
-    const checked: string[] = []
-    const { outcome } = await run(
-      4,
-      () => ({
-        done: ["c0"],
-        failed: [
-          failure("c1", "forbidden"),
-          failure("c2", "internal"),
-          failure("c3", "not_found"),
-        ],
-      }),
-      (clipId) => {
-        checked.push(clipId)
-        return clipId === "c3"
-      },
-    )
-    assert.deepEqual(checked, ["c2", "c3"])
-    assert.deepEqual(outcome.done, ["c0", "c3"])
-    assert.deepEqual(outcome.failed, ["c1", "c2"])
-    assert.equal(outcome.error, null)
+  it("classifies per-clip failures and treats not_found as done only for deletes", async () => {
+    const reply = () => ({
+      done: ["c0"],
+      failed: [
+        failure("c1", "forbidden"),
+        failure("c2", "internal"),
+        failure("c3", "not_found"),
+      ],
+    })
+    const updated = await run(4, reply, false)
+    assert.deepEqual(updated.outcome.done, ["c0"])
+    assert.deepEqual(updated.outcome.failed, ["c1", "c3"])
+    assert.deepEqual(updated.outcome.unknown, ["c2"])
+
+    const deleted = await run(4, reply, true)
+    assert.deepEqual(deleted.outcome.done, ["c0", "c3"])
+    assert.deepEqual(deleted.outcome.failed, ["c1"])
+    assert.deepEqual(deleted.outcome.unknown, ["c2"])
   })
 })

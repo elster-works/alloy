@@ -123,7 +123,7 @@ two cannot drift. Auth is per route, through middleware of `auth.Sessions`:
 
 Each of them sets `httpx.Middleware.Access`, the rule it enforces. The router
 combines them into `Route.Access`, and the test compares that with `security`,
-`x-permissions` and `x-browse-permissions` in the spec.
+`x-permissions` and `x-browse-gated` in the spec.
 
 Body size defaults to 1 MiB; uploads pass `httpx.MaxBody`.
 
@@ -191,9 +191,7 @@ needs cgo, so pass `CGO_ENABLED=1`; the dev shell sets `CGO_ENABLED=0` for
 normal builds. Tests that need a database call `testutil.DB(t)`, which clones
 a migrated template database per test and drops it afterwards; without a
 database URL the test is skipped. Test databases are UTF-8 like a deployment's,
-whatever the cluster's own encoding is (see
-[`nix/README.md`](../nix/README.md#development-database-encoding) for old dev
-clusters). Handler tests build a router with only their
+whatever the cluster's own encoding is. Handler tests build a router with only their
 own package's routes and drive it over HTTP with `testutil.ServeSite`.
 
 ## Migrations

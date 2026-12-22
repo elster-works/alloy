@@ -7,8 +7,6 @@ on:
       - "!**.md"
       - "!LICENSE"
       - "!.github/ISSUE_TEMPLATE/**"
-      # The server tests compare it with the parser.
-      - "docs/environment.md"
   push:
     branches:
       - main
@@ -17,8 +15,6 @@ on:
       - "!**.md"
       - "!LICENSE"
       - "!.github/ISSUE_TEMPLATE/**"
-      # The server tests compare it with the parser.
-      - "docs/environment.md"
   workflow_dispatch:
 
 permissions:

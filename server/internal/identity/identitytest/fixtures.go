@@ -103,12 +103,12 @@ func Link(t testing.TB, pool *pgxpool.Pool, userID, accountID string) string {
 	return LinkFrom(t, pool, userID, Issuer, accountID)
 }
 
-// LinkFrom links an identity of any issuer. With "" the link has none.
+// LinkFrom links an identity of any issuer.
 func LinkFrom(t testing.TB, pool *pgxpool.Pool, userID, issuer, accountID string) string {
 	t.Helper()
 	return testutil.Value[string](t, pool, `
 		insert into auth_account (user_id, provider_id, issuer, provider_account_id, account_label)
-		values ($1, 'oidc', nullif($2, ''), $3, $3) returning id`, userID, issuer, accountID)
+		values ($1, 'oidc', $2, $3, $3) returning id`, userID, issuer, accountID)
 }
 
 // Session contains the fields checked by session and passkey tests.

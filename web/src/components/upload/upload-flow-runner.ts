@@ -6,6 +6,7 @@ import { deleteClip, invalidateClipCaches } from "@/lib/clip-queries"
 import { dismissQueueClip } from "@/lib/clip-queue-dismissal-queries"
 import { hideQueueClip, queueClip } from "@/lib/clip-queue-stream"
 import { errorMessage } from "@/lib/error-message"
+import { isHttpNotFound } from "@/lib/http-not-found"
 import { toast } from "@/ui/lib/toast"
 
 import type { PublishPayload } from "./new-clip-helpers"
@@ -20,7 +21,7 @@ export async function discardUpload(clipId: string): Promise<void> {
   try {
     await api.discardClipUpload({ path: { clipId } })
   } catch (cause) {
-    if (isGone(cause)) return
+    if (isHttpNotFound(cause)) return
     if (!isApiError(cause, "clip_state_conflict")) {
       show()
       toast.error(errorMessage(cause, t("Couldn't cancel the upload")))
@@ -44,13 +45,10 @@ export async function discardUploadQuietly(clipId: string): Promise<void> {
   try {
     await api.discardClipUpload({ path: { clipId } })
   } catch (cause) {
-    if (isGone(cause) || isApiError(cause, "clip_state_conflict")) return
+    if (isHttpNotFound(cause) || isApiError(cause, "clip_state_conflict"))
+      return
     clientLogger.warn(`[upload] Failed to discard clip ${clipId}.`, cause)
   }
-}
-
-function isGone(cause: unknown): boolean {
-  return isApiError(cause) && cause.status === 404
 }
 
 /**

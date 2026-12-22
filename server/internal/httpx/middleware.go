@@ -118,11 +118,13 @@ func newRequestID() string {
 // sendfile through io.ReaderFrom).
 type statusWriter struct {
 	http.ResponseWriter
-	status      int
-	acceptsGzip bool
+	status int
+	req    *http.Request
 }
 
-func (w *statusWriter) AcceptsGzip() bool { return w.acceptsGzip }
+func (w *statusWriter) AcceptsGzip() bool {
+	return w.req != nil && requestAcceptsGzip(w.req)
+}
 
 func (w *statusWriter) WriteHeader(status int) {
 	if w.status == 0 {
@@ -200,7 +202,7 @@ func ObserveWithTimeouts(log *slog.Logger, timeouts Timeouts, next http.Handler)
 
 		sw := &req.status
 		sw.ResponseWriter = w
-		sw.acceptsGzip = requestAcceptsGzip(r)
+		sw.req = r
 		defer func() {
 			if recovered := recover(); recovered != nil {
 				// http.ErrAbortHandler is how a handler deliberately drops

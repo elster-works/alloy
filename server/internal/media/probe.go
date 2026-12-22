@@ -78,16 +78,24 @@ func (t *Tools) Probe(ctx context.Context, path string) (*ProbeOutput, error) {
 	if err != nil {
 		return nil, err
 	}
-	return t.probeInput(ctx, input)
+	return t.probeInput(ctx, input, true)
 }
 
 // probeInput runs ffprobe on the given input options.
-func (t *Tools) probeInput(ctx context.Context, input []string) (*ProbeOutput, error) {
+func (t *Tools) probeInput(ctx context.Context, input []string, withExtradata bool) (*ProbeOutput, error) {
 	out := &limitedBuffer{limit: probeOutputLimit}
-	const fields = "format=duration,start_time" +
-		":stream=index,codec_type,codec_name,codec_tag_string,width,height,profile,avg_frame_rate,pix_fmt,color_transfer,extradata" +
+	fields := "format=duration,start_time" +
+		":stream=index,codec_type,codec_name,codec_tag_string,width,height,profile,avg_frame_rate,pix_fmt,color_transfer" +
 		":stream_side_data=rotation"
-	args := append([]string{"-v", "quiet", "-print_format", "json", "-show_data", "-show_entries", fields}, input...)
+	args := []string{"-v", "quiet", "-print_format", "json"}
+	if withExtradata {
+		fields = "format=duration,start_time" +
+			":stream=index,codec_type,codec_name,codec_tag_string,width,height,profile,avg_frame_rate,pix_fmt,color_transfer,extradata" +
+			":stream_side_data=rotation"
+		args = append(args, "-show_data")
+	}
+	args = append(args, "-show_entries", fields)
+	args = append(args, input...)
 	err := Run(ctx, Process{
 		Name:    "ffprobe",
 		Command: t.FFprobe,

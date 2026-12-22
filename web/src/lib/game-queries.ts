@@ -9,7 +9,6 @@ import type {
   MediaFilter,
 } from "@/api/schema.gen"
 
-import { noteGameSlug } from "./game-slugs"
 import { queryPrefix } from "./query-keys"
 
 /**
@@ -43,10 +42,8 @@ export const searchLocalGames = query(async (q: string): Promise<GameRef[]> => {
 }, `${queryPrefix.games}local-search`)
 
 /** Gets or creates the catalogue row for a SteamGridDB game. */
-export async function resolveGame(steamgriddbId: number): Promise<GameRef> {
-  const game = await api.resolveGame({ body: { steamgriddbId } })
-  noteGameSlug(game.slug)
-  return game
+export function resolveGame(steamgriddbId: number): Promise<GameRef> {
+  return api.resolveGame({ body: { steamgriddbId } })
 }
 
 /**

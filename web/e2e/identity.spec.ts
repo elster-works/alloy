@@ -8,6 +8,7 @@ import type {
   LinkedAccountList,
   ReplaceAdminOidcConfigRequest,
 } from "../src/api/schema.gen"
+import { signIn } from "./helpers"
 
 /** The test server's PUBLIC_SERVER_URL, which providers redirect back to. */
 const PUBLIC_URL = "http://localhost:2552"
@@ -109,17 +110,7 @@ const test = base.extend<{ provider: string }>({
   },
 })
 
-test.beforeEach(async ({ context, baseURL }) => {
-  const session = process.env.FUNKBILD_E2E_SESSION
-  if (!session || !baseURL)
-    throw new Error("Run pnpm test:e2e from the repository root")
-  for (const url of [baseURL, PUBLIC_URL]) {
-    await context.addCookies([
-      { name: "funkbild_session", value: session, httpOnly: true, url },
-      { name: "funkbild_is_authenticated", value: "true", url },
-    ])
-  }
-})
+test.beforeEach(({ page }) => signIn(page, [PUBLIC_URL]))
 
 // The other specs share this server and account.
 test.afterEach(async ({ page }) => {

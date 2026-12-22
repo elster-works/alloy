@@ -21,7 +21,6 @@ paths:
       tags: [things]
       security: [{}, {sessionCookie: []}, {bearerAuth: []}]
       x-browse-gated: true
-      x-browse-permissions: {anyOf: ['things:read']}
       responses:
         '200':
           description: ok
@@ -293,8 +292,7 @@ func TestRouteCoverage(t *testing.T) {
 
 func TestAccessMatrix(t *testing.T) {
 	s := miniSpec(t)
-	browse := [][]string{{"things:read"}}
-	get := httpx.Access{Cookie: true, Bearer: true, BrowsePermissions: browse}
+	get := httpx.Access{Cookie: true, Bearer: true, BrowseGated: true}
 	// The order in which permissions were written does not matter.
 	del := httpx.Access{Cookie: true, Required: true, Permissions: [][]string{{"account:verified"}, {"things:manage", "things:write"}}}
 	if p := s.AccessProblems([]httpx.Route{
@@ -310,12 +308,12 @@ func TestAccessMatrix(t *testing.T) {
 		want  string
 	}{
 		"other credentials": {
-			httpx.Route{OperationID: "getThing", Access: httpx.Access{Cookie: true, BrowsePermissions: browse}},
-			"registered with optional cookie, browse permissions (things:read), spec has optional cookie or bearer, browse permissions (things:read)",
+			httpx.Route{OperationID: "getThing", Access: httpx.Access{Cookie: true, BrowseGated: true}},
+			"registered with optional cookie, browse-gated, spec has optional cookie or bearer, browse-gated",
 		},
 		"required session": {
-			httpx.Route{OperationID: "getThing", Access: httpx.Access{Cookie: true, Bearer: true, Required: true, BrowsePermissions: browse}},
-			"registered with cookie or bearer, browse",
+			httpx.Route{OperationID: "getThing", Access: httpx.Access{Cookie: true, Bearer: true, Required: true, BrowseGated: true}},
+			"registered with cookie or bearer, browse-gated",
 		},
 		"missing gate": {
 			httpx.Route{OperationID: "getThing", Access: httpx.Access{Cookie: true, Bearer: true}},
@@ -342,7 +340,7 @@ func TestSecurityLint(t *testing.T) {
 		"no 401":             {"        '401':\n          $ref: '#/components/responses/Error'\n", "", "deleteThing: can refuse"},
 		"no 403":             {"        '403':\n          $ref: '#/components/responses/Error'\n", "", "deleteThing: declares no 403"},
 		"no challenge":       {"responses/BearerUnauthorized", "responses/Error", "getThing: 401 must declare"},
-		"gate without rule":  {"      x-browse-permissions: {anyOf: ['things:read']}\n", "", "getThing: x-browse-gated"},
+		"gate on required":   {"      security: [{}, {sessionCookie: []}, {bearerAuth: []}]\n", "      security: [{sessionCookie: []}, {bearerAuth: []}]\n", "getThing: x-browse-gated on an operation that already requires a session"},
 		"permissions public": {"[{sessionCookie: []}]", "[{}, {sessionCookie: []}]", "deleteThing: x-permissions"},
 	} {
 		edited := strings.Replace(mini, tc.old, tc.new, 1)
@@ -357,7 +355,7 @@ func TestSecurityLint(t *testing.T) {
 			t.Errorf("%s: %q, want %q", name, p, tc.want)
 		}
 	}
-	if _, err := Parse([]byte(strings.Replace(mini, "x-browse-permissions: {anyOf: ['things:read']}", "x-browse-permissions: ['things:read']", 1))); err == nil {
+	if _, err := Parse([]byte(strings.Replace(mini, "x-permissions: {anyOf: ['things:write', 'things:manage'], allOf: ['account:verified']}", "x-permissions: ['things:write']", 1))); err == nil {
 		t.Error("a permission rule without anyOf or allOf parsed")
 	}
 }

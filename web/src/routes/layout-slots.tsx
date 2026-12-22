@@ -15,18 +15,20 @@ import { MobileBottomNav } from "@/components/layout/mobile-bottom-nav"
 import { loadLibraryEditorPage } from "@/components/routes/library/load-library-editor-page"
 import { appSearch } from "@/components/search/app-search"
 import {
-  UploadEditorBlockedDialog,
-  UploadEditorCrash,
-} from "@/components/upload/upload-editor-failure"
-import {
   useWebUploadActionContext,
   UploadFlowProvider,
 } from "@/components/upload/upload-flow-controls"
 import type { WebUploadAction } from "@/components/upload/web-upload-action"
+import { t } from "@/i18n"
 import { hasAnyPermission } from "@/lib/auth-access"
 import { ownClipCapabilities } from "@/lib/clip-capabilities"
 import { getClip } from "@/lib/clip-queries"
+import { errorMessage } from "@/lib/error-message"
+import { AppMain } from "@/ui/components/app-shell"
+import { Button } from "@/ui/components/button"
+import { Callout } from "@/ui/components/callout"
 import { useIsMobile } from "@/ui/hooks/use-mobile"
+import { CircleAlertIcon } from "@/ui/icons"
 import { animateWithMotionTokens } from "@/ui/lib/motion"
 
 /**
@@ -133,7 +135,6 @@ export function UploadEditorHost(props: { children: JSX.Element }) {
       <div style={{ display: editorOpen() ? "none" : "contents" }}>
         {props.children}
       </div>
-      <UploadEditorBlockedDialog uploadAction={uploadAction} />
     </>
   )
 }
@@ -141,11 +142,26 @@ export function UploadEditorHost(props: { children: JSX.Element }) {
 /** The editor's `<Errored>` fallback; kept outside the component so it isn't remade. */
 function editorCrash(uploadAction: WebUploadAction) {
   return (error: () => unknown, reset: () => void) => (
-    <UploadEditorCrash
-      error={error()}
-      onRetry={reset}
-      onDiscard={uploadAction.discard}
-    />
+    <AppMain class="p-4 md:p-6">
+      <div class="mx-auto flex max-w-md flex-col gap-4 pt-10">
+        <Callout tone="destructive">
+          <CircleAlertIcon />
+          <span class="min-w-0 break-words">{errorMessage(error())}</span>
+        </Callout>
+        <div class="flex justify-end gap-2">
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => uploadAction.discard()}
+          >
+            {t("Discard")}
+          </Button>
+          <Button type="button" variant="primary" onClick={reset}>
+            {t("Retry")}
+          </Button>
+        </div>
+      </div>
+    </AppMain>
   )
 }
 

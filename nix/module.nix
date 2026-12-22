@@ -46,8 +46,8 @@ let
   externalStoragePaths = lib.unique (
     lib.filter (path: !(pathIsUnder cfg.stateDir path)) fsStoragePaths
   );
-  # "-" because systemd sets the write paths up for createStorage too, which
-  # may have yet to make them. It fails if one is still missing afterwards.
+  # "-" lets systemd set up ReadWritePaths before createStorage runs;
+  # createStorage then creates missing paths and fails if any cannot be created.
   serverExternalWritePaths =
     lib.optionals (managedStateDirectory == null) [ cfg.stateDir ]
     ++ map (path: "-${path}") externalStoragePaths;
@@ -613,12 +613,6 @@ in
     };
 
     networking.firewall.allowedTCPPorts = lib.mkIf cfg.openFirewall [ cfg.port ];
-
-    # Existing directories only, and not what is in them. createStorage makes
-    # the missing ones.
-    systemd.tmpfiles.rules = map (
-      path: "e ${path} 0750 ${cfg.user} ${cfg.group} - -"
-    ) externalStoragePaths;
 
     systemd.services.${name} = {
       description = if name == "funkbild-server" then "Funkbild server" else "Funkbild server (${name})";

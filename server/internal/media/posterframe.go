@@ -31,6 +31,8 @@ type PickedFrame struct {
 	// SourceMs is the frame's time in the source, rounded down. It lies
 	// inside the kept range.
 	SourceMs int64
+	// Probe is the ffprobe result for Path, reusable by ExtractPoster.
+	Probe *ProbeOutput
 }
 
 // timestampSlack is how many microseconds a frame time computed from
@@ -68,13 +70,13 @@ func (t *Tools) pickFrame(ctx context.Context, pick FramePick) (*PickedFrame, er
 	}
 	// Source times count from the container's start time, as ffmpeg's -ss
 	// does when it makes the cut.
-	shown, ok, err := source.find(ctx, source.startTime+at, func(frames []int64) (int64, bool) {
+	shown, sourceWin, ok, err := source.find(ctx, source.startTime+at, func(frames []int64) (int64, bool) {
 		return frameShownAt(frames, source.startTime+at, source.startTime+lo-timestampSlack, source.startTime+hi-timestampSlack)
 	})
 	if err != nil || !ok {
 		return nil, err
 	}
-	picked := &PickedFrame{Path: pick.SourcePath, At: micros(shown)}
+	picked := &PickedFrame{Path: pick.SourcePath, At: micros(shown), Probe: source.probe}
 	if pick.CutPath != "" {
 		cut, err := t.openFrameIndex(ctx, pick.CutPath)
 		if err != nil {
@@ -85,16 +87,22 @@ func (t *Tools) pickFrame(ctx context.Context, pick FramePick) (*PickedFrame, er
 		// there a tie goes to the later frame, and on the way back to the
 		// earlier one.
 		want := shown - source.startTime - lo + timestampSlack
-		inCut, ok, err := cut.find(ctx, want, func(frames []int64) (int64, bool) { return nearestFrame(frames, want) })
+		inCut, _, ok, err := cut.find(ctx, want, func(frames []int64) (int64, bool) { return nearestFrame(frames, want) })
 		if err != nil || !ok {
 			return nil, err
 		}
-		picked.Path, picked.At = pick.CutPath, micros(inCut)
-		// This is the frame found above, or its neighbour when the encoder
-		// left that one out.
+		picked.Path, picked.At, picked.Probe = pick.CutPath, micros(inCut), cut.probe
+		// Map the cut's frame back to source time using the already-read
+		// source window; only re-probe the source if the neighbour lies outside it.
 		back := inCut + lo + source.startTime - timestampSlack
-		if shown, _, err = source.find(ctx, back, func(frames []int64) (int64, bool) { return nearestFrame(frames, back) }); err != nil {
+		if sourceWin != nil && sourceWin.from <= back && back <= sourceWin.to {
+			if mapped, ok := nearestFrame(sourceWin.times, back); ok {
+				shown = mapped
+			}
+		} else if mapped, _, ok, err := source.find(ctx, back, func(frames []int64) (int64, bool) { return nearestFrame(frames, back) }); err != nil {
 			return nil, err
+		} else if ok {
+			shown = mapped
 		}
 	}
 	picked.SourceMs = (shown - source.startTime + timestampSlack) / 1000
@@ -133,6 +141,7 @@ func nearestFrame(frames []int64, at int64) (int64, bool) {
 type frameIndex struct {
 	tools *Tools
 	input []string
+	probe *ProbeOutput
 	// startTime and endTime are the container's; endTime is the largest
 	// int64 when the duration is unknown.
 	startTime, endTime int64
@@ -143,11 +152,11 @@ func (t *Tools) openFrameIndex(ctx context.Context, path string) (*frameIndex, e
 	if err != nil {
 		return nil, err
 	}
-	probe, err := t.probeInput(ctx, input)
+	probe, err := t.probeInput(ctx, input, false)
 	if err != nil {
 		return nil, err
 	}
-	index := &frameIndex{tools: t, input: input, startTime: probe.StartTime, endTime: math.MaxInt64}
+	index := &frameIndex{tools: t, input: input, probe: probe, startTime: probe.StartTime, endTime: math.MaxInt64}
 	if duration, ok := parseMicros(probe.FormatDuration); ok {
 		index.endTime = probe.StartTime + duration
 	}
@@ -159,32 +168,32 @@ func (t *Tools) openFrameIndex(ctx context.Context, path string) (*frameIndex, e
 const frameReach = int64(3_000_000)
 
 // find applies choose to the sorted times of the frames around at, and
-// widens the search until more frames cannot change the answer.
-func (f *frameIndex) find(ctx context.Context, at int64, choose func(frames []int64) (int64, bool)) (int64, bool, error) {
-	for _, reach := range []int64{frameReach, 10 * frameReach} {
-		// A side that reaches the file's own bound is read to its end.
-		from, to := int64(math.MinInt64), int64(math.MaxInt64)
-		if at-reach > f.startTime {
-			from = at - reach
-		}
-		if at+reach < f.endTime {
-			to = at + reach
-		}
-		window, err := f.read(ctx, from, to)
-		if err != nil {
-			return 0, false, err
-		}
-		frame, ok := choose(window.times)
-		if ok && window.from <= at && max(at, frame) <= window.to {
-			return frame, true, nil
-		}
+// falls back to a full scan if the initial window cannot rule out an earlier
+// or later frame.
+func (f *frameIndex) find(ctx context.Context, at int64, choose func(frames []int64) (int64, bool)) (int64, *frameWindow, bool, error) {
+	from, to := int64(math.MinInt64), int64(math.MaxInt64)
+	if at-frameReach > f.startTime {
+		from = at - frameReach
 	}
-	window, err := f.read(ctx, math.MinInt64, math.MaxInt64)
+	if at+frameReach < f.endTime {
+		to = at + frameReach
+	}
+	window, err := f.read(ctx, from, to)
 	if err != nil {
-		return 0, false, err
+		return 0, nil, false, err
+	}
+	if frame, ok := choose(window.times); ok && window.from <= at && max(at, frame) <= window.to {
+		return frame, window, true, nil
+	}
+	if from == math.MinInt64 && to == math.MaxInt64 {
+		return 0, window, false, nil
+	}
+	window, err = f.read(ctx, math.MinInt64, math.MaxInt64)
+	if err != nil {
+		return 0, nil, false, err
 	}
 	frame, ok := choose(window.times)
-	return frame, ok, nil
+	return frame, window, ok, nil
 }
 
 // frameWindow is a stretch of a file's frame times, sorted. No frame between

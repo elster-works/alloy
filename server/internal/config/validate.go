@@ -66,7 +66,7 @@ func (o *OIDC) normalizeAndValidate(is *issues) {
 		{"userInfoUrl", o.UserInfoURL},
 	} {
 		if field.value != "" {
-			is.check(isURI(field.value), field.path, "Expected a URL")
+			is.check(isHTTPURL(field.value), field.path, "Expected an http or https URL")
 		}
 	}
 	is.check(len(o.Scopes) >= 1 && len(o.Scopes) <= 32, "scopes", "Expected 1 to 32 scopes")
@@ -87,37 +87,14 @@ func (o *OIDC) normalizeAndValidate(is *issues) {
 		return
 	}
 	is.check(o.ClientID != "", "clientId", "Enter a client ID before enabling sign-in.")
-	hasEndpoints := o.IssuerURL != "" ||
-		(o.AuthorizationURL != "" && o.TokenURL != "" && (o.UserInfoURL != "" || !o.FetchUserInfo))
-	is.check(hasEndpoints, "issuerUrl",
-		"Provide an issuer URL, or an authorization URL and token URL plus a user info URL unless fetching user info is off.")
-}
-
-// checkCanSignIn appends what keeps an enabled provider from ever completing
-// a sign-in. Only a save is refused for it: an instance already running with
-// such settings must still start, so Load just reports the problems.
-func (o *OIDC) checkCanSignIn(is *issues) {
-	if !o.Enabled {
-		return
+	if !slices.ContainsFunc(*is, func(i httpx.Issue) bool { return i.Path == "issuerUrl" }) {
+		hasEndpoints := o.IssuerURL != "" ||
+			(o.AuthorizationURL != "" && o.TokenURL != "" && (o.UserInfoURL != "" || !o.FetchUserInfo))
+		is.check(hasEndpoints, "issuerUrl",
+			"Provide an issuer URL, or an authorization URL and token URL plus a user info URL unless fetching user info is off.")
 	}
 	is.check(o.requestsOpenID(), "scopes",
 		`Include the "openid" scope. Without it a provider sends no ID token, which sign-in needs.`)
-	checkEndpoint := func(path, value string) {
-		// normalizeAndValidate reports missing and malformed URLs.
-		if value != "" && isURI(value) {
-			is.check(isHTTPURL(value), path, "Expected an http or https URL")
-		}
-	}
-	// With an issuer the endpoints come from its discovery document.
-	if o.IssuerURL != "" {
-		checkEndpoint("issuerUrl", o.IssuerURL)
-		return
-	}
-	checkEndpoint("authorizationUrl", o.AuthorizationURL)
-	checkEndpoint("tokenUrl", o.TokenURL)
-	if o.FetchUserInfo {
-		checkEndpoint("userInfoUrl", o.UserInfoURL)
-	}
 }
 
 func (o *OIDC) requestsOpenID() bool {
@@ -240,10 +217,13 @@ func isServiceURL(raw string) bool {
 		return false
 	}
 	u, err := url.Parse(raw)
-	return err == nil && u.User == nil && isHTTPURL(raw)
+	return err == nil && u.User == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != ""
 }
 
 func isHTTPURL(raw string) bool {
+	if strings.ContainsAny(raw, " \t\r\n") {
+		return false
+	}
 	u, err := url.Parse(raw)
 	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != ""
 }
@@ -261,13 +241,4 @@ func checkLength(is *issues, path, value string, low, high int) {
 	case n < low || n > high:
 		is.add(path, "Must be "+strconv.Itoa(low)+" to "+strconv.Itoa(high)+" characters")
 	}
-}
-
-// isURI accepts an absolute URI: a scheme, then no whitespace.
-func isURI(raw string) bool {
-	if strings.ContainsAny(raw, " \t\r\n") {
-		return false
-	}
-	u, err := url.Parse(raw)
-	return err == nil && u.Scheme != "" && (u.Host != "" || u.Opaque != "" || u.Path != "")
 }

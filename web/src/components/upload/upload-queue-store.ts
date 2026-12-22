@@ -19,9 +19,7 @@ import {
 import type { UploadLink } from "./upload-link"
 
 interface UploadDraft {
-  title: string
-  sizeBytes: number
-  prepare: (signal: AbortSignal) => Promise<PublishPayload>
+  payload: PublishPayload
   /** Follows the clip id when the uploader asked for a link to share. */
   link?: UploadLink
 }
@@ -36,7 +34,7 @@ export interface ActiveUpload {
   clipId: string
   draft: UploadDraft
   abort: AbortController
-  status: "preparing" | "initiating" | "uploading" | "finalizing" | "error"
+  status: "initiating" | "uploading" | "finalizing" | "error"
   bytesLoaded: number
   bytesTotal: number
   reservation: Reservation
@@ -44,8 +42,6 @@ export interface ActiveUpload {
   failure?: unknown
   /** Failed clips this upload started over from. */
   replaces: readonly string[]
-  /** Retry a transfer without preparing the file again. */
-  payload?: PublishPayload
 }
 
 /** Abort reason for uploads that end with their session, not by request. */
@@ -122,8 +118,8 @@ export function publishClip(draft: UploadDraft): void {
     clipId,
     draft,
     abort: new AbortController(),
-    status: "preparing",
-    bytesTotal: draft.sizeBytes,
+    status: "initiating",
+    bytesTotal: draft.payload.sizeBytes,
     bytesLoaded: 0,
     reservation: "none",
     replaces: [],
@@ -141,7 +137,7 @@ export function retryUpload(localId: string) {
   void runUpload(localId, {
     ...entry,
     abort: new AbortController(),
-    status: entry.payload ? "initiating" : "preparing",
+    status: "initiating",
     bytesLoaded: 0,
     failure: undefined,
   })
@@ -149,6 +145,7 @@ export function retryUpload(localId: string) {
 
 async function runUpload(localId: string, start: ActiveUpload) {
   const { draft, abort } = start
+  const { payload } = draft
   const { signal } = abort
   let entry = start
   setUpload(localId, entry)
@@ -157,7 +154,7 @@ async function runUpload(localId: string, start: ActiveUpload) {
     if (!signal.aborted) setUpload(localId, entry)
   }
 
-  const reserve = async (payload: PublishPayload) => {
+  const reserve = async () => {
     const before = entry.reservation
     update({ reservation: "unknown" })
     try {
@@ -169,13 +166,9 @@ async function runUpload(localId: string, start: ActiveUpload) {
   }
 
   try {
-    const payload = entry.payload ?? (await draft.prepare(signal))
-    signal.throwIfAborted()
-    update({ payload, bytesTotal: payload.sizeBytes, status: "initiating" })
-
     let created: Awaited<ReturnType<typeof reserveUpload>>
     try {
-      created = await reserve(payload)
+      created = await reserve()
     } catch (cause) {
       if (signal.aborted || !isApiError(cause, "clip_id_conflict")) throw cause
       // The server resumes a reservation while it is open. A conflict means
@@ -185,7 +178,7 @@ async function runUpload(localId: string, start: ActiveUpload) {
         clipId: randomId(),
         reservation: "none",
       })
-      created = await reserve(payload)
+      created = await reserve()
     }
     // Cancellation can race with the reservation. Only its answer tells
     // whether there is a server row to clean up.
@@ -233,7 +226,7 @@ async function runUpload(localId: string, start: ActiveUpload) {
     }
     if (entry.reservation !== "held") draft.link?.failed()
     update({ status: "error", failure: cause })
-    toast.error(t('Couldn\'t upload "{title}"', { title: draft.title }), {
+    toast.error(t('Couldn\'t upload "{title}"', { title: payload.title }), {
       id: failureToastId(localId),
       description: uploadFailureText(cause),
       duration: FAILURE_TOAST_MS,

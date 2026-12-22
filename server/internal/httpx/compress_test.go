@@ -44,6 +44,7 @@ func TestNegotiateEncoding(t *testing.T) {
 		{"gzip;q=0.5, *", both, Brotli},
 		{"*;q=0", both, Identity},
 		{"*;q=0, gzip", both, Gzip},
+		{"*, *;q=0", both, Brotli},
 
 		// An unreadable weight refuses the coding.
 		{"gzip;q=", both, Identity},

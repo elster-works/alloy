@@ -703,7 +703,6 @@ func TestBrowseGate(t *testing.T) {
 		"listTagClips":        "/api/v1/tags/ace/clips",
 		"listTagGames":        "/api/v1/tags/ace/games",
 		"listGames":           "/api/v1/games",
-		"searchGames":         "/api/v1/games/search?q=a",
 		"getGame":             "/api/v1/games/alpha-strike",
 		"listGameCreators":    "/api/v1/games/alpha-strike/creators",
 		"listUsers":           "/api/v1/users?q=a",
@@ -717,6 +716,8 @@ func TestBrowseGate(t *testing.T) {
 		spectest.CheckError(t, dave.Get(path), op, 401, "unauthorized")
 		spectest.Check(t, carol.Get(path).Expect(t, 200), op)
 	}
-	spectest.CheckError(t, dave.Do("PUT", "/api/v1/users/alice/block", nil), "blockUser", 401, "unauthorized")
-	spectest.CheckError(t, dave.Do("POST", "/api/v1/games/resolve", map[string]any{"steamgriddbId": 101}), "resolveGame", 401, "unauthorized")
+	// Authenticated routes enforce their own permission check (403 for disabled accounts).
+	spectest.CheckError(t, dave.Get("/api/v1/games/search?q=a"), "searchGames", 403, "forbidden")
+	spectest.CheckError(t, dave.Do("PUT", "/api/v1/users/alice/block", nil), "blockUser", 403, "forbidden")
+	spectest.CheckError(t, dave.Do("POST", "/api/v1/games/resolve", map[string]any{"steamgriddbId": 101}), "resolveGame", 403, "forbidden")
 }

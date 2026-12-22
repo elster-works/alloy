@@ -8,6 +8,7 @@ CREATE TABLE clip (
 	description text,
 	game text,
 	game_id uuid,
+	game_key text,
 	privacy text DEFAULT 'public' NOT NULL,
 	source_key text,
 	source_content_type text,
@@ -69,7 +70,8 @@ CREATE TABLE clip (
 	CONSTRAINT clip_privacy_check CHECK (privacy in ('public', 'unlisted', 'private')),
 	CONSTRAINT clip_status_check CHECK (status in ('pending', 'processing', 'ready', 'failed')),
 	CONSTRAINT clip_encode_stage_check CHECK (encode_stage is null or encode_stage in ('downloading', 'processing', 'encoding', 'finalizing')),
-	CONSTRAINT clip_source_size_bytes_safe_check CHECK (source_size_bytes is null or (source_size_bytes >= 0 and source_size_bytes <= 9007199254740991))
+	CONSTRAINT clip_source_size_bytes_safe_check CHECK (source_size_bytes is null or (source_size_bytes >= 0 and source_size_bytes <= 9007199254740991)),
+	CONSTRAINT clip_game_key_check CHECK (game_id IS NULL OR game IS NULL OR game_key IS NOT NULL)
 );
 
 CREATE TABLE clip_mention (
@@ -113,6 +115,7 @@ CREATE TABLE game (
 	steamgriddb_id integer,
 	source text DEFAULT 'steamgriddb' NOT NULL,
 	name text NOT NULL,
+	name_key text NOT NULL,
 	slug text NOT NULL,
 	release_date timestamptz,
 	hero_url text,
@@ -204,6 +207,7 @@ CREATE TABLE webhook (
 	last_delivery_status integer,
 	last_delivery_error text,
 	consecutive_failures integer DEFAULT 0 NOT NULL,
+	deliver_after timestamptz,
 	created_at timestamptz DEFAULT now() NOT NULL,
 	updated_at timestamptz DEFAULT now() NOT NULL,
 	CONSTRAINT webhook_provider_check CHECK (provider in ('discord', 'fluxer', 'generic'))
@@ -231,10 +235,14 @@ CREATE TABLE auth_account (
 	id uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	user_id uuid NOT NULL,
 	provider_id text NOT NULL,
+	issuer text NOT NULL,
+	uid_claim text DEFAULT 'sub' NOT NULL,
 	provider_account_id text NOT NULL,
 	account_label text,
 	created_at timestamptz DEFAULT now() NOT NULL,
-	updated_at timestamptz DEFAULT now() NOT NULL
+	updated_at timestamptz DEFAULT now() NOT NULL,
+	CONSTRAINT auth_account_issuer_check CHECK (issuer <> ''),
+	CONSTRAINT auth_account_uid_claim_check CHECK (uid_claim <> '')
 );
 
 CREATE TABLE auth_challenge (
@@ -286,6 +294,7 @@ CREATE TABLE "user" (
 	disabled_at timestamptz,
 	admin_suspended_at timestamptz,
 	deletion_requested_at timestamptz,
+	storage_quota_mode text DEFAULT 'inherit' NOT NULL,
 	storage_quota_bytes bigint,
 	clip_announcements_enabled boolean DEFAULT true NOT NULL,
 	theme_preferences jsonb,
@@ -294,7 +303,12 @@ CREATE TABLE "user" (
 	CONSTRAINT user_status_check CHECK (status in ('active', 'disabled')),
 	CONSTRAINT user_deletion_check CHECK (deletion_requested_at is null or status = 'disabled'),
 	CONSTRAINT user_admin_suspension_check CHECK (admin_suspended_at is null or status = 'disabled'),
-	CONSTRAINT user_storage_quota_bytes_safe_check CHECK (storage_quota_bytes is null or (storage_quota_bytes > 0 and storage_quota_bytes <= 9007199254740991))
+	CONSTRAINT user_storage_quota_mode_check CHECK (storage_quota_mode IN ('inherit', 'limit', 'unlimited')),
+	CONSTRAINT user_storage_quota_check CHECK (
+		(storage_quota_mode = 'limit' AND storage_quota_bytes IS NOT NULL
+			AND storage_quota_bytes > 0 AND storage_quota_bytes <= 9007199254740991)
+		OR (storage_quota_mode <> 'limit' AND storage_quota_bytes IS NULL)
+	)
 );
 
 CREATE TABLE user_passkey (
@@ -328,6 +342,8 @@ CREATE TABLE permission_group (
 	is_system boolean DEFAULT false NOT NULL,
 	is_default boolean DEFAULT false NOT NULL,
 	oidc_claim_value text,
+	storage_quota_mode text DEFAULT 'inherit' NOT NULL,
+	storage_quota_bytes bigint,
 	created_at timestamptz DEFAULT now() NOT NULL,
 	updated_at timestamptz DEFAULT now() NOT NULL,
 	CONSTRAINT permission_group_slug_unique UNIQUE (slug),
@@ -339,10 +355,16 @@ CREATE TABLE permission_group (
 			'clips:read', 'clips:upload_draft', 'clips:upload', 'clips:write', 'clips:delete',
 			'profile:write', 'clips:moderate', 'games:manage', 'users:manage', 'instance:manage'
 		]::text[]
+	),
+	CONSTRAINT permission_group_storage_quota_mode_check CHECK (storage_quota_mode IN ('inherit', 'limit', 'unlimited')),
+	CONSTRAINT permission_group_storage_quota_check CHECK (
+		(storage_quota_mode = 'limit' AND storage_quota_bytes IS NOT NULL
+			AND storage_quota_bytes > 0 AND storage_quota_bytes <= 9007199254740991)
+		OR (storage_quota_mode <> 'limit' AND storage_quota_bytes IS NULL)
 	)
 );
 
-INSERT INTO permission_group (slug, name, permissions, is_system, is_default) VALUES
+INSERT INTO permission_group (slug, name, permissions, is_system, is_default, storage_quota_mode) VALUES
 	(
 		'admin',
 		'Admin',
@@ -351,7 +373,8 @@ INSERT INTO permission_group (slug, name, permissions, is_system, is_default) VA
 			'profile:write', 'clips:moderate', 'games:manage', 'users:manage', 'instance:manage'
 		]::text[],
 		true,
-		false
+		false,
+		'unlimited'
 	),
 	(
 		'moderator',
@@ -361,7 +384,8 @@ INSERT INTO permission_group (slug, name, permissions, is_system, is_default) VA
 			'profile:write', 'clips:moderate', 'games:manage'
 		]::text[],
 		false,
-		false
+		false,
+		'inherit'
 	),
 	(
 		'member',
@@ -371,14 +395,16 @@ INSERT INTO permission_group (slug, name, permissions, is_system, is_default) VA
 			'profile:write'
 		]::text[],
 		false,
-		true
+		true,
+		'inherit'
 	),
 	(
 		'viewer',
 		'Viewer',
 		ARRAY['clips:read', 'profile:write']::text[],
 		false,
-		false
+		false,
+		'inherit'
 	);
 
 CREATE TABLE user_group (
@@ -450,6 +476,7 @@ CREATE INDEX clip_encode_request_claim_idx ON clip (encode_priority, encode_run_
 CREATE INDEX clip_encode_generation_claim_idx ON clip (encode_generation, id) WHERE status = 'ready' and source_key is not null;
 CREATE INDEX clip_encode_active_idx ON clip (encode_locked_at) WHERE encode_run_id is not null;
 CREATE INDEX clip_game_published_idx ON clip (game_id, published_at);
+CREATE INDEX clip_game_key_idx ON clip (game_key, game_id) WHERE game_id IS NOT NULL AND game IS NOT NULL;
 CREATE INDEX clip_ready_visible_game_recent_idx ON clip (game_id, media_kind, published_at DESC, id) WHERE status = 'ready' and privacy = 'public';
 CREATE INDEX clip_ready_visible_game_top_idx ON clip (game_id, media_kind, view_count DESC NULLS LAST, published_at DESC NULLS LAST, id) WHERE status = 'ready' and privacy = 'public';
 CREATE INDEX clip_source_key_lower_idx ON clip (lower(source_key)) WHERE source_key is not null;
@@ -462,7 +489,7 @@ CREATE INDEX clip_rendition_storage_key_lower_idx ON clip_rendition (lower(stora
 CREATE INDEX clip_tag_tag_idx ON clip_tag (tag text_pattern_ops, clip_id);
 CREATE INDEX clip_view_user_clip_idx ON clip_view (user_id, clip_id);
 CREATE INDEX game_name_idx ON game (name);
-CREATE INDEX game_name_lower_idx ON game (lower(name));
+CREATE INDEX game_name_key_idx ON game (name_key);
 CREATE INDEX game_hero_url_base_lower_idx ON game (lower(split_part(coalesce(hero_url, ''), '?', 1))) WHERE hero_url is not null;
 CREATE INDEX game_grid_url_base_lower_idx ON game (lower(split_part(coalesce(grid_url, ''), '?', 1))) WHERE grid_url is not null;
 CREATE INDEX game_logo_url_base_lower_idx ON game (lower(split_part(coalesce(logo_url, ''), '?', 1))) WHERE logo_url is not null;
@@ -476,8 +503,8 @@ CREATE UNIQUE INDEX storage_deletion_object_idx ON storage_deletion (namespace, 
 CREATE INDEX storage_deletion_next_attempt_idx ON storage_deletion (next_attempt_at, created_at);
 CREATE UNIQUE INDEX webhook_delivery_dedup_idx ON webhook_delivery (webhook_id, dedup_key);
 CREATE INDEX webhook_delivery_clip_idx ON webhook_delivery (clip_id);
-CREATE INDEX webhook_delivery_pending_idx ON webhook_delivery (next_attempt_at, created_at) WHERE status = 'pending';
-CREATE UNIQUE INDEX auth_account_provider_account_idx ON auth_account (provider_id, provider_account_id);
+CREATE INDEX webhook_delivery_next_idx ON webhook_delivery (webhook_id, next_attempt_at, created_at) WHERE status = 'pending';
+CREATE UNIQUE INDEX auth_account_identity_idx ON auth_account (provider_id, issuer, uid_claim, provider_account_id);
 CREATE INDEX auth_account_user_idx ON auth_account (user_id);
 CREATE INDEX auth_challenge_user_idx ON auth_challenge (user_id);
 CREATE INDEX auth_challenge_expires_at_idx ON auth_challenge (expires_at);

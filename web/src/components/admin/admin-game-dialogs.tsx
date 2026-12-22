@@ -1,3 +1,4 @@
+import { useLocation, useNavigate } from "@solidjs/router"
 import { action, createMemo, createSignal, Show } from "solid-js"
 
 import { api } from "@/api/client"
@@ -6,7 +7,6 @@ import { LimitedInput } from "@/components/form/limited-field"
 import { t } from "@/i18n"
 import { errorMessage } from "@/lib/error-message"
 import { createForm } from "@/lib/form"
-import { noteGameSlug } from "@/lib/game-slugs"
 import { retryRateLimited } from "@/lib/retry-rate-limited"
 import { Button } from "@/ui/components/button"
 import { DatePicker } from "@/ui/components/date-picker"
@@ -95,6 +95,8 @@ function GameDraft(props: GameFormProps) {
 }
 
 function GameForm(props: GameFormProps & { initial: GameValues }) {
+  const location = useLocation()
+  const navigate = useNavigate()
   const [savedGame, setSavedGame] = createSignal<AdminGameRow | null>(null)
   const game = () => savedGame() ?? props.game
   const artwork = createGameArtwork()
@@ -105,7 +107,6 @@ function GameForm(props: GameFormProps & { initial: GameValues }) {
     const created = await retryRateLimited(() => api.createAdminGame({ body }))
     yield
     markAdminGameCreated(created.id)
-    noteGameSlug(created.slug)
     invalidateAdminGames()
   })
 
@@ -176,7 +177,20 @@ function GameForm(props: GameFormProps & { initial: GameValues }) {
         artwork.stage(role, null)
       }
     } finally {
-      if (saved) noteGameSlug(saved.slug, slug)
+      if (saved && slug && saved.slug !== slug) {
+        const prefix = `/games/${encodeURIComponent(slug)}`
+        const { pathname, search, hash, state } = location
+        if (pathname === prefix || pathname.startsWith(`${prefix}/`)) {
+          const next = `/games/${encodeURIComponent(saved.slug)}${pathname.slice(prefix.length)}`
+          navigate(next + search + hash, {
+            // Keeps settings open over the page (see `settingsOverPage`).
+            state: state ? { ...state } : undefined,
+            replace: true,
+            scroll: false,
+            resolve: false,
+          })
+        }
+      }
       // The last step that worked, which is the edited game on success too.
       invalidateAdminGames(saved)
     }

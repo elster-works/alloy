@@ -1,33 +1,17 @@
-import { join } from "node:path"
+import { expect, test, type Page } from "@playwright/test"
 
-import { expect, test, type Page, type Route } from "@playwright/test"
-
-import type {
-  Clip,
-  Permission,
-  QueueClip,
-  Session,
-} from "../src/api/schema.gen"
+import type { Clip, QueueClip } from "../src/api/schema.gen"
+import { fixturePath, mockPermissions, refuse, signIn } from "./helpers"
 
 const EVENTS = "**/api/v1/me/clip-queue/events"
 const CREATE = /\/api\/v1\/clips$/
 
-test.beforeEach(async ({ context, baseURL }) => {
-  const session = process.env.FUNKBILD_E2E_SESSION
-  if (!session || !baseURL)
-    throw new Error("Run pnpm test:e2e from the repository root")
-  await context.addCookies([
-    { name: "funkbild_session", value: session, httpOnly: true, url: baseURL },
-    { name: "funkbild_is_authenticated", value: "true", url: baseURL },
-  ])
-})
+test.beforeEach(({ page }) => signIn(page))
 
 async function pickFile(page: Page, file: string) {
-  const inputs = process.env.FUNKBILD_E2E_INPUTS
-  if (!inputs) throw new Error("Missing media fixtures")
   const chooser = page.waitForEvent("filechooser")
   await page.getByRole("button", { name: "Upload", exact: true }).click()
-  await (await chooser).setFiles(join(inputs, file))
+  await (await chooser).setFiles(fixturePath(file))
 }
 
 async function selectUpload(page: Page, file: string, title: string) {
@@ -115,21 +99,6 @@ async function mockQueue(page: Page, clips: QueueClip[]) {
     }),
   )
 }
-
-async function mockPermissions(page: Page, permissions: Permission[]) {
-  const session: Session = await (
-    await page.request.get("/api/v1/auth/session")
-  ).json()
-  await page.route("**/api/v1/auth/session", (route) =>
-    route.fulfill({
-      json: { ...session, user: { ...session.user, permissions } },
-    }),
-  )
-}
-
-const refuse =
-  (status: number, code: string, message: string) => (route: Route) =>
-    route.fulfill({ status, json: { error: { code, message } } })
 
 test("cancelling can't remove a trimmed clip, deleting it asks first", async ({
   page,
@@ -465,46 +434,14 @@ test("finished clips say who can see them, and a refused removal undoes itself",
   await expect(row(page, "by-link")).toBeVisible()
 })
 
-test("an editor that doesn't load keeps the page and the picked file", async ({
-  page,
-}) => {
-  const editor = /library-editor-page[^/]*\.js/
-  await page.route(editor, (route) => route.abort())
-  await page.goto("/library")
-  const card = page.getByRole("button", { name: "Edit Victory screen" })
-  await pickFile(page, "shot.png")
-  const dialog = page.getByRole("alertdialog", {
-    name: "The editor didn't load",
-  })
-  await expect(dialog).toContainText("shot.png")
-  await expect(card).toBeAttached()
-
-  // Still broken: the question stays.
-  await dialog.getByRole("button", { name: "Retry" }).click()
-  await expect(dialog.getByRole("button", { name: "Retry" })).toBeEnabled()
-  await page.unroute(editor)
-  await dialog.getByRole("button", { name: "Retry" }).click()
-  await expect(page.getByRole("textbox", { name: "Title" })).toHaveValue("shot")
-  await expect(dialog).toBeHidden()
-
-  await page.route(editor, (route) => route.abort())
-  await page.reload()
-  await pickFile(page, "shot.png")
-  await dialog.getByRole("button", { name: "Discard" }).click()
-  await expect(dialog).toBeHidden()
-  await expect(card).toBeVisible()
-  await expect(
-    page.getByRole("button", { name: "Upload", exact: true }),
-  ).toBeEnabled()
-})
-
-test("an editor that a server update removed offers the reload every time", async ({
+test("an editor removed by a server update keeps the page and offers a reload", async ({
   page,
 }) => {
   await page.route(/library-editor-page[^/]*\.js/, (route) =>
     route.fulfill({ status: 404 }),
   )
   await page.goto("/library")
+  const card = page.getByRole("button", { name: "Edit Victory screen" })
   // The page is read again to look for a newer build.
   await page.route("**/library", async (route) => {
     const response = await route.fetch()
@@ -514,41 +451,11 @@ test("an editor that a server update removed offers the reload every time", asyn
       body: html.replace(/\/assets\/index-[^"]+\.js/, "/assets/index-new.js"),
     })
   })
-  const dialog = page.getByRole("alertdialog", {
-    name: "The editor didn't load",
-  })
   const updated = toast(page, "Funkbild was updated")
-  for (let i = 0; i < 2; i++) {
-    await pickFile(page, "shot.png")
-    await expect(updated.getByRole("button", { name: "Reload" })).toBeVisible()
-    await dialog.getByRole("button", { name: "Discard" }).click()
-    await updated.getByRole("button", { name: "Close" }).click()
-    await expect(updated).toHaveCount(0)
-  }
-})
-
-test("queue failures are shown in the user's language", async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem("funkbild.locale", "de"))
-  await mockQueue(page, [
-    queueClip({
-      id: "zu-gross",
-      status: "failed",
-      failureReason: "Storage quota exceeded",
-    }),
-  ])
-  await page.route(
-    CREATE,
-    refuse(413, "storage_quota_exceeded", "Storage quota exceeded"),
-  )
-  await page.goto("/library")
-  const inputs = process.env.FUNKBILD_E2E_INPUTS ?? ""
-  const chooser = page.waitForEvent("filechooser")
-  await page.getByRole("button", { name: "Hochladen", exact: true }).click()
-  await (await chooser).setFiles(join(inputs, "shot.png"))
-  await page.getByRole("button", { name: "Posten", exact: true }).click()
-  await page.getByRole("button", { name: /^Upload-Center/ }).click()
-  for (const title of ["zu-gross", "shot"])
-    await expect(row(page, title)).toContainText(
-      "Speicherkontingent überschritten",
-    )
+  await pickFile(page, "shot.png")
+  await expect(updated.getByRole("button", { name: "Reload" })).toBeVisible()
+  await expect(card).toBeVisible()
+  await expect(
+    page.getByRole("button", { name: "Upload", exact: true }),
+  ).toBeEnabled()
 })

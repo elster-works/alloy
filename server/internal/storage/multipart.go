@@ -163,7 +163,13 @@ func (s *Store) CompleteUpload(key string, maxBytes, partSize int64) error {
 // and the next completion overwrites them. So every part survives a join
 // that did not finish.
 func (s *Store) joinParts(dir string, partCount, maxBytes, partSize int64) error {
-	out, err := s.openJoin(partPath(dir, 1))
+	return joinPartsWith(func(path string) (joinFile, error) {
+		return os.OpenFile(path, os.O_WRONLY, 0)
+	}, dir, partCount, maxBytes, partSize)
+}
+
+func joinPartsWith(open func(path string) (joinFile, error), dir string, partCount, maxBytes, partSize int64) error {
+	out, err := open(partPath(dir, 1))
 	if err != nil {
 		return err
 	}
@@ -219,10 +225,6 @@ type joinFile interface {
 	Truncate(size int64) error
 	Sync() error
 	Close() error
-}
-
-func openJoinFile(path string) (joinFile, error) {
-	return os.OpenFile(path, os.O_WRONLY, 0)
 }
 
 // trimPartOne cuts part 1 back to its own bytes. Should that fail, the part

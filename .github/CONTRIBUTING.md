@@ -58,7 +58,7 @@ Don't hand-format. Run the root commands:
 pnpm fmt        # format
 pnpm lint       # lint (type-aware; no-console is an error)
 pnpm typecheck  # tsc --noEmit in the web app and the lint rules
-pnpm test:unit  # unit tests of the web app and the release script
+pnpm test:unit  # web app unit tests
 ```
 
 Go is formatted with gofmt. Run the server's checks from `server/`, inside the

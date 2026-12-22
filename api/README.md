@@ -140,12 +140,11 @@ Extensions on operations:
   token and its account do. The description says so when the rule depends on
   the target, for example on who owns a clip.
 - `x-browse-gated: true` marks an operation that is public by default but needs
-  an active session while the instance setting "require sign-in to browse" is
-  on. `x-browse-permissions` lists what that session needs, in the form of
-  `x-permissions`; without it the answer is `401`.
+  an active session with `clips:read` while the instance setting "require
+  sign-in to browse" is on; without it the answer is `401`.
 - `x-rate-limit: "<n> per <window> per <key>"` documents a limit.
 
-A test compares `security`, `x-permissions` and `x-browse-permissions` of every
+A test compares `security`, `x-permissions` and `x-browse-gated` of every
 operation with the route the server registers.
 
 **Bearer challenges.** Every `401` of an operation that accepts `bearerAuth`

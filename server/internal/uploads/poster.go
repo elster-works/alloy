@@ -106,7 +106,7 @@ func (s *Service) grabPoster(ctx context.Context, sourceKey, cutKey string, pick
 	if err != nil {
 		return nil, err
 	}
-	poster, err := s.deps.Tools.ExtractPoster(ctx, frame.Path, dir, media.PosterOptions{At: &frame.At})
+	poster, err := s.deps.Tools.ExtractPoster(ctx, frame.Path, dir, media.PosterOptions{At: &frame.At, Probe: frame.Probe})
 	if err != nil || poster == nil {
 		os.RemoveAll(dir) //nolint:errcheck
 		return nil, err
