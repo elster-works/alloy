@@ -36,7 +36,10 @@ export function AppearanceSettingsContent(props: { config: AdminConfig }) {
   return (
     <SettingsSubsection id="login-backdrop" title={t("Login backdrop")}>
       <SettingRows>
-        <SettingRow title={t("Show the backdrop")}>
+        <SettingRow
+          title={t("Show public clips")}
+          description={t("A moving wall of public clips replaces the dots.")}
+        >
           <div class="flex flex-col items-end gap-1.5">
             <Switch
               checked={splash().enabled}
@@ -67,7 +70,7 @@ export function AppearanceSettingsContent(props: { config: AdminConfig }) {
         splash={{ ...splash(), ...treatment() }}
         blurPx={treatment().blurPx}
         darkenOpacity={treatment().darkenOpacity}
-        controlsDisabled={saving()}
+        controlsDisabled={saving() || !splash().enabled}
         onBlurPxChange={(value) => setValue("blurPx", value)}
         onDarkenOpacityChange={(value) => setValue("darkenOpacity", value)}
       />

@@ -7,8 +7,8 @@ import (
 	"maps"
 	"time"
 
-	"github.com/elster-works/alloy/server/internal/db"
-	"github.com/elster-works/alloy/server/internal/work"
+	"github.com/elster-works/funkbild/server/internal/db"
+	"github.com/elster-works/funkbild/server/internal/work"
 )
 
 const (

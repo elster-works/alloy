@@ -3,9 +3,9 @@ package authapi
 import (
 	"testing"
 
-	"github.com/elster-works/alloy/server/internal/identity/identitytest"
-	"github.com/elster-works/alloy/server/internal/spectest"
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/identity/identitytest"
+	"github.com/elster-works/funkbild/server/internal/spectest"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 // The strict bucket (10/min per IP) is shared by exactly the operations that

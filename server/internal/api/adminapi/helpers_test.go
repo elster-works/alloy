@@ -16,19 +16,19 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/elster-works/alloy/server/internal/api/adminapi"
-	"github.com/elster-works/alloy/server/internal/blurhash"
-	"github.com/elster-works/alloy/server/internal/clips"
-	"github.com/elster-works/alloy/server/internal/config"
-	"github.com/elster-works/alloy/server/internal/games"
-	"github.com/elster-works/alloy/server/internal/games/gamestest"
-	"github.com/elster-works/alloy/server/internal/httpx"
-	"github.com/elster-works/alloy/server/internal/identity"
-	"github.com/elster-works/alloy/server/internal/logx"
-	"github.com/elster-works/alloy/server/internal/media/mediatest"
-	"github.com/elster-works/alloy/server/internal/ml"
-	"github.com/elster-works/alloy/server/internal/storage"
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/api/adminapi"
+	"github.com/elster-works/funkbild/server/internal/blurhash"
+	"github.com/elster-works/funkbild/server/internal/clips"
+	"github.com/elster-works/funkbild/server/internal/config"
+	"github.com/elster-works/funkbild/server/internal/games"
+	"github.com/elster-works/funkbild/server/internal/games/gamestest"
+	"github.com/elster-works/funkbild/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/identity"
+	"github.com/elster-works/funkbild/server/internal/logx"
+	"github.com/elster-works/funkbild/server/internal/media/mediatest"
+	"github.com/elster-works/funkbild/server/internal/ml"
+	"github.com/elster-works/funkbild/server/internal/storage"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 const testVersion = "0.1.0-test"
@@ -83,7 +83,7 @@ func newFixture(t *testing.T) *fixture {
 		Classifier:      ml.NewClient(ml.Options{}),
 		Logger:          logx.Discard(),
 		Version:         testVersion,
-		PublicServerURL: "https://alloy.example",
+		PublicServerURL: "https://funkbild.example",
 		WithAdminAccess: func(ctx context.Context, fn func() error) error {
 			adminAccess.Lock()
 			defer adminAccess.Unlock()

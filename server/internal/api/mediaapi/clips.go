@@ -6,9 +6,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/elster-works/alloy/server/internal/clips"
-	"github.com/elster-works/alloy/server/internal/httpx"
-	"github.com/elster-works/alloy/server/internal/media"
+	"github.com/elster-works/funkbild/server/internal/clips"
+	"github.com/elster-works/funkbild/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/media"
 )
 
 const privateMediaCache = clips.CacheRevalidatePrivate

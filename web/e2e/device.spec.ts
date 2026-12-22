@@ -41,12 +41,12 @@ const test = base.extend<{ loopback: string }>({
 })
 
 async function signIn(page: Page) {
-  const value = process.env.ALLOY_E2E_SESSION
-  const url = process.env.ALLOY_E2E_URL
+  const value = process.env.FUNKBILD_E2E_SESSION
+  const url = process.env.FUNKBILD_E2E_URL
   if (!value || !url) throw new Error("Missing browser fixtures")
   await page.context().addCookies([
-    { name: "alloy_session", value, httpOnly: true, url },
-    { name: "alloy_is_authenticated", value: "true", url },
+    { name: "funkbild_session", value, httpOnly: true, url },
+    { name: "funkbild_is_authenticated", value: "true", url },
   ])
 }
 
@@ -104,7 +104,7 @@ test("a device token honors toggled permissions until the user revokes it", asyn
   request,
   loopback,
 }) => {
-  const wellKnown = await request.get("/.well-known/alloy")
+  const wellKnown = await request.get("/.well-known/funkbild")
   expect(wellKnown.status()).toBe(200)
   const discovery: {
     product: string
@@ -112,7 +112,7 @@ test("a device token honors toggled permissions until the user revokes it", asyn
     endpoints: { api: string; web: string }
   } = await wellKnown.json()
   expect(discovery).toMatchObject({
-    product: "alloy",
+    product: "funkbild",
     apiVersion: 1,
   })
   expect(discovery.endpoints.api).toBe(`${discovery.endpoints.web}/api/v1`)
@@ -315,7 +315,7 @@ test("personal API tokens can be created, used, and revoked from account setting
   ).toBeVisible()
   const secret =
     (await page.locator("code").first().textContent())?.trim() ?? ""
-  expect(secret).toMatch(/^alloy_pat_/)
+  expect(secret).toMatch(/^funkbild_pat_/)
   await page.getByRole("button", { name: "Done" }).click()
 
   const headers = { Authorization: "Bearer " + secret }
@@ -471,7 +471,7 @@ test("when another tab fills the last token slot, show how to free it", async ({
     const items = Array.from({ length: full ? 50 : 49 }, (_, i) => ({
       id: String(i),
       name: "Script " + i,
-      tokenPrefix: "alloy_pat_test",
+      tokenPrefix: "funkbild_pat_test",
       permissions: ["clips:read"],
       effectivePermissions: ["clips:read"],
       createdAt: new Date().toISOString(),

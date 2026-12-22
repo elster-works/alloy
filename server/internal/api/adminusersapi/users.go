@@ -10,11 +10,11 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/elster-works/alloy/server/internal/cursor"
-	"github.com/elster-works/alloy/server/internal/db"
-	"github.com/elster-works/alloy/server/internal/httpx"
-	"github.com/elster-works/alloy/server/internal/identity"
-	"github.com/elster-works/alloy/server/internal/storage"
+	"github.com/elster-works/funkbild/server/internal/cursor"
+	"github.com/elster-works/funkbild/server/internal/db"
+	"github.com/elster-works/funkbild/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/identity"
+	"github.com/elster-works/funkbild/server/internal/storage"
 )
 
 // AdminUser is the AdminUser schema: a user as the admin user list shows

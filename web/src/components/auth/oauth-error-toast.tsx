@@ -20,7 +20,7 @@ const KNOWN_OAUTH_ERRORS: ReadonlySet<string> = new Set([
   message("Could not link OAuth account."),
   message("Missing OAuth state."),
   message(
-    "No Alloy account is linked to this OAuth account. Sign in with another method and link it from settings.",
+    "No Funkbild account is linked to this OAuth account. Sign in with another method and link it from settings.",
   ),
   message("OAuth account is already linked to another user."),
   message("OAuth profile is missing a subject."),

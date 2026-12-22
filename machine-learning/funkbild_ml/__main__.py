@@ -1,10 +1,10 @@
-"""Run the alloy-ml service with `python -m alloy_ml`."""
+"""Run the funkbild-ml service with `python -m funkbild_ml`."""
 
 import logging
 
 from gunicorn.app.base import BaseApplication
 
-from alloy_ml.config import Settings
+from funkbild_ml.config import Settings
 
 
 class Classifier(BaseApplication):
@@ -24,7 +24,7 @@ class Classifier(BaseApplication):
 
     def load(self):
         # Import ONNX Runtime and create each worker's model cache after fork.
-        from alloy_ml.main import create_app
+        from funkbild_ml.main import create_app
 
         logging.basicConfig(level=logging.INFO)
         return create_app(self.settings)

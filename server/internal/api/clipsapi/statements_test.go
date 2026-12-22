@@ -3,8 +3,8 @@ package clipsapi_test
 import (
 	"testing"
 
-	"github.com/elster-works/alloy/server/internal/clips"
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/clips"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 // TestStatementCounts records the statements each operation sends through

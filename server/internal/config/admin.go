@@ -7,7 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/elster-works/alloy/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/httpx"
 )
 
 // SecretSource says where the OIDC client secret in use comes from. The
@@ -253,7 +253,7 @@ func (s *Store) UpdateAuth(ctx context.Context, req AuthRequest, lockout Lockout
 
 // OIDCRequest is the replaceAdminOidcConfig body. Auth params are left out
 // on purpose: a merged map could never drop a key the environment sets, so
-// ALLOY_OIDC_AUTH_PARAMS alone owns them.
+// FUNKBILD_OIDC_AUTH_PARAMS alone owns them.
 type OIDCRequest struct {
 	Enabled          httpx.Optional[bool]     `json:"enabled"`
 	DisplayName      httpx.Optional[string]   `json:"displayName"`

@@ -5,11 +5,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/elster-works/alloy/server/internal/clips"
-	"github.com/elster-works/alloy/server/internal/httpx"
-	"github.com/elster-works/alloy/server/internal/spectest"
-	"github.com/elster-works/alloy/server/internal/storage"
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/clips"
+	"github.com/elster-works/funkbild/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/spectest"
+	"github.com/elster-works/funkbild/server/internal/storage"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 func trimBody(start, end any) map[string]any { return map[string]any{"startMs": start, "endMs": end} }
@@ -202,7 +202,7 @@ func TestRecordClipView(t *testing.T) {
 	id := f.clip(clipSeed{Author: owner.ID})
 	anon := f.NewBrowser()
 	res := spectest.Check(t, anon.Do("POST", clipPath(id, "/views"), nil).Expect(t, 204), "recordClipView")
-	cookie := res.Cookie("alloy_viewer")
+	cookie := res.Cookie("funkbild_viewer")
 	if cookie == nil || !httpx.IsUUID(cookie.Value) || cookie.Value[14] != '4' ||
 		!strings.ContainsRune("89ab", rune(cookie.Value[19])) || cookie.Value != strings.ToLower(cookie.Value) ||
 		cookie.MaxAge != 31536000 || cookie.Path != "/" || !cookie.HttpOnly || cookie.SameSite != http.SameSiteLaxMode || cookie.Secure {
@@ -216,16 +216,16 @@ func TestRecordClipView(t *testing.T) {
 	if rows := f.Count(`select count(*) from clip_view where clip_id = $1`, id); rows != 1 {
 		t.Fatalf("repeat view left %d rows", rows)
 	}
-	if res.Cookie("alloy_viewer") != nil || viewCount(f, id) != 1 {
-		t.Fatalf("repeat view: cookie %v count %d", res.Cookie("alloy_viewer"), viewCount(f, id))
+	if res.Cookie("funkbild_viewer") != nil || viewCount(f, id) != 1 {
+		t.Fatalf("repeat view: cookie %v count %d", res.Cookie("funkbild_viewer"), viewCount(f, id))
 	}
 	if key := testutil.Value[string](t, f.Pool, `select viewer_key from clip_view where clip_id = $1`, id); key != "anon:"+cookie.Value {
 		t.Errorf("anonymous viewer key %q", key)
 	}
 	for _, bad := range []string{"0B5C1A52-8F6E-4D3C-9A1B-2C3D4E5F6A7B", "nope", cookie.Value + "0"} {
-		res = f.NewBrowser(&http.Cookie{Name: "alloy_viewer", Value: bad, Path: "/"}).
+		res = f.NewBrowser(&http.Cookie{Name: "funkbild_viewer", Value: bad, Path: "/"}).
 			Do("POST", clipPath(id, "/views"), nil).Expect(t, 204)
-		if c := res.Cookie("alloy_viewer"); c == nil || c.Value == bad || c.Value == cookie.Value || !httpx.IsUUID(c.Value) {
+		if c := res.Cookie("funkbild_viewer"); c == nil || c.Value == bad || c.Value == cookie.Value || !httpx.IsUUID(c.Value) {
 			t.Fatalf("malformed cookie %q: replacement %v", bad, c)
 		}
 	}
@@ -233,8 +233,8 @@ func TestRecordClipView(t *testing.T) {
 	// Signed-in viewers count once per user, without a cookie.
 	res = otherClient.Do("POST", clipPath(id, "/views"), nil).Expect(t, 204)
 	otherClient.Do("POST", clipPath(id, "/views"), nil).Expect(t, 204)
-	if res.Cookie("alloy_viewer") != nil || viewCount(f, id) != 5 {
-		t.Fatalf("signed-in view: cookie %v count %d", res.Cookie("alloy_viewer"), viewCount(f, id))
+	if res.Cookie("funkbild_viewer") != nil || viewCount(f, id) != 5 {
+		t.Fatalf("signed-in view: cookie %v count %d", res.Cookie("funkbild_viewer"), viewCount(f, id))
 	}
 
 	disabledClient.Do("POST", clipPath(id, "/views"), nil).Expect(t, 204)
@@ -267,7 +267,7 @@ func TestRecordClipView(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			res := spectest.Check(t, tc.client.Do("POST", clipPath(tc.id, "/views"), nil), "recordClipView")
 			res.Expect(t, tc.want)
-			if tc.want == 404 && res.Cookie("alloy_viewer") != nil {
+			if tc.want == 404 && res.Cookie("funkbild_viewer") != nil {
 				t.Fatal("cookie set on an error")
 			}
 		})
@@ -297,7 +297,7 @@ func TestRecordClipViewRateLimit(t *testing.T) {
 	}
 	res := anon.Do("POST", clipPath(id, "/views"), nil)
 	spectest.CheckError(t, res, "recordClipView", 429, "rate_limited")
-	if res.Cookie("alloy_viewer") != nil {
+	if res.Cookie("funkbild_viewer") != nil {
 		t.Fatal("cookie set on 429")
 	}
 	// Signed-in viewers are not limited.

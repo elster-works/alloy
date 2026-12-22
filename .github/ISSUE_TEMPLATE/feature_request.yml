@@ -6,7 +6,7 @@ body:
     id: area
     attributes:
       label: Area
-      description: Which part of Alloy would this change?
+      description: Which part of Funkbild would this change?
       options:
         - Server / API
         - Web app
@@ -23,7 +23,7 @@ body:
     attributes:
       label: Problem
       description: >-
-        What are you trying to do that Alloy doesn't support today? Describe
+        What are you trying to do that Funkbild doesn't support today? Describe
         the use case, not just the missing feature.
     validations:
       required: true

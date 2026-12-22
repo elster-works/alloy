@@ -12,7 +12,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/elster-works/alloy/server/internal/remoteimage"
+	"github.com/elster-works/funkbild/server/internal/remoteimage"
 )
 
 // ErrNonPublicAddress: the avatar host is, or resolves to, an address the
@@ -41,7 +41,7 @@ func IsPublicAddress(addr netip.Addr) bool {
 
 // AvatarFetcher downloads provider avatars. The avatar URL is an IdP claim
 // end users can influence on permissive IdPs, so unless private URLs are
-// allowed (ALLOY_OAUTH_AVATAR_ALLOW_PRIVATE_URLS, for LAN IdPs) every
+// allowed (FUNKBILD_OAUTH_AVATAR_ALLOW_PRIVATE_URLS, for LAN IdPs) every
 // connection may only reach public addresses and redirects are refused.
 //
 // The check runs on the socket address actually dialled (net.Dialer's

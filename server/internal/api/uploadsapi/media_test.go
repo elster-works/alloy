@@ -10,15 +10,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/elster-works/alloy/server/internal/clips"
-	"github.com/elster-works/alloy/server/internal/config"
-	"github.com/elster-works/alloy/server/internal/httpx"
-	"github.com/elster-works/alloy/server/internal/media"
-	"github.com/elster-works/alloy/server/internal/media/mediatest"
-	"github.com/elster-works/alloy/server/internal/spectest"
-	"github.com/elster-works/alloy/server/internal/storage"
-	"github.com/elster-works/alloy/server/internal/testutil"
-	"github.com/elster-works/alloy/server/internal/uploads"
+	"github.com/elster-works/funkbild/server/internal/clips"
+	"github.com/elster-works/funkbild/server/internal/config"
+	"github.com/elster-works/funkbild/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/media"
+	"github.com/elster-works/funkbild/server/internal/media/mediatest"
+	"github.com/elster-works/funkbild/server/internal/spectest"
+	"github.com/elster-works/funkbild/server/internal/storage"
+	"github.com/elster-works/funkbild/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/uploads"
 )
 
 // storeSource puts a file into the clips store under the clip's folder and

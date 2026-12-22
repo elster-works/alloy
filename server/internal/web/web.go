@@ -21,10 +21,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/elster-works/alloy/server/internal/auth"
-	"github.com/elster-works/alloy/server/internal/httpx"
-	"github.com/elster-works/alloy/server/internal/identity"
-	"github.com/elster-works/alloy/server/internal/web/linkpreview"
+	"github.com/elster-works/funkbild/server/internal/auth"
+	"github.com/elster-works/funkbild/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/identity"
+	"github.com/elster-works/funkbild/server/internal/web/linkpreview"
 )
 
 // ClipPreviews loads clips for link previews.
@@ -131,7 +131,7 @@ func (h *Web) Serve(w http.ResponseWriter, r *http.Request) error {
 		return httpx.NotFound()
 	}
 	// Missing chunks, fixed files and reserved routes must never return HTML.
-	if indexed || path == "/assets" || strings.HasPrefix(path, "/assets/") || path == "/health" || path == "/.well-known/alloy" {
+	if indexed || path == "/assets" || strings.HasPrefix(path, "/assets/") || path == "/health" || path == "/.well-known/funkbild" {
 		writeNotFound(w)
 		return nil
 	}

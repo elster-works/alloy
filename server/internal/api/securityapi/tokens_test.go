@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/elster-works/alloy/server/internal/auth"
-	"github.com/elster-works/alloy/server/internal/spectest"
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/auth"
+	"github.com/elster-works/funkbild/server/internal/spectest"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 type apiTokenSummary struct {
@@ -31,7 +31,7 @@ func TestPersonalAPITokenLimit(t *testing.T) {
 	m := f.member()
 	// Expired tokens still occupy a slot until revoked.
 	f.Exec(`insert into api_token (user_id, name, token_prefix, token_hash, permissions, expires_at)
-		select $1, 'Expired', 'alloy_pat_test', 'hash-' || i, array['clips:read'], now() - interval '1 day'
+		select $1, 'Expired', 'funkbild_pat_test', 'hash-' || i, array['clips:read'], now() - interval '1 day'
 		from generate_series(1, $2::int) as i`, m.user.ID, auth.MaxAPITokensPerUser-1)
 
 	const path = "/api/v1/me/tokens"

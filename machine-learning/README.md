@@ -1,6 +1,6 @@
-# alloy-ml
+# funkbild-ml
 
-`alloy-ml` guesses which game the frames of a clip show. It is a FastAPI service that runs an exported ONNX model with ONNX Runtime and needs no PyTorch. The Alloy server names the model in each request. `alloy-ml` downloads that model from Hugging Face the first time a request needs it, keeps it in a cache folder, and unloads it from memory after it has been idle for a while.
+`funkbild-ml` guesses which game the frames of a clip show. It is a FastAPI service that runs an exported ONNX model with ONNX Runtime and needs no PyTorch. The Funkbild server names the model in each request. `funkbild-ml` downloads that model from Hugging Face the first time a request needs it, keeps it in a cache folder, and unloads it from memory after it has been idle for a while.
 
 ## Model names
 
@@ -18,13 +18,13 @@ A repository id is `owner/name` on Hugging Face. `@revision` pins a branch, a ta
 ^[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}(@[A-Za-z0-9][A-Za-z0-9._-]{0,63})?$
 ```
 
-A plain name has no `/`, matches `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$` and does not contain `..`. It names a bundle you put in the cache folder yourself. `alloy-ml` never downloads a plain name.
+A plain name has no `/`, matches `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$` and does not contain `..`. It names a bundle you put in the cache folder yourself. `funkbild-ml` never downloads a plain name.
 
-`alloy-ml` rejects every other name with `400`. It strips whitespace around a name before it checks it.
+`funkbild-ml` rejects every other name with `400`. It strips whitespace around a name before it checks it.
 
 Two names never share a directory. Every path component starts with a letter or digit, so no name can be `.` or `..` or leave the cache folder. No plain name can be `_hf`, and `@` cannot occur inside a repository name or a revision.
 
-`owner/name` and `owner/name@main` are different names with different directories. `alloy-ml` resolves a branch when it downloads and does not look for newer commits afterwards. Delete the model directory to download again, or pin a tag or commit.
+`owner/name` and `owner/name@main` are different names with different directories. `funkbild-ml` resolves a branch when it downloads and does not look for newer commits afterwards. Delete the model directory to download again, or pin a tag or commit.
 
 ## Model bundle
 
@@ -43,15 +43,15 @@ model.onnx.data      optional, external tensor data
 
 `POST /predict` and `POST /models/prepare` start a download when the model is a repository id and its directory is missing or lacks one of the three required files. No request waits for the download. It runs in the background, one at a time per model, and it continues when the client that started it disconnects.
 
-`alloy-ml` fetches `model_config.json` and `labels.json` first and checks that they parse. Then it fetches `model.onnx`, and `model.onnx.data` if the repository has one. The files go to a staging directory, `_hf/.download-<random>/`. When all of them are there, `alloy-ml` renames the finished bundle to the model directory. A model directory therefore either does not exist or is complete. A directory that lacks a required file counts as missing, and the download replaces it.
+`funkbild-ml` fetches `model_config.json` and `labels.json` first and checks that they parse. Then it fetches `model.onnx`, and `model.onnx.data` if the repository has one. The files go to a staging directory, `_hf/.download-<random>/`. When all of them are there, `funkbild-ml` renames the finished bundle to the model directory. A model directory therefore either does not exist or is complete. A directory that lacks a required file counts as missing, and the download replaces it.
 
-When a download fails, `alloy-ml` remembers the error for that model. For the next 60 seconds it answers with that error and starts no new download. The first request after that tries again.
+When a download fails, `funkbild-ml` remembers the error for that model. For the next 60 seconds it answers with that error and starts no new download. The first request after that tries again.
 
 Shutdown cancels running downloads and deletes their staging directories. If the process is killed instead, the staging directory stays, and the next start deletes it. Gunicorn workers share the disk cache. A file lock serializes downloads of each repository revision and protects staging files during worker restarts.
 
 `huggingface-hub` does the downloading and reads its own environment variables. `HF_ENDPOINT` selects a mirror. `HF_TOKEN` gives access to private and gated repositories. `HF_HOME`, by default `~/.cache/huggingface`, must be writable, because large files arrive through Xet and Xet keeps working files there. If it cannot be writable, set `HF_HUB_DISABLE_XET=1`.
 
-With `HF_HUB_OFFLINE=true`, `alloy-ml` downloads nothing and serves only what is in the cache folder.
+With `HF_HUB_OFFLINE=true`, `funkbild-ml` downloads nothing and serves only what is in the cache folder.
 
 ## Configuration
 
@@ -71,7 +71,7 @@ With `HF_HUB_OFFLINE=true`, `alloy-ml` downloads nothing and serves only what is
 | `MACHINE_LEARNING_PRELOAD_MODEL`          | unset                              | Model name to load into memory at startup                                   |
 | `HF_HUB_OFFLINE`                          | `false`                            | `true` forbids downloads                                                    |
 
-If the preload model is on disk, startup waits until it is loaded. If it has to be downloaded first, startup does not wait, and `alloy-ml` loads the model when the download is done. If it cannot be provided, `alloy-ml` logs the reason and starts without it.
+If the preload model is on disk, startup waits until it is loaded. If it has to be downloaded first, startup does not wait, and `funkbild-ml` loads the model when the download is done. If it cannot be provided, `funkbild-ml` logs the reason and starts without it.
 
 `MACHINE_LEARNING_HF_REPO` and `MACHINE_LEARNING_MODEL_URL` no longer exist. The model name is the only source of a download.
 
@@ -82,7 +82,7 @@ Dataset preparation, training and ONNX export live in [alloy-ml-models](https://
 ```bash
 cd machine-learning
 uv sync
-MACHINE_LEARNING_CACHE_FOLDER=../data/ml/model-cache uv run alloy-ml
+MACHINE_LEARNING_CACHE_FOLDER=../data/ml/model-cache uv run funkbild-ml
 ```
 
 Run the test suite. It replaces `huggingface_hub.hf_hub_download` with a fake and uses no network.
@@ -94,11 +94,11 @@ uv run pytest
 
 ## Docker
 
-The image contains no model. This container downloads the default model into the `alloy-ml-cache` volume when the first request asks for it.
+The image contains no model. This container downloads the default model into the `funkbild-ml-cache` volume when the first request asks for it.
 
 ```bash
-docker build -t alloy-ml machine-learning
-docker run --rm -p 3003:3003 -v alloy-ml-cache:/cache alloy-ml
+docker build -t funkbild-ml machine-learning
+docker run --rm -p 3003:3003 -v funkbild-ml-cache:/cache funkbild-ml
 ```
 
 The image sets `MACHINE_LEARNING_CACHE_FOLDER=/cache` and `HF_HOME=/cache/huggingface`, and runs as uid 10001. If you mount a host directory at `/cache`, that uid must be able to write to it.

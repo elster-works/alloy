@@ -11,10 +11,10 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/elster-works/alloy/server/internal/auth"
-	"github.com/elster-works/alloy/server/internal/db"
-	"github.com/elster-works/alloy/server/internal/httpx"
-	"github.com/elster-works/alloy/server/internal/storage"
+	"github.com/elster-works/funkbild/server/internal/auth"
+	"github.com/elster-works/funkbild/server/internal/db"
+	"github.com/elster-works/funkbild/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/storage"
 )
 
 // A pending link lives as long as the OAuth state it came from.
@@ -360,7 +360,7 @@ type OAuthSignInResult struct {
 	// whatever its kind.
 	SignIn *SignIn
 	// PendingToken is set for OAuthLinkRequired: the value of the
-	// alloy_oauth_pending_link cookie. The handler sets it and sends the
+	// funkbild_oauth_pending_link cookie. The handler sets it and sends the
 	// browser to the login page with link=true.
 	PendingToken string
 }
@@ -592,7 +592,7 @@ func pendingLinkFromPayload(raw json.RawMessage) (callbackURL string, profile *O
 
 // SavePendingOAuthLink keeps a verified sign-in identity whose username claim
 // named an existing account, for ten minutes, and returns the token for the
-// alloy_oauth_pending_link cookie. The HttpOnly cookie ties it to the
+// funkbild_oauth_pending_link cookie. The HttpOnly cookie ties it to the
 // browser that went through the callback: whoever controls a matching claim
 // at the provider cannot hand their identity to someone else's session.
 func (s *Service) SavePendingOAuthLink(ctx context.Context, callbackURL string, profile OAuthProfile) (string, error) {

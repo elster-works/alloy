@@ -18,10 +18,10 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/elster-works/alloy/server/internal/auth"
-	"github.com/elster-works/alloy/server/internal/db"
-	"github.com/elster-works/alloy/server/internal/storage"
-	"github.com/elster-works/alloy/server/migrations"
+	"github.com/elster-works/funkbild/server/internal/auth"
+	"github.com/elster-works/funkbild/server/internal/db"
+	"github.com/elster-works/funkbild/server/internal/storage"
+	"github.com/elster-works/funkbild/server/migrations"
 )
 
 const (
@@ -57,7 +57,7 @@ type sessionsData struct {
 func runSeed(ctx context.Context, args []string) error {
 	fl := flag.NewFlagSet("seed", flag.ContinueOnError)
 	databaseURL := fl.String("database-url", "", "admin database URL")
-	name := fl.String("name", "alloy_bench_seed", "template database name")
+	name := fl.String("name", "funkbild_bench_seed", "template database name")
 	storage := fl.String("storage", "", "storage root")
 	if err := fl.Parse(args); err != nil {
 		return err
@@ -325,7 +325,7 @@ func (s *benchmarkSeed) generate(storageRoot string, media *mediaFiles) error {
 		s.sessions.Users = append(s.sessions.Users, s.data.Usernames[i])
 		sessionRows[i] = []any{
 			randomUUID(r), auth.HashToken(token), userIDs[i], seedBaseTime.AddDate(50, 0, 0),
-			"127.0.0.1", "alloy-bench", seedBaseTime, seedBaseTime, seedBaseTime,
+			"127.0.0.1", "funkbild-bench", seedBaseTime, seedBaseTime, seedBaseTime,
 		}
 	}
 	s.addTable("auth_session", `id token_hash user_id expires_at ip_address user_agent

@@ -9,15 +9,15 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/elster-works/alloy/server/internal/api/clipsapi"
-	"github.com/elster-works/alloy/server/internal/clipops"
-	"github.com/elster-works/alloy/server/internal/clipops/clipopstest"
-	"github.com/elster-works/alloy/server/internal/clips"
-	"github.com/elster-works/alloy/server/internal/games"
-	"github.com/elster-works/alloy/server/internal/httpx"
-	"github.com/elster-works/alloy/server/internal/logx"
-	"github.com/elster-works/alloy/server/internal/storage"
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/api/clipsapi"
+	"github.com/elster-works/funkbild/server/internal/clipops"
+	"github.com/elster-works/funkbild/server/internal/clipops/clipopstest"
+	"github.com/elster-works/funkbild/server/internal/clips"
+	"github.com/elster-works/funkbild/server/internal/games"
+	"github.com/elster-works/funkbild/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/logx"
+	"github.com/elster-works/funkbild/server/internal/storage"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 // statementCounter counts every statement any connection of the pool runs,

@@ -11,18 +11,18 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/elster-works/alloy/server/internal/accounts"
-	"github.com/elster-works/alloy/server/internal/api/adminusersapi"
-	"github.com/elster-works/alloy/server/internal/auth"
-	"github.com/elster-works/alloy/server/internal/clipops/clipopstest"
-	"github.com/elster-works/alloy/server/internal/clips"
-	"github.com/elster-works/alloy/server/internal/httpx"
-	"github.com/elster-works/alloy/server/internal/identity"
-	"github.com/elster-works/alloy/server/internal/identity/identitytest"
-	"github.com/elster-works/alloy/server/internal/logx"
-	"github.com/elster-works/alloy/server/internal/spectest"
-	"github.com/elster-works/alloy/server/internal/storage"
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/accounts"
+	"github.com/elster-works/funkbild/server/internal/api/adminusersapi"
+	"github.com/elster-works/funkbild/server/internal/auth"
+	"github.com/elster-works/funkbild/server/internal/clipops/clipopstest"
+	"github.com/elster-works/funkbild/server/internal/clips"
+	"github.com/elster-works/funkbild/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/identity"
+	"github.com/elster-works/funkbild/server/internal/identity/identitytest"
+	"github.com/elster-works/funkbild/server/internal/logx"
+	"github.com/elster-works/funkbild/server/internal/spectest"
+	"github.com/elster-works/funkbild/server/internal/storage"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 type fixture struct {
@@ -538,7 +538,7 @@ func TestPermissionGroupsAndAntiEscalation(t *testing.T) {
 		"slug":           "user-managers",
 		"name":           "User Managers",
 		"permissions":    []string{auth.PermClipsRead, auth.PermUsersManage},
-		"oidcClaimValue": "Alloy User Managers",
+		"oidcClaimValue": "Funkbild User Managers",
 	}).Expect(t, 201), "createAdminGroup").JSON(t, &userMgrGroup)
 
 	// Duplicate slug fails with 409.

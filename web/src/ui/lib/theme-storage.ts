@@ -4,11 +4,11 @@ import { createLocalStorageDriver } from "@/ui/lib/local-storage"
 import { DEFAULT_THEME_VARIANT_IDS } from "@/ui/lib/theme-presets"
 
 /** Keep in sync with the pre-paint script in web/index.html. */
-export const THEME_STORAGE_KEY = "alloy.theme"
+export const THEME_STORAGE_KEY = "funkbild.theme"
 
 /**
  * The synced choice (mode, and a variant id per appearance where unknown ids
- * fall back to Alloy), plus whether this device shares it with the account.
+ * fall back to Funkbild), plus whether this device shares it with the account.
  */
 export interface ThemePreferences extends SyncedThemePreferences {
   /** Device-local: never sent to the account. */

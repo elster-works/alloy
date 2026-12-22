@@ -3,7 +3,7 @@
 // identification.
 //
 // Every setting resolves in three layers: a built-in value, then the
-// ALLOY_* environment variable when it is set, then the value an admin saved
+// FUNKBILD_* environment variable when it is set, then the value an admin saved
 // in the instance_setting table. Only saved values that differ from the
 // first two layers (the "defaults") are stored, so saving a default hands
 // the setting back to the environment.
@@ -90,7 +90,7 @@ type OIDC struct {
 	TokenAuthMethod string `json:"tokenAuthMethod"`
 	FetchUserInfo   bool   `json:"fetchUserInfo"`
 	// AuthParams are extra authorization request parameters. Only
-	// ALLOY_OIDC_AUTH_PARAMS sets them.
+	// FUNKBILD_OIDC_AUTH_PARAMS sets them.
 	AuthParams    map[string]string `json:"authParams"`
 	UIDClaim      string            `json:"uidClaim"`
 	UsernameClaim string            `json:"usernameClaim"`
@@ -223,8 +223,8 @@ const (
 	maxSafeInteger  = 1<<53 - 1
 )
 
-// GameIdentification is where upload-time game suggestions come from: an
-// alloy-ml classifier and the model it is asked for.
+// GameIdentification is where upload-time game suggestions come from: a
+// funkbild-ml classifier and the model it is asked for.
 type GameIdentification struct {
 	// Enabled has no effect without a URL.
 	Enabled bool `json:"enabled"`
@@ -326,8 +326,8 @@ func builtinValues() Values {
 			UIDClaim:        "sub",
 			UsernameClaim:   "preferred_username",
 			AvatarClaim:     "picture",
-			QuotaClaim:      "alloy_quota",
-			GroupsClaim:     "alloy_groups",
+			QuotaClaim:      "funkbild_quota",
+			GroupsClaim:     "funkbild_groups",
 		},
 		Appearance: Appearance{
 			LoginSplash: LoginSplash{Enabled: false, BlurPx: 24, DarkenOpacity: 0.8},

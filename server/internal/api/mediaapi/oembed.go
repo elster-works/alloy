@@ -4,8 +4,8 @@ import (
 	"math"
 	"net/http"
 
-	"github.com/elster-works/alloy/server/internal/httpx"
-	"github.com/elster-works/alloy/server/internal/web/linkpreview"
+	"github.com/elster-works/funkbild/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/web/linkpreview"
 )
 
 // oEmbedLink is the OEmbedLink schema; the field names are the oEmbed
@@ -18,7 +18,7 @@ type oEmbedLink struct {
 	ProviderURL  string `json:"provider_url"`
 }
 
-// getOEmbed supplies only the small "username on alloy" provider line. The
+// getOEmbed supplies only the small "username on Funkbild" provider line. The
 // permalink page's Open Graph tags supply the title link and the media.
 func (a *API) getOEmbed(w http.ResponseWriter, r *http.Request) error {
 	q := httpx.NewQuery(r)

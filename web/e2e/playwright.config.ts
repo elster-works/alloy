@@ -7,7 +7,7 @@ export default defineConfig({
   forbidOnly: true,
   reporter: "list",
   use: {
-    baseURL: process.env.ALLOY_E2E_URL,
+    baseURL: process.env.FUNKBILD_E2E_URL,
     // The upload and playback workflow needs H.264 and AAC.
     launchOptions: process.env.CHROMIUM_PATH
       ? { executablePath: process.env.CHROMIUM_PATH }

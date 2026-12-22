@@ -8,10 +8,10 @@ import (
 	"net/http"
 	"os"
 
-	"github.com/elster-works/alloy/server/internal/games"
-	"github.com/elster-works/alloy/server/internal/httpx"
-	"github.com/elster-works/alloy/server/internal/imageupload"
-	"github.com/elster-works/alloy/server/internal/media"
+	"github.com/elster-works/funkbild/server/internal/games"
+	"github.com/elster-works/funkbild/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/imageupload"
+	"github.com/elster-works/funkbild/server/internal/media"
 )
 
 const (

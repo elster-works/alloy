@@ -1,9 +1,9 @@
 # Nix packaging
 
 `flake.nix` exposes the Linux server package, container image, NixOS module,
-and development shell. `.#alloy` is the Go server (`server/`) serving the
-SolidJS web app (`web/`) and `.#alloy-web` the web app alone. `.#dockerImage` is the
-server's container image. `.#alloy-ml` is the game classifier the server can
+and development shell. `.#funkbild` is the Go server (`server/`) serving the
+SolidJS web app (`web/`) and `.#funkbild-web` the web app alone. `.#dockerImage` is the
+server's container image. `.#funkbild-ml` is the game classifier the server can
 call (`machine-learning`).
 
 ## Files
@@ -12,18 +12,18 @@ call (`machine-learning`).
   `web-package.nix`.
 - `web-package.nix` builds the SolidJS web app with Node 24; the output is
   `web/dist`. The API client (`web/src/api/schema.gen.ts`) is committed, so
-  `api/` is not a build input; regenerate it with `pnpm --filter @alloy/web
+  `api/` is not a build input; regenerate it with `pnpm --filter @funkbild/web
   gen:api` after a spec change.
 - `server-package.nix` builds the Go server with `buildGoModule`: a static
   binary (`CGO_ENABLED=0`) with the migrations embedded, the version from
   `package.json` stamped into `internal/server.Version`, and ffmpeg on its
-  PATH (override `ffmpegPackage` for another build). The flake's `alloy`
-  serves `alloy-web` through `WEB_DIST_DIR`; `.override { webDist = null; }`
+  PATH (override `ffmpegPackage` for another build). The flake's `funkbild`
+  serves `funkbild-web` through `WEB_DIST_DIR`; `.override { webDist = null; }`
   builds an API-only server.
-- `ml-package.nix` builds `alloy-ml` with nixpkgs' Python packages and runs
+- `ml-package.nix` builds `funkbild-ml` with nixpkgs' Python packages and runs
   its pytest suite, which needs no network. nixpkgs' ONNX Runtime includes the
-  OpenVINO provider, which `alloy-ml` prefers over the plain CPU one.
-- `server-tests.nix` is the `alloy-server-tests` check: `gofmt -l`,
+  OpenVINO provider, which `funkbild-ml` prefers over the plain CPU one.
+- `server-tests.nix` is the `funkbild-server-tests` check: `gofmt -l`,
   `go vet ./...` and `go test ./...` against a throwaway Postgres in the
   build sandbox, with ffmpeg on PATH so the media tests run.
 - `pnpm.nix` reads the exact pnpm version from `package.json` and overrides
@@ -31,7 +31,7 @@ call (`machine-learning`).
   import it. Do not replace this builder with the moving `pkgs.pnpm` alias.
 - `source.nix` excludes local state and generated artifacts from the build
   source, including nested workspace outputs.
-- `module.nix` defines `services.alloy-server`, including PostgreSQL,
+- `module.nix` defines `services.funkbild-server`, including PostgreSQL,
   storage, credentials, and systemd hardening. See
   [Second instance](#second-instance) to run it twice and
   [Game classifier](#game-classifier) for `machineLearning`.
@@ -53,7 +53,7 @@ call (`machine-learning`).
 - `dev-dotenv.sh` and `dev-postgres.sh` back its entry hook. The first creates
   `.env` from `.env.example` with generated local secrets. The second runs
   the repo-local Postgres from `data/postgres` on a Unix socket under
-  `$XDG_RUNTIME_DIR`; the shell exposes it as `alloy-postgres start|stop`.
+  `$XDG_RUNTIME_DIR`; the shell exposes it as `funkbild-postgres start|stop`.
 
 The top-level `pnpmConfigHook` uses the pnpm executable in `nativeBuildInputs`.
 `fetchPnpmDeps` receives that same pinned package explicitly. Neither should
@@ -61,9 +61,9 @@ select nixpkgs' default pnpm independently.
 
 ## Second instance
 
-`lib.nixosModule { name = "alloy-next"; }` returns the same module with its
-options at `services.alloy-next` and its unit `alloy-next.service`;
-`nixosModules.default` is `lib.nixosModule { name = "alloy-server"; }`.
+`lib.nixosModule { name = "funkbild-next"; }` returns the same module with its
+options at `services.funkbild-next` and its unit `funkbild-next.service`;
+`nixosModules.default` is `lib.nixosModule { name = "funkbild-server"; }`.
 The defaults do not follow the name, so a second instance must set its own
 `user` and `group`, `port`, `stateDir` (the storage paths follow it unless
 set), and `database.name` and `database.user`. With the local PostgreSQL,
@@ -71,41 +71,41 @@ set), and `database.name` and `database.user`. With the local PostgreSQL,
 `database.name`; both instances must keep the same `database.host`.
 
 ```nix
-imports = [ (alloy.lib.nixosModule { name = "alloy-next"; }) ];
-services.alloy-next = {
+imports = [ (funkbild.lib.nixosModule { name = "funkbild-next"; }) ];
+services.funkbild-next = {
   enable = true;
-  user = "alloy-next";
-  group = "alloy-next";
+  user = "funkbild-next";
+  group = "funkbild-next";
   port = 2553;
-  stateDir = "/var/lib/alloy-next";
-  database.name = "alloy-next";
-  database.user = "alloy-next";
-  publicServerUrl = "https://next.alloy.example.com";
-  environmentFile = "/run/secrets/alloy-next.env";
+  stateDir = "/var/lib/funkbild-next";
+  database.name = "funkbild-next";
+  database.user = "funkbild-next";
+  publicServerUrl = "https://next.funkbild.example.com";
+  environmentFile = "/run/secrets/funkbild-next.env";
 };
 ```
 
 ## Game classifier
 
-`machineLearning.enable` runs `alloy-ml` as `<name>-ml.service` and points the
+`machineLearning.enable` runs `funkbild-ml` as `<name>-ml.service` and points the
 server at it for upload suggestions. The dedicated systemd service runs the classifier
-paired with the selected Alloy package, following the Immich package layout.
-It starts at boot. Alloy can start even if the classifier fails. Gunicorn
+paired with the selected Funkbild package, following the Immich package layout.
+It starts at boot. Funkbild can start even if the classifier fails. Gunicorn
 defaults to one worker and a 120-second timeout. Set `MACHINE_LEARNING_WORKERS`
 and `MACHINE_LEARNING_WORKER_TIMEOUT` in the classifier environment to change
 them. Each worker loads its own copy of a model. After five idle minutes
 `MACHINE_LEARNING_MODEL_TTL` evicts the model. Set it to zero to keep models
 warm. Use `MACHINE_LEARNING_PRELOAD_MODEL` to load a model at startup.
 
-| Option under `machineLearning` | Default                                         |                                                                                           |
-| ------------------------------ | ----------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `enable`                       | `false`                                         | Run the local unit.                                                                       |
-| `package`                      | `package.machine-learning`                      |                                                                                           |
-| `host`, `port`                 | `127.0.0.1`, `3003`                             | Listen address. A second instance needs its own port.                                     |
-| `model`                        | `null`                                          | `ALLOY_ML_MODEL`. `null` leaves the server's default, `zekurio/alloy-game-classifier-v1`. |
-| `offline`                      | `false`                                         | Forbid downloads; see [Offline](#offline).                                                |
-| `environment`                  | `{ }`                                           | Extra variables for the unit, such as `MACHINE_LEARNING_MODEL_TTL` or `HF_ENDPOINT`.      |
-| `url`                          | the local unit's URL when `enable`, else `null` | `ALLOY_ML_URL`. Set it alone to use a classifier that runs elsewhere.                     |
+| Option under `machineLearning` | Default                                         |                                                                                              |
+| ------------------------------ | ----------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `enable`                       | `false`                                         | Run the local unit.                                                                          |
+| `package`                      | `package.machine-learning`                      |                                                                                              |
+| `host`, `port`                 | `127.0.0.1`, `3003`                             | Listen address. A second instance needs its own port.                                        |
+| `model`                        | `null`                                          | `FUNKBILD_ML_MODEL`. `null` leaves the server's default, `zekurio/alloy-game-classifier-v1`. |
+| `offline`                      | `false`                                         | Forbid downloads; see [Offline](#offline).                                                   |
+| `environment`                  | `{ }`                                           | Extra variables for the unit, such as `MACHINE_LEARNING_MODEL_TTL` or `HF_ENDPOINT`.         |
+| `url`                          | the local unit's URL when `enable`, else `null` | `FUNKBILD_ML_URL`. Set it alone to use a classifier that runs elsewhere.                     |
 
 `url` and `model` are defaults. An admin can change the classifier URL and
 the model under **Settings → Administration**, and a saved value wins until
@@ -127,9 +127,9 @@ downloads each model once. A model an admin no longer uses stays until
 someone empties the directory. To empty the cache, run
 
 ```sh
-systemctl stop alloy-server-ml.service
-systemctl clean --what=cache alloy-server-ml.service
-systemctl start alloy-server-ml.service
+systemctl stop funkbild-server-ml.service
+systemctl clean --what=cache funkbild-server-ml.service
+systemctl start funkbild-server-ml.service
 ```
 
 The unit then downloads again what it is asked for. A host that does not keep
@@ -148,7 +148,7 @@ That is a model it downloaded before `offline` was set, or a bundle that root
 places by hand:
 
 ```sh
-install -Dm644 -t /var/cache/alloy-server-ml/models/game-classification/my-model \
+install -Dm644 -t /var/cache/funkbild-server-ml/models/game-classification/my-model \
   model.onnx model_config.json labels.json
 ```
 
@@ -161,13 +161,13 @@ next to directories that root made, so downloads fail until the tree belongs
 to the unit:
 
 ```sh
-chown -R --reference=/var/cache/alloy-server-ml/ /var/cache/alloy-server-ml/models
+chown -R --reference=/var/cache/funkbild-server-ml/ /var/cache/funkbild-server-ml/models
 ```
 
 ### Sandbox
 
-The unit runs as a dynamic user under the server's sandbox (`alloy-ml` for the
-default `alloy-server-ml.service`, and `<name>-ml` for named instances), with
+The unit runs as a dynamic user under the server's sandbox (`funkbild-ml` for the
+default `funkbild-server-ml.service`, and `<name>-ml` for named instances), with
 these differences:
 
 - It may map writable executable memory, because OpenVINO compiles its
@@ -192,7 +192,7 @@ filter, because the filter would also drop the requests of the server that
 the address is opened for.
 
 The unit verifies requests to the Hub against the CA certificates of nixpkgs'
-`cacert` that `alloy-ml` is built with, not against `security.pki`. Only the
+`cacert` that `funkbild-ml` is built with, not against `security.pki`. Only the
 Xet transfers of large files read `/etc/ssl/certs`. For a mirror behind a
 private CA, set
 `environment.SSL_CERT_FILE = "/etc/ssl/certs/ca-certificates.crt"`.
@@ -208,12 +208,12 @@ Install with the pinned pnpm and commit any intended lockfile changes. If the
 dependency store changes, regenerate `hash` in `pnpm-deps.nix`:
 
 1. Temporarily set `hash` to `""`.
-2. Run `nix build .#alloy-web --print-build-logs` on an x86_64-linux builder.
+2. Run `nix build .#funkbild-web --print-build-logs` on an x86_64-linux builder.
 3. Copy the reported `got: sha256-...` hash into `hash`.
 4. Rebuild with the real hash and run `nix flake check`.
 
 A stale hash goes unnoticed while the old output is still in the store;
-`nix build .#alloy-web.pnpmDeps --rebuild` refetches it and reports a mismatch.
+`nix build .#funkbild-web.pnpmDeps --rebuild` refetches it and reports a mismatch.
 
 Pinning pnpm does not pin nixpkgs' fetcher implementation, so a nixpkgs update
 still needs a package build.
@@ -222,7 +222,7 @@ still needs a package build.
 
 After a change to `server/go.mod` or `server/go.sum`, regenerate `vendorHash`
 in `server-package.nix` the same way as the pnpm `hash`: set it to `""`, run
-`nix build .#alloy`, and copy the reported hash. The test check reuses
+`nix build .#funkbild`, and copy the reported hash. The test check reuses
 the package's vendored modules.
 
 ## Validation
@@ -230,9 +230,9 @@ the package's vendored modules.
 ```sh
 pnpm verify
 nix flake check
-nix build .#alloy
-nix build .#alloy-web
-nix build .#alloy-ml
+nix build .#funkbild
+nix build .#funkbild-web
+nix build .#funkbild-ml
 nix develop --command pg_isready
 ```
 

@@ -7,7 +7,7 @@ import { clipAuthor, clipGameLabel } from "@/lib/clip-format"
 import { clipThumbnail } from "@/lib/clip-urls"
 import { formatCount } from "@/lib/number-format"
 import { userChipData } from "@/lib/user-display"
-import { TintedAvatar } from "@/ui/components/avatar"
+import { PersonAvatar } from "@/ui/components/avatar"
 import { GameIcon } from "@/ui/components/game-icon"
 import { MediaPlaceholder } from "@/ui/components/media-placeholder"
 import { Skeleton } from "@/ui/components/skeleton"
@@ -159,7 +159,7 @@ function ClipRowItem(props: { active: boolean; row: Clip }) {
             <span class="truncate">{label()}</span>
           </span>
           <span class="flex min-w-0 items-center gap-1">
-            <TintedAvatar
+            <PersonAvatar
               avatar={clipAuthor(props.row).avatar}
               size="sm"
               class="!size-3.5"
@@ -198,7 +198,7 @@ function UserRowItem(props: { active: boolean; row: UserListItem }) {
   const chip = () => userChipData(props.row)
   return (
     <>
-      <TintedAvatar avatar={chip().avatar} size="lg" class="rounded-full" />
+      <PersonAvatar avatar={chip().avatar} size="lg" class="rounded-full" />
       <SearchItemText title={chip().name} active={props.active}>
         <div class="text-foreground-muted flex items-center gap-2 truncate text-xs font-semibold">
           <span>{props.row.username}</span>

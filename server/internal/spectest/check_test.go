@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/elster-works/alloy/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/httpx"
 )
 
 const mini = `

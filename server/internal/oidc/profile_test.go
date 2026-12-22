@@ -6,7 +6,7 @@ import (
 )
 
 func TestProfileFromClaims(t *testing.T) {
-	s := Settings{UIDClaim: "sub", UsernameClaim: "preferred_username", AvatarClaim: "picture", QuotaClaim: "alloy_quota", GroupsClaim: "alloy_groups"}
+	s := Settings{UIDClaim: "sub", UsernameClaim: "preferred_username", AvatarClaim: "picture", QuotaClaim: "funkbild_quota", GroupsClaim: "funkbild_groups"}
 	p, err := ProfileFromClaims(map[string]any{"sub": "  ", "id": " 7 ", "preferred_username": "\u00a0bob\u0085", "picture": "ftp://x/y.png"}, s)
 	if err != nil {
 		t.Fatal(err)
@@ -16,22 +16,6 @@ func TestProfileFromClaims(t *testing.T) {
 	}
 	if _, err := ProfileFromClaims(map[string]any{"id": 7.0}, s); PublicMessage(err) != msgMissingSubject {
 		t.Fatalf("numeric id accepted: %v", err)
-	}
-	// A provider still set up for the role claim keeps working while the
-	// groups claim is left at its default, and the groups claim wins.
-	legacy := map[string]any{"sub": "7", "alloy_role": "admin"}
-	if p, _ := ProfileFromClaims(legacy, s); !slices.Equal(p.Groups, []string{"admin"}) {
-		t.Fatalf("legacy role claim: groups = %v", p.Groups)
-	}
-	legacy["alloy_groups"] = []any{"member"}
-	if p, _ := ProfileFromClaims(legacy, s); !slices.Equal(p.Groups, []string{"member"}) {
-		t.Fatalf("groups claim over legacy role claim: groups = %v", p.Groups)
-	}
-	delete(legacy, "alloy_groups")
-	custom := s
-	custom.GroupsClaim = "groups"
-	if p, _ := ProfileFromClaims(legacy, custom); p.Groups != nil {
-		t.Fatalf("legacy role claim read with a custom groups claim: groups = %v", p.Groups)
 	}
 	// The id fallback only applies to the sub UID claim.
 	s.UIDClaim = "oid"
@@ -87,7 +71,7 @@ func TestQuotaFromClaim(t *testing.T) {
 		{9e6, QuotaClaimInvalid, 0}, // beyond 2^53 bytes
 	}
 	for _, tc := range cases {
-		state, got := quotaFromClaim(map[string]any{"alloy_quota": tc.value}, "alloy_quota")
+		state, got := quotaFromClaim(map[string]any{"funkbild_quota": tc.value}, "funkbild_quota")
 		if state != tc.wantState {
 			t.Errorf("quotaFromClaim(%#v) state = %q, want %q", tc.value, state, tc.wantState)
 		}
@@ -98,7 +82,7 @@ func TestQuotaFromClaim(t *testing.T) {
 			t.Errorf("quotaFromClaim(%#v) = %v, want %d", tc.value, got, tc.wantBytes)
 		}
 	}
-	if state, got := quotaFromClaim(map[string]any{}, "alloy_quota"); state != QuotaClaimAbsent || got != nil {
+	if state, got := quotaFromClaim(map[string]any{}, "funkbild_quota"); state != QuotaClaimAbsent || got != nil {
 		t.Errorf("missing claim = (%q, %v), want absent", state, got)
 	}
 }
@@ -143,16 +127,16 @@ func TestChallengePayload(t *testing.T) {
 }
 
 func TestRedirectURLs(t *testing.T) {
-	const public = "https://alloy.example.com"
+	const public = "https://funkbild.example.com"
 	trusted := []string{"https://app.example.com"}
 	cases := []struct {
 		in, want string
 		err      bool
 	}{
 		{"", public, false},
-		{"/clips/1?x=y#frag", "https://alloy.example.com/clips/1?x=y", false},
+		{"/clips/1?x=y#frag", "https://funkbild.example.com/clips/1?x=y", false},
 		{"https://app.example.com/feed", "https://app.example.com/feed", false},
-		{"https://ALLOY.example.com:443", "https://alloy.example.com/", false},
+		{"https://FUNKBILD.example.com:443", "https://funkbild.example.com/", false},
 		{"https://evil.example.com/", "", true},
 		{"//evil.example.com/x", "", true},
 	}
@@ -168,7 +152,7 @@ func TestRedirectURLs(t *testing.T) {
 	checks := map[string]string{
 		CallbackURLWithError("https://a.example.com/s?tab=1", "No way."): "https://a.example.com/s?oauth_error=No+way.&tab=1",
 		LoginURLWithError("https://a.example.com/s?tab=1#x", "No way."):  "https://a.example.com/login?oauth_error=No+way.",
-		FallbackErrorRedirect(public, GenericMessage):                    "https://alloy.example.com/login?oauth_error=OAuth+sign-in+failed.",
+		FallbackErrorRedirect(public, GenericMessage):                    "https://funkbild.example.com/login?oauth_error=OAuth+sign-in+failed.",
 		CallbackURLWithWelcome("https://a.example.com/"):                 "https://a.example.com/?welcome=true",
 		LoginURLWithLink("https://a.example.com/clips?id=2"):             "https://a.example.com/login?link=true&redirect=%2Fclips%3Fid%3D2",
 		LoginURLWithLink("https://a.example.com/"):                       "https://a.example.com/login?link=true",

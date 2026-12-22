@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/elster-works/alloy/server/internal/identity/identitytest"
-	"github.com/elster-works/alloy/server/internal/spectest"
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/identity/identitytest"
+	"github.com/elster-works/funkbild/server/internal/spectest"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 // account is a signed-in browser and the passkey it signs in with.
@@ -53,7 +53,7 @@ func (x *e2e) setupAdmin(t *testing.T, username string) *account {
 
 	res := spectest.Check(t, b.Do("POST", "/api/v1/setup/verify",
 		map[string]any{"token": "  " + e2eSetupToken + " "}).Expect(t, 200), "verifySetupToken")
-	if c := res.Cookie("alloy_setup_access"); c == nil || c.Path != "/api" || !c.HttpOnly || c.MaxAge != 3600 {
+	if c := res.Cookie("funkbild_setup_access"); c == nil || c.Path != "/api" || !c.HttpOnly || c.MaxAge != 3600 {
 		t.Fatalf("setup access cookie: %+v", c)
 	}
 	res.JSON(t, &status)
@@ -88,11 +88,11 @@ func (x *e2e) signUpWith(t *testing.T, b *testutil.Client, username string, a *t
 	}
 	res := identitytest.SignUp(t, b, a, username)
 	s := testutil.ReadJSON[identitytest.Session](t, res)
-	session := res.Cookie("alloy_session")
+	session := res.Cookie("funkbild_session")
 	if session == nil || !session.HttpOnly || session.Path != "/" || session.MaxAge != 34560000 || session.SameSite != http.SameSiteLaxMode {
 		t.Fatalf("session cookie: %+v", session)
 	}
-	if c := res.Cookie("alloy_is_authenticated"); c == nil || c.HttpOnly || c.Value != "true" {
+	if c := res.Cookie("funkbild_is_authenticated"); c == nil || c.HttpOnly || c.Value != "true" {
 		t.Fatalf("is-authenticated cookie: %+v", c)
 	}
 	if s.User.Username != username || s.Session.UserID != s.User.ID {
@@ -299,7 +299,7 @@ func TestEndToEnd(t *testing.T) {
 		// Signing out ends the session server-side, not just in the jar.
 		cookie := sessionCookieOf(t, alice.c)
 		res := spectest.Check(t, alice.c.Do("DELETE", "/api/v1/auth/session", nil).Expect(t, 204), "signOut")
-		if c := res.Cookie("alloy_session"); c == nil || c.MaxAge >= 0 {
+		if c := res.Cookie("funkbild_session"); c == nil || c.MaxAge >= 0 {
 			t.Fatalf("sign-out did not clear the session cookie: %v", res.Header.Values("Set-Cookie"))
 		}
 		if who := identitytest.CurrentSession(t, alice.c.NewBrowser(cookie)); who != nil {
@@ -342,7 +342,7 @@ func TestEndToEnd(t *testing.T) {
 		if len(tests) != 1 {
 			t.Fatalf("receiver got %d test deliveries", len(tests))
 		}
-		if got, want := tests[0].Header.Get("X-Alloy-Signature"), signatureOf(hookSecret, tests[0].Body); got != want {
+		if got, want := tests[0].Header.Get("X-Funkbild-Signature"), signatureOf(hookSecret, tests[0].Body); got != want {
 			t.Fatalf("test signature %q, want %q", got, want)
 		}
 		// The first announcement fails and is retried.
@@ -558,17 +558,17 @@ func TestEndToEnd(t *testing.T) {
 		html := string(page.Body)
 		og, _ := clip.rendition("144p10")
 		for _, want := range []string{
-			`<title>Ace clutch round | alloy</title>`,
+			`<title>Ace clutch round | Funkbild</title>`,
 			`<meta property="og:title" content="Ace clutch round" />`,
-			`<meta property="og:site_name" content="alice on alloy" />`,
+			`<meta property="og:site_name" content="alice on Funkbild" />`,
 			`<meta property="og:video" content="` + e2ePublicURL + `/api/v1/clips/` + clip.ID + `/media/renditions/144p10?v=` + og.Version + `" />`,
-			`globalThis.__ALLOY_PUBLIC_CONFIG__={`,
+			`globalThis.__FUNKBILD_PUBLIC_CONFIG__={`,
 		} {
 			if !strings.Contains(html, want) {
 				t.Errorf("permalink page lacks %s\n%s", want, html)
 			}
 		}
-		if strings.Contains(html, `content="alloy" />`) || strings.Contains(html, "__ALLOY_CSP_NONCE__") {
+		if strings.Contains(html, `content="Funkbild" />`) || strings.Contains(html, "__FUNKBILD_CSP_NONCE__") {
 			t.Errorf("permalink page kept the default head or the nonce placeholder:\n%s", html)
 		}
 		var embed struct {
@@ -577,7 +577,7 @@ func TestEndToEnd(t *testing.T) {
 			ProviderURL  string `json:"provider_url"`
 		}
 		spectest.Check(t, anon.Get("/api/v1/oembed?url="+url.QueryEscape(e2ePublicURL+permalink)).Expect(t, 200), "getOEmbed").JSON(t, &embed)
-		if embed.Title != "Ace clutch round" || embed.ProviderName != "alice on alloy" || embed.ProviderURL != e2ePublicURL+"/u/alice" {
+		if embed.Title != "Ace clutch round" || embed.ProviderName != "alice on Funkbild" || embed.ProviderURL != e2ePublicURL+"/u/alice" {
 			t.Errorf("oEmbed: %+v", embed)
 		}
 	})
@@ -591,7 +591,7 @@ func TestEndToEnd(t *testing.T) {
 		if len(published) != 2 {
 			t.Fatalf("%d clip.published deliveries, want the failed one and its retry", len(published))
 		}
-		if a, b := published[0].Header.Get("X-Alloy-Delivery"), published[1].Header.Get("X-Alloy-Delivery"); a == "" || a != b ||
+		if a, b := published[0].Header.Get("X-Funkbild-Delivery"), published[1].Header.Get("X-Funkbild-Delivery"); a == "" || a != b ||
 			!bytes.Equal(published[0].Body, published[1].Body) {
 			t.Errorf("the retry is not the same delivery: %q %q", a, b)
 		}
@@ -609,7 +609,7 @@ func TestEndToEnd(t *testing.T) {
 				fmt.Sprintf("%+v", h)
 		})
 		d := published[1]
-		if got, want := d.Header.Get("X-Alloy-Signature"), signatureOf(hookSecret, d.Body); got != want {
+		if got, want := d.Header.Get("X-Funkbild-Signature"), signatureOf(hookSecret, d.Body); got != want {
 			t.Errorf("signature %q, want %q", got, want)
 		}
 		if ct := d.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
@@ -639,8 +639,8 @@ func TestEndToEnd(t *testing.T) {
 		spectest.CheckPayload(t, "WebhookClipPublishedPayload", d.Body)
 		og, _ := clip.rendition("144p10")
 		switch {
-		case payload.Event != "clip.published" || payload.DeliveryID != d.Header.Get("X-Alloy-Delivery"):
-			t.Errorf("envelope: %s (delivery header %q)", d.Body, d.Header.Get("X-Alloy-Delivery"))
+		case payload.Event != "clip.published" || payload.DeliveryID != d.Header.Get("X-Funkbild-Delivery"):
+			t.Errorf("envelope: %s (delivery header %q)", d.Body, d.Header.Get("X-Funkbild-Delivery"))
 		case payload.Clip.ID != clip.ID || payload.Clip.Title != "Ace clutch round" || payload.Clip.Game != "E2E Quest":
 			t.Errorf("clip: %s", d.Body)
 		case payload.Clip.URL != e2ePublicURL+"/games/"+gameSlug+"/clips/"+clip.ID:
@@ -815,12 +815,12 @@ func TestEndToEnd(t *testing.T) {
 
 		anon := x.browser()
 		res := spectest.Check(t, anon.Do("POST", "/api/v1/clips/"+clip.ID+"/views", nil).Expect(t, 204), "recordClipView")
-		viewer := res.Cookie("alloy_viewer")
+		viewer := res.Cookie("funkbild_viewer")
 		if viewer == nil || viewer.MaxAge != 31536000 || !viewer.HttpOnly {
 			t.Fatalf("viewer cookie: %+v", viewer)
 		}
 		res = spectest.Check(t, anon.Do("POST", "/api/v1/clips/"+clip.ID+"/views", nil).Expect(t, 204), "recordClipView")
-		if res.Cookie("alloy_viewer") != nil {
+		if res.Cookie("funkbild_viewer") != nil {
 			t.Errorf("viewer cookie re-issued to a viewer that has one")
 		}
 		if got := getClip(t, anon, clip.ID).ViewCount; got != before+2 {
@@ -1366,7 +1366,7 @@ func TestEndToEnd(t *testing.T) {
 		}
 		b, res := x.signIn(t, daveAuth)
 		res.ExpectError(t, 409, "account_reactivation_required")
-		if c := res.Cookie("alloy_account_reactivation"); c == nil || c.Path != "/api/v1/auth/reactivate" || c.MaxAge != 600 {
+		if c := res.Cookie("funkbild_account_reactivation"); c == nil || c.Path != "/api/v1/auth/reactivate" || c.MaxAge != 600 {
 			t.Fatalf("reactivation cookie: %+v", c)
 		}
 		spectest.Check(t, b.Do("POST", "/api/v1/auth/reactivate", nil).Expect(t, 200), "reactivateAccount")
@@ -1392,7 +1392,7 @@ func TestEndToEnd(t *testing.T) {
 		spectest.Check(t, alice.c.Do("PUT", "/api/v1/clips/"+pending.ClipID+"/upload/parts/1", video).Expect(t, 204), "uploadClipPart")
 
 		res := spectest.Check(t, alice.c.Do("DELETE", "/api/v1/me", nil).Expect(t, 204), "deleteMe")
-		if c := res.Cookie("alloy_session"); c == nil || c.MaxAge >= 0 {
+		if c := res.Cookie("funkbild_session"); c == nil || c.MaxAge >= 0 {
 			t.Errorf("account deletion did not clear the session cookie: %v", res.Header.Values("Set-Cookie"))
 		}
 		queue.WaitFor(t, 10*time.Second, "a remove event for the video", clipEvent(t, clip.ID, func(q queueEvent) bool { return q.Type == "remove" }))
@@ -1434,7 +1434,7 @@ func sessionCookieOf(t *testing.T, c *testutil.Client) *http.Cookie {
 	t.Helper()
 	base, _ := url.Parse(c.BaseURL)
 	for _, cookie := range c.HTTP.Jar.Cookies(base) {
-		if cookie.Name == "alloy_session" {
+		if cookie.Name == "funkbild_session" {
 			return &http.Cookie{Name: cookie.Name, Value: cookie.Value, Path: "/"}
 		}
 	}

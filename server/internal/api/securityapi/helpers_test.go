@@ -5,14 +5,14 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/elster-works/alloy/server/internal/api/securityapi"
-	"github.com/elster-works/alloy/server/internal/auth"
-	"github.com/elster-works/alloy/server/internal/httpx"
-	"github.com/elster-works/alloy/server/internal/identity"
-	"github.com/elster-works/alloy/server/internal/identity/identitytest"
-	"github.com/elster-works/alloy/server/internal/spectest"
-	"github.com/elster-works/alloy/server/internal/testutil"
-	"github.com/elster-works/alloy/server/internal/webauthn"
+	"github.com/elster-works/funkbild/server/internal/api/securityapi"
+	"github.com/elster-works/funkbild/server/internal/auth"
+	"github.com/elster-works/funkbild/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/identity"
+	"github.com/elster-works/funkbild/server/internal/identity/identitytest"
+	"github.com/elster-works/funkbild/server/internal/spectest"
+	"github.com/elster-works/funkbild/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/webauthn"
 )
 
 const publicServerURL = "http://localhost:2552"

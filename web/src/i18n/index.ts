@@ -8,7 +8,7 @@ import {
 export { LOCALE_LABELS, SUPPORTED_LOCALES, type Locale } from "./locales"
 
 const DEFAULT_LOCALE: Locale = "en"
-const LOCALE_STORAGE_KEY = "alloy.locale"
+const LOCALE_STORAGE_KEY = "funkbild.locale"
 
 type TranslationValue = boolean | number | string | null | undefined
 type TranslationValues = Record<string, TranslationValue>

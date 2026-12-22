@@ -52,17 +52,12 @@ func ProfileFromClaims(claims map[string]any, s Settings) (*Profile, error) {
 	if id == "" {
 		return nil, failf(StageProfile, msgMissingSubject, "claim %q is missing or empty", uidClaim)
 	}
-	groupsClaim := orDefault(s.GroupsClaim, DefaultGroupsClaim)
-	groups := groupsFromClaim(claims[groupsClaim])
-	if groups == nil && groupsClaim == DefaultGroupsClaim {
-		groups = groupsFromClaim(claims[LegacyRoleClaim])
-	}
 	quotaState, quotaBytes := quotaFromClaim(claims, orDefault(s.QuotaClaim, DefaultQuotaClaim))
 	return &Profile{
 		ProviderAccountID: id,
 		UsernameHint:      stringClaim(claims, orDefault(s.UsernameClaim, DefaultUsernameClaim)),
 		AvatarURL:         httpURLClaim(claims, orDefault(s.AvatarClaim, DefaultAvatarClaim)),
-		Groups:            groups,
+		Groups:            groupsFromClaim(claims[orDefault(s.GroupsClaim, DefaultGroupsClaim)]),
 		StorageQuotaState: quotaState,
 		StorageQuotaBytes: quotaBytes,
 	}, nil

@@ -8,8 +8,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/elster-works/alloy/server/internal/httpx"
-	"github.com/elster-works/alloy/server/internal/media"
+	"github.com/elster-works/funkbild/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/media"
 )
 
 // Namespace names one of the three physical object stores. The values are
@@ -31,7 +31,7 @@ func (n Namespace) valid() bool {
 }
 
 // Public path prefixes of user and game artwork. user.image, user.banner and
-// the game.*_url columns hold <prefix><key>?v=<version> for objects Alloy
+// the game.*_url columns hold <prefix><key>?v=<version> for objects Funkbild
 // stores itself; anything else there is an external URL.
 const (
 	UserAssetPathPrefix = "/api/v1/assets/users/"

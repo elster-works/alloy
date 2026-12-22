@@ -513,7 +513,7 @@ export function ThemeEditor(props: {
                 fallback={
                   <div class="flex flex-col gap-1">
                     <p class="text-foreground-dim px-1.5 pb-1 text-xs">
-                      {t("Pick two colors; Alloy derives the rest.")}
+                      {t("Pick two colors; Funkbild derives the rest.")}
                     </p>
                     <ColorField
                       colorRole="background"

@@ -1,6 +1,6 @@
 // Package testutil gives tests a real Postgres database and a few fixtures.
 //
-// Tests need DATABASE_URL (or ALLOY_TEST_DATABASE_URL) pointing at a server
+// Tests need DATABASE_URL (or FUNKBILD_TEST_DATABASE_URL) pointing at a server
 // where the role may create databases; the Nix dev shell provides one. Each
 // call to DB clones a migrated template database, so tests are isolated and
 // may run in parallel. Without a database URL the test is skipped.
@@ -36,12 +36,12 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/elster-works/alloy/server/internal/auth"
-	"github.com/elster-works/alloy/server/internal/db"
-	"github.com/elster-works/alloy/server/internal/env"
-	"github.com/elster-works/alloy/server/internal/httpx"
-	"github.com/elster-works/alloy/server/internal/logx"
-	"github.com/elster-works/alloy/server/migrations"
+	"github.com/elster-works/funkbild/server/internal/auth"
+	"github.com/elster-works/funkbild/server/internal/db"
+	"github.com/elster-works/funkbild/server/internal/env"
+	"github.com/elster-works/funkbild/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/logx"
+	"github.com/elster-works/funkbild/server/migrations"
 )
 
 // Eventually polls until check succeeds, reporting the last observation on
@@ -164,7 +164,7 @@ func Value[T any](t testing.TB, q db.Querier, sql string, args ...any) T {
 
 func baseURL(t testing.TB) string {
 	t.Helper()
-	for _, name := range []string{"ALLOY_TEST_DATABASE_URL", "DATABASE_URL"} {
+	for _, name := range []string{"FUNKBILD_TEST_DATABASE_URL", "DATABASE_URL"} {
 		if value := os.Getenv(name); value != "" {
 			return value
 		}
@@ -207,7 +207,7 @@ func templateName(t testing.TB) string {
 		hash.Write([]byte(name))
 		hash.Write(content)
 	}
-	return "alloy_test_tpl_" + hex.EncodeToString(hash.Sum(nil))[:12]
+	return "funkbild_test_tpl_" + hex.EncodeToString(hash.Sum(nil))[:12]
 }
 
 func randomName(prefix string) string {
@@ -247,7 +247,7 @@ func migratedTemplate(t testing.TB, ctx context.Context, admin *pgx.Conn, base s
 	template := templateName(t)
 	// One process at a time builds the template; everyone else waits and
 	// then finds it.
-	if _, err := admin.Exec(ctx, `select pg_advisory_lock(hashtext('alloy_test_template'))`); err != nil {
+	if _, err := admin.Exec(ctx, `select pg_advisory_lock(hashtext('funkbild_test_template'))`); err != nil {
 		t.Fatalf("lock template: %v", err)
 	}
 	var exists bool
@@ -276,7 +276,7 @@ func migratedTemplate(t testing.TB, ctx context.Context, admin *pgx.Conn, base s
 			t.Fatalf("publish template: %v", err)
 		}
 	}
-	if _, err := admin.Exec(ctx, `select pg_advisory_unlock(hashtext('alloy_test_template'))`); err != nil {
+	if _, err := admin.Exec(ctx, `select pg_advisory_unlock(hashtext('funkbild_test_template'))`); err != nil {
 		t.Fatalf("unlock template: %v", err)
 	}
 	return template
@@ -289,7 +289,7 @@ func DatabaseURL(t testing.TB) string {
 	return databaseURL(t, true)
 }
 
-// EmptyDatabaseURL creates a disposable database without Alloy tables for migration tests.
+// EmptyDatabaseURL creates a disposable database without Funkbild tables for migration tests.
 func EmptyDatabaseURL(t testing.TB) string {
 	t.Helper()
 	return databaseURL(t, false)
@@ -315,7 +315,7 @@ func databaseURL(t testing.TB, migrated bool) string {
 		template = migratedTemplate(t, ctx, admin, base)
 	}
 
-	name := randomName("alloy_test_")
+	name := randomName("funkbild_test_")
 	if err := retryTransient(ctx, func() error {
 		_, err := admin.Exec(ctx, `create database `+pgx.Identifier{name}.Sanitize()+
 			` template `+pgx.Identifier{template}.Sanitize())
@@ -359,12 +359,12 @@ func Env(t testing.TB, databaseURL string, overrides map[string]string) *env.Env
 	t.Helper()
 	dir := t.TempDir()
 	vars := map[string]string{
-		"DATABASE_URL": databaseURL, "ALLOY_ENV": "development",
-		"PUBLIC_SERVER_URL":                "http://localhost:2552",
-		"ALLOY_STEAMGRIDDB_API_KEY":        "test-key",
-		"ALLOY_STORAGE_FS_CLIPS_PATH":      dir + "/clips",
-		"ALLOY_STORAGE_FS_THUMBNAILS_PATH": dir + "/thumbnails",
-		"ALLOY_STORAGE_FS_ASSETS_PATH":     dir + "/assets",
+		"DATABASE_URL": databaseURL, "FUNKBILD_ENV": "development",
+		"PUBLIC_SERVER_URL":                   "http://localhost:2552",
+		"FUNKBILD_STEAMGRIDDB_API_KEY":        "test-key",
+		"FUNKBILD_STORAGE_FS_CLIPS_PATH":      dir + "/clips",
+		"FUNKBILD_STORAGE_FS_THUMBNAILS_PATH": dir + "/thumbnails",
+		"FUNKBILD_STORAGE_FS_ASSETS_PATH":     dir + "/assets",
 	}
 	maps.Copy(vars, overrides)
 	parsed, err := env.Parse(func(name string) (string, bool) {

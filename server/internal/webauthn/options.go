@@ -11,7 +11,7 @@ import (
 
 const (
 	// RPName is the relying-party name shown by authenticators.
-	RPName = "alloy"
+	RPName = "Funkbild"
 	// RegistrationTTL and AuthenticationTTL are how long a started ceremony
 	// stays valid.
 	RegistrationTTL   = 15 * time.Minute

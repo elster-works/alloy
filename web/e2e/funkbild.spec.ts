@@ -14,12 +14,12 @@ const test = base.extend<{ visitor: Page }>({
 })
 
 test.beforeEach(async ({ context, baseURL }) => {
-  const session = process.env.ALLOY_E2E_SESSION
+  const session = process.env.FUNKBILD_E2E_SESSION
   if (!session || !baseURL)
     throw new Error("Run pnpm test:e2e from the repository root")
   await context.addCookies([
-    { name: "alloy_session", value: session, httpOnly: true, url: baseURL },
-    { name: "alloy_is_authenticated", value: "true", url: baseURL },
+    { name: "funkbild_session", value: session, httpOnly: true, url: baseURL },
+    { name: "funkbild_is_authenticated", value: "true", url: baseURL },
   ])
 })
 
@@ -323,6 +323,8 @@ test("pick library clips on a phone, then clear the selection", async ({
   await expect(card).toBeInViewport()
   await page.getByRole("button", { name: "Select", exact: true }).click()
 
+  // Other specs add clips above this one; keep it clear of the bottom bar.
+  await card.evaluate((node) => node.scrollIntoView({ block: "center" }))
   // Phone thumbnails bleed past the page padding; their edge picks too.
   const box = await card.boundingBox()
   if (!box) throw new Error("Missing thumbnail")
@@ -342,6 +344,21 @@ test("pick library clips on a phone, then clear the selection", async ({
   await expect(
     page.getByRole("button", { name: "Select", exact: true }),
   ).toBeVisible()
+})
+
+test("open and close a clip on a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 640 })
+  await page.goto("/screenshots")
+  await page
+    .getByRole("link", { name: "Open screenshot: Victory screen" })
+    .click()
+  const viewer = page.getByRole("dialog")
+  await expect(viewer.getByRole("button", { name: "Share" })).toBeVisible()
+  // A clip's own link opens the same viewer.
+  await page.reload()
+  await expect(viewer.getByRole("button", { name: "Share" })).toBeVisible()
+  await viewer.getByRole("button", { name: "Close" }).click()
+  await expect(viewer).toBeHidden()
 })
 
 test("pick a game from the phone menu in place of the chip rail", async ({
@@ -472,7 +489,7 @@ test("unpost a screenshot, then revoke its shared link", async ({
 })
 
 async function selectUpload(page: Page, file: string, title: string) {
-  const inputs = process.env.ALLOY_E2E_INPUTS
+  const inputs = process.env.FUNKBILD_E2E_INPUTS
   if (!inputs) throw new Error("Missing media fixtures")
   await page.goto("/library")
   const chooser = page.waitForEvent("filechooser")

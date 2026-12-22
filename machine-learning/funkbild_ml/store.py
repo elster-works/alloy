@@ -19,18 +19,18 @@ from pathlib import Path
 import huggingface_hub
 from huggingface_hub import errors as hf_errors
 
-from alloy_ml.config import Settings
-from alloy_ml.errors import (
+from funkbild_ml.config import Settings
+from funkbild_ml.errors import (
     InvalidBundleError,
     ModelDownloadingError,
     ModelNotFoundError,
     ModelUnavailableError,
     summarize,
 )
-from alloy_ml.models.game_classifier import read_bundle_metadata
-from alloy_ml.names import REPOSITORY_FOLDER, ModelRef
+from funkbild_ml.models.game_classifier import read_bundle_metadata
+from funkbild_ml.names import REPOSITORY_FOLDER, ModelRef
 
-logger = logging.getLogger("alloy_ml.store")
+logger = logging.getLogger("funkbild_ml.store")
 
 TASK_NAME = "game-classification"
 REQUIRED_MODEL_FILES = ("model.onnx", "model_config.json", "labels.json")
@@ -113,7 +113,7 @@ class ModelStore:
         cancelled = threading.Event()
         task = asyncio.create_task(
             self._download(ref, cancelled),
-            name=f"alloy-ml-download-{ref.name}",
+            name=f"funkbild-ml-download-{ref.name}",
         )
         self._downloads[ref.name] = _Download(task=task, cancelled=cancelled)
         raise _downloading(ref)
@@ -262,7 +262,7 @@ async def _fetch_in_thread(
                 shutil.rmtree(staging, ignore_errors=True)
 
     # A slow file must not hold up the event loop or interpreter on shutdown.
-    threading.Thread(target=run, name="alloy-ml-download", daemon=True).start()
+    threading.Thread(target=run, name="funkbild-ml-download", daemon=True).start()
     return await asyncio.wrap_future(fetched)
 
 

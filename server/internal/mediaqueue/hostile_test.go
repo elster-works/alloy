@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/elster-works/alloy/server/internal/media"
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/media"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 // TestReferenceFormatsDeclaredAsMP4Fail uploads, as video/mp4, text files

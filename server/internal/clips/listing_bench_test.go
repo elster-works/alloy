@@ -9,17 +9,17 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/elster-works/alloy/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/httpx"
 )
 
 // The read-path benchmarks below run the listings the HTTP benchmark
 // (server/bench) measures, against its seeded database, and encode each
 // result the way httpx.JSON does, so -benchmem shows the allocations of one
-// request's domain and encoding work. Point ALLOY_BENCH_DATABASE_URL at a
+// request's domain and encoding work. Point FUNKBILD_BENCH_DATABASE_URL at a
 // database seeded by `go run ./bench seed` (or left behind by a
-// `bench/run.sh go` run, e.g. alloy_bench_go); without it they skip.
+// `bench/run.sh go` run, e.g. funkbild_bench_go); without it they skip.
 //
-//	ALLOY_BENCH_DATABASE_URL='postgres://...alloy_bench_go?host=...' \
+//	FUNKBILD_BENCH_DATABASE_URL='postgres://...funkbild_bench_go?host=...' \
 //	  go test -run '^$' -bench 'Read' -benchmem ./internal/clips/
 
 type readBench struct {
@@ -30,9 +30,9 @@ type readBench struct {
 }
 
 func openReadBench(b *testing.B) *readBench {
-	dsn := os.Getenv("ALLOY_BENCH_DATABASE_URL")
+	dsn := os.Getenv("FUNKBILD_BENCH_DATABASE_URL")
 	if dsn == "" {
-		b.Skip("ALLOY_BENCH_DATABASE_URL not set")
+		b.Skip("FUNKBILD_BENCH_DATABASE_URL not set")
 	}
 	ctx := context.Background()
 	config, err := pgxpool.ParseConfig(dsn)

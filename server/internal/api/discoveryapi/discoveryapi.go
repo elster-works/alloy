@@ -15,14 +15,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/elster-works/alloy/server/internal/auth"
-	"github.com/elster-works/alloy/server/internal/clips"
-	"github.com/elster-works/alloy/server/internal/config"
-	"github.com/elster-works/alloy/server/internal/cursor"
-	"github.com/elster-works/alloy/server/internal/games"
-	"github.com/elster-works/alloy/server/internal/httpx"
-	"github.com/elster-works/alloy/server/internal/ml"
-	"github.com/elster-works/alloy/server/internal/profiles"
+	"github.com/elster-works/funkbild/server/internal/auth"
+	"github.com/elster-works/funkbild/server/internal/clips"
+	"github.com/elster-works/funkbild/server/internal/config"
+	"github.com/elster-works/funkbild/server/internal/cursor"
+	"github.com/elster-works/funkbild/server/internal/games"
+	"github.com/elster-works/funkbild/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/ml"
+	"github.com/elster-works/funkbild/server/internal/profiles"
 )
 
 // API is the discovery handler set.
@@ -31,7 +31,7 @@ type API struct {
 	Sessions *auth.Sessions
 	Games    *games.Service
 	Profiles *profiles.Service
-	// Classifier calls alloy-ml for identifyGame, at the URL and for the
+	// Classifier calls funkbild-ml for identifyGame, at the URL and for the
 	// model the config holds at that moment.
 	Classifier *ml.Client
 }

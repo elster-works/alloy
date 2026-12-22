@@ -6,12 +6,12 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/elster-works/alloy/server/internal/auth"
-	"github.com/elster-works/alloy/server/internal/db"
-	"github.com/elster-works/alloy/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/auth"
+	"github.com/elster-works/funkbild/server/internal/db"
+	"github.com/elster-works/funkbild/server/internal/httpx"
 )
 
-// The reactivation token behind the alloy_account_reactivation cookie lives
+// The reactivation token behind the funkbild_account_reactivation cookie lives
 // as long as the cookie.
 const reactivationTTL = 10 * time.Minute
 
@@ -40,10 +40,10 @@ type SignIn struct {
 
 // Apply writes the cookies the result calls for and returns the API error
 // for a sign-in that did not create a session:
-//   - session: sets the session cookies, clears alloy_account_reactivation;
-//   - reactivation required: sets alloy_account_reactivation, returns 409
+//   - session: sets the session cookies, clears funkbild_account_reactivation;
+//   - reactivation required: sets funkbild_account_reactivation, returns 409
 //     account_reactivation_required;
-//   - banned: clears alloy_account_reactivation, returns 403
+//   - banned: clears funkbild_account_reactivation, returns 403
 //     account_banned.
 func (si *SignIn) Apply(w http.ResponseWriter, cookies auth.Cookies) error {
 	switch si.Kind {
@@ -110,7 +110,7 @@ func (s *Service) beginReactivation(ctx context.Context, userID string) (string,
 }
 
 // ReactivateAccount is reactivateAccount: it uses up the token from the
-// alloy_account_reactivation cookie (the handler clears the cookie on every
+// funkbild_account_reactivation cookie (the handler clears the cookie on every
 // outcome), reactivates the account, and signs in.
 func (s *Service) ReactivateAccount(ctx context.Context, r *http.Request, token string) (*SignIn, error) {
 	if token == "" {

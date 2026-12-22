@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/elster-works/alloy/server/internal/db"
-	"github.com/elster-works/alloy/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/db"
+	"github.com/elster-works/funkbild/server/internal/httpx"
 )
 
 // Theme limits.

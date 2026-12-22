@@ -1,4 +1,4 @@
-"""End-to-end tests for the alloy-ml FastAPI + ONNX Runtime service."""
+"""End-to-end tests for the funkbild-ml FastAPI + ONNX Runtime service."""
 
 from __future__ import annotations
 
@@ -9,10 +9,10 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from alloy_ml import __version__
-from alloy_ml.cache import ModelCache
-from alloy_ml.main import create_app
-from alloy_ml.models import GameClassifier
+from funkbild_ml import __version__
+from funkbild_ml.cache import ModelCache
+from funkbild_ml.main import create_app
+from funkbild_ml.models import GameClassifier
 from tests.helpers import (
     PLAIN_MODEL,
     RED_PNG,
@@ -137,7 +137,7 @@ def test_predict_rejects_invalid_inputs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     write_test_model_bundle(tmp_path)
-    monkeypatch.setattr("alloy_ml.main.MAX_FRAME_BYTES", len(RED_PNG))
+    monkeypatch.setattr("funkbild_ml.main.MAX_FRAME_BYTES", len(RED_PNG))
     with TestClient(create_app(make_settings(tmp_path))) as client:
         assert client.post("/predict").status_code == 400
         assert predict(client, image=b"").status_code == 400
@@ -226,7 +226,7 @@ def test_preload_model_on_startup(tmp_path: Path) -> None:
 def test_gunicorn_config_disables_control_socket(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from alloy_ml.__main__ import Classifier
+    from funkbild_ml.__main__ import Classifier
 
     monkeypatch.setenv("MACHINE_LEARNING_HOST", "::1")
     monkeypatch.setenv("MACHINE_LEARNING_PORT", "3456")

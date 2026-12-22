@@ -13,13 +13,13 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/elster-works/alloy/server/internal/auth"
-	"github.com/elster-works/alloy/server/internal/clips"
-	"github.com/elster-works/alloy/server/internal/config"
-	"github.com/elster-works/alloy/server/internal/httpx"
-	"github.com/elster-works/alloy/server/internal/media"
-	"github.com/elster-works/alloy/server/internal/storage"
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/auth"
+	"github.com/elster-works/funkbild/server/internal/clips"
+	"github.com/elster-works/funkbild/server/internal/config"
+	"github.com/elster-works/funkbild/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/media"
+	"github.com/elster-works/funkbild/server/internal/storage"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 // testTiers is a two-step ladder at the smallest height the config allows:
@@ -87,7 +87,7 @@ func newFixture(t *testing.T) *fixture {
 	ffmpeg, ffprobe := testutil.FFmpegTools(t)
 	tools := &media.Tools{FFmpeg: ffmpeg, FFprobe: ffprobe, Concurrency: 1, Logger: quietLog()}
 	pool := testutil.DB(t)
-	e := testutil.Env(t, pool.Config().ConnString(), map[string]string{"ALLOY_TRANSCODE_TIERS": testTiers})
+	e := testutil.Env(t, pool.Config().ConnString(), map[string]string{"FUNKBILD_TRANSCODE_TIERS": testTiers})
 	ctx := context.Background()
 	st, err := storage.New(e.Storage, pool, quietLog())
 	testutil.NoError(t, err)

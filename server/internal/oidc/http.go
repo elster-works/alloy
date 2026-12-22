@@ -22,7 +22,7 @@ const (
 	// maxResponseBytes bounds every provider response body. Discovery
 	// documents, key sets, token and userinfo responses are a few KiB.
 	maxResponseBytes = 1 << 20
-	userAgent        = "Alloy"
+	userAgent        = "Funkbild"
 )
 
 type response struct {

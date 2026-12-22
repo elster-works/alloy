@@ -1,4 +1,4 @@
-# Alloy HTTP API
+# Funkbild HTTP API
 
 `openapi.yaml` in this directory is the contract between the Go server
 (`server/`) and every client. The server implements it; clients are written
@@ -11,9 +11,9 @@ against it. Change the spec first, then the code.
   values clients must tolerate) stay in v1.
 - `GET /health` is the unversioned probe endpoint. It is not part of the
   spec and answers `200` with `{ "status": "ok" }`.
-- `GET /.well-known/alloy` is the unversioned instance discovery document. It
+- `GET /.well-known/funkbild` is the unversioned instance discovery document. It
   needs no authentication, allows cross-origin reads, and returns
-  `{ "product": "alloy", "version": "...", "apiVersion": 1, "endpoints": { "api": "<origin>/api/v1", "web": "<origin>" } }`.
+  `{ "product": "funkbild", "version": "...", "apiVersion": 1, "endpoints": { "api": "<origin>/api/v1", "web": "<origin>" } }`.
 
 ## Conventions
 
@@ -131,19 +131,19 @@ Extensions on operations:
 `https`. Clearing a cookie sends the same name and Path with an empty value
 and `Max-Age=0`.
 
-| Name                         | Path                               | Max-Age          | Value                                      |
-| ---------------------------- | ---------------------------------- | ---------------- | ------------------------------------------ |
-| `alloy_session`              | `/`                                | 34560000 (400 d) | session token (32 random bytes, base64url) |
-| `alloy_is_authenticated`     | `/`, not `HttpOnly`                | 34560000 (400 d) | `true`, for page JS                        |
-| `alloy_account_reactivation` | `/api/v1/auth/reactivate`          | 600              | reactivation token                         |
-| `alloy_oauth_state_oidc`     | `/api/v1/auth/oauth/callback/oidc` | 600              | browser nonce of the OIDC state            |
-| `alloy_oauth_pending_link`   | `/api/v1/auth/oauth/pending`       | 600              | pending-link token                         |
-| `alloy_setup_access`         | `/api`                             | 3600             | the setup token                            |
-| `alloy_viewer`               | `/`                                | 31536000 (1 y)   | anonymous viewer id (UUID)                 |
+| Name                            | Path                               | Max-Age          | Value                                      |
+| ------------------------------- | ---------------------------------- | ---------------- | ------------------------------------------ |
+| `funkbild_session`              | `/`                                | 34560000 (400 d) | session token (32 random bytes, base64url) |
+| `funkbild_is_authenticated`     | `/`, not `HttpOnly`                | 34560000 (400 d) | `true`, for page JS                        |
+| `funkbild_account_reactivation` | `/api/v1/auth/reactivate`          | 600              | reactivation token                         |
+| `funkbild_oauth_state_oidc`     | `/api/v1/auth/oauth/callback/oidc` | 600              | browser nonce of the OIDC state            |
+| `funkbild_oauth_pending_link`   | `/api/v1/auth/oauth/pending`       | 600              | pending-link token                         |
+| `funkbild_setup_access`         | `/api`                             | 3600             | the setup token                            |
+| `funkbild_viewer`               | `/`                                | 31536000 (1 y)   | anonymous viewer id (UUID)                 |
 
 "Set session cookies" means setting
-`alloy_session` and `alloy_is_authenticated` together; "clear session
-cookies" clears both and `alloy_account_reactivation`.
+`funkbild_session` and `funkbild_is_authenticated` together; "clear session
+cookies" clears both and `funkbild_account_reactivation`.
 
 **Caching.** Responses are `Cache-Control: private, no-store` with
 `Vary: Cookie` unless the operation documents otherwise.
@@ -163,8 +163,8 @@ Account security operations (passkeys, recovery key, linked accounts, session
 and token management, self-disable/delete) always require a browser cookie
 session.
 
-A native client starts with `GET /.well-known/alloy` to confirm
-`product: "alloy"` and learn the instance's `endpoints.api` and
+A native client starts with `GET /.well-known/funkbild` to confirm
+`product: "funkbild"` and learn the instance's `endpoints.api` and
 `endpoints.web` URLs, then checks `GET /api/v1/instance/auth` for
 `setupRequired`. The client and server can have different release versions.
 
@@ -189,5 +189,5 @@ A native client starts with `GET /.well-known/alloy` to confirm
    returns `{ sessionToken, permissions, expiresAt }`.
 4. Send `Authorization: Bearer <token>` only to the selected server's API.
    Keep the token out of browser JavaScript. Both device tokens and personal
-   API tokens (`alloy_pat_...`, created via `POST /api/v1/me/tokens`) can
+   API tokens (`funkbild_pat_...`, created via `POST /api/v1/me/tokens`) can
    inspect and revoke themselves through `GET` / `DELETE /api/v1/auth/token`.

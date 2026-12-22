@@ -23,7 +23,7 @@
 @custom-variant data-vertical (&:where([data-orientation="vertical"]));
 @custom-variant dark (&:is(.dark *));
 
-/* Maps Alloy design tokens to Tailwind utilities so every component can   */
+/* Maps Funkbild design tokens to Tailwind utilities so every component can   */
 /* use `bg-surface`, `text-foreground-muted`, `border-accent-border` etc.   */
 
 @theme inline {
@@ -32,7 +32,7 @@
   --font-mono: var(--font-mono);
   --font-heading: var(--font-sans);
 
-  /* Alloy type scale — tuned for readable sans-first UI copy. */
+  /* Funkbild type scale — tuned for readable sans-first UI copy. */
   --text-2xs: 11px;
   --text-2xs--line-height: 12px;
   --text-xs: 12px;
@@ -79,27 +79,30 @@
   --color-input: var(--input);
   --color-ring: var(--ring);
 
-  /* Alloy-specific surfaces */
+  /* Funkbild-specific surfaces */
   --color-surface: var(--surface);
   --color-surface-raised: var(--surface-raised);
   --color-surface-sunken: var(--surface-sunken);
 
-  /* Alloy-specific foreground variants */
+  /* Funkbild-specific foreground variants */
   --color-foreground-muted: var(--foreground-muted);
   --color-foreground-dim: var(--foreground-dim);
   --color-foreground-faint: var(--foreground-faint);
 
-  /* Alloy-specific border variants */
+  /* Funkbild-specific border variants */
   --color-border-strong: var(--border-strong);
   --color-border-emphasis: var(--border-emphasis);
 
-  /* Alloy accent variants */
+  /* Funkbild accent variants */
   --color-accent-hover: var(--accent-hover);
   --color-accent-active: var(--accent-active);
   --color-accent-soft: var(--accent-soft);
   --color-accent-border: var(--accent-border);
   --color-accent-glow: var(--accent-glow);
   --color-accent-dim: var(--accent-dim);
+
+  /* The logo's sun and video progress */
+  --color-signal: var(--signal);
 
   /* Status */
   --color-success: var(--success);
@@ -127,11 +130,11 @@
   --color-neutral-800: var(--neutral-800);
   --color-neutral-900: var(--neutral-900);
 
-  /* Radius — Alloy's fixed scale */
+  /* Radius — Funkbild's fixed scale */
   --radius-sm: var(--radius-sm);
   --radius-md: var(--radius-md);
   --radius-lg: var(--radius-lg);
-  --radius-xl: var(--radius-lg); /* Alloy caps at lg */
+  --radius-xl: var(--radius-lg); /* Funkbild caps at lg */
   --radius-2xl: var(--radius-lg);
   --radius-full: var(--radius-full);
 
@@ -173,23 +176,22 @@
   --radius-lg: 8px;
   --radius-full: 9999px;
 
-  /* Neutral scale — dark graphite with a faint cool-violet cast, so long
-     sessions sit easier on the eyes than pure grey and the surfaces share the
-     accent's temperature. Themes replace it at runtime (see lib/theme.ts).
-     Steps 0-300 stay ~0.03-0.04 apart so surfaces, inputs, and borders remain
-     distinguishable without drawing boxes around everything. */
-  --neutral-0: oklch(0.135 0.004 285);
-  --neutral-50: oklch(0.16 0.005 285);
-  --neutral-100: oklch(0.19 0.006 285);
-  --neutral-150: oklch(0.215 0.007 285);
-  --neutral-200: oklch(0.25 0.008 285);
-  --neutral-300: oklch(0.32 0.01 285);
-  --neutral-400: oklch(0.42 0.011 285);
-  --neutral-500: oklch(0.58 0.012 285);
-  --neutral-600: oklch(0.78 0.01 285);
-  --neutral-700: oklch(0.8 0.008 285);
-  --neutral-800: oklch(0.9 0.005 285);
-  --neutral-900: oklch(0.96 0.003 285);
+  /* Neutral scale: Elster Works' night, from charcoal to warm paper white.
+     Themes replace it at runtime (see lib/theme.ts). Steps 0-300 stay close
+     together so surfaces, inputs, and borders remain distinguishable without
+     drawing boxes around everything. */
+  --neutral-0: #101115;
+  --neutral-50: #18191d;
+  --neutral-100: #202125;
+  --neutral-150: #2a2b2e;
+  --neutral-200: #323336;
+  --neutral-300: #434345;
+  --neutral-400: #5e5e5f;
+  --neutral-500: #7c7b7b;
+  --neutral-600: #9b9a98;
+  --neutral-700: #bab9b5;
+  --neutral-800: #d6d4cf;
+  --neutral-900: #f2f0e9;
 
   /* Motion */
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
@@ -210,17 +212,14 @@
   --background: var(--neutral-0);
   --surface: var(--neutral-50);
   --surface-raised: var(--neutral-100);
-  --surface-sunken: oklch(0.11 0.003 285);
+  --surface-sunken: #040506;
 
   --foreground: var(--neutral-900);
   --foreground-muted: var(--neutral-700);
   --foreground-dim: var(--neutral-600);
-  /* Decoupled from --neutral-500 (0.58) — that was the right step on the
-     neutral scale but too low-contrast for UI copy. 0.75 stays visibly
-     subordinate to --foreground-dim (0.78) while staying comfortably
-     legible against --background (0.135) for meta labels, timestamps, and
-     separators across the app. */
-  --foreground-faint: oklch(0.75 0.01 285);
+  /* Brighter than --neutral-500, which is too low-contrast for UI copy:
+     meta labels, timestamps, and separators sit at this step. */
+  --foreground-faint: #8e8d8c;
 
   --border: var(--neutral-200);
   --border-strong: var(--neutral-300);
@@ -231,41 +230,46 @@
   --popover: var(--surface-raised);
   --popover-foreground: var(--foreground);
 
-  /* primary = iris */
-  --primary: oklch(0.76 0.13 293);
-  --primary-foreground: oklch(0.17 0.03 293);
+  /* primary = ink */
+  --primary: #f2f0e9;
+  --primary-foreground: #101115;
 
   /* secondary = raised neutral */
 
   --muted: var(--surface-raised);
   --muted-foreground: var(--foreground-dim);
 
-  /* accent variants — iris: Alloy's lavender, saturated enough to read as a
-     brand colour rather than a tint, on neutrals of the same hue. */
-  --accent: oklch(0.76 0.13 293);
-  --accent-hover: oklch(0.82 0.11 293);
-  --accent-active: oklch(0.7 0.14 293);
-  --accent-foreground: oklch(0.17 0.03 293);
+  /* Controls are ink on paper. Red is the only color, and it is kept for the
+     logo, the played part of a video, live, and trouble. */
+  --accent: #f2f0e9;
+  --accent-hover: #ceccc7;
+  --accent-active: #b5b4b0;
+  --accent-foreground: #101115;
   --accent-soft: color-mix(in oklab, var(--accent) 16%, transparent);
   --accent-border: color-mix(in oklab, var(--accent) 50%, transparent);
   --accent-glow: color-mix(in oklab, var(--accent) 36%, transparent);
-  --accent-dim: oklch(0.45 0.07 293);
+  --accent-dim: #646465;
 
-  --destructive: oklch(0.65 0.24 25);
+  /* The one spot of color: the logo's sun and the played part of a video.
+     Themes with a colored accent use that instead (see theme-colors.ts). */
+  --signal: var(--live);
+  --signal-glow: color-mix(in srgb, var(--signal) 38%, transparent);
+
+  --destructive: #fa4337;
 
   --input: var(--neutral-150);
   --ring: var(--accent);
 
   /* Status */
-  --success: oklch(0.72 0.19 145);
+  --success: #f2f0e9;
   --success-soft: color-mix(in srgb, var(--success) 12%, transparent);
-  --warning: oklch(0.82 0.18 90);
+  --warning: #fa4337;
   --warning-soft: color-mix(in srgb, var(--warning) 12%, transparent);
-  --danger: oklch(0.65 0.24 25);
+  --danger: #fa4337;
   --danger-soft: color-mix(in srgb, var(--danger) 12%, transparent);
-  --info: oklch(0.72 0.15 230);
+  --info: #f2f0e9;
   --info-soft: color-mix(in srgb, var(--info) 12%, transparent);
-  --live: oklch(0.65 0.25 25);
+  --live: #fa4337;
   --live-soft: color-mix(in srgb, var(--live) 12%, transparent);
 }
 
@@ -277,42 +281,45 @@
   color-scheme: light;
 
   /* Inverted neutral scale: 0 = lightest (background), 900 = darkest (text) */
-  --neutral-0: oklch(0.99 0.002 285);
-  --neutral-50: oklch(0.975 0.003 285);
-  --neutral-100: oklch(0.96 0.004 285);
-  --neutral-150: oklch(0.94 0.005 285);
-  --neutral-200: oklch(0.9 0.006 285);
-  --neutral-300: oklch(0.84 0.007 285);
-  --neutral-400: oklch(0.7 0.008 285);
-  --neutral-500: oklch(0.6 0.009 285);
-  --neutral-600: oklch(0.5 0.01 285);
-  --neutral-700: oklch(0.4 0.01 285);
-  --neutral-800: oklch(0.3 0.01 285);
-  --neutral-900: oklch(0.2 0.01 285);
+  --neutral-0: #edeae2;
+  --neutral-50: #e8e5de;
+  --neutral-100: #e3e1da;
+  --neutral-150: #dcdbd5;
+  --neutral-200: #cfcfcb;
+  --neutral-300: #bcbdbb;
+  --neutral-400: #909498;
+  --neutral-500: #6d747d;
+  --neutral-600: #4c5562;
+  --neutral-700: #394452;
+  --neutral-800: #202c3c;
+  --neutral-900: #081527;
 
-  --surface-sunken: oklch(0.955 0.004 285);
-  --foreground-faint: oklch(0.5 0.01 285);
+  --surface-sunken: #dcdbd5;
+  --foreground-faint: #4c5562;
 
-  /* Status: the dark-theme warning yellow (0.82) is illegible on white, so
-     darken it to a readable amber. The rest carry over fine from :root. */
-  --warning: oklch(0.62 0.15 75);
+  /* Status: a deeper red for text, so it stays readable on paper. */
+  --success: #081527;
+  --warning: #b5241b;
+  --danger: #b5241b;
+  --info: #081527;
+  --live: #d83128;
+  --destructive: #b5241b;
 
   /* Subtle, low-opacity black shadows read better than the heavy dark ones. */
   --shadow-sm: 0 1px 0 0 oklch(0 0 0 / 0.06);
   --shadow-md: 0 4px 12px -2px oklch(0 0 0 / 0.1);
   --shadow-lg: 0 16px 40px -8px oklch(0 0 0 / 0.14);
 
-  /* Deepen the iris accent so it stays legible on white surfaces. */
-  --primary: oklch(0.5 0.17 290);
-  --primary-foreground: #ffffff;
-  --accent: oklch(0.5 0.17 290);
-  --accent-hover: oklch(0.44 0.16 290);
-  --accent-active: oklch(0.56 0.17 290);
-  --accent-foreground: #ffffff;
+  --primary: #081527;
+  --primary-foreground: #edeae2;
+  --accent: #081527;
+  --accent-hover: #222e3e;
+  --accent-active: #374150;
+  --accent-foreground: #edeae2;
   --accent-soft: color-mix(in oklab, var(--accent) 12%, transparent);
   --accent-border: color-mix(in oklab, var(--accent) 40%, transparent);
   --accent-glow: color-mix(in oklab, var(--accent) 28%, transparent);
-  --accent-dim: oklch(0.78 0.06 290);
+  --accent-dim: #83888e;
 }
 
 /* The theme editor's inspector swaps tokens to find which one paints an
@@ -403,7 +410,7 @@ html[data-theme-inspecting] *:not([data-theme-editor], [data-theme-editor] *) {
   /* Indeterminate progress sweep — a short segment slides across its track to
      signal an in-flight request without reserving layout or stealing focus
      the way a centred spinner does. Used by the header search popover. */
-  @keyframes alloy-indeterminate {
+  @keyframes funkbild-indeterminate {
     0% {
       transform: translateX(-120%);
     }
@@ -412,7 +419,7 @@ html[data-theme-inspecting] *:not([data-theme-editor], [data-theme-editor] *) {
     }
   }
   .animate-indeterminate {
-    animation: alloy-indeterminate 1.05s var(--ease-out) infinite;
+    animation: funkbild-indeterminate 1.05s var(--ease-out) infinite;
   }
   @media (prefers-reduced-motion: reduce) {
     .animate-indeterminate {
@@ -425,7 +432,7 @@ html[data-theme-inspecting] *:not([data-theme-editor], [data-theme-editor] *) {
 
   /* Side-to-side nudge — the settings save banner replays this when closing
      is blocked by unsaved edits, pointing the eye at the Save/Cancel buttons. */
-  @keyframes alloy-attention-shake {
+  @keyframes funkbild-attention-shake {
     0%,
     100% {
       transform: translateX(0);
@@ -444,7 +451,7 @@ html[data-theme-inspecting] *:not([data-theme-editor], [data-theme-editor] *) {
     }
   }
   .animate-attention-shake {
-    animation: alloy-attention-shake 0.45s var(--ease-out);
+    animation: funkbild-attention-shake 0.45s var(--ease-out);
   }
   @media (prefers-reduced-motion: reduce) {
     .animate-attention-shake {
@@ -467,19 +474,19 @@ html[data-theme-inspecting] *:not([data-theme-editor], [data-theme-editor] *) {
 
   /* Spinners for loads that usually finish quickly: hidden for the first
      150 ms, then faded in, so a fast response never blinks one. */
-  @keyframes alloy-delayed-appear {
+  @keyframes funkbild-delayed-appear {
     from {
       opacity: 0;
     }
   }
   .animate-delayed-appear {
-    animation: alloy-delayed-appear var(--duration-base) var(--ease-out) 150ms
-      backwards;
+    animation: funkbild-delayed-appear var(--duration-base) var(--ease-out)
+      150ms backwards;
   }
 
   /* Work in progress on a sparkles icon: the star breathes while its two
      small marks blink out of step. Used while a game is being detected. */
-  @keyframes alloy-sparkle-star {
+  @keyframes funkbild-sparkle-star {
     0%,
     100% {
       transform: scale(0.8) rotate(-10deg);
@@ -490,7 +497,7 @@ html[data-theme-inspecting] *:not([data-theme-editor], [data-theme-editor] *) {
       opacity: 1;
     }
   }
-  @keyframes alloy-sparkle-mark {
+  @keyframes funkbild-sparkle-mark {
     0%,
     100% {
       transform: scale(0.3);
@@ -504,10 +511,10 @@ html[data-theme-inspecting] *:not([data-theme-editor], [data-theme-editor] *) {
   .animate-sparkle > * {
     transform-box: fill-box;
     transform-origin: center;
-    animation: alloy-sparkle-mark 1.8s var(--ease-in-out) infinite;
+    animation: funkbild-sparkle-mark 1.8s var(--ease-in-out) infinite;
   }
   .animate-sparkle > path:first-child {
-    animation-name: alloy-sparkle-star;
+    animation-name: funkbild-sparkle-star;
   }
   .animate-sparkle > circle {
     animation-delay: -0.9s;
@@ -515,7 +522,7 @@ html[data-theme-inspecting] *:not([data-theme-editor], [data-theme-editor] *) {
 
   /* A highlight that crosses the text from left to right and leaves it
      between passes: the band is narrower than the gap around it. */
-  @keyframes alloy-text-shimmer {
+  @keyframes funkbild-text-shimmer {
     from {
       background-position: 100% 0;
     }
@@ -533,7 +540,7 @@ html[data-theme-inspecting] *:not([data-theme-editor], [data-theme-editor] *) {
       0 0 / 250% 100%;
     background-clip: text;
     color: transparent;
-    animation: alloy-text-shimmer 1.8s linear infinite;
+    animation: funkbild-text-shimmer 1.8s linear infinite;
   }
   @media (prefers-reduced-motion: reduce) {
     .animate-sparkle > * {
@@ -591,7 +598,7 @@ html[data-theme-inspecting] *:not([data-theme-editor], [data-theme-editor] *) {
    the card's height on the right, so it never adds a row. Dismissal is the
    round button on the card's top-right corner. */
 
-.alloy-toaster {
+.funkbild-toaster {
   --toast-gap: 10px;
   --toast-peek: 14px;
 
@@ -621,12 +628,12 @@ html[data-theme-inspecting] *:not([data-theme-editor], [data-theme-editor] *) {
     --app-scroll-bottom: 6rem;
   }
 
-  body:has([data-slot="upload-center"]) .alloy-toaster {
+  body:has([data-slot="upload-center"]) .funkbild-toaster {
     bottom: calc(6rem + env(safe-area-inset-bottom, 0px));
   }
 }
 
-.alloy-toaster[data-expanded] {
+.funkbild-toaster[data-expanded] {
   height: calc(
     var(--toast-stack-height, 0px) + (var(--toast-count, 1) - 1) *
       var(--toast-gap)
@@ -634,7 +641,7 @@ html[data-theme-inspecting] *:not([data-theme-editor], [data-theme-editor] *) {
 }
 
 @media (width < 40rem) {
-  .alloy-toaster {
+  .funkbild-toaster {
     bottom: calc(
       16px + var(--keyboard-inset, 0px) + env(safe-area-inset-bottom, 0px)
     );
@@ -645,7 +652,7 @@ html[data-theme-inspecting] *:not([data-theme-editor], [data-theme-editor] *) {
   }
 }
 
-.alloy-toast {
+.funkbild-toast {
   --y: calc(var(--toast-index) * -1 * var(--toast-peek));
 
   position: absolute;
@@ -680,60 +687,63 @@ html[data-theme-inspecting] *:not([data-theme-editor], [data-theme-editor] *) {
 }
 
 /* Behind the newest one, a collapsed stack shows only the cards' edges. */
-.alloy-toast:not([data-front], [data-expanded]) {
+.funkbild-toast:not([data-front], [data-expanded]) {
   height: var(--toast-front-height);
 }
 
-.alloy-toast > * {
+.funkbild-toast > * {
   transition: opacity 400ms var(--ease-out);
 }
 
-.alloy-toast:not([data-front], [data-expanded]) > * {
+.funkbild-toast:not([data-front], [data-expanded]) > * {
   opacity: 0;
 }
 
-.alloy-toast[data-expanded] {
+.funkbild-toast[data-expanded] {
   --y: calc(-1 * (var(--toast-offset) + var(--toast-index) * var(--toast-gap)));
   scale: 1;
 }
 
-.alloy-toast[data-starting-style] {
+.funkbild-toast[data-starting-style] {
   transition: none;
 }
 
-.alloy-toast[data-starting-style][data-front] {
+.funkbild-toast[data-starting-style][data-front] {
   --y: 100%;
   opacity: 0;
 }
 
-.alloy-toast:is([data-starting-style]:not([data-front]), [data-ending-style]) {
+.funkbild-toast:is(
+  [data-starting-style]:not([data-front]),
+  [data-ending-style]
+) {
   opacity: 0;
 }
 
-.alloy-toast[data-ending-style]:not([data-front]) {
+.funkbild-toast[data-ending-style]:not([data-front]) {
   --y: 0px;
 }
 
-.alloy-toast[data-swiping] {
+.funkbild-toast[data-swiping] {
   transition: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .alloy-toast,
-  .alloy-toaster {
+  .funkbild-toast,
+  .funkbild-toaster {
     transition-property: opacity;
   }
 }
 
 /* Message toasts have no status icon; do not reserve its column. */
-.alloy-toast:not(:has(> [data-icon])) {
+.funkbild-toast:not(:has(> [data-icon])) {
   grid-template-columns: minmax(0, 1fr) auto;
   grid-template-areas:
     "title action"
     "desc  action";
 }
 
-.alloy-toast-icon {
+.funkbild-toast-icon {
   grid-area: icon;
   align-self: center;
   display: inline-flex;
@@ -746,7 +756,7 @@ html[data-theme-inspecting] *:not([data-theme-editor], [data-theme-editor] *) {
   color: var(--foreground-muted);
 }
 
-.alloy-toast-icon svg {
+.funkbild-toast-icon svg {
   width: 100%;
   height: 100%;
   margin: 0;
@@ -754,37 +764,37 @@ html[data-theme-inspecting] *:not([data-theme-editor], [data-theme-editor] *) {
 
 /* Title and description join the card's grid, so the action column can
    span both rows. */
-.alloy-toast > [data-content] {
+.funkbild-toast > [data-content] {
   display: contents;
 }
 
-.alloy-toast > [data-content] > .alloy-toast-title {
+.funkbild-toast > [data-content] > .funkbild-toast-title {
   grid-area: title;
   min-width: 0;
   align-self: center;
 }
 
-.alloy-toast > [data-content] > .alloy-toast-description {
+.funkbild-toast > [data-content] > .funkbild-toast-description {
   grid-area: desc;
   min-width: 0;
   margin-top: 2px;
 }
 
-.alloy-toast[data-type="success"] .alloy-toast-icon {
+.funkbild-toast[data-type="success"] .funkbild-toast-icon {
   color: var(--success);
 }
-.alloy-toast[data-type="info"] .alloy-toast-icon,
-.alloy-toast[data-type="loading"] .alloy-toast-icon {
+.funkbild-toast[data-type="info"] .funkbild-toast-icon,
+.funkbild-toast[data-type="loading"] .funkbild-toast-icon {
   color: var(--accent);
 }
-.alloy-toast[data-type="warning"] .alloy-toast-icon {
+.funkbild-toast[data-type="warning"] .funkbild-toast-icon {
   color: var(--warning);
 }
-.alloy-toast[data-type="error"] .alloy-toast-icon {
+.funkbild-toast[data-type="error"] .funkbild-toast-icon {
   color: var(--danger);
 }
 
-.alloy-toast-title {
+.funkbild-toast-title {
   font-size: var(--text-base);
   font-weight: 600;
   line-height: var(--leading-tight);
@@ -792,7 +802,7 @@ html[data-theme-inspecting] *:not([data-theme-editor], [data-theme-editor] *) {
   letter-spacing: -0.01em;
 }
 
-.alloy-toast-description {
+.funkbild-toast-description {
   font-size: var(--text-base);
   line-height: var(--leading-normal);
   color: var(--foreground-dim);
@@ -800,7 +810,7 @@ html[data-theme-inspecting] *:not([data-theme-editor], [data-theme-editor] *) {
 
 /* Round dismiss button hanging off the card's top-right corner, clear of the
    text. */
-.alloy-toast-close {
+.funkbild-toast-close {
   position: absolute;
   top: 0;
   right: 0;
@@ -824,19 +834,19 @@ html[data-theme-inspecting] *:not([data-theme-editor], [data-theme-editor] *) {
     color var(--duration-fast) var(--ease-out);
 }
 
-.alloy-toast-close:hover {
+.funkbild-toast-close:hover {
   border-color: var(--border-emphasis);
   background: var(--neutral-150);
   color: var(--foreground);
 }
 
-.alloy-toast-close:focus-visible {
+.funkbild-toast-close:focus-visible {
   outline: none;
   box-shadow: 0 0 0 2px var(--accent);
 }
 
 /* The action takes the primary sm button, centred on the card's height. */
-.alloy-toast-action {
+.funkbild-toast-action {
   grid-area: action;
   align-self: center;
   /* A little more room from the text than the grid gap gives. */
@@ -860,42 +870,42 @@ html[data-theme-inspecting] *:not([data-theme-editor], [data-theme-editor] *) {
     border-color var(--duration-fast) var(--ease-out);
 }
 
-.alloy-toast-action:hover {
+.funkbild-toast-action:hover {
   border-color: var(--accent-hover);
   background: var(--accent-hover);
 }
 
-.alloy-toast-action:active {
+.funkbild-toast-action:active {
   border-color: var(--accent-active);
   background: var(--accent-active);
 }
 
-.alloy-toast-action:focus-visible {
+.funkbild-toast-action:focus-visible {
   outline: none;
   box-shadow:
     0 0 0 2px var(--surface-raised),
     0 0 0 4px var(--accent);
 }
 
-.alloy-toast-action[data-pending] {
+.funkbild-toast-action[data-pending] {
   cursor: progress;
   opacity: 0.6;
 }
 
 /* Collapse back to the compact desktop sizing at the sm breakpoint. */
 @media (width >= 40rem) {
-  .alloy-toast {
+  .funkbild-toast {
     column-gap: 8px;
     padding: 12px 14px;
   }
 
-  .alloy-toast-icon {
+  .funkbild-toast-icon {
     width: 16px;
     height: calc(var(--text-sm) * var(--leading-tight));
   }
 
-  .alloy-toast-title,
-  .alloy-toast-description {
+  .funkbild-toast-title,
+  .funkbild-toast-description {
     font-size: var(--text-sm);
   }
 }

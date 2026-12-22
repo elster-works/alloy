@@ -85,7 +85,7 @@ jobs:
 
       - name: check generated API client
         run: |
-          corepack pnpm --filter @alloy/web gen:api
+          corepack pnpm --filter @funkbild/web gen:api
           git diff --exit-code -- web/src/api/schema.gen.ts
 
       - name: verify brand assets
@@ -151,7 +151,7 @@ jobs:
         run: go vet ./...
 
       - name: build server
-        run: go build -ldflags "-X github.com/elster-works/alloy/server/internal/server.Version=$(jq -r .version ../package.json)" -o alloy ./cmd/alloy
+        run: go build -ldflags "-X github.com/elster-works/funkbild/server/internal/server.Version=$(jq -r .version ../package.json)" -o funkbild ./cmd/funkbild
 
       - name: run tests
         run: go test -count=1 ./...

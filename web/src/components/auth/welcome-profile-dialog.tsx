@@ -9,7 +9,7 @@ import { PROFILE_BANNER_ASPECT_CLASS } from "@/lib/banner-layout"
 import { publicConfig } from "@/lib/public-config"
 import { currentUser } from "@/lib/session"
 import { displayName, userAvatar, userImageSrc } from "@/lib/user-display"
-import { TintedAvatar } from "@/ui/components/avatar"
+import { PersonAvatar } from "@/ui/components/avatar"
 import { Button } from "@/ui/components/button"
 import {
   Dialog,
@@ -141,7 +141,7 @@ function WelcomeProfileDialogContent(props: {
                   class="ring-background relative -mt-10 inline-flex size-20 shrink-0 overflow-hidden rounded-full ring-4"
                   onClick={() => media.openFilePicker("avatar")}
                 >
-                  <TintedAvatar
+                  <PersonAvatar
                     avatar={avatar()}
                     alt={previewName()}
                     size="2xl"

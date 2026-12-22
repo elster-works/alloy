@@ -6,11 +6,11 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/elster-works/alloy/server/internal/api/passkeys"
-	"github.com/elster-works/alloy/server/internal/auth"
-	"github.com/elster-works/alloy/server/internal/httpx"
-	"github.com/elster-works/alloy/server/internal/identity"
-	"github.com/elster-works/alloy/server/internal/webauthn"
+	"github.com/elster-works/funkbild/server/internal/api/passkeys"
+	"github.com/elster-works/funkbild/server/internal/auth"
+	"github.com/elster-works/funkbild/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/identity"
+	"github.com/elster-works/funkbild/server/internal/webauthn"
 )
 
 func (a *API) listPasskeys(w http.ResponseWriter, r *http.Request) error {

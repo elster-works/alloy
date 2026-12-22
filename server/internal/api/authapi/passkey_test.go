@@ -5,11 +5,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/elster-works/alloy/server/internal/auth"
-	"github.com/elster-works/alloy/server/internal/identity"
-	"github.com/elster-works/alloy/server/internal/identity/identitytest"
-	"github.com/elster-works/alloy/server/internal/testutil"
-	"github.com/elster-works/alloy/server/internal/webauthn"
+	"github.com/elster-works/funkbild/server/internal/auth"
+	"github.com/elster-works/funkbild/server/internal/identity"
+	"github.com/elster-works/funkbild/server/internal/identity/identitytest"
+	"github.com/elster-works/funkbild/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/webauthn"
 )
 
 const (

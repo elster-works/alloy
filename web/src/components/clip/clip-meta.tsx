@@ -10,7 +10,7 @@ import { clipAuthor, clipGameLabel } from "@/lib/clip-format"
 import { reEncodeClip, type ClipRow } from "@/lib/clip-queries"
 import { formatRelativeTime } from "@/lib/date-format"
 import { formatCount } from "@/lib/number-format"
-import { TintedAvatar } from "@/ui/components/avatar"
+import { PersonAvatar } from "@/ui/components/avatar"
 import { Button } from "@/ui/components/button"
 import { DropdownMenuItem } from "@/ui/components/dropdown-menu"
 import { GameIcon } from "@/ui/components/game-icon"
@@ -58,14 +58,14 @@ function ClipMeta(props: ClipMetaProps) {
           aria-label={t("Open {name}'s profile", { name: author() })}
           class="focus-visible:ring-ring flex shrink-0 rounded-full focus-visible:ring-2 focus-visible:outline-none"
         >
-          <TintedAvatar size="lg" avatar={clipAuthor(props.row).avatar} />
+          <PersonAvatar size="lg" avatar={clipAuthor(props.row).avatar} />
         </a>
         <div class="flex min-w-0 flex-1 flex-col">
           {/* Two 18px lines, so the pair is exactly the avatar's height. */}
           <a
             href={userProfileHref(author())}
             tabindex={-1}
-            class="text-foreground hover:text-accent min-w-0 truncate text-[14px] leading-[18px] font-semibold"
+            class="text-foreground hover:text-accent min-w-0 truncate text-[14px] leading-[18px] font-semibold underline-offset-2 hover:underline"
           >
             {author()}
           </a>

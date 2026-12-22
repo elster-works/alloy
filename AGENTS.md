@@ -1,6 +1,6 @@
-# Alloy
+# Funkbild
 
-Alloy is a self-hosted Medal.tv alternative built as a Go API server and a
+Funkbild is a self-hosted Medal.tv alternative built as a Go API server and a
 SolidJS web app. The desktop recording client lives in a separate repository
 (`alloy-desktop`, currently WIP).
 
@@ -15,9 +15,9 @@ changes alone.
 - `docs`: user and operator documentation (environment variables, deployment,
   OIDC, permissions/quotas, transcoding, and recording guides).
 - `api`: `openapi.yaml`, the `/api/v1` contract, and its conventions.
-- `web`: SolidJS 2 web app (`@alloy/web`, Vite) with English-keyed message
+- `web`: SolidJS 2 web app (`@funkbild/web`, Vite) with English-keyed message
   catalogs in `web/src/i18n`.
-- `machine-learning`: `alloy-ml` game-classifier service for upload suggestions.
+- `machine-learning`: `funkbild-ml` game-classifier service for upload suggestions.
   Dataset preparation and training live in
   [alloy-ml-models](https://github.com/zekurio/alloy-ml-models).
 - `nix`: packages, container image, NixOS module, and development shell.
@@ -27,7 +27,7 @@ changes alone.
 
 - Use Node 24 and the pinned `pnpm` from `package.json` (never npm, Yarn, or
   Bun), and Go from `nix develop`. Prefer root scripts; run web-only scripts
-  with `pnpm --filter @alloy/web <script>`.
+  with `pnpm --filter @funkbild/web <script>`.
 - TypeScript changes: run `pnpm verify` (formatting, lint, catalog check,
   typecheck).
 - Go changes (`server/`, inside `nix develop` so Postgres is running): run
@@ -36,16 +36,16 @@ changes alone.
 - Browser tests: run `pnpm test:e2e` (see `web/README.md#browser-tests` for
   Chromium setup) and manually check affected workflows.
 - Classifier changes (`machine-learning/`): run `uv run pytest`.
-- Nix changes: run `nix flake check`. Build `.#alloy` only when needed.
+- Nix changes: run `nix flake check`. Build `.#funkbild` only when needed.
 
 ## Boundaries
 
 - **API contract**: `api/openapi.yaml` is the source of truth for `/api/v1`.
   Update the spec first, then the server, then regenerate web types with
-  `pnpm --filter @alloy/web gen:api`. Never edit `web/src/api/schema.gen.ts` by
+  `pnpm --filter @funkbild/web gen:api`. Never edit `web/src/api/schema.gen.ts` by
   hand. Validate runtime inputs; use plain TypeScript types otherwise.
 - **Brand assets**: [elster-works/alloy-brand](https://github.com/elster-works/alloy-brand)
-  is the source of truth for shared Alloy icons, wordmarks, and mark geometry.
+  is the source of truth for the shared icons, mark geometry and wordmark.
   Local copies stay checked in (`public/` and `web/src/ui/brand/`) and are
   pinned in `brand.json`. Refresh with `pnpm brand:sync` (or
   `python3 scripts/sync-brand.py --update [ref]`) and check with

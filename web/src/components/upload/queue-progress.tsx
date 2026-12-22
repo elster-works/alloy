@@ -175,9 +175,6 @@ function queueItemTone(item: QueueItem) {
   if (item.status === "failed") {
     return { label: "text-destructive", bar: "bg-destructive" }
   }
-  if (item.phase === "processing") {
-    return { label: "text-warning", bar: "bg-warning" }
-  }
   if (item.status === "published") {
     return { label: "text-success", bar: "bg-success" }
   }
@@ -193,7 +190,7 @@ function QueueThumb(props: { item: QueueItem }) {
       )}
     >
       <MediaPlaceholder
-        seed={props.item.hue}
+        seed={props.item.seed}
         blurHash={props.item.thumbBlurHash}
       />
       <Show when={props.item.thumbUrl}>

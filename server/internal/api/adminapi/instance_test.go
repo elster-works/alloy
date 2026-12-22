@@ -4,15 +4,15 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/elster-works/alloy/server/internal/config"
-	"github.com/elster-works/alloy/server/internal/spectest"
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/config"
+	"github.com/elster-works/funkbild/server/internal/spectest"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 func TestWellKnownDiscovery(t *testing.T) {
 	f := newFixture(t)
 
-	res := f.Client.Get("/.well-known/alloy").Expect(t, http.StatusOK)
+	res := f.Client.Get("/.well-known/funkbild").Expect(t, http.StatusOK)
 	if got := res.Header.Get("Cache-Control"); got != "no-store" {
 		t.Errorf("Cache-Control %q", got)
 	}
@@ -32,10 +32,10 @@ func TestWellKnownDiscovery(t *testing.T) {
 		} `json:"endpoints"`
 	}
 	res.JSON(t, &body)
-	if body.Product != "alloy" || body.Version != testVersion || body.APIVersion != 1 {
+	if body.Product != "funkbild" || body.Version != testVersion || body.APIVersion != 1 {
 		t.Errorf("well-known body: %+v", body)
 	}
-	if body.Endpoints.API != "https://alloy.example/api/v1" || body.Endpoints.Web != "https://alloy.example" {
+	if body.Endpoints.API != "https://funkbild.example/api/v1" || body.Endpoints.Web != "https://funkbild.example" {
 		t.Errorf("well-known endpoints: %+v", body.Endpoints)
 	}
 }

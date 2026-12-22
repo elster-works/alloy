@@ -84,8 +84,8 @@ function AvatarImage(
 }
 
 /**
- * Placeholder shown when a user has no avatar image: a person glyph on the
- * caller-supplied tint. Children are only for the rare non-user avatar.
+ * Placeholder shown when a user has no avatar image: a person glyph. Children
+ * are only for the rare non-user avatar.
  */
 function AvatarFallback(
   props: WithClass<ComponentProps<typeof AvatarFallbackPrimitive>>,
@@ -107,27 +107,22 @@ function AvatarFallback(
 
 export type UserAvatar = {
   src?: string
-  bg: string
-  fg: string
 }
 
-/** Use the user's colors on the placeholder, and by default behind the photo. */
-export function TintedAvatar(props: {
+/** A user's photo, or the person glyph without one. */
+export function PersonAvatar(props: {
   avatar: UserAvatar
   alt?: string
   size?: AvatarRootProps["size"]
   class?: string
   "aria-hidden"?: "true"
-  fallbackOnly?: boolean
   priority?: boolean
 }) {
-  const tint = () => ({ background: props.avatar.bg, color: props.avatar.fg })
   return (
     <AvatarRoot
       size={props.size}
       class={props.class}
       aria-hidden={props["aria-hidden"]}
-      style={props.fallbackOnly ? undefined : tint()}
     >
       <Show when={props.avatar.src}>
         {(src) => (
@@ -139,7 +134,7 @@ export function TintedAvatar(props: {
           />
         )}
       </Show>
-      <AvatarFallback style={tint()} />
+      <AvatarFallback />
     </AvatarRoot>
   )
 }

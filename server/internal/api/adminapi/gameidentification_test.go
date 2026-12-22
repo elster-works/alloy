@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/elster-works/alloy/server/internal/config"
-	"github.com/elster-works/alloy/server/internal/httpx"
-	"github.com/elster-works/alloy/server/internal/ml"
-	"github.com/elster-works/alloy/server/internal/spectest"
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/config"
+	"github.com/elster-works/funkbild/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/ml"
+	"github.com/elster-works/funkbild/server/internal/spectest"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 const (
@@ -26,7 +26,7 @@ const (
 	defaultModel             = "zekurio/alloy-game-classifier-v1"
 )
 
-// fakeClassifier stands in for alloy-ml: it answers with a scripted status
+// fakeClassifier stands in for funkbild-ml: it answers with a scripted status
 // and body, or not at all, and records what it was sent.
 type fakeClassifier struct {
 	server *httptest.Server
@@ -246,7 +246,7 @@ func TestGetAdminGameIdentificationStatus(t *testing.T) {
 			"unreachable", "", "Game identification service responded 400: Model name is not valid.", "", ""},
 		{"malformed request", 422, `{"detail":[{"loc":["body","modelName"],"msg":"Field required"}]}`,
 			"unreachable", "", "Game identification service responded 422", "", ""},
-		{"not alloy-ml", 404, `<html><body>` + long + `</body></html>`, "unreachable", "", "Game identification service responded 404", "", ""},
+		{"not funkbild-ml", 404, `<html><body>` + long + `</body></html>`, "unreachable", "", "Game identification service responded 404", "", ""},
 		{"server error", 500, `Internal Server Error`, "unreachable", "", "Game identification service responded 500", "", ""},
 		{"accepted", 202, prepared("downloading", "null", "null"), "unreachable", "", "Game identification service responded 202", "", ""},
 		{"not JSON", 200, `<html>`, "unreachable", "", "Game identification service returned invalid JSON", "", ""},

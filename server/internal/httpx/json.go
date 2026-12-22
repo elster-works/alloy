@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/elster-works/alloy/server/internal/jsonx"
+	"github.com/elster-works/funkbild/server/internal/jsonx"
 )
 
 // JSONAppender is a value that writes its own JSON. JSON, OK and Created

@@ -344,12 +344,12 @@ func (sc scenario) request(ctx context.Context, baseURL string, tokens []string,
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "alloy-bench/1")
+	req.Header.Set("User-Agent", "funkbild-bench/1")
 	if sc.Auth {
 		if !sc.RotateSessions {
 			n = 0
 		}
-		req.Header.Set("Cookie", "alloy_session="+tokens[n%len(tokens)])
+		req.Header.Set("Cookie", "funkbild_session="+tokens[n%len(tokens)])
 	}
 	for key, value := range sc.Headers {
 		req.Header.Set(key, value)
@@ -576,7 +576,7 @@ func readCPU(pid int) (time.Duration, error) {
 		return 0, err
 	}
 	// Linux reports these in USER_HZ, which is 100 on every architecture
-	// Alloy targets.
+	// Funkbild targets.
 	return time.Duration(user+system) * time.Second / 100, nil
 }
 

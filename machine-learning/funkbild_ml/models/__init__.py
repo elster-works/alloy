@@ -1,6 +1,6 @@
-"""Model loaders and inference wrappers for alloy-ml."""
+"""Model loaders and inference wrappers for funkbild-ml."""
 
-from alloy_ml.models.game_classifier import (
+from funkbild_ml.models.game_classifier import (
     GameClassifier,
     read_bundle_metadata,
     select_execution_providers,

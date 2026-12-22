@@ -3,9 +3,9 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "alloy-ml"
+name = "funkbild-ml"
 version = "0.1.0"
-description = "ONNX Runtime inference microservice for Alloy game classification."
+description = "ONNX Runtime inference microservice for Funkbild game classification."
 readme = "README.md"
 requires-python = ">=3.11,<3.15"
 dependencies = [
@@ -27,10 +27,10 @@ dependencies = [
 dev = ["httpx>=0.28.0", "onnx>=1.17.0", "pytest>=8.3.0"]
 
 [project.scripts]
-alloy-ml = "alloy_ml.__main__:run"
+funkbild-ml = "funkbild_ml.__main__:run"
 
 [tool.hatch.build.targets.wheel]
-packages = ["alloy_ml"]
+packages = ["funkbild_ml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

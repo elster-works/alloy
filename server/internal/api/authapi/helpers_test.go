@@ -19,15 +19,15 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/elster-works/alloy/server/internal/auth"
-	"github.com/elster-works/alloy/server/internal/config"
-	"github.com/elster-works/alloy/server/internal/httpx"
-	"github.com/elster-works/alloy/server/internal/identity"
-	"github.com/elster-works/alloy/server/internal/identity/identitytest"
-	"github.com/elster-works/alloy/server/internal/oidc"
-	"github.com/elster-works/alloy/server/internal/spectest"
-	"github.com/elster-works/alloy/server/internal/testutil"
-	"github.com/elster-works/alloy/server/internal/webauthn"
+	"github.com/elster-works/funkbild/server/internal/auth"
+	"github.com/elster-works/funkbild/server/internal/config"
+	"github.com/elster-works/funkbild/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/identity"
+	"github.com/elster-works/funkbild/server/internal/identity/identitytest"
+	"github.com/elster-works/funkbild/server/internal/oidc"
+	"github.com/elster-works/funkbild/server/internal/spectest"
+	"github.com/elster-works/funkbild/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/webauthn"
 )
 
 const (
@@ -64,8 +64,8 @@ func newFixtureWith(t *testing.T, newSessions func(*pgxpool.Pool) *auth.Sessions
 		s.OIDC = config.OIDC{
 			DisplayName: "SSO", AllowSignUp: true, Scopes: []string{"openid", "profile"},
 			TokenAuthMethod: string(oidc.ClientSecretPost), UIDClaim: "sub",
-			UsernameClaim: "preferred_username", AvatarClaim: "picture", GroupsClaim: "alloy_groups",
-			QuotaClaim: "alloy_quota", AuthParams: map[string]string{},
+			UsernameClaim: "preferred_username", AvatarClaim: "picture", GroupsClaim: "funkbild_groups",
+			QuotaClaim: "funkbild_quota", AuthParams: map[string]string{},
 		}
 	})
 	sessions := newSessions(pool)
@@ -141,7 +141,7 @@ func (f *fixture) signUp(browser *testutil.Client, a *testutil.Authenticator, us
 // Fake OpenID provider.
 
 const (
-	idpClientID = "alloy-client"
+	idpClientID = "funkbild-client"
 	idpSecret   = "s3cret"
 	idpCode     = "the-code"
 )

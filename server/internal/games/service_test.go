@@ -12,10 +12,10 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/elster-works/alloy/server/internal/blurhash"
-	"github.com/elster-works/alloy/server/internal/games/gamestest"
-	"github.com/elster-works/alloy/server/internal/logx"
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/blurhash"
+	"github.com/elster-works/funkbild/server/internal/games/gamestest"
+	"github.com/elster-works/funkbild/server/internal/logx"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 // testClock is a settable clock shared by the service and its client.

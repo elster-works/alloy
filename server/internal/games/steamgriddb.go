@@ -18,7 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/elster-works/alloy/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/httpx"
 )
 
 // DefaultSteamGridDBBaseURL is the API root every endpoint path is appended to.
@@ -71,7 +71,7 @@ func IsAssetRole(role string) bool {
 }
 
 // One listing per artwork role. Heroes and grids are filtered to the frames
-// Alloy renders so every selectable asset works as page header or box art;
+// Funkbild renders so every selectable asset works as page header or box art;
 // logos and icons keep their own aspect ratios.
 func assetListing(role string) (path, dimensions string) {
 	switch role {

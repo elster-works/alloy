@@ -8,28 +8,28 @@ import (
 )
 
 func TestChallengeContext(t *testing.T) {
-	trusted := []string{"https://alloy.example", "https://clips.alloy.example", "https://other.example", "http://localhost:5173", "http://127.0.0.1:8080"}
+	trusted := []string{"https://funkbild.example", "https://clips.funkbild.example", "https://other.example", "http://localhost:5173", "http://127.0.0.1:8080"}
 	cases := []struct {
 		public, origin string
 		want           Context
 	}{
 		// No or untrusted Origin: the public origin and host.
-		{"https://alloy.example", "", Context{"https://alloy.example", "alloy.example"}},
-		{"https://alloy.example/", "https://evil.example", Context{"https://alloy.example", "alloy.example"}},
-		{"https://alloy.example", "null", Context{"https://alloy.example", "alloy.example"}},
+		{"https://funkbild.example", "", Context{"https://funkbild.example", "funkbild.example"}},
+		{"https://funkbild.example/", "https://evil.example", Context{"https://funkbild.example", "funkbild.example"}},
+		{"https://funkbild.example", "null", Context{"https://funkbild.example", "funkbild.example"}},
 		// A trusted subdomain keeps the public RP ID, so its passkeys work on
 		// the main site.
-		{"https://alloy.example", "https://clips.alloy.example", Context{"https://clips.alloy.example", "alloy.example"}},
+		{"https://funkbild.example", "https://clips.funkbild.example", Context{"https://clips.funkbild.example", "funkbild.example"}},
 		// Normalization: case, default port, path.
-		{"https://Alloy.Example:443/app", "HTTPS://CLIPS.alloy.example:443/x?y#z", Context{"https://clips.alloy.example", "alloy.example"}},
-		{"https://Alloy.Example:443/app", "", Context{"https://alloy.example", "alloy.example"}},
+		{"https://Funkbild.Example:443/app", "HTTPS://CLIPS.funkbild.example:443/x?y#z", Context{"https://clips.funkbild.example", "funkbild.example"}},
+		{"https://Funkbild.Example:443/app", "", Context{"https://funkbild.example", "funkbild.example"}},
 		// An unrelated trusted origin gets its own RP ID.
-		{"https://alloy.example", "https://other.example", Context{"https://other.example", "other.example"}},
+		{"https://funkbild.example", "https://other.example", Context{"https://other.example", "other.example"}},
 		// Loopback and IP hosts never share an RP ID by suffix.
 		{"http://localhost:2552", "http://localhost:5173", Context{"http://localhost:5173", "localhost"}},
 		{"http://localhost:2552", "http://127.0.0.1:8080", Context{"http://127.0.0.1:8080", "127.0.0.1"}},
 		// User info never matches a trusted origin.
-		{"https://alloy.example", "https://u:p@clips.alloy.example", Context{"https://alloy.example", "alloy.example"}},
+		{"https://funkbild.example", "https://u:p@clips.funkbild.example", Context{"https://funkbild.example", "funkbild.example"}},
 	}
 	for _, tc := range cases {
 		got, err := ChallengeContext(tc.public, tc.origin, trusted)
@@ -44,10 +44,10 @@ func TestCanUseRPIDWithOrigin(t *testing.T) {
 		rpID, host string
 		ok         bool
 	}{
-		{"alloy.example", "alloy.example", true},
-		{"alloy.example", "a.b.alloy.example", true},
-		{"ALLOY.example", "clips.alloy.EXAMPLE", true},
-		{"alloy.example", "evilalloy.example", false},
+		{"funkbild.example", "funkbild.example", true},
+		{"funkbild.example", "a.b.funkbild.example", true},
+		{"FUNKBILD.example", "clips.funkbild.EXAMPLE", true},
+		{"funkbild.example", "evilfunkbild.example", false},
 		{"localhost", "app.localhost", false},
 		{"1.2.3.4", "5.1.2.3.4", false},
 		{"[::1]", "[::1]", true},
@@ -83,7 +83,7 @@ func TestRegistrationOptionsShape(t *testing.T) {
 	_ = json.Unmarshal(raw, &got)
 	delete(got, "challenge")
 	wantJSON := `{
-		"rp": {"name": "alloy", "id": "alloy.example"},
+		"rp": {"name": "Funkbild", "id": "funkbild.example"},
 		"user": {"id": "MDE5MGYzYTQtdXNlcg", "name": "zoe", "displayName": "zoe"},
 		"pubKeyCredParams": [{"alg": -8, "type": "public-key"}, {"alg": -7, "type": "public-key"}, {"alg": -257, "type": "public-key"}],
 		"timeout": 60000,
@@ -121,7 +121,7 @@ func TestAuthenticationOptionsShape(t *testing.T) {
 	raw, _ := json.Marshal(opts)
 	var got map[string]any
 	_ = json.Unmarshal(raw, &got)
-	if len(got) != 4 || got["rpId"] != "alloy.example" || got["timeout"] != float64(60000) ||
+	if len(got) != 4 || got["rpId"] != "funkbild.example" || got["timeout"] != float64(60000) ||
 		got["userVerification"] != "required" || len(opts.Challenge) != 43 {
 		t.Fatalf("options %s", raw)
 	}
@@ -135,7 +135,7 @@ func TestPayloads(t *testing.T) {
 	yes := true
 	in := RegistrationPayload{FirstAdmin: &yes, Username: &username, Context: testCtx}
 	raw, _ := json.Marshal(in)
-	if string(raw) != `{"firstAdmin":true,"username":"zoe","webAuthnOrigin":"https://alloy.example","webAuthnRpId":"alloy.example"}` {
+	if string(raw) != `{"firstAdmin":true,"username":"zoe","webAuthnOrigin":"https://funkbild.example","webAuthnRpId":"funkbild.example"}` {
 		t.Fatalf("payload %s", raw)
 	}
 	out, err := ParseRegistrationPayload(raw)
@@ -143,7 +143,7 @@ func TestPayloads(t *testing.T) {
 		t.Fatalf("%+v %v", out, err)
 	}
 	// Registering with a passkey link uses the account and link IDs.
-	link := `{"userId":"` + userID + `","linkId":"l","webAuthnOrigin":"https://alloy.example","webAuthnRpId":"alloy.example"}`
+	link := `{"userId":"` + userID + `","linkId":"l","webAuthnOrigin":"https://funkbild.example","webAuthnRpId":"funkbild.example"}`
 	out, err = ParseRegistrationPayload([]byte(link))
 	if err != nil || *out.UserID != userID || *out.LinkID != "l" {
 		t.Fatalf("%+v %v", out, err)

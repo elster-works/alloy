@@ -7,7 +7,7 @@ type PlayerVolumeState = {
   muted: boolean
 }
 
-const STORAGE_KEY = "alloy.player-volume"
+const STORAGE_KEY = "funkbild.player-volume"
 const PERSIST_INTERVAL_MS = 200
 const storage = createLocalStorageDriver(
   STORAGE_KEY,

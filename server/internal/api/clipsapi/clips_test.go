@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/elster-works/alloy/server/internal/auth"
-	"github.com/elster-works/alloy/server/internal/clips"
-	"github.com/elster-works/alloy/server/internal/spectest"
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/auth"
+	"github.com/elster-works/funkbild/server/internal/clips"
+	"github.com/elster-works/funkbild/server/internal/spectest"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 const missingID = "00000000-0000-4000-8000-000000000000"
@@ -220,7 +220,7 @@ func TestDeleteClip(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// A file Alloy did not name is not queued.
+	// A file Funkbild did not name is not queued.
 	testutil.NoError(t, os.WriteFile(filepath.Join(f.storage.Clips.Root(), dir, "hand copied?.mp4"), []byte("x"), 0o644))
 	if _, err := f.storage.Thumbnails.Put(thumbKey, strings.NewReader("jpg")); err != nil {
 		t.Fatal(err)

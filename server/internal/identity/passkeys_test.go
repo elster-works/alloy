@@ -7,12 +7,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/elster-works/alloy/server/internal/auth"
-	"github.com/elster-works/alloy/server/internal/config"
-	"github.com/elster-works/alloy/server/internal/identity/identitytest"
-	"github.com/elster-works/alloy/server/internal/logx"
-	"github.com/elster-works/alloy/server/internal/testutil"
-	"github.com/elster-works/alloy/server/internal/webauthn"
+	"github.com/elster-works/funkbild/server/internal/auth"
+	"github.com/elster-works/funkbild/server/internal/config"
+	"github.com/elster-works/funkbild/server/internal/identity/identitytest"
+	"github.com/elster-works/funkbild/server/internal/logx"
+	"github.com/elster-works/funkbild/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/webauthn"
 )
 
 func TestPasskeyStore(t *testing.T) {
@@ -238,7 +238,7 @@ func TestSetupOnce(t *testing.T) {
 	testutil.NoError(t, err)
 	svc := New(Options{
 		Pool: pool, Settings: store, Sessions: testutil.Sessions(pool),
-		PublicServerURL: "https://alloy.example", Production: true,
+		PublicServerURL: "https://funkbild.example", Production: true,
 	})
 	if !svc.SetupRequired() || svc.SetupMode() != SetupModePasskey {
 		t.Fatalf("setup state: required %v, mode %q", svc.SetupRequired(), svc.SetupMode())

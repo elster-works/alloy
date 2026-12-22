@@ -12,7 +12,7 @@ import { clientLogger } from "./client-log"
  *
  * Loaded once before the first render (`main.tsx` awaits `loadPublicConfig`),
  * so every reader can treat it as present. The server inlines it into the
- * page as `globalThis.__ALLOY_PUBLIC_CONFIG__` (api/web-serving.md, section
+ * page as `globalThis.__FUNKBILD_PUBLIC_CONFIG__` (api/web-serving.md, section
  * 4); it is read once and deleted, and fetched from `getPublicAuthConfig`
  * when absent (the Vite dev server serves a plain index.html).
  */
@@ -58,18 +58,18 @@ function applyPublicConfig(value: PublicAuthConfig): void {
 }
 
 interface BootConfigHolder {
-  __ALLOY_PUBLIC_CONFIG__?: PublicAuthConfig
+  __FUNKBILD_PUBLIC_CONFIG__?: PublicAuthConfig
 }
 
 function takeBootConfig(): PublicAuthConfig | null {
   // SAFETY: the server writes this optional global from PublicAuthConfig
   // (web-serving.md, section 4); nothing else sets it.
   const holder = globalThis as BootConfigHolder
-  const value = holder.__ALLOY_PUBLIC_CONFIG__
+  const value = holder.__FUNKBILD_PUBLIC_CONFIG__
   if (!value) return null
   // Consumed once: a later reload must ask the server, not reuse the
   // snapshot the page was served with.
-  delete holder.__ALLOY_PUBLIC_CONFIG__
+  delete holder.__FUNKBILD_PUBLIC_CONFIG__
   return value
 }
 

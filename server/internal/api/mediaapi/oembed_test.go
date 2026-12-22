@@ -4,7 +4,7 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/elster-works/alloy/server/internal/clips"
+	"github.com/elster-works/funkbild/server/internal/clips"
 )
 
 func TestOEmbed(t *testing.T) {
@@ -18,7 +18,7 @@ func TestOEmbed(t *testing.T) {
 		permalink + "/",
 		permalink + "?t=3#x",
 		"/games/anything/clips/" + c.ID,
-		"https://ALLOY.example:443/games/x/clips/" + c.ID,
+		"https://FUNKBILD.example:443/games/x/clips/" + c.ID,
 	} {
 		// Browsing requires sign-in here; oEmbed is public regardless.
 		res := expect(t, f.Client.Get(get(url.Values{"url": {value}, "format": {"json"}, "maxwidth": {"640"}})), 200, "getOEmbed")
@@ -26,7 +26,7 @@ func TestOEmbed(t *testing.T) {
 		res.JSON(t, &doc)
 		want := map[string]string{
 			"type": "link", "version": "1.0", "title": `Ace "clutch" <3`,
-			"provider_name": "ann on alloy", "provider_url": publicURL + "/u/ann",
+			"provider_name": "ann on Funkbild", "provider_url": publicURL + "/u/ann",
 		}
 		for k, v := range want {
 			if doc[k] != v {
@@ -39,7 +39,7 @@ func TestOEmbed(t *testing.T) {
 	for _, value := range []string{
 		"https://evil.example/games/x/clips/" + c.ID,
 		"//evil.example/games/x/clips/" + c.ID,
-		"http://alloy.example/games/x/clips/" + c.ID,
+		"http://funkbild.example/games/x/clips/" + c.ID,
 		publicURL + "/clips/" + c.ID,
 		publicURL + "/games/x/clips/" + c.ID + "/more",
 	} {

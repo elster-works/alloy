@@ -37,7 +37,7 @@ const THEME_JSON_PLACEHOLDER = `{
 }`
 
 /**
- * Adds themes from Alloy theme files, chosen as files or pasted as JSON.
+ * Adds themes from Funkbild theme files, chosen as files or pasted as JSON.
  * Files are added as soon as they're picked; pasted JSON waits for the
  * button.
  */
@@ -129,7 +129,7 @@ function ThemeImportForm(props: { onDone: () => void }) {
       <ResponsiveDialogHeader>
         <ResponsiveDialogTitle>{t("Add a theme")}</ResponsiveDialogTitle>
         <ResponsiveDialogDescription>
-          {t("Import Alloy theme files into your account.")}
+          {t("Import Funkbild theme files into your account.")}
         </ResponsiveDialogDescription>
       </ResponsiveDialogHeader>
       <ResponsiveDialogBody class="flex flex-col gap-4">
@@ -152,7 +152,7 @@ function ThemeImportForm(props: { onDone: () => void }) {
           <div class="min-w-0 flex-1">
             <p class="text-sm font-medium">{t("Theme files")}</p>
             <p class="text-foreground-dim text-xs">
-              {t("Drop Alloy theme .json files here.")}
+              {t("Drop Funkbild theme .json files here.")}
             </p>
           </div>
           <Button

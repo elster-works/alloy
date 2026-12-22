@@ -117,7 +117,7 @@ func TestRunExitAndStartFailures(t *testing.T) {
 		t.Fatalf("message %q, want %q", err.Error(), want)
 	}
 
-	err = Run(context.Background(), Process{Name: "nope", Command: "/nonexistent/alloy-binary", Timeout: time.Second})
+	err = Run(context.Background(), Process{Name: "nope", Command: "/nonexistent/funkbild-binary", Timeout: time.Second})
 	if Kind(err) != FailureStart {
 		t.Fatalf("missing binary: %v (kind %v)", err, Kind(err))
 	}

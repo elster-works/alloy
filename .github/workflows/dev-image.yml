@@ -77,7 +77,7 @@ jobs:
           trap 'rm -f "$key_file"' EXIT
 
           # Push the package closures (skipping dockerImage) directly to R2.
-          nix build --no-link --print-out-paths .#alloy .#alloy-web .#alloy-ml \
+          nix build --no-link --print-out-paths .#funkbild .#funkbild-web .#funkbild-ml \
             | nix copy --stdin \
                 --to "s3://nix-cache/zekurio?endpoint=https://04de66ad96a4d9db030547f44899566f.r2.cloudflarestorage.com&region=auto&compression=zstd&multipart-upload=true&multipart-chunk-size=33554432&secret-key=$key_file"
 
@@ -102,5 +102,5 @@ jobs:
         run: |
           source_tag="$(nix eval --raw .#dockerImage.imageTag)"
           image="ghcr.io/${GITHUB_REPOSITORY,,}:unstable"
-          docker tag "alloy:$source_tag" "$image"
+          docker tag "funkbild:$source_tag" "$image"
           docker push "$image"

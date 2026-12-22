@@ -7,11 +7,11 @@ import (
 	"os"
 	"strings"
 
-	"github.com/elster-works/alloy/server/internal/db"
-	"github.com/elster-works/alloy/server/internal/imageupload"
-	"github.com/elster-works/alloy/server/internal/media"
-	"github.com/elster-works/alloy/server/internal/oidc"
-	"github.com/elster-works/alloy/server/internal/storage"
+	"github.com/elster-works/funkbild/server/internal/db"
+	"github.com/elster-works/funkbild/server/internal/imageupload"
+	"github.com/elster-works/funkbild/server/internal/media"
+	"github.com/elster-works/funkbild/server/internal/oidc"
+	"github.com/elster-works/funkbild/server/internal/storage"
 )
 
 // syncOAuthAvatar copies a provider avatar to an account that has none. It
@@ -45,7 +45,7 @@ func (s *Service) syncOAuthAvatar(ctx context.Context, userID, avatarURL string)
 		return nil
 	}
 
-	file, err := os.CreateTemp(s.deps.TempDir, "alloy-oauth-avatar-*")
+	file, err := os.CreateTemp(s.deps.TempDir, "funkbild-oauth-avatar-*")
 	if err != nil {
 		return fmt.Errorf("create avatar file: %w", err)
 	}

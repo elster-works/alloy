@@ -8,14 +8,14 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 // TestBrowser runs the production web build against the same isolated
 // application, database and media workers as TestEndToEnd.
 func TestBrowser(t *testing.T) {
 	// An explicit browser run should fail if the Go fixtures would skip.
-	if os.Getenv("DATABASE_URL") == "" && os.Getenv("ALLOY_TEST_DATABASE_URL") == "" {
+	if os.Getenv("DATABASE_URL") == "" && os.Getenv("FUNKBILD_TEST_DATABASE_URL") == "" {
 		t.Fatal("browser tests require PostgreSQL (run inside nix develop)")
 	}
 	for _, name := range []string{"ffmpeg", "ffprobe"} {
@@ -33,9 +33,9 @@ func TestBrowser(t *testing.T) {
 	cmd.Dir = web
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	cmd.Env = append(os.Environ(),
-		"ALLOY_E2E_URL="+x.base.BaseURL,
-		"ALLOY_E2E_SESSION="+sessionCookieOf(t, owner.c).Value,
-		"ALLOY_E2E_INPUTS="+inputs(t),
+		"FUNKBILD_E2E_URL="+x.base.BaseURL,
+		"FUNKBILD_E2E_SESSION="+sessionCookieOf(t, owner.c).Value,
+		"FUNKBILD_E2E_INPUTS="+inputs(t),
 	)
 	testutil.NoError(t, cmd.Run())
 }

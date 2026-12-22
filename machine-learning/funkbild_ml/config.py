@@ -1,4 +1,4 @@
-"""Runtime configuration for alloy-ml, matching immich-ml environment naming."""
+"""Runtime configuration for funkbild-ml, matching immich-ml environment naming."""
 
 from __future__ import annotations
 

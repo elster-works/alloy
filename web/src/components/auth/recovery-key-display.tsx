@@ -13,7 +13,7 @@ import { CopyIcon, DownloadIcon } from "@/ui/icons"
 function recoveryKeyFile(key: NewRecoveryKey, username: string): string {
   const origin = window.location.origin
   return [
-    t("Alloy recovery key"),
+    t("Funkbild recovery key"),
     "",
     key.recoveryKey,
     "",
@@ -35,7 +35,7 @@ function saveRecoveryKeyFile(key: NewRecoveryKey, username: string): boolean {
   )
   const host = window.location.host.replace(/[^a-zA-Z0-9.-]+/g, "-")
   const started = startBrowserDownload(url, {
-    filename: `alloy-recovery-key-${host}.txt`,
+    filename: `funkbild-recovery-key-${host}.txt`,
   })
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
   return started

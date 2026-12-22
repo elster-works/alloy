@@ -11,19 +11,19 @@ from dataclasses import dataclass
 from typing import Any, Literal
 from weakref import WeakValueDictionary
 
-from alloy_ml.config import Settings
-from alloy_ml.errors import (
+from funkbild_ml.config import Settings
+from funkbild_ml.errors import (
     InvalidBundleError,
     ModelDownloadingError,
     ModelNotFoundError,
     ModelUnavailableError,
 )
-from alloy_ml.models.game_classifier import GameClassifier, read_bundle_metadata
-from alloy_ml.names import ModelRef, parse_model_name
-from alloy_ml.schemas import ModelConfig
-from alloy_ml.store import Clock, ModelStore
+from funkbild_ml.models.game_classifier import GameClassifier, read_bundle_metadata
+from funkbild_ml.names import ModelRef, parse_model_name
+from funkbild_ml.schemas import ModelConfig
+from funkbild_ml.store import Clock, ModelStore
 
-logger = logging.getLogger("alloy_ml.cache")
+logger = logging.getLogger("funkbild_ml.cache")
 
 
 @dataclass(frozen=True)
@@ -53,7 +53,7 @@ class ModelCache:
         self._locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
         self._executor = ThreadPoolExecutor(
             max_workers=settings.machine_learning_request_threads,
-            thread_name_prefix="alloy-ml-worker",
+            thread_name_prefix="funkbild-ml-worker",
         )
         self._sweeper_task: asyncio.Task[None] | None = None
         self._preload_tasks: set[asyncio.Task[None]] = set()
@@ -70,7 +70,7 @@ class ModelCache:
             return
         self._sweeper_task = asyncio.create_task(
             self._ttl_sweeper_loop(),
-            name="alloy-ml-ttl-sweeper",
+            name="funkbild-ml-ttl-sweeper",
         )
 
     async def stop(self) -> None:
@@ -102,7 +102,7 @@ class ModelCache:
             logger.info("Model '%s' will be loaded when its download is done", ref.name)
             task = asyncio.create_task(
                 self._load_after_download(ref),
-                name=f"alloy-ml-preload-{ref.name}",
+                name=f"funkbild-ml-preload-{ref.name}",
             )
             self._preload_tasks.add(task)
             task.add_done_callback(self._preload_tasks.discard)

@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/elster-works/alloy/server/internal/spectest"
-	"github.com/elster-works/alloy/server/internal/storage"
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/spectest"
+	"github.com/elster-works/funkbild/server/internal/storage"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 func TestDownloadMyClipsArchive(t *testing.T) {
@@ -65,7 +65,7 @@ func TestDownloadMyClipsArchive(t *testing.T) {
 		t.Fatalf("cache headers %q / vary %q", cc, res.Header.Get("Vary"))
 	}
 	date := time.Now().UTC().Format("2006-01-02")
-	wantDisposition := `attachment; filename="alloy-clips-` + date + `.zip"; filename*=UTF-8''alloy-clips-` + date + `.zip`
+	wantDisposition := `attachment; filename="funkbild-clips-` + date + `.zip"; filename*=UTF-8''funkbild-clips-` + date + `.zip`
 	if got := res.Header.Get("Content-Disposition"); got != wantDisposition {
 		t.Fatalf("disposition %q", got)
 	}

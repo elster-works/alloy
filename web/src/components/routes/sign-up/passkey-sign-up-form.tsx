@@ -73,7 +73,7 @@ export function PasskeySignUpForm(props: PasskeySignUpFormProps) {
         </>
       }
     >
-      <PasskeyField form={form} name="username" placeholder="alloy" />
+      <PasskeyField form={form} name="username" placeholder="funkbild" />
     </PasskeyForm>
   )
 }

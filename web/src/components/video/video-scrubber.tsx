@@ -162,14 +162,14 @@ export function VideoScrubber(props: {
           transform: `translateX(${bufferedStartRatio() * 100}%) scaleX(${bufferedRatio()})`,
         }}
       />
-      {/* Layer 3 — played progress. An accent glow lifts it off the buffered
+      {/* Layer 3 — played progress. A glow lifts it off the buffered
           range even when the underlying frame is bright. */}
       <div
         aria-hidden="true"
         class={cn(
-          "absolute left-0 w-full origin-left rounded-full bg-accent",
+          "absolute left-0 w-full origin-left rounded-full bg-signal",
           barLayerClass(),
-          variant() !== "edge" && "shadow-[0_0_8px_var(--accent-glow)]",
+          variant() !== "edge" && "shadow-[0_0_8px_var(--signal-glow)]",
         )}
         style={{ transform: `scaleX(${progressRatio()})` }}
       />
@@ -182,7 +182,7 @@ export function VideoScrubber(props: {
           <div
             class={cn(
               "absolute top-1/2 left-0 size-[10px] -translate-x-1/2 -translate-y-1/2 rounded-full",
-              "bg-accent",
+              "bg-signal",
               variant() === "translucent"
                 ? "opacity-100"
                 : "opacity-0 transition-opacity duration-[var(--duration-fast)] ease-[var(--ease-out)] group-hover/scrub:opacity-100 group-focus-visible/scrub:opacity-100",

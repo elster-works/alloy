@@ -16,7 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/elster-works/alloy/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/httpx"
 )
 
 const validResponse = `{"game-classification":{
@@ -28,7 +28,7 @@ const validResponse = `{"game-classification":{
 
 const testModel = "alloy-game-v1"
 
-// service is a client and the stand-in for alloy-ml it calls.
+// service is a client and the stand-in for funkbild-ml it calls.
 type service struct {
 	client *Client
 	url    string
@@ -42,7 +42,7 @@ func (s service) PrepareModel(ctx context.Context) (*ModelStatus, error) {
 	return s.client.PrepareModel(ctx, s.url, testModel)
 }
 
-// fake starts a stand-in for alloy-ml and returns a client for it. timeout
+// fake starts a stand-in for funkbild-ml and returns a client for it. timeout
 // bounds both kinds of call.
 func fake(t *testing.T, timeout time.Duration, handler http.HandlerFunc) service {
 	t.Helper()

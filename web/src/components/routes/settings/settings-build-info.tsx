@@ -12,7 +12,7 @@ export function SettingsBuildInfo(props: { class?: string }) {
         props.class,
       )}
     >
-      <p>{t("Alloy Web {version}", { version: webVersion })}</p>
+      <p>{t("Funkbild Web {version}", { version: webVersion })}</p>
     </div>
   )
 }

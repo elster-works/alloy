@@ -3,8 +3,8 @@ import { createMemo, createSignal, Match, Switch } from "solid-js"
 
 import { api, isApiError } from "@/api/client"
 import type { PasskeyLinkTarget } from "@/api/schema.gen"
-import { AuthStep } from "@/components/auth/auth-step"
 import { SignInReactivationPrompt } from "@/components/auth/reactivate-account-prompt"
+import { SystemStep } from "@/components/layout/system-page"
 import { PasskeySignUpForm } from "@/components/routes/sign-up/passkey-sign-up-form"
 import { message, t } from "@/i18n"
 import { enrollPasskey } from "@/lib/auth-client"
@@ -41,7 +41,7 @@ export default function EnrollPage() {
   return (
     <Switch>
       <Match when={target() === null}>
-        <AuthStep
+        <SystemStep
           title={t("This link doesn't work anymore")}
           description={t(
             "It has expired or was already used. Ask an admin for a new one.",
@@ -57,27 +57,27 @@ export default function EnrollPage() {
           >
             {t("Sign in")}
           </a>
-        </AuthStep>
+        </SystemStep>
       </Match>
       <Match when={!passkeysSupported()}>
-        <AuthStep
+        <SystemStep
           title={t("This browser does not support passkeys.")}
           description={t("Open the link in a browser that does.")}
         />
       </Match>
       <Match when={target()?.username === null}>
-        <AuthStep
+        <SystemStep
           title={t("Create your account")}
           description={t(
             "You've been invited. Pick a username and create a passkey to sign in with.",
           )}
         >
           <PasskeySignUpForm invite={token()} />
-        </AuthStep>
+        </SystemStep>
       </Match>
       <Match when={target()?.username}>
         {(username) => (
-          <AuthStep
+          <SystemStep
             title={t("Add a passkey")}
             description={t(
               "This link signs you in as {username}. Create a passkey now, and sign in with it from then on.",
@@ -85,7 +85,7 @@ export default function EnrollPage() {
             )}
           >
             <EnrollButton token={token()} />
-          </AuthStep>
+          </SystemStep>
         )}
       </Match>
     </Switch>

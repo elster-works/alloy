@@ -5,8 +5,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/elster-works/alloy/server/internal/auth"
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/auth"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 // sessionRow must produce exactly what pgx's own Scan produces, values and

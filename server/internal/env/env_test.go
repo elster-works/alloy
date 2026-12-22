@@ -24,14 +24,14 @@ func TestMLTimeout(t *testing.T) {
 		" ": 10 * time.Second, " 2500 ": 2500 * time.Millisecond,
 		"1000": time.Second, "60000": time.Minute,
 	} {
-		e, err := parseTest(map[string]string{"ALLOY_ML_TIMEOUT_MS": value})
+		e, err := parseTest(map[string]string{"FUNKBILD_ML_TIMEOUT_MS": value})
 		if err != nil || e.MLTimeout != want {
 			t.Errorf("timeout %q: %v, %v, want %v", value, e, err, want)
 		}
 	}
-	const problem = "ALLOY_ML_TIMEOUT_MS expected an integer from 1000 to 60000"
+	const problem = "FUNKBILD_ML_TIMEOUT_MS expected an integer from 1000 to 60000"
 	for _, value := range []string{"999", "60001", "1.5e3"} {
-		if _, err := parseTest(map[string]string{"ALLOY_ML_TIMEOUT_MS": value}); err == nil || !strings.Contains(err.Error(), problem) {
+		if _, err := parseTest(map[string]string{"FUNKBILD_ML_TIMEOUT_MS": value}); err == nil || !strings.Contains(err.Error(), problem) {
 			t.Errorf("timeout %q: %v, want %q", value, err, problem)
 		}
 	}
@@ -39,7 +39,7 @@ func TestMLTimeout(t *testing.T) {
 
 func TestProductionDefault(t *testing.T) {
 	// Model and URL are admin settings validated separately by internal/config.
-	e, err := parseTest(map[string]string{"ALLOY_ML_URL": "not a url", "ALLOY_ML_MODEL": "not a model!"})
+	e, err := parseTest(map[string]string{"FUNKBILD_ML_URL": "not a url", "FUNKBILD_ML_MODEL": "not a model!"})
 	if err != nil || e.MLTimeout != 10*time.Second || !e.Production || e.PublicServerURL != "https://example.org" || e.SteamGridDBAPIKey != "" {
 		t.Fatalf("production defaults: %v, %v", e, err)
 	}
@@ -48,12 +48,12 @@ func TestProductionDefault(t *testing.T) {
 func TestOriginValidation(t *testing.T) {
 	for _, key := range []string{"PUBLIC_SERVER_URL", "TRUSTED_ORIGINS"} {
 		for _, value := range []string{"https://user@a", "https://a/path", "https://a?", "https://a#", "https://a:", "https://a:65536", "https://a/%2F", "https://:443", "ftp://a"} {
-			if _, err := parseTest(map[string]string{"ALLOY_ENV": "development", key: value}); err == nil {
+			if _, err := parseTest(map[string]string{"FUNKBILD_ENV": "development", key: value}); err == nil {
 				t.Errorf("%s accepted %q", key, value)
 			}
 		}
 	}
-	e, err := parseTest(map[string]string{"ALLOY_ENV": "development", "PUBLIC_SERVER_URL": "http://[::1]:80/", "TRUSTED_ORIGINS": "http://[::1],https://B:8443/"})
+	e, err := parseTest(map[string]string{"FUNKBILD_ENV": "development", "PUBLIC_SERVER_URL": "http://[::1]:80/", "TRUSTED_ORIGINS": "http://[::1],https://B:8443/"})
 	if err != nil || strings.Join(e.TrustedOrigins, ",") != "http://[::1],https://b:8443" {
 		t.Fatalf("origins: %v, %v", e, err)
 	}

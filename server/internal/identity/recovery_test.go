@@ -4,9 +4,9 @@ import (
 	"regexp"
 	"testing"
 
-	"github.com/elster-works/alloy/server/internal/identity/identitytest"
-	"github.com/elster-works/alloy/server/internal/testutil"
-	"github.com/elster-works/alloy/server/internal/webauthn"
+	"github.com/elster-works/funkbild/server/internal/identity/identitytest"
+	"github.com/elster-works/funkbild/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/webauthn"
 )
 
 // A recovery key is stored as the unpadded base64url SHA-256 of
@@ -98,7 +98,7 @@ func TestRecoveryRoundTrip(t *testing.T) {
 	// Two recoveries started on one key: one wins.
 	testutil.SessionCookie(t, f.pool, user.ID)
 	testutil.Exec(t, f.pool, `insert into api_token (user_id, name, token_prefix, token_hash, permissions)
-		values ($1, 'script', 'alloy_pat_abcdef', 'hash', ARRAY['clips:read'])`, user.ID)
+		values ($1, 'script', 'funkbild_pat_abcdef', 'hash', ARRAY['clips:read'])`, user.ID)
 	credentials := []webauthn.Registration{identitytest.Credential(t), identitytest.Credential(t)}
 	var keys [2]*NewRecoveryKey
 	winner := expectOneWinner(t, "bad_request", func(i int) error {

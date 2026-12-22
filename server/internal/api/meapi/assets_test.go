@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/elster-works/alloy/server/internal/media"
-	"github.com/elster-works/alloy/server/internal/media/mediatest"
-	"github.com/elster-works/alloy/server/internal/spectest"
-	"github.com/elster-works/alloy/server/internal/storage"
-	"github.com/elster-works/alloy/server/internal/testutil"
-	"github.com/elster-works/alloy/server/internal/users"
+	"github.com/elster-works/funkbild/server/internal/media"
+	"github.com/elster-works/funkbild/server/internal/media/mediatest"
+	"github.com/elster-works/funkbild/server/internal/spectest"
+	"github.com/elster-works/funkbild/server/internal/storage"
+	"github.com/elster-works/funkbild/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/users"
 )
 
 // storedImage reads the header of a stored asset.
@@ -130,7 +130,7 @@ func hugePNG() []byte {
 
 func TestPutUserAssetErrors(t *testing.T) {
 	testutil.RequireTool(t, "ffmpeg")
-	f := newFixture(t, map[string]string{"ALLOY_UPLOAD_BANNER_MAX_BYTES": "2048"})
+	f := newFixture(t, map[string]string{"FUNKBILD_UPLOAD_BANNER_MAX_BYTES": "2048"})
 	user, client := f.NewUser(testutil.UserOptions{})
 	valid := mediatest.PNG(t, 16, 16)
 	corrupt := append([]byte{}, valid[:len(valid)/2]...)

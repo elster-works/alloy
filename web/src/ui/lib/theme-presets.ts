@@ -27,23 +27,26 @@ export interface ThemeFamily {
   custom: CustomTheme | null
 }
 
-const ALLOY_THEME_ID = "alloy"
+const FUNKBILD_THEME_ID = "funkbild"
 
 export const DEFAULT_THEME_VARIANT_IDS = {
-  light: "alloy-light",
-  dark: "alloy-dark",
+  light: "funkbild-light",
+  dark: "funkbild-dark",
 } as const satisfies Record<ThemeAppearance, string>
 
 const PRESET_VARIANTS = [...LIGHT_THEME_VARIANTS, ...DARK_THEME_VARIANTS]
 
-/** Alloy's own light and dark, which each appearance falls back to. */
+/** Funkbild's own light and dark, which each appearance falls back to. */
 export const DEFAULT_THEME_VARIANTS = {
   light: presetVariant(DEFAULT_THEME_VARIANT_IDS.light),
   dark: presetVariant(DEFAULT_THEME_VARIANT_IDS.dark),
 } as const satisfies Record<ThemeAppearance, ThemeVariant>
 
 export const BUILTIN_THEMES: readonly ThemeFamily[] = [
-  builtinTheme(ALLOY_THEME_ID, "Alloy", ["alloy-light", "alloy-dark"]),
+  builtinTheme(FUNKBILD_THEME_ID, "Funkbild", [
+    "funkbild-light",
+    "funkbild-dark",
+  ]),
   builtinTheme("catppuccin", "Catppuccin", [
     "catppuccin-latte",
     "catppuccin-frappe",
@@ -60,8 +63,8 @@ export const BUILTIN_THEMES: readonly ThemeFamily[] = [
   builtinTheme("gruvbox", "Gruvbox", ["gruvbox-light", "gruvbox-dark"]),
 ]
 
-/** The two default Alloy variants. */
-export function isAlloyThemeVariant(id: string): boolean {
+/** The two default Funkbild variants. */
+export function isFunkbildThemeVariant(id: string): boolean {
   return (
     id === DEFAULT_THEME_VARIANT_IDS.light ||
     id === DEFAULT_THEME_VARIANT_IDS.dark

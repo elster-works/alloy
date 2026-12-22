@@ -2,12 +2,12 @@ import { Show } from "solid-js"
 
 import { t } from "@/i18n"
 import type { UserAvatar } from "@/ui/components/avatar"
+import { HalftonePicture } from "@/ui/components/halftone"
 import { useImageLoaded } from "@/ui/hooks/use-image-loaded"
-import { pastelAvatarColors, pastelBannerGradient } from "@/ui/lib/pastel"
 import { cn } from "@/ui/lib/utils"
 
 /**
- * Display helpers for users: name, avatar tint and image, banner.
+ * Display helpers for users: name, avatar, banner.
  */
 
 type DisplayUser = {
@@ -37,18 +37,9 @@ export function displayName(user: DisplayUser | null | undefined): string {
   return user?.displayName?.trim() || user?.username?.trim() || t("user")
 }
 
-/**
- * Everything needed to render an avatar for a user. `src` may be undefined
- * (show an `AvatarFallback` tinted with `bg`/`fg`). The tint is derived from
- * the user id (or display label as fallback) so each user stays distinct.
- */
+/** What to render as a user's avatar; without a `src`, a person glyph. */
 export function userAvatar(user: DisplayUser | null | undefined): UserAvatar {
-  const tint = pastelAvatarColors(user?.id ?? displayName(user))
-  return {
-    src: userImageSrc(user?.image),
-    bg: tint.bg,
-    fg: tint.fg,
-  }
+  return { src: userImageSrc(user?.image) }
 }
 
 export type UserChipData = {
@@ -69,23 +60,19 @@ interface UserBannerProps {
 }
 
 export function UserBanner(props: UserBannerProps) {
-  // Only a dedicated banner image is rendered — there is no avatar-derived
-  // fallback. Callers that want a different empty state (e.g. the frosted
-  // profile header) check `user.banner` themselves and render their own.
   const bannerSrc = () => userImageSrc(props.user?.banner)
   return (
     <div
       aria-hidden="true"
       class={cn(
-        "absolute inset-0 isolate overflow-hidden rounded-[inherit]",
+        "bg-surface absolute inset-0 isolate overflow-hidden rounded-[inherit]",
         props.class,
       )}
-      style={{
-        background: pastelBannerGradient(
-          props.user?.id ?? displayName(props.user),
-        ),
-      }}
     >
+      <HalftonePicture
+        seed={props.user?.id ?? displayName(props.user)}
+        shape="banner"
+      />
       <Show when={bannerSrc()} keyed>
         {(src) => <UserBannerImage src={src} fit={props.fit ?? "cover"} />}
       </Show>

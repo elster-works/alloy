@@ -8,7 +8,7 @@ set -eu
 data="$DEVSHELL_ROOT/data/postgres"
 # Must match PGHOST in dev-shell.nix.
 run="$DEVSHELL_RUNTIME/postgres"
-db=alloy
+db=funkbild
 user=postgres
 
 # The server accepts connections on the socket.
@@ -34,8 +34,8 @@ start() {
   # exits, so nothing started below may inherit fd 9.
   exec 9>"$run/lock"
   if ! flock -w 30 9; then
-    echo "Timed out waiting for Alloy dev Postgres startup lock" >&2
-    echo "If no other shell is starting, run 'alloy-postgres stop' and try again." >&2
+    echo "Timed out waiting for Funkbild dev Postgres startup lock" >&2
+    echo "If no other shell is starting, run 'funkbild-postgres stop' and try again." >&2
     exit 1
   fi
 
@@ -78,7 +78,7 @@ case "${1:-}" in
   start) start ;;
   stop) stop ;;
   *)
-    echo "usage: alloy-postgres start|stop" >&2
+    echo "usage: funkbild-postgres start|stop" >&2
     exit 2
     ;;
 esac

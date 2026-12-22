@@ -24,7 +24,7 @@ export const SETTINGS_MESSAGES = {
   "Add variant": "Variante hinzufügen",
   "Added {count} theme": "{count} Theme hinzugefügt",
   "Added {count} themes": "{count} Themes hinzugefügt",
-  "Alloy Web {version}": "Alloy Web {version}",
+  "Funkbild Web {version}": "Funkbild Web {version}",
   "Announce my clips": "Meine Clips ankündigen",
   Appearance: "Aussehen",
   Background: "Hintergrund",
@@ -58,8 +58,8 @@ export const SETTINGS_MESSAGES = {
   "Delete theme?": "Theme löschen?",
   "Dim accent": "Gedämpfter Akzent",
   "Dim text": "Blasser Text",
-  "Drop Alloy theme .json files here.":
-    "Ziehe .json-Dateien mit Alloy-Themes hierher.",
+  "Drop Funkbild theme .json files here.":
+    "Ziehe .json-Dateien mit Funkbild-Themes hierher.",
   Duplicate: "Duplizieren",
   "Duplicate variant": "Variante duplizieren",
   "Duplicate {theme}": "{theme} duplizieren",
@@ -68,7 +68,7 @@ export const SETTINGS_MESSAGES = {
   Expand: "Ausklappen",
   "Expected a list of variants.": "Liste von Varianten erwartet.",
   "Expected a theme object.": "Erwartet wurde ein Theme-Objekt.",
-  "Expected an Alloy theme.": "Erwartet wurde ein Alloy-Theme.",
+  "Expected a Funkbild theme.": "Erwartet wurde ein Funkbild-Theme.",
   "Expected {appearance} colors to be an object.":
     "Die Farben für „{appearance}“ müssen ein Objekt sein.",
   Export: "Exportieren",
@@ -77,8 +77,8 @@ export const SETTINGS_MESSAGES = {
   "Fix the invalid settings before saving.":
     "Korrigiere die ungültigen Einstellungen vor dem Speichern.",
   General: "Allgemein",
-  "Import Alloy theme files into your account.":
-    "Importiere Alloy-Theme-Dateien in dein Konto.",
+  "Import Funkbild theme files into your account.":
+    "Importiere Funkbild-Theme-Dateien in dein Konto.",
   Info: "Info",
   Input: "Eingabe",
   Inspect: "Untersuchen",
@@ -92,8 +92,8 @@ export const SETTINGS_MESSAGES = {
   "Pick a color for {label}": "Farbe für {label} wählen",
   "Pick a theme for both modes, or one of its swatches for just light or dark.":
     "Wähle ein Theme für beide Modi oder eines seiner Farbfelder nur für hell oder dunkel.",
-  "Pick two colors; Alloy derives the rest.":
-    "Wähle zwei Farben, Alloy leitet den Rest ab.",
+  "Pick two colors; Funkbild derives the rest.":
+    "Wähle zwei Farben, Funkbild leitet den Rest ab.",
   "Post your public clips to server webhooks.":
     "Sendet deine öffentlichen Clips an Server-Webhooks.",
   Preferences: "Einstellungen",
@@ -142,6 +142,6 @@ export const SETTINGS_MESSAGES = {
   "{label} saturation and brightness": "Sättigung und Helligkeit für {label}",
   "{theme} ({variant})": "{theme} ({variant})",
   "{theme} copy": "{theme} (Kopie)",
-  "{theme} will be deleted from your account. Modes that use it go back to Alloy.":
-    "{theme} wird aus deinem Konto gelöscht. Modi, die es nutzen, wechseln zurück zu Alloy.",
+  "{theme} will be deleted from your account. Modes that use it go back to Funkbild.":
+    "{theme} wird aus deinem Konto gelöscht. Modi, die es nutzen, wechseln zurück zu Funkbild.",
 } satisfies TranslationCatalog

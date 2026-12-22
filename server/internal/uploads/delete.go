@@ -7,8 +7,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/elster-works/alloy/server/internal/db"
-	"github.com/elster-works/alloy/server/internal/storage"
+	"github.com/elster-works/funkbild/server/internal/db"
+	"github.com/elster-works/funkbild/server/internal/storage"
 )
 
 // DeleteClipRowAndAssets is the one clip deletion: the clip delete route,
@@ -113,7 +113,7 @@ func (s *Service) listStoredClipObjects(ctx context.Context, clipID string) []st
 				s.deps.Logger.WarnContext(ctx, "could not list stored clip objects", "clip", clipID, "namespace", string(namespace), "err", err)
 				break
 			}
-			// A file Alloy did not name, such as one copied in by hand, is
+			// A file Funkbild did not name, such as one copied in by hand, is
 			// left alone.
 			if storage.ValidateKey(key) == nil {
 				objects = append(objects, storage.ObjectRef{Namespace: namespace, Key: key})

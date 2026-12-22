@@ -13,7 +13,7 @@ let
   cleaned = lib.fileset.fromSource (import ./source.nix { inherit lib root; });
 in
 python3Packages.buildPythonApplication {
-  pname = "alloy-ml";
+  pname = "funkbild-ml";
   inherit version;
   pyproject = true;
 
@@ -24,7 +24,7 @@ python3Packages.buildPythonApplication {
       lib.fileset.unions [
         (root + "/pyproject.toml")
         (root + "/README.md")
-        (root + "/alloy_ml")
+        (root + "/funkbild_ml")
         (root + "/tests")
       ]
     );
@@ -57,20 +57,20 @@ python3Packages.buildPythonApplication {
   ];
 
   pythonImportsCheck = [
-    "alloy_ml.main"
-    "alloy_ml.__main__"
+    "funkbild_ml.main"
+    "funkbild_ml.__main__"
     "uvicorn_worker"
   ];
 
   postInstall = ''
-    install -Dm644 ${../LICENSE} "$out/share/doc/alloy-ml/LICENSE"
+    install -Dm644 ${../LICENSE} "$out/share/doc/funkbild-ml/LICENSE"
   '';
 
   meta = {
     description = "Open-source and self-hostable alternative to Medal.tv (game classifier)";
-    homepage = "https://github.com/elster-works/alloy";
+    homepage = "https://github.com/elster-works/funkbild";
     license = lib.licenses.mit;
-    mainProgram = "alloy-ml";
+    mainProgram = "funkbild-ml";
     platforms = [ "x86_64-linux" ];
   };
 }

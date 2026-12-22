@@ -3,9 +3,9 @@ package clips
 import (
 	"strconv"
 
-	"github.com/elster-works/alloy/server/internal/games"
-	"github.com/elster-works/alloy/server/internal/httpx"
-	"github.com/elster-works/alloy/server/internal/users"
+	"github.com/elster-works/funkbild/server/internal/games"
+	"github.com/elster-works/funkbild/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/users"
 )
 
 // Clips are encoded by hand rather than through encoding/json's reflection,

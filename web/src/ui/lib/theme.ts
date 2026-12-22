@@ -49,12 +49,12 @@ export interface ThemeState {
   dark: ThemeVariant
 }
 
-const THEME_STYLE_ID = "alloy-theme"
+const THEME_STYLE_ID = "funkbild-theme"
 /**
  * Last generated stylesheet, which the pre-paint script in
  * web/index.html injects so the first frame already has the theme.
  */
-const THEME_CSS_CACHE_KEY = "alloy.theme-css"
+const THEME_CSS_CACHE_KEY = "funkbild.theme-css"
 const DARK_QUERY = "(prefers-color-scheme: dark)"
 
 let preferences: ThemePreferences = DEFAULT_THEME_PREFERENCES
@@ -179,7 +179,7 @@ export function selectThemeFamily(id: string): void {
 
 /**
  * Takes the account's list of custom themes. Choices that point at a theme
- * that's gone are kept and show Alloy until it's back.
+ * that's gone are kept and show Funkbild until it's back.
  */
 export function setCustomThemes(themes: readonly CustomTheme[]): void {
   if (JSON.stringify(themes) === JSON.stringify(customThemes)) return
@@ -190,7 +190,7 @@ export function setCustomThemes(themes: readonly CustomTheme[]): void {
 /**
  * Adds the theme, or replaces the stored one with the same id. An appearance
  * that used a variant the edit removed moves to the theme's first variant
- * for it, or back to Alloy.
+ * for it, or back to Funkbild.
  */
 export function saveCustomTheme(theme: CustomTheme): void {
   const index = customThemes.findIndex((entry) => entry.id === theme.id)
@@ -217,7 +217,7 @@ export function saveCustomTheme(theme: CustomTheme): void {
   else savePreferences(next)
 }
 
-/** Removes a custom theme; appearances that used it fall back to Alloy. */
+/** Removes a custom theme; appearances that used it fall back to Funkbild. */
 export function deleteCustomTheme(id: string): void {
   const family = state.themes.find((candidate) => candidate.id === id)
   customThemes = customThemeStorage.write(

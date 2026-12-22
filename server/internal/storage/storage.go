@@ -1,4 +1,4 @@
-// Package storage is Alloy's object storage: clip sources, renditions,
+// Package storage is Funkbild's object storage: clip sources, renditions,
 // thumbnails and user/game artwork on the local filesystem under three roots
 // (clips, thumbnails, assets).
 //
@@ -20,8 +20,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/elster-works/alloy/server/internal/db"
-	"github.com/elster-works/alloy/server/internal/env"
+	"github.com/elster-works/funkbild/server/internal/db"
+	"github.com/elster-works/funkbild/server/internal/env"
 )
 
 // reservationDelay is long enough for a write and the transaction that

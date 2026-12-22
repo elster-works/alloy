@@ -4,7 +4,7 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/elster-works/alloy/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/httpx"
 )
 
 type viewerKey struct{}

@@ -4,14 +4,14 @@ body:
   - type: markdown
     attributes:
       value: >-
-        Thanks for helping improve Alloy. If this issue could expose user data,
+        Thanks for helping improve Funkbild. If this issue could expose user data,
         bypass authentication, or compromise a server, stop here and
-        [report it privately](https://github.com/elster-works/alloy/security/advisories/new).
+        [report it privately](https://github.com/elster-works/funkbild/security/advisories/new).
   - type: dropdown
     id: area
     attributes:
       label: Area
-      description: Which part of Alloy is affected?
+      description: Which part of Funkbild is affected?
       options:
         - Server / API
         - Web app
@@ -75,7 +75,7 @@ body:
       label: Logs
       description: >-
         Relevant log output from your service manager (e.g.
-        `journalctl -u alloy-server`). Rendered as code, no backticks needed.
+        `journalctl -u funkbild-server`). Rendered as code, no backticks needed.
       render: text
   - type: textarea
     id: additional-context

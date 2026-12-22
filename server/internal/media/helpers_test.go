@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 // testTools returns Tools for the ffmpeg on PATH, skipping when there is

@@ -6,7 +6,7 @@ import { t } from "@/i18n"
 import { PROFILE_PAGE_BANNER_HEIGHT_CLASS } from "@/lib/banner-layout"
 import { formatMonthYear } from "@/lib/date-format"
 import { userAvatar, UserBanner } from "@/lib/user-display"
-import { TintedAvatar } from "@/ui/components/avatar"
+import { PersonAvatar } from "@/ui/components/avatar"
 import { cn } from "@/ui/lib/utils"
 
 type ProfileIdentityProps = {
@@ -54,7 +54,7 @@ export function ProfileIdentity(props: ProfileIdentityProps) {
       <div class="px-[var(--app-content-padding)] pb-3 sm:pb-4">
         <div class="flex items-end gap-3 sm:gap-4">
           {/* Avatar — overlaps the banner above */}
-          <TintedAvatar
+          <PersonAvatar
             avatar={avatar()}
             alt={props.profile.user.username}
             priority

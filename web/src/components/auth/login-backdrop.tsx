@@ -3,6 +3,7 @@ import { createMemo, Errored, For, Loading, Show } from "solid-js"
 
 import { api } from "@/api/client"
 import { clipThumbnailUrl } from "@/lib/clip-urls"
+import { HalftoneBackdrop } from "@/ui/components/halftone"
 import { useMediaQuery } from "@/ui/hooks/use-media-query"
 import { cssVariables } from "@/ui/lib/css-properties"
 
@@ -100,14 +101,15 @@ function MarqueeRow(props: {
  * out in several rows that slowly scroll in alternating directions, the whole
  * grid sloped 15° and blurred behind the login form, then faded into the active
  * theme's surface so the form stays readable. No server-side compositing —
- * thumbnails load directly from the clip thumbnail endpoint.
+ * thumbnails load directly from the clip thumbnail endpoint. While it's off,
+ * the page shows {@link HalftoneBackdrop}.
  */
 export function LoginBackdrop(props: LoginBackdropProps) {
   return (
-    <Show when={props.enabled}>
-      {/* The wall is decoration: it never holds the page, and a failed
-          read leaves the plain background. */}
-      <Errored fallback={null}>
+    <Show when={props.enabled} fallback={<HalftoneBackdrop />}>
+      {/* The wall is decoration: it never holds the page, and a failed read
+          or a server without public clips shows the dots. */}
+      <Errored fallback={<HalftoneBackdrop />}>
         <Loading fallback={null}>
           <BackdropWall
             blurPx={props.blurPx}
@@ -130,7 +132,7 @@ function BackdropWall(props: { blurPx: number; darkenOpacity: number }) {
   const rows = createMemo(() => buildRows(urls(), ROW_COUNT))
 
   return (
-    <Show when={urls().length > 0}>
+    <Show when={urls().length > 0} fallback={<HalftoneBackdrop />}>
       <div class="bg-surface-sunken pointer-events-none absolute inset-0 overflow-hidden">
         <div
           class="login-backdrop-wall absolute top-1/2 left-1/2 flex h-[170%] w-[170%] flex-col justify-center gap-3"

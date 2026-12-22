@@ -1,6 +1,6 @@
 import { useNavigate } from "@solidjs/router"
 import type { JSX } from "@solidjs/web"
-import { createEffect, createSignal, onSettled, Show } from "solid-js"
+import { createEffect, createSignal, Loading, onSettled, Show } from "solid-js"
 
 import { t } from "@/i18n"
 import { gameHref } from "@/lib/app-paths"
@@ -39,7 +39,7 @@ import { useClipRetry } from "./use-clip-retry"
 import { useClipShare } from "./use-clip-share"
 import { useVerticalPaging } from "./use-vertical-paging"
 
-const MOBILE_SWIPE_HINT_SEEN_KEY = "alloy.mobileClipSwipeHintSeen"
+const MOBILE_SWIPE_HINT_SEEN_KEY = "funkbild.mobileClipSwipeHintSeen"
 /** Hides landscape overlays while the player hides its own controls. */
 const FADE_WITH_PLAYER_CHROME = cn(
   "transition-opacity duration-300",
@@ -112,170 +112,175 @@ function MobileClipViewerBody(props: ClipViewerBodyProps & { row: ClipRow }) {
         initialFocus={() => initialFocus ?? null}
         class="h-dvh w-dvw rounded-none border-0 shadow-none"
       >
-        {/* A black page whatever the theme, like other phone video viewers.
+        {/* UI SDK shows a popup only if it's in the document a tick after it's
+            created. Anything still loading in here would hold the popup back
+            past that and leave the viewer hidden, so it waits in here. */}
+        <Loading fallback={<div class="h-full bg-black" />}>
+          {/* A black page whatever the theme, like other phone video viewers.
             The forced `dark` subtree keeps the details, tags and mentions on
             the dark theme's colours, readable against it. */}
-        <div
-          ref={paging.viewerRef}
-          data-slot="mobile-clip-viewer"
-          data-orientation={isLandscape() ? "landscape" : "portrait"}
-          class="group/viewer dark relative h-full touch-none overflow-hidden bg-black"
-        >
-          {/* ---- Page track: neighbours wait above and below the clip ----
+          <div
+            ref={paging.viewerRef}
+            data-slot="mobile-clip-viewer"
+            data-orientation={isLandscape() ? "landscape" : "portrait"}
+            class="group/viewer dark relative h-full touch-none overflow-hidden bg-black"
+          >
+            {/* ---- Page track: neighbours wait above and below the clip ----
               Kept on its own compositor layer: promoting it only once a drag
               starts re-rasters the playing video, which shows as a flicker. */}
-          <div
-            ref={paging.trackRef}
-            class="absolute inset-0 will-change-transform"
-          >
-            <Show when={props.prev}>
-              {(row) => (
-                <NeighbourPage
-                  row={row()}
-                  isLandscape={isLandscape()}
-                  class="-translate-y-full"
-                />
-              )}
-            </Show>
-
-            <ClipPage
-              row={props.row}
-              isLandscape={isLandscape()}
-              media={
-                <div
-                  ref={(element) => (initialFocus = element)}
-                  tabindex={-1}
-                  class="w-full outline-none"
-                >
-                  <ClipPlayer
-                    row={props.row}
-                    aspectRatio={clipPageAspectRatio(props.row)}
-                    retry={retry}
-                    maxDisplayHeight="100cqh"
-                    chromeSize="compact"
-                    class={cn(
-                      // Letterboxing inside the frame is black, as on desktop.
-                      "bg-black shadow-[0_24px_70px_-30px_rgba(0,0,0,0.9)] data-[fullscreen=true]:rounded-none",
-                      // Portrait fills the full width, so the player sits
-                      // flush against the screen edges; rounded corners would
-                      // float off them. Only round when landscape centers it
-                      // with side margins.
-                      isLandscape() ? "rounded-lg" : "rounded-none",
-                    )}
-                  />
-                </div>
-              }
-            />
-
-            <Show when={props.next}>
-              {(row) => (
-                <NeighbourPage
-                  row={row()}
-                  isLandscape={isLandscape()}
-                  class="translate-y-full"
-                />
-              )}
-            </Show>
-          </div>
-
-          {/* ---- Landscape metadata overlay ---- */}
-          <Show when={isLandscape()}>
             <div
-              class={cn(
-                "pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center gap-3 bg-gradient-to-b from-black/70 via-black/35 to-transparent pt-[max(0.75rem,calc(env(safe-area-inset-top)+0.25rem))] pr-[calc(max(0.75rem,calc(env(safe-area-inset-right)+0.25rem))+3rem)] pb-10 pl-[max(0.75rem,calc(env(safe-area-inset-left)+0.25rem))]",
-                FADE_WITH_PLAYER_CHROME,
-              )}
+              ref={paging.trackRef}
+              class="absolute inset-0 will-change-transform"
             >
-              <ClipAuthorLink
+              <Show when={props.prev}>
+                {(row) => (
+                  <NeighbourPage
+                    row={row()}
+                    isLandscape={isLandscape()}
+                    class="-translate-y-full"
+                  />
+                )}
+              </Show>
+
+              <ClipPage
                 row={props.row}
-                class="pointer-events-auto inline-flex shrink-0 items-center gap-2"
-                textClassName="text-base font-semibold text-white"
+                isLandscape={isLandscape()}
+                media={
+                  <div
+                    ref={(element) => (initialFocus = element)}
+                    tabindex={-1}
+                    class="w-full outline-none"
+                  >
+                    <ClipPlayer
+                      row={props.row}
+                      aspectRatio={clipPageAspectRatio(props.row)}
+                      retry={retry}
+                      maxDisplayHeight="100cqh"
+                      chromeSize="compact"
+                      class={cn(
+                        // Letterboxing inside the frame is black, as on desktop.
+                        "bg-black shadow-[0_24px_70px_-30px_rgba(0,0,0,0.9)] data-[fullscreen=true]:rounded-none",
+                        // Portrait fills the full width, so the player sits
+                        // flush against the screen edges; rounded corners would
+                        // float off them. Only round when landscape centers it
+                        // with side margins.
+                        isLandscape() ? "rounded-lg" : "rounded-none",
+                      )}
+                    />
+                  </div>
+                }
               />
-              <div class="flex min-w-0 flex-1 items-center gap-2">
-                <h2 class="line-clamp-1 min-w-0 text-base font-semibold text-white/90">
-                  {props.row.title}
-                </h2>
-                <Show when={props.row.privacy !== "public"}>
-                  <ClipVisibilityBadge
-                    privacy={props.row.privacy}
-                    class="bg-white/10 text-white/75"
+
+              <Show when={props.next}>
+                {(row) => (
+                  <NeighbourPage
+                    row={row()}
+                    isLandscape={isLandscape()}
+                    class="translate-y-full"
                   />
-                </Show>
-              </div>
+                )}
+              </Show>
             </div>
-          </Show>
 
-          {/* ---- Action rail: stays put while pages slide past ---- */}
-          <div
-            class={cn(
-              "absolute z-20 flex flex-col items-center drop-shadow-[0_1px_3px_rgba(0,0,0,0.65)]",
-              isLandscape()
-                ? cn(
-                    "right-[max(0.75rem,calc(env(safe-area-inset-right)+0.25rem))] bottom-[max(3.5rem,calc(env(safe-area-inset-bottom)+1rem))] w-9 gap-4",
-                    FADE_WITH_PLAYER_CHROME,
-                  )
-                : "right-[max(0.75rem,calc(env(safe-area-inset-right)+0.25rem))] bottom-[max(1.25rem,env(safe-area-inset-bottom))] gap-5",
-            )}
-          >
-            <MobileActionsRail
-              clipTitle={props.row.title}
-              canEdit={access.canEdit()}
-              canDelete={access.canDelete()}
-              deleting={deleteFlow.pending()}
-              canDownload={clipBrowserDownloadActionSupported(props.row)}
-              reannounce={
-                access.isAdmin() &&
-                props.row.status === "ready" &&
-                props.row.privacy === "public"
-                  ? {
-                      disabled: props.row.encodeActive || reannouncePending(),
-                      onReannounce: reannounce,
-                    }
-                  : null
-              }
-              shareState={share.feedback().state}
-              shareError={share.feedback().message ?? null}
-              shareDisabled={props.row.privacy === "private"}
-              iconSizeClassName={isLandscape() ? "size-6" : "size-7"}
-              onShare={() => void share.share()}
-              onDownload={() => startClipDownload(props.row.id)}
-              onEdit={() => {
-                // The edit view lives at its own route; navigating there drops the
-                // `clip` search param and closes this viewer.
-                navigate(`/library/clips/${props.row.id}`)
-              }}
-              onDelete={deleteFlow.openDialog}
-            />
-          </div>
+            {/* ---- Landscape metadata overlay ---- */}
+            <Show when={isLandscape()}>
+              <div
+                class={cn(
+                  "pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center gap-3 bg-gradient-to-b from-black/70 via-black/35 to-transparent pt-[max(0.75rem,calc(env(safe-area-inset-top)+0.25rem))] pr-[calc(max(0.75rem,calc(env(safe-area-inset-right)+0.25rem))+3rem)] pb-10 pl-[max(0.75rem,calc(env(safe-area-inset-left)+0.25rem))]",
+                  FADE_WITH_PLAYER_CHROME,
+                )}
+              >
+                <ClipAuthorLink
+                  row={props.row}
+                  class="pointer-events-auto inline-flex shrink-0 items-center gap-2"
+                  textClassName="text-base font-semibold text-white"
+                />
+                <div class="flex min-w-0 flex-1 items-center gap-2">
+                  <h2 class="line-clamp-1 min-w-0 text-base font-semibold text-white/90">
+                    {props.row.title}
+                  </h2>
+                  <Show when={props.row.privacy !== "public"}>
+                    <ClipVisibilityBadge
+                      privacy={props.row.privacy}
+                      class="bg-white/10 text-white/75"
+                    />
+                  </Show>
+                </div>
+              </div>
+            </Show>
 
-          {/* ---- Close button ---- */}
-          <DialogClose
-            class={cn(
-              "inline-flex size-9 items-center justify-center rounded-full",
-              "text-white/85 transition-colors hover:text-white",
-              "focus-visible:ring-2 focus-visible:ring-white/40 focus-visible:ring-offset-0 focus-visible:outline-none",
-              "[&_svg]:pointer-events-none [&_svg]:size-5 [&_svg]:shrink-0",
-              "absolute top-[max(0.75rem,calc(env(safe-area-inset-top)+0.25rem))] right-[max(0.75rem,calc(env(safe-area-inset-right)+0.25rem))] z-30",
-              isLandscape() && FADE_WITH_PLAYER_CHROME,
-            )}
-            aria-label={t("Close")}
-          >
-            <XIcon />
-          </DialogClose>
-
-          <Show when={showSwipeHint() && !isLandscape()}>
+            {/* ---- Action rail: stays put while pages slide past ---- */}
             <div
-              aria-hidden="true"
               class={cn(
-                "border-border bg-surface-raised pointer-events-none absolute inset-x-0 top-[max(1rem,calc(env(safe-area-inset-top)+0.5rem))] z-30 mx-auto w-fit rounded-full border px-3 py-1.5",
-                "text-foreground-muted text-xs font-semibold tracking-wide shadow-md",
-                "animate-in animation-duration-200 fade-in-0 slide-in-from-top-1",
+                "absolute z-20 flex flex-col items-center drop-shadow-[0_1px_3px_rgba(0,0,0,0.65)]",
+                isLandscape()
+                  ? cn(
+                      "right-[max(0.75rem,calc(env(safe-area-inset-right)+0.25rem))] bottom-[max(3.5rem,calc(env(safe-area-inset-bottom)+1rem))] w-9 gap-4",
+                      FADE_WITH_PLAYER_CHROME,
+                    )
+                  : "right-[max(0.75rem,calc(env(safe-area-inset-right)+0.25rem))] bottom-[max(1.25rem,env(safe-area-inset-bottom))] gap-5",
               )}
             >
-              {t("Swipe to navigate")}
+              <MobileActionsRail
+                clipTitle={props.row.title}
+                canEdit={access.canEdit()}
+                canDelete={access.canDelete()}
+                deleting={deleteFlow.pending()}
+                canDownload={clipBrowserDownloadActionSupported(props.row)}
+                reannounce={
+                  access.isAdmin() &&
+                  props.row.status === "ready" &&
+                  props.row.privacy === "public"
+                    ? {
+                        disabled: props.row.encodeActive || reannouncePending(),
+                        onReannounce: reannounce,
+                      }
+                    : null
+                }
+                shareState={share.feedback().state}
+                shareError={share.feedback().message ?? null}
+                shareDisabled={props.row.privacy === "private"}
+                iconSizeClassName={isLandscape() ? "size-6" : "size-7"}
+                onShare={() => void share.share()}
+                onDownload={() => startClipDownload(props.row.id)}
+                onEdit={() => {
+                  // The edit view lives at its own route; navigating there drops the
+                  // `clip` search param and closes this viewer.
+                  navigate(`/library/clips/${props.row.id}`)
+                }}
+                onDelete={deleteFlow.openDialog}
+              />
             </div>
-          </Show>
-        </div>
+
+            {/* ---- Close button ---- */}
+            <DialogClose
+              class={cn(
+                "inline-flex size-9 items-center justify-center rounded-full",
+                "text-white/85 transition-colors hover:text-white",
+                "focus-visible:ring-2 focus-visible:ring-white/40 focus-visible:ring-offset-0 focus-visible:outline-none",
+                "[&_svg]:pointer-events-none [&_svg]:size-5 [&_svg]:shrink-0",
+                "absolute top-[max(0.75rem,calc(env(safe-area-inset-top)+0.25rem))] right-[max(0.75rem,calc(env(safe-area-inset-right)+0.25rem))] z-30",
+                isLandscape() && FADE_WITH_PLAYER_CHROME,
+              )}
+              aria-label={t("Close")}
+            >
+              <XIcon />
+            </DialogClose>
+
+            <Show when={showSwipeHint() && !isLandscape()}>
+              <div
+                aria-hidden="true"
+                class={cn(
+                  "border-border bg-surface-raised pointer-events-none absolute inset-x-0 top-[max(1rem,calc(env(safe-area-inset-top)+0.5rem))] z-30 mx-auto w-fit rounded-full border px-3 py-1.5",
+                  "text-foreground-muted text-xs font-semibold tracking-wide shadow-md",
+                  "animate-in animation-duration-200 fade-in-0 slide-in-from-top-1",
+                )}
+              >
+                {t("Swipe to navigate")}
+              </div>
+            </Show>
+          </div>
+        </Loading>
       </DialogViewportContent>
 
       <DeleteClipDialog flow={deleteFlow} />

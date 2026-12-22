@@ -4,7 +4,7 @@ import type { UserSummary } from "@/api/schema.gen"
 import { t, tp } from "@/i18n"
 import { userProfileHref } from "@/lib/app-paths"
 import { displayName, userChipData } from "@/lib/user-display"
-import { AvatarGroup, TintedAvatar } from "@/ui/components/avatar"
+import { AvatarGroup, PersonAvatar } from "@/ui/components/avatar"
 import {
   Dialog,
   DialogBody,
@@ -17,12 +17,7 @@ import { cn } from "@/ui/lib/utils"
 function UserAvatar(props: { user: UserSummary; size: "sm" | "md" }) {
   const chip = createMemo(() => userChipData(props.user))
   return (
-    <TintedAvatar
-      avatar={chip().avatar}
-      alt={chip().name}
-      size={props.size}
-      fallbackOnly
-    />
+    <PersonAvatar avatar={chip().avatar} alt={chip().name} size={props.size} />
   )
 }
 
@@ -66,7 +61,7 @@ function ClipMentionsRow(props: ClipMentionsRowProps) {
               <a
                 href={userProfileHref(first().username)}
                 class={cn(
-                  "font-medium text-foreground",
+                  "font-medium text-foreground underline-offset-2 hover:underline",
                   "transition-colors duration-[var(--duration-fast)] ease-[var(--ease-out)]",
                   "hover:text-accent focus-visible:text-accent focus-visible:outline-none",
                 )}

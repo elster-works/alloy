@@ -13,10 +13,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
-var testCtx = Context{Origin: "https://alloy.example", RPID: "alloy.example"}
+var testCtx = Context{Origin: "https://funkbild.example", RPID: "funkbild.example"}
 
 const testChallenge = "dGVzdC1jaGFsbGVuZ2UtdGVzdC1jaGFsbGVuZ2UtMDE"
 

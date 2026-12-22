@@ -1,18 +1,18 @@
 import type { JSX } from "@solidjs/web"
-import { For, omit, Show } from "solid-js"
+import { omit, Show } from "solid-js"
 
 import mark from "@/ui/brand/mark.json"
 import wordmark from "@/ui/brand/wordmark.json"
 import { cn } from "@/ui/lib/utils"
 
-interface AlloyLogoProps extends JSX.HTMLAttributes<HTMLSpanElement> {
+interface FunkbildLogoProps extends JSX.HTMLAttributes<HTMLSpanElement> {
   size?: number
   showText?: boolean
   textClassName?: string
   spacing?: number
 }
 
-function AlloyLogo(props: AlloyLogoProps) {
+function FunkbildLogo(props: FunkbildLogoProps) {
   const rest = omit(
     props,
     "size",
@@ -26,14 +26,16 @@ function AlloyLogo(props: AlloyLogoProps) {
   return (
     <Show
       when={props.showText}
-      fallback={<AlloyLogoMark size={size()} class={props.class} {...rest} />}
+      fallback={
+        <FunkbildLogoMark size={size()} class={props.class} {...rest} />
+      }
     >
       <span
         class={cn("inline-flex items-center leading-none", props.class)}
         style={{ gap: `${props.spacing ?? 10}px` }}
         {...rest}
       >
-        <AlloyLogoMark size={size()} />
+        <FunkbildLogoMark size={size()} />
         <span
           class={cn(
             "inline-flex items-center text-foreground",
@@ -44,34 +46,41 @@ function AlloyLogo(props: AlloyLogoProps) {
             height: `${size()}px`,
           }}
         >
-          <AlloyWordmark />
+          <FunkbildWordmark />
         </span>
       </span>
     </Show>
   )
 }
 
-// Glyph only, tinted with the theme accent; public/logo.svg adds a backdrop
-// for icon contexts.
-function AlloyLogoMark(
+/** At this size and below, the regular mark's reflection blurs. */
+const SMALL_MARK_MAX = 24
+
+// Mark only, in the theme's text color with its signal color for the sun;
+// public/logo.svg adds a backdrop for icon contexts.
+function FunkbildLogoMark(
   props: JSX.HTMLAttributes<HTMLSpanElement> & { size?: number },
 ) {
   const rest = omit(props, "size", "class", "style")
-  const size = () => `${props.size ?? 40}px`
+  const size = () => props.size ?? 40
+  const shape = () => (size() <= SMALL_MARK_MAX ? mark.small : mark.regular)
 
   return (
     <span
       role="img"
-      aria-label={"alloy"}
-      class={cn("block shrink-0 text-accent select-none", props.class)}
+      aria-label={"Funkbild"}
+      class={cn("block shrink-0 text-foreground select-none", props.class)}
       style={{
-        width: size(),
-        height: size(),
+        width: `${size()}px`,
+        height: `${size()}px`,
         ...styleObject(props.style),
       }}
       {...rest}
     >
-      <AlloyMarkFigure class="block size-full" />
+      <svg viewBox={mark.viewBox} aria-hidden="true" class="block size-full">
+        <path d={shape().ink} fill="currentColor" />
+        <path d={shape().sun} class="fill-signal" />
+      </svg>
     </span>
   )
 }
@@ -82,37 +91,17 @@ function styleObject(
   return typeof style === "object" ? style : {}
 }
 
-function AlloyMarkFigure(props: { class?: string }) {
-  return (
-    <svg
-      viewBox={mark.viewBox}
-      aria-hidden="true"
-      class={props.class}
-      fill="none"
-      stroke="currentColor"
-      stroke-width={mark.strokeWidth}
-      stroke-linejoin="round"
-      stroke-linecap="round"
-    >
-      <For each={mark.paths}>{(d) => <path d={d} />}</For>
-    </svg>
-  )
-}
-
 /**
- * "alloy" set in Mona Sans at weight 800, width 125%, tracking -0.035em, with
- * the font's kerning, as outlines (synced from elster-works/alloy-brand). The
- * UI font ships without its width axis, so the wordmark can't be live text.
- * Sized in em: its box is the text's advance and the font's ascent plus
- * descent, so it sits on the baseline the text had when centred in the same
- * line box.
+ * The name set in Elster Orbit as outlines (synced from
+ * elster-works/alloy-brand), since the app doesn't ship that font. Sized in em
+ * like the text it stands for. Hidden from screen readers: the mark beside it
+ * already says the name.
  */
-function AlloyWordmark() {
+function FunkbildWordmark() {
   return (
     <svg
       viewBox={wordmark.viewBox}
-      role="img"
-      aria-label={"alloy"}
+      aria-hidden="true"
       class="block"
       style={{
         height: `${wordmark.heightEm}em`,
@@ -125,4 +114,4 @@ function AlloyWordmark() {
   )
 }
 
-export { AlloyLogo }
+export { FunkbildLogo }

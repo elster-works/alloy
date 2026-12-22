@@ -77,7 +77,7 @@ func (c *ClientIPResolver) ClientIP(r *http.Request) string {
 			// so say it only once.
 			c.warned.Do(func() {
 				c.log.Warn("ignoring X-Forwarded-For from " + nearest.String() +
-					", which is not in ALLOY_TRUSTED_PROXIES. If Alloy runs behind a reverse proxy, " +
+					", which is not in FUNKBILD_TRUSTED_PROXIES. If Funkbild runs behind a reverse proxy, " +
 					"add its address there; until then rate limits and session addresses use the proxy's address.")
 			})
 		}

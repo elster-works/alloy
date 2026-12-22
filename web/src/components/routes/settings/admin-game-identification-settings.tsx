@@ -206,7 +206,7 @@ export function GameIdentificationSettingsContent(props: {
               <ToggleRow
                 title={t("Enabled")}
                 description={t(
-                  "Sends clip frames to alloy-ml to suggest the game on upload.",
+                  "Sends clip frames to funkbild-ml to suggest the game on upload.",
                 )}
                 checked={draft().enabled}
                 onCheckedChange={(enabled) => setValue("enabled", enabled)}
@@ -358,7 +358,7 @@ function classifierBadge(
     case "ready":
       return {
         label: status.serviceVersion
-          ? t("alloy-ml {version}", { version: status.serviceVersion })
+          ? t("funkbild-ml {version}", { version: status.serviceVersion })
           : t("Ready"),
         variant: "accent",
         tooltip: readyDetail(status),

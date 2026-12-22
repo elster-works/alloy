@@ -1370,7 +1370,7 @@ export type WebhookMessagePayload = {
 
 /**
  * Secret-free runtime configuration as admins see it. Every editable
- * section resolves built-in default → `ALLOY_*` environment variable →
+ * section resolves built-in default → `FUNKBILD_*` environment variable →
  * value saved by an admin; `defaults` holds the values without saved
  * settings. See `getAdminConfig` for how to detect and reset overrides.
  */
@@ -1408,7 +1408,7 @@ export type AdminConfigDefaults = {
 }
 
 /**
- * Upload-time game suggestions from an `alloy-ml` classifier. They are
+ * Upload-time game suggestions from a `funkbild-ml` classifier. They are
  * on while `enabled` is true and `url` is set.
  */
 export type GameIdentificationConfig = {
@@ -1505,7 +1505,7 @@ export type AppearanceConfig = {
 }
 
 /**
- * Login page backdrop that rotates through public clips.
+ * Login page backdrop that rotates through public clips. While disabled, the web app shows a dot pattern.
  */
 export type LoginSplashConfig = {
   enabled: boolean

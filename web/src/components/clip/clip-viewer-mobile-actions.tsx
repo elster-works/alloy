@@ -9,7 +9,7 @@ import { t } from "@/i18n"
 import { userProfileHref } from "@/lib/app-paths"
 import { clipAuthor } from "@/lib/clip-format"
 import type { ClipRow } from "@/lib/clip-queries"
-import { TintedAvatar } from "@/ui/components/avatar"
+import { PersonAvatar } from "@/ui/components/avatar"
 import {
   Drawer,
   DrawerClose,
@@ -38,7 +38,7 @@ export function ClipAuthorLink(props: {
   const handle = () => props.row.authorUsername
   return (
     <a href={userProfileHref(handle())} class={props.class}>
-      <TintedAvatar
+      <PersonAvatar
         size="md"
         avatar={clipAuthor(props.row).avatar}
         alt={handle()}

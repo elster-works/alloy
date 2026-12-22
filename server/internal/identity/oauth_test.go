@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/elster-works/alloy/server/internal/identity/identitytest"
-	"github.com/elster-works/alloy/server/internal/storage"
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/identity/identitytest"
+	"github.com/elster-works/funkbild/server/internal/storage"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 func profile(sub string, hint *string) OAuthProfile {
@@ -87,7 +87,7 @@ func TestOAuthFindOrCreate(t *testing.T) {
 	// Sign-up off: an unlinked identity is refused.
 	f.settings.Update(func(s *identitytest.Values) { s.OIDC.AllowSignUp = false })
 	_, err = f.svc.OAuthSignIn(f.ctx, request(), "/", profile("sub-other", new("zzz")))
-	if errCode(err) != "bad_request" || !strings.Contains(err.Error(), "No Alloy account is linked") {
+	if errCode(err) != "bad_request" || !strings.Contains(err.Error(), "No Funkbild account is linked") {
 		t.Fatalf("sign-up off: %v", err)
 	}
 

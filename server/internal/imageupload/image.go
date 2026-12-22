@@ -11,8 +11,8 @@ import (
 	"os"
 	"strconv"
 
-	"github.com/elster-works/alloy/server/internal/httpx"
-	"github.com/elster-works/alloy/server/internal/media"
+	"github.com/elster-works/funkbild/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/media"
 )
 
 // File is a spooled upload with its declared media type.
@@ -33,7 +33,7 @@ func (f *File) Remove() {
 // on disk. Count the rest so a large part can still be replaced by a later one.
 // The caller validates size and type in the order required by its endpoint.
 func Spool(dir string, body io.Reader, declared string, maxBytes int64) (*File, error) {
-	file, err := os.CreateTemp(dir, "alloy-upload-*")
+	file, err := os.CreateTemp(dir, "funkbild-upload-*")
 	if err != nil {
 		return nil, fmt.Errorf("create upload file: %w", err)
 	}
@@ -86,7 +86,7 @@ func (f *File) Transform(ctx context.Context, tools *media.Tools, dir string, fr
 		return "", fmt.Errorf("validate image: %w", err)
 	}
 
-	out, err := os.CreateTemp(dir, "alloy-asset-*.webp")
+	out, err := os.CreateTemp(dir, "funkbild-asset-*.webp")
 	if err != nil {
 		return "", fmt.Errorf("create image output: %w", err)
 	}

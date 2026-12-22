@@ -135,7 +135,7 @@ export function PermissionBadges(props: {
     <div class={cn("flex flex-wrap gap-1", props.class)}>
       <Show
         when={!everything()}
-        fallback={<Badge variant="danger">{t("All permissions")}</Badge>}
+        fallback={<Badge variant="accent">{t("All permissions")}</Badge>}
       >
         <For each={props.permissions}>
           {(permission) => {
@@ -144,7 +144,7 @@ export function PermissionBadges(props: {
               !props.effective.includes(permission)
             return (
               <Badge
-                variant={isAdminPermission(permission) ? "danger" : "default"}
+                variant={isAdminPermission(permission) ? "accent" : "default"}
                 class={unusable() ? "line-through opacity-55" : undefined}
                 title={
                   unusable()

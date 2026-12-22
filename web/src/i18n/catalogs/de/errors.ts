@@ -25,8 +25,8 @@ export const ERRORS_MESSAGES = {
   "Missing OAuth state.": "OAuth-Status fehlt.",
   "NetworkError when attempting to fetch resource.":
     "Der Server ist nicht erreichbar. Bitte versuche es erneut.",
-  "No Alloy account is linked to this OAuth account. Sign in with another method and link it from settings.":
-    "Mit diesem OAuth-Konto ist kein Alloy-Konto verknüpft. Melde dich mit einer anderen Methode an und verknüpfe es in den Einstellungen.",
+  "No Funkbild account is linked to this OAuth account. Sign in with another method and link it from settings.":
+    "Mit diesem OAuth-Konto ist kein Funkbild-Konto verknüpft. Melde dich mit einer anderen Methode an und verknüpfe es in den Einstellungen.",
   "OAuth account is already linked to another user.":
     "Das OAuth-Konto ist bereits mit einem anderen Nutzer verknüpft.",
   "OAuth callback URL is not trusted.":

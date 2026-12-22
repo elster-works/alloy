@@ -9,9 +9,9 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/elster-works/alloy/server/internal/config"
-	"github.com/elster-works/alloy/server/internal/identity"
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/config"
+	"github.com/elster-works/funkbild/server/internal/identity"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 // discardWriter is a reusable ResponseWriter. Its ReadFrom stands in for
@@ -60,7 +60,7 @@ func realisticWeb(b *testing.B) *Web {
 		}
 	}
 	w, err := New(Options{
-		Dir: dist, PublicServerURL: "https://alloy.example",
+		Dir: dist, PublicServerURL: "https://funkbild.example",
 		Clips: fakeClips{visibleID: visibleClip},
 		PublicAuthConfig: func() identity.PublicAuthConfig {
 			return identity.PublicAuthConfig{

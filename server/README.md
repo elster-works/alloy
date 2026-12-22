@@ -1,4 +1,4 @@
-# Alloy server
+# Funkbild server
 
 The API server, in Go. It implements `api/openapi.yaml` (conventions in
 `api/README.md`), runs the media pipeline, and serves the built web app.
@@ -31,7 +31,7 @@ Domain packages:
   deletion, views, re-announcements and queue dismissal.
 - `internal/clipops/clipopstest` — stand-ins for clipops collaborators in tests.
 - `internal/config` — admin-editable settings: built-in value, then the
-  `ALLOY_*` default, then the value saved in Postgres.
+  `FUNKBILD_*` default, then the value saved in Postgres.
 - `internal/cursor` — opaque list cursor codec.
 - `internal/games` — game catalogue resolved from SteamGridDB or authored by
   admins, including artwork storage and name lookup.
@@ -42,7 +42,7 @@ Domain packages:
   posters, thumbnails, BlurHashes, capability probes and remote image fetches.
 - `internal/mediaqueue` — clip media queue worker and the claim, heartbeat,
   retry and recovery store behind it.
-- `internal/ml` — client for `alloy-ml`, the game classifier behind upload-time
+- `internal/ml` — client for `funkbild-ml`, the game classifier behind upload-time
   game identification: classifying frames and asking whether a model is ready.
 - `internal/oidc` — OpenID Connect relying party: discovery, code exchange,
   claim validation and the guarded avatar fetch.
@@ -90,7 +90,7 @@ HTTP handler packages (`internal/api/*`):
 
 Composition root:
 
-- `cmd/alloy` — main: load the environment, build the app, run until SIGTERM.
+- `cmd/funkbild` — main: load the environment, build the app, run until SIGTERM.
 - `internal/server` — builds every subsystem, registers the routes, and runs
   the HTTP server and background workers until shutdown.
 - `migrations` — embedded SQL migrations.
@@ -152,18 +152,18 @@ which the server needs anyway, rather than a native imaging library.
 Inside the Nix dev shell, from the repository root:
 
 ```sh
-nix develop -c bash -c 'cd server && go run ./cmd/alloy'
+nix develop -c bash -c 'cd server && go run ./cmd/funkbild'
 ```
 
 The server reads its environment once at startup and fails at boot on an
 invalid value. Set `DATABASE_URL` to a Postgres URL. The binary defaults to
 production and requires a public HTTPS origin in `PUBLIC_SERVER_URL`.
-The dev shell and `pnpm dev:server` set `ALLOY_ENV=development` to load
+The dev shell and `pnpm dev:server` set `FUNKBILD_ENV=development` to load
 unset variables from the nearest `.env`. The shell also provides Postgres
 and storage paths. A SteamGridDB key enables the external catalogue.
 
 Run one server per database and give it three distinct, dedicated local
-storage directories. Before migration or recovery, Alloy takes a Postgres
+storage directories. Before migration or recovery, Funkbild takes a Postgres
 session advisory lock and exclusive filesystem locks on all three directories.
 Use a direct or session-pooled database connection and a filesystem supporting
 `flock`. Budget one database connection beyond the pool. If the lock session
@@ -190,8 +190,8 @@ The binary embeds `migrations/NNNN_descriptive_name.sql` files. Start with
 `0001_baseline.sql` and add the next consecutive number for each change.
 Use ordinary transactional PostgreSQL statements. The server applies all
 pending files in one transaction at startup and records their names and
-SHA-256 hashes in `public.alloy_migration`. A changed, missing or newer
+SHA-256 hashes in `public.funkbild_migration`. A changed, missing or newer
 migration stops startup. Never edit a merged migration.
 
-The baseline starts at Alloy 1.0. Pre-1.0 databases are refused before any
-schema changes. Use a fresh database and empty storage directories.
+Databases from Alloy, as the project was called before the rename, are refused
+before any schema changes. Use a fresh database and empty storage directories.

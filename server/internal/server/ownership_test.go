@@ -8,10 +8,10 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/elster-works/alloy/server/internal/env"
-	"github.com/elster-works/alloy/server/internal/logx"
-	"github.com/elster-works/alloy/server/internal/server"
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/env"
+	"github.com/elster-works/funkbild/server/internal/logx"
+	"github.com/elster-works/funkbild/server/internal/server"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 func TestExclusiveOwnership(t *testing.T) {
@@ -55,7 +55,7 @@ func TestExclusiveOwnership(t *testing.T) {
 		testutil.NoError(t, err)
 		defer conn.Close(ctx)
 		var untouched bool
-		if err := conn.QueryRow(ctx, "select to_regclass('public.alloy_migration') is null").Scan(&untouched); err != nil || !untouched {
+		if err := conn.QueryRow(ctx, "select to_regclass('public.funkbild_migration') is null").Scan(&untouched); err != nil || !untouched {
 			t.Fatalf("migration before ownership: %v", err)
 		}
 		other.Storage = roots

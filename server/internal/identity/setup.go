@@ -13,15 +13,15 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/elster-works/alloy/server/internal/env"
-	"github.com/elster-works/alloy/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/env"
+	"github.com/elster-works/funkbild/server/internal/httpx"
 )
 
 // Setup access cookie: set by verifySetupToken, read by the passkey sign-up
 // that creates the first admin. Every request that can create the first
 // admin lives under /api.
 const (
-	SetupAccessCookie = "alloy_setup_access"
+	SetupAccessCookie = "funkbild_setup_access"
 	setupAccessPath   = "/api"
 	setupAccessMaxAge = time.Hour
 )
@@ -39,9 +39,9 @@ const (
 // setupToken guards passkey setup. Passkey setup has nothing but the token
 // to tell the person who runs the server from whoever reaches it first.
 // Where a client connects from proves nothing, since NAT and container port
-// forwarding make internet visitors look local. Alloy runs as one process,
+// forwarding make internet visitors look local. Funkbild runs as one process,
 // so a generated token lives in memory: a restart before setup finishes logs
-// a new one, unless ALLOY_SETUP_TOKEN pins it.
+// a new one, unless FUNKBILD_SETUP_TOKEN pins it.
 type setupToken struct {
 	value      string
 	configured bool
@@ -58,7 +58,7 @@ func newSetupToken(configured string, production bool, publicServerURL string) s
 	// Only a development server on a loopback origin skips the token, so
 	// local setup stays one step. A deployment that forgets to say it is
 	// production still gets the token through its public URL, and
-	// ALLOY_SETUP_TOKEN turns the token on everywhere.
+	// FUNKBILD_SETUP_TOKEN turns the token on everywhere.
 	t.enforced = true
 	if !t.configured && !production {
 		if u, err := url.Parse(publicServerURL); err == nil && env.IsLoopbackHostname(u.Hostname()) {
@@ -119,7 +119,7 @@ func (s *Service) SetupStatus(setupAccess bool) SetupStatus {
 	return status
 }
 
-// HasSetupAccess reports whether a browser holding this alloy_setup_access
+// HasSetupAccess reports whether a browser holding this funkbild_setup_access
 // cookie value may create the first admin with a passkey.
 func (s *Service) HasSetupAccess(cookie string) bool {
 	if !s.setup.enforced {
@@ -142,7 +142,7 @@ func (s *Service) VerifySetupToken(presented string) (SetupStatus, error) {
 	return s.SetupStatus(true), nil
 }
 
-// SetupAccessCookieFor is the alloy_setup_access cookie a verified token
+// SetupAccessCookieFor is the funkbild_setup_access cookie a verified token
 // sets: the token itself, HttpOnly, for an hour.
 func (s *Service) SetupAccessCookieFor(secure bool) *http.Cookie {
 	return &http.Cookie{
@@ -194,7 +194,7 @@ func (s *Service) AnnounceSetup() {
 	if s.settings.OIDCUsable() {
 		oidc := s.settings.OIDC()
 		if s.setup.configured {
-			s.log.Warn("ALLOY_SETUP_TOKEN is set, but with single sign-on configured the provider " +
+			s.log.Warn("FUNKBILD_SETUP_TOKEN is set, but with single sign-on configured the provider " +
 				"decides who becomes the admin. The token is unused.")
 		}
 		s.log.Info("Setup is not finished. Open " + setupURL + " and sign in with " + oidc.DisplayName +
@@ -203,7 +203,7 @@ func (s *Service) AnnounceSetup() {
 	}
 	if !s.settings.PasskeyEnabled() {
 		s.log.Warn("Setup is not finished, and nothing can create the admin account: passkeys are off " +
-			"and single sign-on is not configured. Set ALLOY_PASSKEY_ENABLED=true or the ALLOY_OIDC_* " +
+			"and single sign-on is not configured. Set FUNKBILD_PASSKEY_ENABLED=true or the FUNKBILD_OIDC_* " +
 			"variables, then restart.")
 		return
 	}
@@ -213,7 +213,7 @@ func (s *Service) AnnounceSetup() {
 	}
 	if s.setup.configured {
 		s.log.Warn("Setup is not finished. Open " + setupURL +
-			" and enter the token in ALLOY_SETUP_TOKEN to create the admin account.")
+			" and enter the token in FUNKBILD_SETUP_TOKEN to create the admin account.")
 		return
 	}
 	s.log.Warn("Setup is not finished. Open " + setupURL +

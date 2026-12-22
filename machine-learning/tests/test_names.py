@@ -7,9 +7,9 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from alloy_ml.errors import InvalidModelNameError
-from alloy_ml.main import create_app
-from alloy_ml.names import parse_model_name
+from funkbild_ml.errors import InvalidModelNameError
+from funkbild_ml.main import create_app
+from funkbild_ml.names import parse_model_name
 from tests.helpers import make_settings, predict
 
 VALID_NAMES = {

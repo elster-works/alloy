@@ -67,7 +67,7 @@ import {
   type CustomThemeVariant,
 } from "@/ui/lib/theme-custom"
 import {
-  isAlloyThemeVariant,
+  isFunkbildThemeVariant,
   type ThemeFamily,
   type ThemeVariant,
 } from "@/ui/lib/theme-presets"
@@ -169,7 +169,7 @@ export function ThemeSettings() {
         }}
         title={t("Delete theme?")}
         description={t(
-          "{theme} will be deleted from your account. Modes that use it go back to Alloy.",
+          "{theme} will be deleted from your account. Modes that use it go back to Funkbild.",
           { theme: deleting()?.name ?? "" },
         )}
         confirmLabel={t("Delete theme")}
@@ -620,9 +620,9 @@ function swatchStripes({ background, accent, text }: ThemeColors): string {
   return `linear-gradient(135deg, ${background} 0% 49.6%, ${accent} 50.4% 74.6%, ${text} 75.4% 100%)`
 }
 
-/** Alloy's variant names are translated; palette and custom names are not. */
+/** Funkbild's variant names are translated; palette and custom names are not. */
 function variantName(variant: ThemeVariant): string {
-  return isAlloyThemeVariant(variant.id) ? t(variant.label) : variant.label
+  return isFunkbildThemeVariant(variant.id) ? t(variant.label) : variant.label
 }
 
 /**
@@ -654,7 +654,7 @@ function copiedVariantName(
   family: ThemeFamily,
   variant: ThemeVariant,
 ): string | null {
-  if (isAlloyThemeVariant(variant.id)) return null
+  if (isFunkbildThemeVariant(variant.id)) return null
   const name = variantShortName(family, variant)
   return name === family.label || /^(light|dark)$/i.test(name)
     ? null
@@ -726,6 +726,6 @@ function exportTheme(custom: CustomTheme) {
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-|-$/g, "") || "theme"
-  startBrowserDownload(url, { filename: `${slug}.alloy-theme.json` })
+  startBrowserDownload(url, { filename: `${slug}.funkbild-theme.json` })
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }

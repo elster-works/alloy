@@ -10,11 +10,11 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/elster-works/alloy/server/internal/auth"
-	"github.com/elster-works/alloy/server/internal/config"
-	"github.com/elster-works/alloy/server/internal/httpx"
-	"github.com/elster-works/alloy/server/internal/identity/identitytest"
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/auth"
+	"github.com/elster-works/funkbild/server/internal/config"
+	"github.com/elster-works/funkbild/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/identity/identitytest"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 type fixture struct {
@@ -36,7 +36,7 @@ func newFixture(t *testing.T) *fixture {
 	settings := identitytest.NewSettings(pool)
 	settings.Update(func(s *identitytest.Values) {
 		s.OIDC.AllowSignUp = true
-		s.OIDC.GroupsClaim = "alloy_groups"
+		s.OIDC.GroupsClaim = "funkbild_groups"
 		s.Appearance.LoginSplash = config.LoginSplash{BlurPx: 24, DarkenOpacity: 0.8}
 	})
 	f := &fixture{t: t, pool: pool, settings: settings, ctx: context.Background()}

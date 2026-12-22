@@ -8,7 +8,7 @@ in
 # A major upgrade needs an explicit builder and dependency-hash review.
 assert
   pinnedVersion != null
-  || throw "Alloy's Nix package expects packageManager = pnpm@11.x.y; review nix/pnpm.nix before changing major versions.";
+  || throw "Funkbild's Nix package expects packageManager = pnpm@11.x.y; review nix/pnpm.nix before changing major versions.";
 pnpm_11.override {
   version = builtins.head pinnedVersion;
   # Update this source hash alongside package.json's packageManager pin.

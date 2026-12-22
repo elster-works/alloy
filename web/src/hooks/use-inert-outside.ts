@@ -27,7 +27,7 @@ export function useInertOutside(
           if (sibling === node || sibling.hasAttribute("inert")) continue
           if (
             sibling.matches("[aria-live]") ||
-            sibling.querySelector(".alloy-toaster")
+            sibling.querySelector(".funkbild-toaster")
           ) {
             continue
           }

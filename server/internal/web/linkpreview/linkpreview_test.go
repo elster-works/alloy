@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-const origin = "https://alloy.example"
+const origin = "https://funkbild.example"
 
 // Expected values come from the web app's stableHash and oklchToHex run in
 // Node (web/src/lib/contracts.ts).
@@ -67,18 +67,18 @@ func TestClipIDFromPath(t *testing.T) {
 
 func TestClipIDFromPermalink(t *testing.T) {
 	for value, want := range map[string]string{
-		origin + "/games/cs2/clips/abc":              "abc",
-		origin + "/games/cs2/clips/abc/?x=1#y":       "abc",
-		"/games/cs2/clips/abc":                       "abc",
-		"https://ALLOY.example/games/a/clips/b":      "b",
-		"https://alloy.example:443/games/a/clips/b":  "b",
-		"https://alloy.example:8443/games/a/clips/b": "",
-		"::not a url":                          "",
-		"https://evil.example/games/a/clips/b": "",
-		"//evil.example/games/a/clips/b":       "",
-		"http://alloy.example/games/a/clips/b": "",
-		origin + "/u/someone":                  "",
-		"%zz":                                  "",
+		origin + "/games/cs2/clips/abc":                 "abc",
+		origin + "/games/cs2/clips/abc/?x=1#y":          "abc",
+		"/games/cs2/clips/abc":                          "abc",
+		"https://FUNKBILD.example/games/a/clips/b":      "b",
+		"https://funkbild.example:443/games/a/clips/b":  "b",
+		"https://funkbild.example:8443/games/a/clips/b": "",
+		"::not a url":                             "",
+		"https://evil.example/games/a/clips/b":    "",
+		"//evil.example/games/a/clips/b":          "",
+		"http://funkbild.example/games/a/clips/b": "",
+		origin + "/u/someone":                     "",
+		"%zz":                                     "",
 	} {
 		if got := ClipIDFromPermalink(value, origin); got != want {
 			t.Errorf("ClipIDFromPermalink(%q) = %q, want %q", value, got, want)
@@ -93,7 +93,7 @@ func TestEncoding(t *testing.T) {
 	if got := OEmbedURL("https://x.example/a b~*", origin); got != origin+"/api/v1/oembed?url=https%3A%2F%2Fx.example%2Fa+b%7E*" {
 		t.Errorf("oEmbed URL = %q", got)
 	}
-	if got := Origin("https://alloy.example:8443/base/path/"); got != "https://alloy.example:8443" {
+	if got := Origin("https://funkbild.example:8443/base/path/"); got != "https://funkbild.example:8443" {
 		t.Errorf("Origin = %q", got)
 	}
 }
@@ -153,12 +153,12 @@ func TestHead(t *testing.T) {
 	poster := origin + "/api/v1/clips/c1/media/thumbnail?v=thumb"
 	video := origin + "/api/v1/clips/c1/media/renditions/720p?v=r"
 	want := strings.Join([]string{
-		`<title>Ace &quot;clutch&quot; &lt;3 &amp; more &gt; '&amp;amp;' | alloy</title>`,
-		`<link rel="alternate" type="application/json+oembed" href="https://alloy.example/api/v1/oembed?url=https%3A%2F%2Falloy.example%2Fgames%2Fcounter-strike-2%2Fclips%2Fc1" />`,
+		`<title>Ace &quot;clutch&quot; &lt;3 &amp; more &gt; '&amp;amp;' | Funkbild</title>`,
+		`<link rel="alternate" type="application/json+oembed" href="https://funkbild.example/api/v1/oembed?url=https%3A%2F%2Ffunkbild.example%2Fgames%2Fcounter-strike-2%2Fclips%2Fc1" />`,
 		`<meta name="theme-color" content="#968ff7" />`,
-		`<meta property="og:site_name" content="zek on alloy" />`,
+		`<meta property="og:site_name" content="zek on Funkbild" />`,
 		`<meta property="og:type" content="video.other" />`,
-		`<meta property="og:url" content="https://alloy.example/games/counter-strike-2/clips/c1" />`,
+		`<meta property="og:url" content="https://funkbild.example/games/counter-strike-2/clips/c1" />`,
 		`<meta property="og:title" content="Ace &quot;clutch&quot; &lt;3 &amp; more &gt; '&amp;amp;'" />`,
 		`<meta property="og:image" content="` + poster + `" />`,
 		`<meta property="og:video" content="` + video + `" />`,
@@ -179,10 +179,10 @@ func TestHead(t *testing.T) {
 	img := &Clip{ID: "c2", Title: "shot", AuthorUsername: "a b", GameText: "Elden Ring", MediaKind: "image",
 		PlaybackVersion: "s", PlaybackContentType: "video/mp4", PlaybackCodecs: "avc1.1"}
 	want = strings.Join([]string{
-		`<title>shot | alloy</title>`,
+		`<title>shot | Funkbild</title>`,
 		`<link rel="alternate" type="application/json+oembed" href="http://h/api/v1/oembed?url=http%3A%2F%2Fh%2Fgames%2Funcategorised%2Fclips%2Fc2" />`,
 		`<meta name="theme-color" content="#aba300" />`,
-		`<meta property="og:site_name" content="a b on alloy" />`,
+		`<meta property="og:site_name" content="a b on Funkbild" />`,
 		`<meta property="og:type" content="website" />`,
 		`<meta property="og:url" content="http://h/games/uncategorised/clips/c2" />`,
 		`<meta property="og:title" content="shot" />`,

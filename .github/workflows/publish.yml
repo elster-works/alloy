@@ -168,7 +168,7 @@ jobs:
       - name: verify web and API types
         run: |
           corepack pnpm verify
-          corepack pnpm --filter @alloy/web gen:api
+          corepack pnpm --filter @funkbild/web gen:api
           git diff --exit-code HEAD -- web/src/api/schema.gen.ts
 
       - name: verify server and migrations
@@ -236,7 +236,7 @@ jobs:
           RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
-          docker tag "alloy:$RELEASE_VERSION" "$image:$RELEASE_VERSION"
+          docker tag "funkbild:$RELEASE_VERSION" "$image:$RELEASE_VERSION"
           docker push "$image:$RELEASE_VERSION"
 
   publish:

@@ -4,12 +4,12 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/elster-works/alloy/server/internal/config"
-	"github.com/elster-works/alloy/server/internal/httpx"
-	"github.com/elster-works/alloy/server/internal/logx"
-	"github.com/elster-works/alloy/server/internal/media"
-	"github.com/elster-works/alloy/server/internal/spectest"
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/config"
+	"github.com/elster-works/funkbild/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/logx"
+	"github.com/elster-works/funkbild/server/internal/media"
+	"github.com/elster-works/funkbild/server/internal/spectest"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 // adminOperations is one request per admin operation, for the auth checks.
@@ -130,7 +130,7 @@ func TestReplaceAdminOidcConfig(t *testing.T) {
 	provider := map[string]any{
 		"enabled":      true,
 		"displayName":  "Example",
-		"clientId":     "alloy",
+		"clientId":     "funkbild",
 		"issuerUrl":    "https://idp.example.com",
 		"clientSecret": "s3cret",
 	}
@@ -139,7 +139,7 @@ func TestReplaceAdminOidcConfig(t *testing.T) {
 
 	f.setLockout(func(config.SignInMethods) error { return nil })
 	cfg := adminConfig(t, f.admin.Do(http.MethodPut, path, spectest.Request(t, op, provider)), op)
-	if !cfg.OIDC.Enabled || cfg.OIDC.ClientID != "alloy" || cfg.OIDC.ClientSecretSource != config.SecretFromSettings {
+	if !cfg.OIDC.Enabled || cfg.OIDC.ClientID != "funkbild" || cfg.OIDC.ClientSecretSource != config.SecretFromSettings {
 		t.Errorf("oidc after save %+v", cfg.OIDC)
 	}
 

@@ -13,11 +13,11 @@ import pytest
 from fastapi.testclient import TestClient
 from huggingface_hub import errors as hf_errors
 
-from alloy_ml import __version__
-from alloy_ml.cache import ModelCache
-from alloy_ml.config import Settings
-from alloy_ml.errors import ModelDownloadingError
-from alloy_ml.main import create_app
+from funkbild_ml import __version__
+from funkbild_ml.cache import ModelCache
+from funkbild_ml.config import Settings
+from funkbild_ml.errors import ModelDownloadingError
+from funkbild_ml.main import create_app
 from tests.helpers import (
     PLAIN_MODEL,
     RED_PNG,
@@ -49,7 +49,7 @@ class FakeClock:
 
 
 def download_threads() -> list[threading.Thread]:
-    return [t for t in threading.enumerate() if t.name == "alloy-ml-download"]
+    return [t for t in threading.enumerate() if t.name == "funkbild-ml-download"]
 
 
 def prepare(client: TestClient, name: str | None = None) -> dict[str, Any]:

@@ -5,8 +5,8 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/elster-works/alloy/server/internal/httpx"
-	"github.com/elster-works/alloy/server/internal/ml"
+	"github.com/elster-works/funkbild/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/ml"
 )
 
 // States of the GameIdentificationStatus schema.

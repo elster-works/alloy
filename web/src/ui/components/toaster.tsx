@@ -30,10 +30,10 @@ type ToasterProps = Omit<
 /**
  * Shows the toasts `toast` from lib/toast queues: bottom-right, up to five,
  * stacked behind the newest until the stack is hovered or focused. Mount it
- * once at the app root. The look lives with the `.alloy-toast*` rules in
+ * once at the app root. The look lives with the `.funkbild-toast*` rules in
  * styles/globals.css.
  */
-function AlloyToaster(props: ToasterProps) {
+function FunkbildToaster(props: ToasterProps) {
   const rest = omit(props, "class", "style")
 
   return (
@@ -42,7 +42,7 @@ function AlloyToaster(props: ToasterProps) {
       side="bottom"
       align="end"
       maxVisible={5}
-      class={cn("toaster group alloy-toaster", props.class)}
+      class={cn("toaster group funkbild-toaster", props.class)}
       style={cssVariables({
         "--width": "380px",
         "font-family": "var(--font-sans)",
@@ -50,9 +50,9 @@ function AlloyToaster(props: ToasterProps) {
       {...rest}
     >
       {(toast) => (
-        <Toast class="alloy-toast">
+        <Toast class="funkbild-toast">
           <Show when={toast.type !== "default"}>
-            <span data-icon="" class="alloy-toast-icon">
+            <span data-icon="" class="funkbild-toast-icon">
               <Switch>
                 <Match when={toast.type === "success"}>
                   <CircleCheckIcon class="size-4" />
@@ -73,13 +73,13 @@ function AlloyToaster(props: ToasterProps) {
             </span>
           </Show>
           <div data-content="">
-            <ToastTitle class="alloy-toast-title" />
-            <ToastDescription class="alloy-toast-description" />
+            <ToastTitle class="funkbild-toast-title" />
+            <ToastDescription class="funkbild-toast-description" />
           </div>
           <Show when={toast.action}>
-            <ToastAction class="alloy-toast-action" />
+            <ToastAction class="funkbild-toast-action" />
           </Show>
-          <ToastClose class="alloy-toast-close" aria-label={t("Close")}>
+          <ToastClose class="funkbild-toast-close" aria-label={t("Close")}>
             <XIcon class="size-3" stroke-width={2.25} />
           </ToastClose>
         </Toast>
@@ -88,4 +88,4 @@ function AlloyToaster(props: ToasterProps) {
   )
 }
 
-export { AlloyToaster as Toaster }
+export { FunkbildToaster as Toaster }

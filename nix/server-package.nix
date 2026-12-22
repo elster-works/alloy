@@ -14,7 +14,7 @@
 }:
 
 buildGoModule (finalAttrs: {
-  pname = "alloy-server";
+  pname = "funkbild-server";
   inherit version vendorHash;
 
   # The tests find api/openapi.yaml by walking up from their package
@@ -27,7 +27,7 @@ buildGoModule (finalAttrs: {
     ];
   };
   modRoot = "server";
-  subPackages = [ "cmd/alloy" ];
+  subPackages = [ "cmd/funkbild" ];
 
   env.CGO_ENABLED = "0";
   # The source has no .git, and the version comes from ldflags instead.
@@ -38,26 +38,26 @@ buildGoModule (finalAttrs: {
   ldflags = [
     "-s"
     "-w"
-    "-X github.com/elster-works/alloy/server/internal/server.Version=${finalAttrs.version}"
+    "-X github.com/elster-works/funkbild/server/internal/server.Version=${finalAttrs.version}"
   ];
 
   nativeBuildInputs = [ makeBinaryWrapper ];
 
-  # Most tests need Postgres; the alloy-server-tests check runs them.
+  # Most tests need Postgres; the funkbild-server-tests check runs them.
   doCheck = false;
 
   # The migrations are embedded in the binary (server/migrations/embed.go),
   # so nothing else has to ship next to it.
-  # ffmpeg and ffprobe are on PATH for the media pipeline; ALLOY_FFMPEG_PATH
-  # and ALLOY_FFPROBE_PATH override them. Production mode is forced so an
+  # ffmpeg and ffprobe are on PATH for the media pipeline; FUNKBILD_FFMPEG_PATH
+  # and FUNKBILD_FFPROBE_PATH override them. Production mode is forced so an
   # inherited environment cannot lower the server's transport checks, which
   # also stops it from reading a .env file.
   postInstall = ''
-    wrapProgram "$out/bin/alloy" \
+    wrapProgram "$out/bin/funkbild" \
       --prefix PATH : "${lib.makeBinPath [ ffmpegPackage ]}" \
-      --set ALLOY_ENV production \
+      --set FUNKBILD_ENV production \
       ${lib.optionalString (webDist != null) ''--set-default WEB_DIST_DIR "${webDist}"''}
-    install -Dm644 ${../LICENSE} "$out/share/doc/alloy-server/LICENSE"
+    install -Dm644 ${../LICENSE} "$out/share/doc/funkbild-server/LICENSE"
   '';
 
   passthru = {
@@ -66,9 +66,9 @@ buildGoModule (finalAttrs: {
 
   meta = {
     description = "Open-source and self-hostable alternative to Medal.tv";
-    homepage = "https://github.com/elster-works/alloy";
+    homepage = "https://github.com/elster-works/funkbild";
     license = lib.licenses.mit;
-    mainProgram = "alloy";
+    mainProgram = "funkbild";
     platforms = [ "x86_64-linux" ];
   };
 })

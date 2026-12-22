@@ -10,11 +10,11 @@ import (
 // beside it is readable by page script so the app can tell "probably signed
 // in" before its first request.
 const (
-	SessionCookie             = "alloy_session"
-	AuthMarkerCookie          = "alloy_is_authenticated"
-	AccountReactivationCookie = "alloy_account_reactivation"
-	OAuthStateCookie          = "alloy_oauth_state_oidc"
-	OAuthPendingLinkCookie    = "alloy_oauth_pending_link"
+	SessionCookie             = "funkbild_session"
+	AuthMarkerCookie          = "funkbild_is_authenticated"
+	AccountReactivationCookie = "funkbild_account_reactivation"
+	OAuthStateCookie          = "funkbild_oauth_state_oidc"
+	OAuthPendingLinkCookie    = "funkbild_oauth_pending_link"
 
 	accountReactivationPath = "/api/v1/auth/reactivate"
 	oauthPendingLinkPath    = "/api/v1/auth/oauth/pending"

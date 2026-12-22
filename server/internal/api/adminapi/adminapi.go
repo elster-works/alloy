@@ -11,14 +11,14 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/elster-works/alloy/server/internal/auth"
-	"github.com/elster-works/alloy/server/internal/clips"
-	"github.com/elster-works/alloy/server/internal/config"
-	"github.com/elster-works/alloy/server/internal/games"
-	"github.com/elster-works/alloy/server/internal/httpx"
-	"github.com/elster-works/alloy/server/internal/identity"
-	"github.com/elster-works/alloy/server/internal/media"
-	"github.com/elster-works/alloy/server/internal/ml"
+	"github.com/elster-works/funkbild/server/internal/auth"
+	"github.com/elster-works/funkbild/server/internal/clips"
+	"github.com/elster-works/funkbild/server/internal/config"
+	"github.com/elster-works/funkbild/server/internal/games"
+	"github.com/elster-works/funkbild/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/identity"
+	"github.com/elster-works/funkbild/server/internal/media"
+	"github.com/elster-works/funkbild/server/internal/ml"
 )
 
 // API holds the handlers.
@@ -30,15 +30,15 @@ type API struct {
 	Media    *media.Tools
 	Logger   *slog.Logger
 
-	// Version is the application version getInstance and /.well-known/alloy
+	// Version is the application version getInstance and /.well-known/funkbild
 	// report (the informational SemVer of the build).
 	Version string
 
-	// PublicServerURL is env.PublicServerURL; /.well-known/alloy builds its
+	// PublicServerURL is env.PublicServerURL; /.well-known/funkbild builds its
 	// absolute endpoints from its origin.
 	PublicServerURL string
 
-	// Classifier calls alloy-ml for getAdminGameIdentificationStatus, at the
+	// Classifier calls funkbild-ml for getAdminGameIdentificationStatus, at the
 	// URL and for the model the config holds at that moment. Required.
 	Classifier *ml.Client
 
@@ -76,7 +76,7 @@ func (a API) Register(r *httpx.Router) {
 	a.Logger = a.Logger.With("scope", "admin")
 
 	backdropsLimit := httpx.NewRateLimiter(time.Minute, 60).Limit(a.Sessions.ClientIP)
-	r.Mount("GET /.well-known/alloy", a.getWellKnown)
+	r.Mount("GET /.well-known/funkbild", a.getWellKnown)
 	r.Handle("getInstance", http.MethodGet, "/instance", a.getInstance)
 	r.Handle("getPublicAuthConfig", http.MethodGet, "/instance/auth", a.getPublicAuthConfig)
 	r.Handle("listLoginBackdrops", http.MethodGet, "/instance/login-backdrops", a.listLoginBackdrops, httpx.Use(backdropsLimit))

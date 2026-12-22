@@ -6,7 +6,7 @@ import {
   MobileDrawerHandle,
 } from "@/components/app/mobile-drawer-surface"
 import type { UserChipData } from "@/lib/user-display"
-import { TintedAvatar } from "@/ui/components/avatar"
+import { PersonAvatar } from "@/ui/components/avatar"
 import {
   Drawer,
   DrawerContent,
@@ -34,7 +34,7 @@ export default function MobileUserDrawer(props: {
       <DrawerContent class={mobileDrawerContentClass}>
         <MobileDrawerHandle />
         <div class="flex items-center gap-3 px-5 pt-3 pb-3">
-          <TintedAvatar
+          <PersonAvatar
             avatar={props.chip.avatar}
             size="lg"
             class="!size-10 shrink-0"

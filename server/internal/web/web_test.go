@@ -19,24 +19,24 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/elster-works/alloy/server/internal/auth"
-	"github.com/elster-works/alloy/server/internal/httpx"
-	"github.com/elster-works/alloy/server/internal/identity"
-	"github.com/elster-works/alloy/server/internal/testutil"
-	"github.com/elster-works/alloy/server/internal/web/linkpreview"
+	"github.com/elster-works/funkbild/server/internal/auth"
+	"github.com/elster-works/funkbild/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/identity"
+	"github.com/elster-works/funkbild/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/web/linkpreview"
 )
 
 const testIndex = `<!doctype html>
 <html>
   <head>
-    <script nonce="__ALLOY_CSP_NONCE__">theme()</script>
-    <!-- alloy:head -->
-    <title>alloy</title>
-    <meta property="og:title" content="alloy" />
-    <!-- /alloy:head -->
+    <script nonce="__FUNKBILD_CSP_NONCE__">theme()</script>
+    <!-- funkbild:head -->
+    <title>Funkbild</title>
+    <meta property="og:title" content="Funkbild" />
+    <!-- /funkbild:head -->
   </head>
-  <body nonce-check="__ALLOY_CSP_NONCE__">
-    <!-- alloy:bootstrap -->
+  <body nonce-check="__FUNKBILD_CSP_NONCE__">
+    <!-- funkbild:bootstrap -->
     <script type="module" src="/assets/app-abc123.js"></script>
   </body>
 </html>
@@ -51,7 +51,7 @@ var distFiles = map[string]struct{ body, contentType string }{
 	"/logo.svg":                {"<svg>logo</svg>", "image/svg+xml"},
 	"/logo.svg.br":             {"BR-SVG", ""},
 	"/robots.txt":              {"User-agent: *", "text/plain; charset=utf-8"},
-	"/alloy-wordmark.svg":      {"<svg>wordmark</svg>", ""},
+	"/unlisted.svg":            {"<svg>unlisted</svg>", ""},
 	"/assets/app-abc123.js":    {strings.Repeat("console.log(1);", 100), "text/javascript; charset=utf-8"},
 	"/assets/app-abc123.js.br": {"BR-JS", ""},
 	"/assets/app-abc123.js.gz": {"GZ-JS!", ""},
@@ -132,7 +132,7 @@ func newFixture(t testing.TB) *fixture {
 		sessions: &fakeSessions{},
 	}
 	w, err := New(Options{
-		Dir: f.dist, Production: true, PublicServerURL: "https://alloy.example/ignored/path",
+		Dir: f.dist, Production: true, PublicServerURL: "https://funkbild.example/ignored/path",
 		Clips: fakeClips{visibleID: visibleClip}, Sessions: f.sessions,
 		PublicAuthConfig: func() identity.PublicAuthConfig { return f.config },
 	})
@@ -390,7 +390,7 @@ func TestStaticFiles(t *testing.T) {
 		t.Errorf("robots.txt Vary %q", got)
 	}
 	assertNotFound(t, "missing apple-touch-icon", f.do(t, "GET", "/apple-touch-icon.png"))
-	for _, path := range []string{"/index.html", "/alloy-wordmark.svg", "/logo.png/", "/robots.txt/x"} {
+	for _, path := range []string{"/index.html", "/unlisted.svg", "/logo.png/", "/robots.txt/x"} {
 		if r := f.do(t, "GET", path); r.status != 200 || !strings.Contains(r.body, "theme()") {
 			t.Errorf("%s: want the app shell, got %d %q", path, r.status, r.body)
 		}
@@ -443,14 +443,14 @@ func TestShell(t *testing.T) {
 				t.Errorf("document nonce %q, header nonce %q", a[1], nonce)
 			}
 		}
-		if strings.Contains(r.body, "__ALLOY_CSP_NONCE__") || strings.Contains(r.body, "alloy:bootstrap") {
+		if strings.Contains(r.body, "__FUNKBILD_CSP_NONCE__") || strings.Contains(r.body, "funkbild:bootstrap") {
 			t.Error("marker left in document")
 		}
 		// The default head stays, markers included.
-		if !strings.Contains(r.body, "<!-- alloy:head -->\n    <title>alloy</title>") {
+		if !strings.Contains(r.body, "<!-- funkbild:head -->\n    <title>Funkbild</title>") {
 			t.Error("default head missing")
 		}
-		_, boot, ok := strings.Cut(r.body, `<script nonce="`+nonce+`">globalThis.__ALLOY_PUBLIC_CONFIG__=`)
+		_, boot, ok := strings.Cut(r.body, `<script nonce="`+nonce+`">globalThis.__FUNKBILD_PUBLIC_CONFIG__=`)
 		raw, _, closed := strings.Cut(boot, "</script>\n    <script type=\"module\"")
 		if !ok || !closed || strings.ContainsAny(raw, "<\u2028\u2029") || !strings.Contains(raw, `> a\u2028b\u2029c $&`) {
 			t.Fatalf("missing or improperly escaped public config: %q", raw)
@@ -482,8 +482,8 @@ func TestShell(t *testing.T) {
 		t.Errorf("POST known API path: got %d %q", r.status, r.body)
 	}
 
-	// /health and /.well-known/alloy without mounted routes get the plain 404.
-	for _, path := range []string{"/health", "/.well-known/alloy"} {
+	// /health and /.well-known/funkbild without mounted routes get the plain 404.
+	for _, path := range []string{"/health", "/.well-known/funkbild"} {
 		req := httptest.NewRequest("GET", path, nil)
 		rec := httptest.NewRecorder()
 		if err := f.web.Serve(rec, req); err != nil || rec.Code != 404 || rec.Body.String() != "404 Not Found" {
@@ -494,7 +494,7 @@ func TestShell(t *testing.T) {
 
 func TestClipHead(t *testing.T) {
 	f := newFixture(t)
-	wantHead := string(linkpreview.AppendHead(nil, visibleClip, "https://alloy.example"))
+	wantHead := string(linkpreview.AppendHead(nil, visibleClip, "https://funkbild.example"))
 	for _, path := range []string{
 		"/games/cs2/clips/" + visibleID,
 		"/games/other-slug/clips/" + visibleID + "/",
@@ -507,14 +507,14 @@ func TestClipHead(t *testing.T) {
 		if !strings.Contains(r.body, "    "+wantHead+"\n  </head>") {
 			t.Errorf("%s: clip head missing:\n%s", path, r.body)
 		}
-		if strings.Contains(r.body, "<title>alloy</title>") || strings.Contains(r.body, "alloy:head") {
+		if strings.Contains(r.body, "<title>Funkbild</title>") || strings.Contains(r.body, "funkbild:head") {
 			t.Errorf("%s: default head region left", path)
 		}
 		// The hostile title is escaped everywhere, and $& stays literal.
-		if strings.Contains(r.body, `<script>alert`) || !strings.Contains(r.body, `<title>&lt;/title&gt;&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; $&amp; $1 | alloy</title>`) {
+		if strings.Contains(r.body, `<script>alert`) || !strings.Contains(r.body, `<title>&lt;/title&gt;&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; $&amp; $1 | Funkbild</title>`) {
 			t.Errorf("%s: title not escaped:\n%s", path, r.body)
 		}
-		if !strings.Contains(r.body, `<meta property="og:url" content="https://alloy.example/games/cs2/clips/`+visibleID+`" />`) {
+		if !strings.Contains(r.body, `<meta property="og:url" content="https://funkbild.example/games/cs2/clips/`+visibleID+`" />`) {
 			t.Errorf("%s: canonical og:url missing", path)
 		}
 		// The nonce is still injected and the clip text is not rewritten.
@@ -530,7 +530,7 @@ func TestClipHead(t *testing.T) {
 		"/games/cs2/clips/" + visibleID + "/edit",
 	} {
 		r := f.do(t, "GET", path)
-		if r.status != 200 || !strings.Contains(r.body, "<!-- alloy:head -->\n    <title>alloy</title>") || strings.Contains(r.body, "og:site_name") {
+		if r.status != 200 || !strings.Contains(r.body, "<!-- funkbild:head -->\n    <title>Funkbild</title>") || strings.Contains(r.body, "og:site_name") {
 			t.Errorf("%s: want default head, got %d\n%s", path, r.status, r.body)
 		}
 	}
@@ -660,7 +660,7 @@ func TestCompileShell(t *testing.T) {
 	cfg := identity.PublicAuthConfig{OIDC: &identity.PublicOIDCConfig{DisplayName: "<"}}
 	data, err := json.Marshal(cfg)
 	testutil.NoError(t, err)
-	bootstrap := `<script nonce="N">globalThis.__ALLOY_PUBLIC_CONFIG__=` + string(data) + `</script>`
+	bootstrap := `<script nonce="N">globalThis.__FUNKBILD_PUBLIC_CONFIG__=` + string(data) + `</script>`
 	render := func(html, head string) string {
 		tpl := compileShell(html)
 		var buf bytes.Buffer
@@ -669,17 +669,17 @@ func TestCompileShell(t *testing.T) {
 	}
 	cases := []struct{ name, html, head, want string }{
 		{"no markers", "<p>x</p>", "H", "<p>x</p>"},
-		{"head without close keeps defaults", "<!-- alloy:head -->d", "H", "<!-- alloy:head -->d"},
-		{"first region, shortest", "a<!-- alloy:head -->1<!-- /alloy:head -->b<!-- alloy:head -->2<!-- /alloy:head -->", "H",
-			"aHb<!-- alloy:head -->2<!-- /alloy:head -->"},
-		{"empty head keeps region", "<!-- alloy:head -->1<!-- /alloy:head -->", "", "<!-- alloy:head -->1<!-- /alloy:head -->"},
-		{"first bootstrap only", "<!-- alloy:bootstrap --><!-- alloy:bootstrap -->", "",
-			bootstrap + "<!-- alloy:bootstrap -->"},
+		{"head without close keeps defaults", "<!-- funkbild:head -->d", "H", "<!-- funkbild:head -->d"},
+		{"first region, shortest", "a<!-- funkbild:head -->1<!-- /funkbild:head -->b<!-- funkbild:head -->2<!-- /funkbild:head -->", "H",
+			"aHb<!-- funkbild:head -->2<!-- /funkbild:head -->"},
+		{"empty head keeps region", "<!-- funkbild:head -->1<!-- /funkbild:head -->", "", "<!-- funkbild:head -->1<!-- /funkbild:head -->"},
+		{"first bootstrap only", "<!-- funkbild:bootstrap --><!-- funkbild:bootstrap -->", "",
+			bootstrap + "<!-- funkbild:bootstrap -->"},
 		{"bootstrap inside replaced head moves to the next one",
-			"<!-- alloy:head --><!-- alloy:bootstrap --><!-- /alloy:head -->|<!-- alloy:bootstrap -->", "H",
+			"<!-- funkbild:head --><!-- funkbild:bootstrap --><!-- /funkbild:head -->|<!-- funkbild:bootstrap -->", "H",
 			"H|" + bootstrap},
-		{"nonce everywhere, not in head", "__ALLOY_CSP_NONCE__<!-- alloy:head -->__ALLOY_CSP_NONCE__<!-- /alloy:head -->__ALLOY_CSP_NONCE____ALLOY_CSP_NONCE__", "__ALLOY_CSP_NONCE__",
-			"N__ALLOY_CSP_NONCE__NN"},
+		{"nonce everywhere, not in head", "__FUNKBILD_CSP_NONCE__<!-- funkbild:head -->__FUNKBILD_CSP_NONCE__<!-- /funkbild:head -->__FUNKBILD_CSP_NONCE____FUNKBILD_CSP_NONCE__", "__FUNKBILD_CSP_NONCE__",
+			"N__FUNKBILD_CSP_NONCE__NN"},
 	}
 	for _, tc := range cases {
 		if got := render(tc.html, tc.head); got != tc.want {

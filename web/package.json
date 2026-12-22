@@ -1,5 +1,5 @@
 {
-  "name": "@alloy/web",
+  "name": "@funkbild/web",
   "private": true,
   "type": "module",
   "scripts": {

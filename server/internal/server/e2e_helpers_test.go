@@ -19,10 +19,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/elster-works/alloy/server/internal/logx"
-	"github.com/elster-works/alloy/server/internal/server"
-	"github.com/elster-works/alloy/server/internal/spectest"
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/logx"
+	"github.com/elster-works/funkbild/server/internal/server"
+	"github.com/elster-works/funkbild/server/internal/spectest"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 // End-to-end fixtures: the whole app on a test database, temp-dir storage
@@ -57,17 +57,17 @@ func startE2E(t *testing.T, databaseURL string, overrides map[string]string) *e2
 	t.Helper()
 	testutil.FFmpegTools(t)
 	return startTestApp(t, databaseURL, map[string]string{
-		"WEB_DIST_DIR":          webDist(t),
-		"ALLOY_SETUP_TOKEN":     e2eSetupToken,
-		"ALLOY_TRANSCODE_TIERS": e2eTiers,
-		"ALLOY_TRUSTED_PROXIES": "127.0.0.1,::1",
-		"PUBLIC_SERVER_URL":     e2ePublicURL,
+		"WEB_DIST_DIR":             webDist(t),
+		"FUNKBILD_SETUP_TOKEN":     e2eSetupToken,
+		"FUNKBILD_TRANSCODE_TIERS": e2eTiers,
+		"FUNKBILD_TRUSTED_PROXIES": "127.0.0.1,::1",
+		"PUBLIC_SERVER_URL":        e2ePublicURL,
 	}, overrides)
 }
 
 func startTestApp(t *testing.T, databaseURL string, overrides ...map[string]string) *e2e {
 	t.Helper()
-	vars := map[string]string{"ALLOY_REQUIRE_AUTH_TO_BROWSE": "false"}
+	vars := map[string]string{"FUNKBILD_REQUIRE_AUTH_TO_BROWSE": "false"}
 	for _, layer := range overrides {
 		maps.Copy(vars, layer)
 	}
@@ -99,10 +99,10 @@ func (x *e2e) browser() *testutil.Client {
 // nothing else.
 const webShell = `<!doctype html>
 <html><head>
-<!-- alloy:head --><title>alloy</title><meta property="og:title" content="alloy" /><!-- /alloy:head -->
-<script nonce="__ALLOY_CSP_NONCE__">/* theme */</script>
+<!-- funkbild:head --><title>Funkbild</title><meta property="og:title" content="Funkbild" /><!-- /funkbild:head -->
+<script nonce="__FUNKBILD_CSP_NONCE__">/* theme */</script>
 </head><body><div id="root"></div>
-<!-- alloy:bootstrap --><script type="module" src="/assets/app.js"></script>
+<!-- funkbild:bootstrap --><script type="module" src="/assets/app.js"></script>
 </body></html>
 `
 
@@ -141,7 +141,7 @@ func inputs(t *testing.T) string {
 	t.Helper()
 	testutil.FFmpegTools(t)
 	inputsOnce.Do(func() {
-		inputsDir, inputsErr = os.MkdirTemp("", "alloy-e2e-inputs-")
+		inputsDir, inputsErr = os.MkdirTemp("", "funkbild-e2e-inputs-")
 		if inputsErr != nil {
 			return
 		}
@@ -298,7 +298,7 @@ func newWebhookReceiver(t *testing.T) *webhookReceiver {
 		body, _ := io.ReadAll(r.Body)
 		w.mu.Lock()
 		w.got = append(w.got, delivery{Header: r.Header.Clone(), Body: body})
-		fail := w.failures > 0 && r.Header.Get("X-Alloy-Event") == w.failEvent
+		fail := w.failures > 0 && r.Header.Get("X-Funkbild-Event") == w.failEvent
 		if fail {
 			w.failures--
 		}
@@ -320,11 +320,11 @@ func (w *webhookReceiver) deliveries() []delivery {
 	return append([]delivery(nil), w.got...)
 }
 
-// byEvent returns the deliveries with X-Alloy-Event event.
+// byEvent returns the deliveries with X-Funkbild-Event event.
 func (w *webhookReceiver) byEvent(event string) []delivery {
 	var out []delivery
 	for _, d := range w.deliveries() {
-		if d.Header.Get("X-Alloy-Event") == event {
+		if d.Header.Get("X-Funkbild-Event") == event {
 			out = append(out, d)
 		}
 	}

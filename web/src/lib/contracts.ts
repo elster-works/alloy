@@ -24,7 +24,7 @@ export function isStringValue(value: unknown): value is string {
   return typeof value === "string"
 }
 
-// --- Colours ---------------------------------------------------------------
+// --- Seeds -----------------------------------------------------------------
 
 export function stableHash(seed: string | number): number {
   const value = String(seed)
@@ -33,10 +33,6 @@ export function stableHash(seed: string | number): number {
     hash = (hash * 31 + value.charCodeAt(i)) >>> 0
   }
   return hash
-}
-
-export function stableHue(seed: string | number): number {
-  return stableHash(seed) % 360
 }
 
 // --- Games -----------------------------------------------------------------

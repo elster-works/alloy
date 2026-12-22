@@ -1,4 +1,4 @@
-# Alloy web app
+# Funkbild web app
 
 The web client: SolidJS 2, `@solidjs/router`, UI SDK (`@ui-sdk/solid`) for
 component behaviour, Tailwind 4, built with Vite. It talks to the server
@@ -10,10 +10,10 @@ by the server as described in `api/web-serving.md`.
 Run from the repository root, inside the Nix dev shell (`nix develop`):
 
 ```sh
-pnpm --filter @alloy/web dev        # http://localhost:5173, proxies /api
-pnpm --filter @alloy/web build      # writes web/dist
-pnpm --filter @alloy/web typecheck
-pnpm --filter @alloy/web gen:api    # after api/openapi.yaml changes
+pnpm --filter @funkbild/web dev        # http://localhost:5173, proxies /api
+pnpm --filter @funkbild/web build      # writes web/dist
+pnpm --filter @funkbild/web typecheck
+pnpm --filter @funkbild/web gen:api    # after api/openapi.yaml changes
 pnpm verify                         # format, lint, typecheck
 pnpm test:e2e                       # production build and Chromium workflows
 ```
@@ -45,7 +45,7 @@ API, including uploads and media processing.
 
 Add workflows in [e2e](e2e). Drive them through visible controls, and check
 the result a user sees. Failure screenshots and traces are in
-`web/test-results/`. Run `pnpm --filter @alloy/web exec playwright show-trace`
+`web/test-results/`. Run `pnpm --filter @funkbild/web exec playwright show-trace`
 with the absolute path to a trace zip to inspect it locally.
 
 ## Dependencies
@@ -342,7 +342,7 @@ Only `one` and `other` plurals exist, which covers English and German.
   runtime/server errors). Entries are sorted by key; `mergeCatalogs` throws
   on a key that two files define.
 - **The check**: `pnpm lint` runs `scripts/check-catalogs.ts`
-  (`pnpm --filter @alloy/web check:catalogs`). It collects the literal keys
+  (`pnpm --filter @funkbild/web check:catalogs`). It collects the literal keys
   passed to `t()`, `tp()`, `translate()` and `message()` in `src` and fails
   if a non-English catalog lacks one. Keys built at runtime, such as server error messages,
   are invisible to it, so check those by hand in each language.

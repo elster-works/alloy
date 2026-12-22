@@ -5,7 +5,7 @@ import (
 	"math"
 	"slices"
 
-	"github.com/elster-works/alloy/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/httpx"
 )
 
 // Transports are the authenticator transports a registration may report and

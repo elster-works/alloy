@@ -3,8 +3,8 @@ import { createMemo, Errored, Loading, Match, Switch } from "solid-js"
 
 import { api } from "@/api/client"
 import type { NewRecoveryKey } from "@/api/schema.gen"
-import { AuthStep } from "@/components/auth/auth-step"
 import { RecoveryKeyDisplay } from "@/components/auth/recovery-key-display"
+import { SystemStep } from "@/components/layout/system-page"
 import { t } from "@/i18n"
 import { errorMessage } from "@/lib/error-message"
 import { searchFlag, useRouteSearch } from "@/lib/route-search"
@@ -73,14 +73,14 @@ export default function RecoveryKeyPage() {
     <Errored fallback={recoveryKeyFailure(proceed)}>
       <Loading
         fallback={
-          <AuthStep
+          <SystemStep
             title={t("Your recovery key")}
             description={t("Making your recovery key…")}
           >
             <div class="flex justify-center py-6">
               <Spinner class="size-5" />
             </div>
-          </AuthStep>
+          </SystemStep>
         }
       >
         <FirstRecoveryKey onContinue={proceed} />
@@ -106,7 +106,7 @@ function RecoveryKeyFailed(props: {
   onContinue: () => void
 }) {
   return (
-    <AuthStep
+    <SystemStep
       title={t("Couldn't make your recovery key")}
       description={t(
         "Try again, or continue without one. You can make one later under Settings → Account → Recovery key.",
@@ -139,7 +139,7 @@ function RecoveryKeyFailed(props: {
           {t("Continue without a recovery key")}
         </Button>
       </div>
-    </AuthStep>
+    </SystemStep>
   )
 }
 
@@ -157,18 +157,18 @@ function FirstRecoveryKey(props: { onContinue: () => void }) {
   return (
     <Switch>
       <Match when={result()?.kind === "exists"}>
-        <AuthStep
+        <SystemStep
           title={t("You already have a recovery key")}
           description={t(
             "To make a new one, go to Settings → Account → Recovery key.",
           )}
         >
           <ContinueButton onClick={props.onContinue} label={t("Continue")} />
-        </AuthStep>
+        </SystemStep>
       </Match>
       <Match when={created()}>
         {(key) => (
-          <AuthStep
+          <SystemStep
             title={t("Save your recovery key")}
             description={t(
               "Keep it somewhere safe, like a password manager or a printout.",
@@ -184,7 +184,7 @@ function FirstRecoveryKey(props: { onContinue: () => void }) {
                 label={t("I've saved it")}
               />
             </div>
-          </AuthStep>
+          </SystemStep>
         )}
       </Match>
     </Switch>
