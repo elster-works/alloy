@@ -11,7 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/elster-works/alloy/server/internal/env"
+	"github.com/elster-works/funkbild/server/internal/env"
 )
 
 // Startup recovery assumes exclusive access to both the work queues and
@@ -37,13 +37,13 @@ func acquire(ctx context.Context, e *env.Env) (*ownership, error) {
 	}
 	o := &ownership{conn: conn}
 	var ok bool
-	if err := conn.QueryRow(ctx, `select pg_try_advisory_lock(hashtext('alloy_server'))`).Scan(&ok); err != nil {
+	if err := conn.QueryRow(ctx, `select pg_try_advisory_lock(hashtext('funkbild_server'))`).Scan(&ok); err != nil {
 		o.close()
 		return nil, fmt.Errorf("lock database: %w", err)
 	}
 	if !ok {
 		o.close()
-		return nil, fmt.Errorf("another Alloy server owns the database")
+		return nil, fmt.Errorf("another Funkbild server owns the database")
 	}
 	for _, path := range []string{e.Storage.ClipsPath, e.Storage.ThumbnailsPath, e.Storage.AssetsPath} {
 		if err := o.lockRoot(path); err != nil {
@@ -65,7 +65,7 @@ func (o *ownership) lockRoot(path string) error {
 	o.roots = append(o.roots, f)
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		if err == syscall.EWOULDBLOCK {
-			return fmt.Errorf("already in use by Alloy")
+			return fmt.Errorf("already in use by Funkbild")
 		}
 		return err
 	}

@@ -10,9 +10,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/elster-works/alloy/server/internal/db"
-	"github.com/elster-works/alloy/server/internal/media"
-	"github.com/elster-works/alloy/server/internal/storage"
+	"github.com/elster-works/funkbild/server/internal/db"
+	"github.com/elster-works/funkbild/server/internal/media"
+	"github.com/elster-works/funkbild/server/internal/storage"
 )
 
 // StorageUsage is the StorageUsage schema.
@@ -140,7 +140,7 @@ func replaceUnsafeRuns(s string) string {
 
 // ArchiveFilename is the download name for the archive on a UTC date.
 func ArchiveFilename(date string) string {
-	return "alloy-clips-" + date + ".zip"
+	return "funkbild-clips-" + date + ".zip"
 }
 
 // contextReader stops a copy once ctx ends, between reads.

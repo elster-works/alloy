@@ -9,7 +9,7 @@ export const ADMIN_MESSAGES = {
   Admin: "Admin",
   Administration: "Administration",
   Advanced: "Erweitert",
-  "alloy-ml {version}": "alloy-ml {version}",
+  "funkbild-ml {version}": "funkbild-ml {version}",
   "Also read claims from the user info endpoint.":
     "Liest Claims auch vom User-Info-Endpunkt.",
   "Changes apply to {count} member right away.":
@@ -252,8 +252,8 @@ export const ADMIN_MESSAGES = {
   "Never used": "Nie verwendet",
   "New webhook": "Neuer Webhook",
   "No active jobs": "Keine aktiven Aufgaben",
-  "No sign-in method is available. Turn on passkeys, or configure single sign-on with the ALLOY_OIDC_* variables, then reload this page.":
-    "Keine Anmeldemethode verfügbar. Schalte Passkeys ein oder richte Single Sign-on mit den ALLOY_OIDC_*-Variablen ein und lade die Seite dann neu.",
+  "No sign-in method is available. Turn on passkeys, or configure single sign-on with the FUNKBILD_OIDC_* variables, then reload this page.":
+    "Keine Anmeldemethode verfügbar. Schalte Passkeys ein oder richte Single Sign-on mit den FUNKBILD_OIDC_*-Variablen ein und lade die Seite dann neu.",
   "No users yet": "Noch keine Nutzer",
   "No webhooks yet": "Noch keine Webhooks",
   "No {label} artwork on SteamGridDB.":
@@ -310,12 +310,13 @@ export const ADMIN_MESSAGES = {
     "Bildgrößen, Kontingente und Gültigkeit von Upload-Links.",
   "Search games": "Spiele suchen",
   "Send test": "Test senden",
-  "Sends clip frames to alloy-ml to suggest the game on upload.":
-    "Schickt Clip-Frames an alloy-ml, um beim Upload das Spiel vorzuschlagen.",
+  "Sends clip frames to funkbild-ml to suggest the game on upload.":
+    "Schickt Clip-Frames an funkbild-ml, um beim Upload das Spiel vorzuschlagen.",
   "Separate scopes with spaces.": "Trenne Scopes mit Leerzeichen.",
-  "Set by ALLOY_OIDC_CLIENT_SECRET": "Durch ALLOY_OIDC_CLIENT_SECRET gesetzt",
-  "Set by ALLOY_OIDC_ISSUER_URL. Unset it to use manual endpoints instead.":
-    "Durch ALLOY_OIDC_ISSUER_URL gesetzt. Variable entfernen, um manuelle Endpunkte zu nutzen.",
+  "Set by FUNKBILD_OIDC_CLIENT_SECRET":
+    "Durch FUNKBILD_OIDC_CLIENT_SECRET gesetzt",
+  "Set by FUNKBILD_OIDC_ISSUER_URL. Unset it to use manual endpoints instead.":
+    "Durch FUNKBILD_OIDC_ISSUER_URL gesetzt. Variable entfernen, um manuelle Endpunkte zu nutzen.",
   "Set linked users' permission groups from the groups claim on every sign-in. A claim that names no group leaves them in the default groups.":
     "Setzt die Berechtigungsgruppen verknüpfter Nutzer bei jeder Anmeldung aus dem Gruppen-Claim. Nennt der Claim keine Gruppe, bleiben sie in den Standardgruppen.",
   "Sets admin or user role on sign-in.":
@@ -364,8 +365,8 @@ export const ADMIN_MESSAGES = {
     "Klassifikator und Modell für die Spielerkennung.",
   "The Admin group always keeps this permission.":
     "Die Admin-Gruppe behält diese Berechtigung immer.",
-  "The first account becomes the admin. Enter the setup token from the server log, or the value of ALLOY_SETUP_TOKEN if you set one.":
-    "Das erste Konto wird Admin. Gib den Setup-Token aus dem Server-Log ein oder den Wert von ALLOY_SETUP_TOKEN, falls du einen gesetzt hast.",
+  "The first account becomes the admin. Enter the setup token from the server log, or the value of FUNKBILD_SETUP_TOKEN if you set one.":
+    "Das erste Konto wird Admin. Gib den Setup-Token aus dem Server-Log ein oder den Wert von FUNKBILD_SETUP_TOKEN, falls du einen gesetzt hast.",
   "The game and its artwork will be removed. This can't be undone.":
     "Das Spiel und seine Bilder werden gelöscht. Das kann nicht rückgängig gemacht werden.",
   "The selected {backend} encoder isn't available for {codec} on this server.":
@@ -432,8 +433,8 @@ export const ADMIN_MESSAGES = {
   "Verify that you run this server":
     "Bestätige, dass du diesen Server betreibst",
   "Video codec": "Videocodec",
-  "Choose how Alloy encodes video and audio for playback.":
-    "Wie Alloy Video und Audio für die Wiedergabe kodiert.",
+  "Choose how Funkbild encodes video and audio for playback.":
+    "Wie Funkbild Video und Audio für die Wiedergabe kodiert.",
   "View on Hugging Face": "Auf Hugging Face ansehen",
   Webhooks: "Webhooks",
   "You can view these settings, but changing single sign-on also needs the Manage users permission.":

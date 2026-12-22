@@ -56,7 +56,7 @@ export async function saveAccountTheme(
   }
 }
 
-/** Deletes the theme; modes that used it go back to Alloy. */
+/** Deletes the theme; modes that used it go back to Funkbild. */
 export async function deleteAccountTheme(id: string): Promise<void> {
   const owner = currentUser()?.id
   revision += 1

@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/elster-works/alloy/server/internal/auth"
-	"github.com/elster-works/alloy/server/internal/identity"
-	"github.com/elster-works/alloy/server/internal/spectest"
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/auth"
+	"github.com/elster-works/funkbild/server/internal/identity"
+	"github.com/elster-works/funkbild/server/internal/spectest"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 func TestGetMe(t *testing.T) {
@@ -125,11 +125,11 @@ func TestUpdateMe(t *testing.T) {
 
 func TestUpdateMeUsernameManaged(t *testing.T) {
 	f := newFixture(t, map[string]string{
-		"ALLOY_OIDC_ENABLED":          "true",
-		"ALLOY_OIDC_CLIENT_ID":        "alloy",
-		"ALLOY_OIDC_CLIENT_SECRET":    "secret",
-		"ALLOY_OIDC_ISSUER_URL":       "https://idp.example.com",
-		"ALLOY_OIDC_MANAGE_USERNAMES": "true",
+		"FUNKBILD_OIDC_ENABLED":          "true",
+		"FUNKBILD_OIDC_CLIENT_ID":        "funkbild",
+		"FUNKBILD_OIDC_CLIENT_SECRET":    "secret",
+		"FUNKBILD_OIDC_ISSUER_URL":       "https://idp.example.com",
+		"FUNKBILD_OIDC_MANAGE_USERNAMES": "true",
 	})
 	if !f.config.OIDCUsable() {
 		t.Fatal("OIDC not usable in this fixture")
@@ -164,11 +164,11 @@ func TestThemePreferences(t *testing.T) {
 	user, client := f.NewUser(testutil.UserOptions{})
 
 	res := spectest.Check(t, client.Do("PUT", "/api/v1/me/theme", spectest.Request(t, "updateMyThemePreferences",
-		map[string]any{"mode": "dark", "light": "alloy", "dark": "custom-1a2b3c4d:dark"})).Expect(t, 200), "updateMyThemePreferences")
+		map[string]any{"mode": "dark", "light": "funkbild", "dark": "custom-1a2b3c4d:dark"})).Expect(t, 200), "updateMyThemePreferences")
 	got := testutil.ReadJSON[identity.AuthUser](t, res)
 	var prefs map[string]string
 	if err := json.Unmarshal(got.ThemePreferences, &prefs); err != nil || len(prefs) != 3 ||
-		prefs["mode"] != "dark" || prefs["light"] != "alloy" || prefs["dark"] != "custom-1a2b3c4d:dark" {
+		prefs["mode"] != "dark" || prefs["light"] != "funkbild" || prefs["dark"] != "custom-1a2b3c4d:dark" {
 		t.Fatalf("theme preferences: %s", got.ThemePreferences)
 	}
 	// The theme does not move the avatar/banner revision.
@@ -360,7 +360,7 @@ func TestDisableMe(t *testing.T) {
 
 	res := spectest.Check(t, client.Do("POST", "/api/v1/me/disable", nil).Expect(t, 200), "disableMe")
 	cleared := clearedCookies(res)
-	for _, name := range []string{"alloy_session", "alloy_is_authenticated", "alloy_account_reactivation"} {
+	for _, name := range []string{"funkbild_session", "funkbild_is_authenticated", "funkbild_account_reactivation"} {
 		if !cleared[name] {
 			t.Fatalf("cookie %s not cleared: %v", name, res.Header.Values("Set-Cookie"))
 		}

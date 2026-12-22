@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/elster-works/alloy/server/internal/testutil"
-	"github.com/elster-works/alloy/server/internal/web/linkpreview"
+	"github.com/elster-works/funkbild/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/web/linkpreview"
 )
 
 // The link preview of a loaded clip must carry the same versions the Clip
@@ -53,7 +53,7 @@ func TestPreviewClip(t *testing.T) {
 		`<meta property="og:url" content="https://x.example/games/valorant/clips/` + id + `" />`,
 		`<meta property="og:image" content="` + media + id + "/media/thumbnail?v=" + *loaded.ThumbVersion + `" />`,
 		`<meta property="og:video" content="` + media + id + "/media/renditions/" + og.Name + "?v=" + og.Version + `" />`,
-		`<meta property="og:site_name" content="ann on alloy" />`,
+		`<meta property="og:site_name" content="ann on Funkbild" />`,
 	} {
 		if !strings.Contains(head, want) {
 			t.Errorf("head lacks %s\n%s", want, head)

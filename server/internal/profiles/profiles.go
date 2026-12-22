@@ -14,13 +14,13 @@ import (
 	"fmt"
 	"log/slog"
 
-	"github.com/elster-works/alloy/server/internal/auth"
-	"github.com/elster-works/alloy/server/internal/clips"
-	"github.com/elster-works/alloy/server/internal/cursor"
-	"github.com/elster-works/alloy/server/internal/db"
-	"github.com/elster-works/alloy/server/internal/games"
-	"github.com/elster-works/alloy/server/internal/httpx"
-	"github.com/elster-works/alloy/server/internal/users"
+	"github.com/elster-works/funkbild/server/internal/auth"
+	"github.com/elster-works/funkbild/server/internal/clips"
+	"github.com/elster-works/funkbild/server/internal/cursor"
+	"github.com/elster-works/funkbild/server/internal/db"
+	"github.com/elster-works/funkbild/server/internal/games"
+	"github.com/elster-works/funkbild/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/users"
 )
 
 // Service answers the profile and discovery reads. It is safe for

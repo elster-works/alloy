@@ -13,7 +13,7 @@
 }:
 
 fetchPnpmDeps {
-  pname = "alloy";
+  pname = "funkbild";
   inherit version hash;
   src = source;
   pnpm = import ./pnpm.nix { inherit pnpm_11; };

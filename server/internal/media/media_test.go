@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/elster-works/alloy/server/internal/blurhash"
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/blurhash"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 // testVideo writes a 3s 640x360 30fps H.264 + AAC MP4. ffmpeg's default MP4

@@ -39,7 +39,7 @@ import { useClipRetry } from "./use-clip-retry"
 import { useClipShare } from "./use-clip-share"
 import { useVerticalPaging } from "./use-vertical-paging"
 
-const MOBILE_SWIPE_HINT_SEEN_KEY = "alloy.mobileClipSwipeHintSeen"
+const MOBILE_SWIPE_HINT_SEEN_KEY = "funkbild.mobileClipSwipeHintSeen"
 /** Hides landscape overlays while the player hides its own controls. */
 const FADE_WITH_PLAYER_CHROME = cn(
   "transition-opacity duration-300",

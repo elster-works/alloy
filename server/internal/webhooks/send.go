@@ -243,7 +243,7 @@ func (s *Sender) Send(ctx context.Context, target Target, msg Message) Result {
 	return result
 }
 
-// Sign is the X-Alloy-Signature value: HMAC-SHA256 over the exact bytes that
+// Sign is the X-Funkbild-Signature value: HMAC-SHA256 over the exact bytes that
 // go on the wire, so a receiver can verify without re-serialising (and
 // re-ordering) the JSON.
 func Sign(body []byte, secret string) string {

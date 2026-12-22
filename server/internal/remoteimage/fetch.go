@@ -93,7 +93,7 @@ func Copy(ctx context.Context, client *http.Client, u *url.URL, dst io.Writer, m
 		return Info{}, err
 	}
 	req.Header.Set("Accept", "image/*")
-	req.Header.Set("User-Agent", "Alloy")
+	req.Header.Set("User-Agent", "Funkbild")
 	res, err := client.Do(req)
 	if err != nil {
 		return Info{}, err

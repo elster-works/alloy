@@ -1,4 +1,4 @@
-"""Shared fixtures for the alloy-ml tests: bundles, images, and a fake Hugging Face."""
+"""Shared fixtures for the funkbild-ml tests: bundles, images, and a fake Hugging Face."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from huggingface_hub import errors as hf_errors
 from onnx import TensorProto, helper, numpy_helper
 from PIL import Image
 
-from alloy_ml.config import Settings
+from funkbild_ml.config import Settings
 
 PLAIN_MODEL = "alloy-game-v1"
 REPO_MODEL = "zekurio/alloy-game-classifier-v1"
@@ -107,7 +107,7 @@ def write_bundle(
 
     graph = helper.make_graph(
         nodes,
-        "alloy_game_test_model",
+        "funkbild_game_test_model",
         [pixel_values],
         [logits, embedding],
         initializer=[

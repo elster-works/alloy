@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/elster-works/alloy/server/internal/clips"
-	"github.com/elster-works/alloy/server/internal/spectest"
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/clips"
+	"github.com/elster-works/funkbild/server/internal/spectest"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 const eventsPath = "/api/v1/me/clip-queue/events"

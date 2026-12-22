@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/elster-works/alloy/server/internal/logx"
+	"github.com/elster-works/funkbild/server/internal/logx"
 )
 
 func decodeError(t *testing.T, rec *httptest.ResponseRecorder) errorPayload {
@@ -119,7 +119,7 @@ func TestRouterMiddlewareOrder(t *testing.T) {
 }
 
 func TestCSRF(t *testing.T) {
-	handler := CSRF([]string{"https://alloy.example"}, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	handler := CSRF([]string{"https://funkbild.example"}, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(204)
 	}))
 	cases := []struct {
@@ -128,9 +128,9 @@ func TestCSRF(t *testing.T) {
 	}{
 		{"GET", "cross-site", "https://evil.example", 204},
 		{"POST", "same-origin", "null", 204},
-		{"POST", "cross-site", "https://alloy.example", 403},
+		{"POST", "cross-site", "https://funkbild.example", 403},
 		{"POST", "none", "", 403},
-		{"POST", "", "https://alloy.example", 204},
+		{"POST", "", "https://funkbild.example", 204},
 		{"POST", "", "https://evil.example", 403},
 		{"POST", "same-site", "https://evil.example", 403},
 		{"POST", "", "", 204},

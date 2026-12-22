@@ -20,7 +20,7 @@ import (
 //     poster route's KeyedWork returns, so handlers answer both alike.
 //
 // The media queue's runs bypass the limiter (WithoutImageLimit): their
-// number is already bounded by ALLOY_TRANSCODE_CONCURRENCY, each runs one
+// number is already bounded by FUNKBILD_TRANSCODE_CONCURRENCY, each runs one
 // ffmpeg at a time, and a request burst must neither fail a clip's run
 // with ErrBusy nor delay its transcode. Video encodes never take a slot.
 const (

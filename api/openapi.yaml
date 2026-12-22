@@ -1,10 +1,10 @@
 openapi: 3.1.0
 
 info:
-  title: Alloy API
+  title: Funkbild API
   version: 1.0.0
   description: |
-    The Alloy HTTP API, version 1: the contract between the Go server and
+    The Funkbild HTTP API, version 1: the contract between the Go server and
     every client. See `api/README.md` for conventions and `api/web-serving.md`
     for how the server serves the web app outside `/api`.
 
@@ -45,7 +45,7 @@ paths:
           which restarts their 400-day Max-Age. This is the only cookie renewal;
           the token never rotates.
         - Cookie present but no session: the session cookies are cleared,
-          including `alloy_account_reactivation`.
+          including `funkbild_account_reactivation`.
 
         Session lifetime is server-side: a session expires 90 days after its last
         recorded activity. Any authenticated request moves `lastSeenAt` and
@@ -71,12 +71,12 @@ paths:
       tags: [auth]
       summary: Sign out
       description: |
-        Deletes the session row the `alloy_session` cookie names (nothing to
+        Deletes the session row the `funkbild_session` cookie names (nothing to
         delete is fine) and answers 204. Callable without a session.
 
-        Cookies: clears the session cookies (`alloy_session`,
-        `alloy_is_authenticated`, `alloy_account_reactivation`) and clears
-        `alloy_oauth_pending_link`, so whoever signs in next in this browser does
+        Cookies: clears the session cookies (`funkbild_session`,
+        `funkbild_is_authenticated`, `funkbild_account_reactivation`) and clears
+        `funkbild_oauth_pending_link`, so whoever signs in next in this browser does
         not find the last person's OIDC identity waiting to be linked. The pending
         link record itself is left to expire.
       security:
@@ -263,7 +263,7 @@ paths:
       summary: Reactivate a self-disabled account and sign in
       description: |
         Finishes a sign-in that answered `409 account_reactivation_required`.
-        That response set the `alloy_account_reactivation` cookie (Path
+        That response set the `funkbild_account_reactivation` cookie (Path
         `/api/v1/auth/reactivate`, so browsers send it only here); this call
         reads it, clears it on every outcome, consumes its single-use token
         (10-minute TTL), sets the account back to `active` (clearing
@@ -326,10 +326,10 @@ paths:
         Who may sign up, checked in this order:
         1. Setup not finished (no admin yet): only in setup mode `passkey`
            (otherwise 400 "Passkey sign-up is currently disabled."), and only
-           with setup access, i.e. a valid `alloy_setup_access` cookie from
+           with setup access, i.e. a valid `funkbild_setup_access` cookie from
            `POST /setup/verify` (otherwise `403 forbidden`, "Enter the setup
            token first."). A development server on a loopback PUBLIC_SERVER_URL
-           without ALLOY_SETUP_TOKEN grants setup access to everyone. The
+           without FUNKBILD_SETUP_TOKEN grants setup access to everyone. The
            account becomes the first admin; `invite` is ignored.
         2. `invite` given: passkeys must be enabled (else 400), and the invite
            token must name an unexpired, unused invite. An unknown, used, or
@@ -347,7 +347,7 @@ paths:
 
         The supported credential algorithms are EdDSA (Ed25519), ES256 (P-256)
         and RS256. The options use attestation `none`, resident key required, user
-        verification required, RP name `alloy`. The RP ID and expected origin
+        verification required, RP name `Funkbild`. The RP ID and expected origin
         come from the request's `Origin` header when it is in TRUSTED_ORIGINS,
         else from PUBLIC_SERVER_URL; the RP ID is PUBLIC_SERVER_URL's hostname
         when it is a registrable suffix of the origin's hostname, else the
@@ -380,7 +380,7 @@ paths:
         "403":
           description: |
             `forbidden`: setup access is required (setup not finished, passkey
-            mode, no valid `alloy_setup_access` cookie), or the request failed
+            mode, no valid `funkbild_setup_access` cookie), or the request failed
             the same-origin check.
           content:
             application/json:
@@ -404,7 +404,7 @@ paths:
         Verifies the registration response against the challenge from
         `startPasskeySignUp`, creates the account with its passkey (named
         "<username>'s passkey"), creates a session and sets the session cookies.
-        Clears `alloy_account_reactivation`.
+        Clears `funkbild_account_reactivation`.
 
         The challenge is single-use and is consumed before anything else is
         checked, so any failure means starting over. A challenge issued by
@@ -417,7 +417,7 @@ paths:
         - First admin: setup access is required again (`403 forbidden`); the
           admin and the "setup complete" mark are written in one transaction,
           and a second concurrent attempt fails with 400 "Setup is already
-          complete.". On success `alloy_setup_access` is cleared.
+          complete.". On success `funkbild_setup_access` is cleared.
         - Invite: passkeys must still be enabled, and the invite is used up in
           the same transaction; if it is gone, 400 "This link has expired or was
           already used.".
@@ -538,13 +538,13 @@ paths:
 
         Then the account's state decides the result:
         - active: a session is created, the session cookies are set,
-          `alloy_account_reactivation` is cleared, and the session is returned;
+          `funkbild_account_reactivation` is cleared, and the session is returned;
         - disabled by its owner: `409 account_reactivation_required`, and the
-          `alloy_account_reactivation` cookie is set (Path
+          `funkbild_account_reactivation` cookie is set (Path
         `/api/v1/auth/reactivate`, Max-Age 600) for
           `POST /auth/reactivate`;
         - suspended by an administrator: `403 account_banned`, and
-          `alloy_account_reactivation` is cleared.
+          `funkbild_account_reactivation` is cleared.
       security: []
       x-rate-limit: 30 per minute per IP (shared auth bucket; see updateMe)
       requestBody:
@@ -937,7 +937,7 @@ paths:
         The state, a browser nonce, the code verifier and the callback URL are
         stored as a single-use challenge for 10 minutes.
 
-        Cookies: sets `alloy_oauth_state_oidc` (HttpOnly, Lax, Max-Age 600,
+        Cookies: sets `funkbild_oauth_state_oidc` (HttpOnly, Lax, Max-Age 600,
         Path `/api/v1/auth/oauth/callback/oidc`) to the browser nonce.
         The callback refuses a state whose nonce this browser does not hold.
 
@@ -993,7 +993,7 @@ paths:
         The state cookie is scoped to this path.
 
         Steps:
-        1. Read the `alloy_oauth_state_oidc` cookie and clear it right away.
+        1. Read the `funkbild_oauth_state_oidc` cookie and clear it right away.
         2. Require a usable provider, the `state` query parameter, and consume
            the stored state challenge (single-use, 10 minutes). Any failure
            here redirects to `<PUBLIC_SERVER_URL>/login?oauth_error=<message>`.
@@ -1018,16 +1018,16 @@ paths:
              provider manages usernames, and a missing avatar are synced). An
              unlinked identity whose username claim matches an existing,
              non-suspended user (exactly, or as slugified) is not linked: a
-             pending link is stored for 10 minutes, `alloy_oauth_pending_link`
+             pending link is stored for 10 minutes, `funkbild_oauth_pending_link`
              (Path `/api/v1/auth/oauth/pending`, Max-Age 600) is set, and the
              browser goes to `<callback origin>/login?link=true&redirect=<path
              and query of callbackURL>` (`redirect` omitted when it is `/`).
              Otherwise a new user is created when sign-up through the provider
-             is allowed ("No Alloy account is linked to this OAuth account. Sign
+             is allowed ("No Funkbild account is linked to this OAuth account. Sign
              in with another method and link it from settings." when not).
              Then the account state decides: active → session cookies set,
              redirect to `callbackURL` (with `welcome=true` added for a new
-             user); disabled by its owner → `alloy_account_reactivation` set
+             user); disabled by its owner → `funkbild_account_reactivation` set
              (Path `/api/v1/auth/reactivate`, Max-Age 600),
              redirect to `<callback origin>/login?reactivate=true&redirect=...`;
              suspended → `<callback origin>/login?oauth_error=This account has
@@ -1037,7 +1037,7 @@ paths:
            `<callback origin>/login?oauth_error=<message>` (query and fragment of
            the callback dropped).
 
-        `oauth_error` carries Alloy's own error messages, openid-client's fixed
+        `oauth_error` carries Funkbild's own error messages, openid-client's fixed
         messages, or "OAuth provider rejected the sign-in: <error>[:
         <description>]" / "OAuth provider rejected the request (<status>):
         ..."; any other cause becomes "OAuth sign-in failed.". The web app shows
@@ -1103,7 +1103,7 @@ paths:
       description: |
         The OIDC sign-in that matched an existing username and is waiting to be
         linked or turned into a new account, as tied to this browser by the
-        `alloy_oauth_pending_link` cookie. JSON `null` when there is none. Does
+        `funkbild_oauth_pending_link` cookie. JSON `null` when there is none. Does
         not use the record up.
 
         Cookies: when the cookie is present but names no live record, it is
@@ -1125,7 +1125,7 @@ paths:
       tags: [auth]
       summary: Discard this browser's pending OIDC link
       description: |
-        Clears `alloy_oauth_pending_link` and deletes the record it names, if
+        Clears `funkbild_oauth_pending_link` and deletes the record it names, if
         any. Always 204.
       security: []
       x-rate-limit: 30 per minute per IP (shared auth bucket; see updateMe)
@@ -1145,7 +1145,7 @@ paths:
       tags: [auth]
       summary: Link the pending OIDC identity to the signed-in account
       description: |
-        Requires an active session. Clears `alloy_oauth_pending_link`, uses up
+        Requires an active session. Clears `funkbild_oauth_pending_link`, uses up
         the pending record, links its identity to the signed-in user (syncing
         role, managed username and missing avatar as a sign-in would) and
         returns the `callbackURL` the sign-in started from for the client to
@@ -1205,14 +1205,14 @@ paths:
         Refused with 400 "Sign out before creating a new account." when the
         request carries any session (active or not), so a stale tab cannot swap
         a signed-in browser into a new account; in that case the cookie and the
-        record are kept. Otherwise `alloy_oauth_pending_link` is cleared and the
+        record are kept. Otherwise `funkbild_oauth_pending_link` is cleared and the
         record used up before the account is created, so any later failure ends
         the pending link.
 
         The new account gets a unique username derived from the username claim
         (slugified, `user` fallback, numeric or random suffix on collision), the
         role claim's role or `user`, and the quota claim or the default quota.
-        Requires the provider to allow sign-up ("No Alloy account is linked to
+        Requires the provider to allow sign-up ("No Funkbild account is linked to
         this OAuth account. Sign in with another method and link it from
         settings."). A missing or expired record answers 400 "OAuth sign-in
         expired. Try again.". Database errors are logged and answered as 400
@@ -1279,11 +1279,11 @@ paths:
       summary: Present the setup token
       description: |
         Checks the setup token (trimmed, compared by SHA-256 digest in constant
-        time) against ALLOY_SETUP_TOKEN or, when that is unset, the token the
+        time) against FUNKBILD_SETUP_TOKEN or, when that is unset, the token the
         server generated at startup and logged (24 random bytes, hex; held in
         memory, so a restart before setup finishes logs a new one).
 
-        On a match, sets `alloy_setup_access` (HttpOnly, Lax, Path `/api`,
+        On a match, sets `funkbild_setup_access` (HttpOnly, Lax, Path `/api`,
         Max-Age 3600) to the token itself, which lets this browser call
         `startPasskeySignUp` / `finishPasskeySignUp` as the first admin, and
         returns the setup state with `tokenRequired: false`. The cookie is
@@ -1503,8 +1503,8 @@ paths:
         Concurrent calls authenticated before revocation share one run and
         one result. Once revocation commits, requests using those sessions
         receive `401`. A concurrent reactivation cannot undo a pending deletion.
-        On success the server clears the session cookies (`alloy_session`,
-        `alloy_is_authenticated`) and the account reactivation cookie.
+        On success the server clears the session cookies (`funkbild_session`,
+        `funkbild_is_authenticated`) and the account reactivation cookie.
       x-rate-limit: "30 per minute per IP (shared auth bucket; see updateMe)"
       security:
         - sessionCookie: []
@@ -1959,7 +1959,7 @@ paths:
         is stored server-side, is valid for 15 minutes, and is tied to the
         account (account deletion removes it).
 
-        The options use RP name `alloy`, the caller's id (UTF-8 bytes,
+        The options use RP name `Funkbild`, the caller's id (UTF-8 bytes,
         base64url) as user handle, the username as user name and display name,
         attestation `none`, resident key required, user verification
         required, and exclude every credential already registered to the
@@ -2191,7 +2191,7 @@ paths:
         links the identity to the caller and then redirects to `callbackURL`.
 
         Side effects: stores a single-use OAuth state challenge (10 minutes,
-        tied to the caller's account) and sets the `alloy_oauth_state_oidc`
+        tied to the caller's account) and sets the `funkbild_oauth_state_oidc`
         cookie (HttpOnly, SameSite=Lax, Secure when the instance uses secure
         cookies, Path `/api/v1/auth/oauth/callback/oidc`, Max-Age 600) carrying
         a browser nonce the callback checks. PKCE (S256) is used when the provider is configured for it.
@@ -2524,7 +2524,7 @@ paths:
           `mp4`, else `bin`.
 
         Headers: `Content-Type: application/zip`; `Content-Disposition:
-        attachment; filename="alloy-clips-YYYY-MM-DD.zip"; filename*=UTF-8''alloy-clips-YYYY-MM-DD.zip`
+        attachment; filename="funkbild-clips-YYYY-MM-DD.zip"; filename*=UTF-8''funkbild-clips-YYYY-MM-DD.zip`
         with the current UTC date; `Cache-Control: no-store` (and no `Vary:
         Cookie`), instead of the default caching headers.
 
@@ -2537,7 +2537,7 @@ paths:
           description: The zip archive, streamed.
           headers:
             Content-Disposition:
-              description: '`attachment; filename="alloy-clips-YYYY-MM-DD.zip"; filename*=UTF-8''''alloy-clips-YYYY-MM-DD.zip` (current UTC date).'
+              description: '`attachment; filename="funkbild-clips-YYYY-MM-DD.zip"; filename*=UTF-8''''funkbild-clips-YYYY-MM-DD.zip` (current UTC date).'
               schema:
                 type: string
             Cache-Control:
@@ -2570,7 +2570,7 @@ paths:
 
         Limits and validation, in order:
         - The body may be at most the admin-configurable upload limit
-          `uploadLimits.avatarMaxBytes` (env `ALLOY_UPLOAD_AVATAR_MAX_BYTES`,
+          `uploadLimits.avatarMaxBytes` (env `FUNKBILD_UPLOAD_AVATAR_MAX_BYTES`,
           default 5 MiB = 5242880 bytes); larger bodies get `413`.
         - An empty body gets `400 empty_image`.
         - `Content-Type` must be `image/jpeg`, `image/png` or `image/webp`
@@ -2664,7 +2664,7 @@ paths:
 
         Limits and validation, in order:
         - The body may be at most the admin-configurable upload limit
-          `uploadLimits.bannerMaxBytes` (env `ALLOY_UPLOAD_BANNER_MAX_BYTES`,
+          `uploadLimits.bannerMaxBytes` (env `FUNKBILD_UPLOAD_BANNER_MAX_BYTES`,
           default 10 MiB = 10485760 bytes); larger bodies get `413`.
         - An empty body gets `400 empty_image`.
         - `Content-Type` must be `image/jpeg`, `image/png` or `image/webp`
@@ -3754,9 +3754,9 @@ paths:
         pass the privacy and disabled-author rules of `getClip`. Any denial
         is `404`.
 
-        An anonymous request without a valid `alloy_viewer` cookie (a
+        An anonymous request without a valid `funkbild_viewer` cookie (a
         lowercase UUID) gets a fresh one on success:
-        `alloy_viewer=<uuid>; Max-Age=31536000; Path=/; HttpOnly;
+        `funkbild_viewer=<uuid>; Max-Age=31536000; Path=/; HttpOnly;
         SameSite=Lax`, plus `Secure` when the instance uses secure cookies.
         The cookie is not set on errors.
 
@@ -3773,7 +3773,7 @@ paths:
           description: View recorded (or already counted).
           headers:
             Set-Cookie:
-              description: "`alloy_viewer` cookie for a new anonymous viewer."
+              description: "`funkbild_viewer` cookie for a new anonymous viewer."
               schema:
                 type: string
         "400":
@@ -4496,7 +4496,7 @@ paths:
         oEmbed 1.0 provider endpoint, found through the
         `<link rel="alternate" type="application/json+oembed">` tag in clip
         permalink pages. It supplies only the provider line ("<username> on
-        alloy", linking to the uploader's profile). The page's Open Graph tags
+        Funkbild", linking to the uploader's profile). The page's Open Graph tags
         supply the title link and the media preview. The response uses the
         oEmbed spec's snake_case field names, not the API's camelCase.
 
@@ -5126,7 +5126,7 @@ paths:
       description: |
         Upload-time game suggestions. The client sends a few downscaled frames
         of the file being uploaded; the server forwards them to the configured
-        `alloy-ml` classifier and matches its predictions to games.
+        `funkbild-ml` classifier and matches its predictions to games.
 
         Only available while the admin setting `gameIdentification` is
         enabled and has a classifier `url`; `getInstance` reports that as
@@ -5160,7 +5160,7 @@ paths:
         never fail the request; the suggestion keeps `catalogMatch: null`.
 
         Classifier failures: `503 upstream_unavailable` when it cannot be
-        reached, times out (`ALLOY_ML_TIMEOUT_MS`, default 10 s) or answers
+        reached, times out (`FUNKBILD_ML_TIMEOUT_MS`, default 10 s) or answers
         5xx, which includes the time it spends downloading a model it does
         not have yet; `502 upstream_error` for any other status or an
         unusable body.
@@ -5564,7 +5564,7 @@ paths:
       tags: [admin]
       summary: Get public instance metadata
       description: |
-        Public, unauthenticated metadata about this Alloy instance: the
+        Public, unauthenticated metadata about this Funkbild instance: the
         application version, effective upload limits, upload protocol
         parameters (`uploadChunkSizeBytes`, `uploadTtlSec`,
         `allowedClipContentTypes`), and whether game identification is enabled.
@@ -6270,7 +6270,7 @@ paths:
           private-address restriction.
 
         `secret` is write-only. It signs `generic` deliveries (see
-        `X-Alloy-Signature`); it is stored but unused for message providers.
+        `X-Funkbild-Signature`); it is stored but unused for message providers.
         A blank secret is stored as none. `enabled` defaults to `true`.
       security:
         - sessionCookie: []
@@ -6404,7 +6404,7 @@ paths:
         **Resolution model.** Every editable section (`auth`, `oidc`,
         `appearance`, `transcoding`, `uploadLimits`, `limits`,
         `gameIdentification`) resolves as:
-        built-in default → `ALLOY_*` environment variable, if set → value
+        built-in default → `FUNKBILD_*` environment variable, if set → value
         saved by an admin, if any. `storage` and `authBaseURL` come from the
         deployment environment only and are read-only.
 
@@ -6579,7 +6579,7 @@ paths:
         Requires both `instance:manage` and `users:manage`: the provider
         decides who signs in and which permission groups they join.
 
-        `authParams` cannot be set here; only `ALLOY_OIDC_AUTH_PARAMS` sets
+        `authParams` cannot be set here; only `FUNKBILD_OIDC_AUTH_PARAMS` sets
         it (it is returned read-only in the config).
 
         `clientSecret` is write-only and never returned:
@@ -6878,7 +6878,7 @@ webhooks:
         redirect counts as a failed attempt). Timeout 10 s.
 
         **Signature.** When the webhook has a secret,
-        `X-Alloy-Signature: sha256=<hex>` where `<hex>` is the lowercase hex
+        `X-Funkbild-Signature: sha256=<hex>` where `<hex>` is the lowercase hex
         HMAC-SHA256 of the exact request body bytes keyed with the secret.
         Verify against the raw body, not re-serialised JSON. Without a
         secret the header is absent.
@@ -6893,20 +6893,20 @@ webhooks:
         failure the delivery is abandoned and the clip is never sent to that
         webhook. Every attempt updates the webhook's `lastDeliveryAt`,
         `lastDeliveryStatus`, `lastDeliveryError` and
-        `consecutiveFailures`. `X-Alloy-Delivery` is identical across
+        `consecutiveFailures`. `X-Funkbild-Delivery` is identical across
         retries, so receivers can deduplicate on it.
       security: []
       parameters:
-        - name: X-Alloy-Event
+        - name: X-Funkbild-Event
           in: header
           required: true
           schema: { type: string, const: clip.published }
-        - name: X-Alloy-Delivery
+        - name: X-Funkbild-Delivery
           in: header
           required: true
           description: The delivery id (UUID), equal to the body's `deliveryId`; stable across retries.
           schema: { type: string, format: uuid }
-        - name: X-Alloy-Signature
+        - name: X-Funkbild-Signature
           in: header
           required: false
           description: "`sha256=` + hex HMAC-SHA256 of the raw body with the webhook secret. Present only when a secret is set."
@@ -6932,7 +6932,7 @@ webhooks:
         webhooks: a chat message whose content is the clip's permalink, so
         the chat app unfurls the clip page's link preview. When, ordering,
         timeout, redirect handling and retries are as for `clip.published`.
-        No `X-Alloy-*` headers and no signature are sent.
+        No `X-Funkbild-*` headers and no signature are sent.
 
         **New message.** `POST {url}?wait=true` (other query parameters of
         the configured URL, such as `thread_id`, are kept). The response's
@@ -6967,19 +6967,19 @@ webhooks:
       description: |
         Sent once, synchronously, by `testAdminWebhook` to a `generic`
         webhook. Same request format, headers and signature scheme as
-        `clip.published`, with `X-Alloy-Event: test`. Never retried, never
-        recorded; `X-Alloy-Delivery` is a fresh UUID per test.
+        `clip.published`, with `X-Funkbild-Event: test`. Never retried, never
+        recorded; `X-Funkbild-Delivery` is a fresh UUID per test.
       security: []
       parameters:
-        - name: X-Alloy-Event
+        - name: X-Funkbild-Event
           in: header
           required: true
           schema: { type: string, const: test }
-        - name: X-Alloy-Delivery
+        - name: X-Funkbild-Delivery
           in: header
           required: true
           schema: { type: string, format: uuid }
-        - name: X-Alloy-Signature
+        - name: X-Funkbild-Signature
           in: header
           required: false
           description: "`sha256=` + hex HMAC-SHA256 of the raw body with the webhook secret. Present only when a secret is set."
@@ -7003,7 +7003,7 @@ webhooks:
       description: |
         Sent once, synchronously, by `testAdminWebhook` to a `discord` or
         `fluxer` webhook: `POST {url}?wait=true` with the fixed content
-        "Alloy webhook test — published clips will be posted here as links
+        "Funkbild webhook test — published clips will be posted here as links
         that unfurl into a playable preview." Never retried, never recorded.
       security: []
       requestBody:
@@ -7022,7 +7022,7 @@ components:
     sessionCookie:
       type: apiKey
       in: cookie
-      name: alloy_session
+      name: funkbild_session
       description: The session cookie set by every sign-in. See `api/README.md` for the cookies.
     bearerAuth:
       type: http
@@ -7678,7 +7678,7 @@ components:
             This browser must present the setup token before it can create the
             admin. True only in `passkey` mode without setup access; false once
             it has presented the token, in `oidc` mode, and on a loopback
-            development server without ALLOY_SETUP_TOKEN.
+            development server without FUNKBILD_SETUP_TOKEN.
 
     LoginBackdropList:
       type: object
@@ -8334,7 +8334,7 @@ components:
       properties:
         token:
           type: string
-          description: Plaintext Bearer token (`alloy_pat_...`), shown once.
+          description: Plaintext Bearer token (`funkbild_pat_...`), shown once.
         item:
           $ref: "#/components/schemas/ApiTokenSummary"
 
@@ -9369,7 +9369,7 @@ components:
           description: The clip title, unescaped.
         provider_name:
           type: string
-          description: "`<username> on alloy`, using the uploader's username."
+          description: "`<username> on Funkbild`, using the uploader's username."
         provider_url:
           type: string
           format: uri
@@ -10458,7 +10458,7 @@ components:
         deliveryId:
           type: string
           format: uuid
-          description: Same as the `X-Alloy-Delivery` header; stable across retries.
+          description: Same as the `X-Funkbild-Delivery` header; stable across retries.
         timestamp:
           type: string
           format: date-time
@@ -10553,7 +10553,7 @@ components:
       type: object
       description: |
         Secret-free runtime configuration as admins see it. Every editable
-        section resolves built-in default → `ALLOY_*` environment variable →
+        section resolves built-in default → `FUNKBILD_*` environment variable →
         value saved by an admin; `defaults` holds the values without saved
         settings. See `getAdminConfig` for how to detect and reset overrides.
       required:
@@ -10574,13 +10574,13 @@ components:
       properties:
         openRegistrations:
           type: boolean
-          description: Anyone may create an account. Built-in default false (`ALLOY_OPEN_REGISTRATIONS`).
+          description: Anyone may create an account. Built-in default false (`FUNKBILD_OPEN_REGISTRATIONS`).
         passkeyEnabled:
           type: boolean
-          description: Passkey sign-in and sign-up are on. Built-in default true (`ALLOY_PASSKEY_ENABLED`).
+          description: Passkey sign-in and sign-up are on. Built-in default true (`FUNKBILD_PASSKEY_ENABLED`).
         requireAuthToBrowse:
           type: boolean
-          description: Browsing clips, games, users, tags, search and the feed requires an active session. Built-in default true (`ALLOY_REQUIRE_AUTH_TO_BROWSE`).
+          description: Browsing clips, games, users, tags, search and the feed requires an active session. Built-in default true (`FUNKBILD_REQUIRE_AUTH_TO_BROWSE`).
         oidc: { $ref: "#/components/schemas/AdminOidcConfig" }
         limits: { $ref: "#/components/schemas/LimitsConfig" }
         uploadLimits: { $ref: "#/components/schemas/UploadLimits" }
@@ -10622,7 +10622,7 @@ components:
         passkeyEnabled: { type: boolean }
         requireAuthToBrowse: { type: boolean }
         oidc:
-          description: The default provider. `clientSecretSource` is `environment` when `ALLOY_OIDC_CLIENT_SECRET` (or `_FILE`) is set, else null; never `settings`.
+          description: The default provider. `clientSecretSource` is `environment` when `FUNKBILD_OIDC_CLIENT_SECRET` (or `_FILE`) is set, else null; never `settings`.
           allOf:
             - $ref: "#/components/schemas/AdminOidcConfig"
         limits: { $ref: "#/components/schemas/LimitsConfig" }
@@ -10635,7 +10635,7 @@ components:
     GameIdentificationConfig:
       type: object
       description: |
-        Upload-time game suggestions from an `alloy-ml` classifier. They are
+        Upload-time game suggestions from a `funkbild-ml` classifier. They are
         on while `enabled` is true and `url` is set.
       required: [enabled, url, model]
       properties:
@@ -10645,7 +10645,7 @@ components:
         url:
           type: [string, "null"]
           format: uri
-          description: Base URL of the `alloy-ml` classifier, without a trailing slash; null when there is none. Built-in default null (`ALLOY_ML_URL`).
+          description: Base URL of the `funkbild-ml` classifier, without a trailing slash; null when there is none. Built-in default null (`FUNKBILD_ML_URL`).
         model:
           type: string
           minLength: 1
@@ -10656,7 +10656,7 @@ components:
             (`owner/name`, optionally `@revision`) that it downloads on first
             use, or a plain name for a bundle placed in its model directory
             by hand. Built-in default `zekurio/alloy-game-classifier-v1`
-            (`ALLOY_ML_MODEL`).
+            (`FUNKBILD_ML_MODEL`).
           examples: ["zekurio/alloy-game-classifier-v1"]
 
     UpdateAdminGameIdentificationConfigRequest:
@@ -10803,7 +10803,7 @@ components:
         authParams:
           type: object
           additionalProperties: { type: string }
-          description: Extra authorization request parameters. Read-only; set only by `ALLOY_OIDC_AUTH_PARAMS`. Built-in default {}.
+          description: Extra authorization request parameters. Read-only; set only by `FUNKBILD_OIDC_AUTH_PARAMS`. Built-in default {}.
         uidClaim:
           type: string
           minLength: 1
@@ -10823,19 +10823,19 @@ components:
           type: string
           minLength: 1
           maxLength: 128
-          description: Claim carrying a per-user storage quota override in GiB or "unlimited". Built-in default "alloy_quota".
+          description: Claim carrying a per-user storage quota override in GiB or "unlimited". Built-in default "funkbild_quota".
         groupsClaim:
           type: string
           minLength: 1
           maxLength: 128
-          description: Claim whose values match permission group slugs or configured OIDC claim values. Built-in default "alloy_groups"; while it is left at that default, the older "alloy_role" claim is read when "alloy_groups" is absent.
+          description: Claim whose values match permission group slugs or configured OIDC claim values. Built-in default "funkbild_groups".
         clientSecretSource:
           type: [string, "null"]
           enum: [environment, settings, null]
           description: |
             Where the client secret in use comes from: `settings` (saved by
-            an admin), `environment` (`ALLOY_OIDC_CLIENT_SECRET` or
-            `ALLOY_OIDC_CLIENT_SECRET_FILE`), or null when there is none.
+            an admin), `environment` (`FUNKBILD_OIDC_CLIENT_SECRET` or
+            `FUNKBILD_OIDC_CLIENT_SECRET_FILE`), or null when there is none.
 
     LimitsConfig:
       type: object
@@ -10845,12 +10845,12 @@ components:
           type: [integer, "null"]
           minimum: 1
           maximum: 9007199254740991
-          description: Fallback storage quota in bytes when neither a user override nor any of their groups sets a quota; null means unlimited. Built-in default null (`ALLOY_DEFAULT_STORAGE_QUOTA_BYTES`).
+          description: Fallback storage quota in bytes when neither a user override nor any of their groups sets a quota; null means unlimited. Built-in default null (`FUNKBILD_DEFAULT_STORAGE_QUOTA_BYTES`).
         uploadTtlSec:
           type: integer
           minimum: 60
           maximum: 86400
-          description: How long an upload ticket stays valid after it is issued. Built-in default 900 (`ALLOY_UPLOAD_TTL_SEC`).
+          description: How long an upload ticket stays valid after it is issued. Built-in default 900 (`FUNKBILD_UPLOAD_TTL_SEC`).
 
     StorageConfig:
       type: object
@@ -10859,13 +10859,13 @@ components:
       properties:
         clipsPath:
           type: string
-          description: Root for clip sources and derived clip media (`ALLOY_STORAGE_FS_CLIPS_PATH`). Relative paths resolve from the server's working directory.
+          description: Root for clip sources and derived clip media (`FUNKBILD_STORAGE_FS_CLIPS_PATH`). Relative paths resolve from the server's working directory.
         thumbnailsPath:
           type: string
-          description: Root for clip thumbnails (`ALLOY_STORAGE_FS_THUMBNAILS_PATH`).
+          description: Root for clip thumbnails (`FUNKBILD_STORAGE_FS_THUMBNAILS_PATH`).
         assetsPath:
           type: string
-          description: Root for user avatars/banners and uploaded game artwork (`ALLOY_STORAGE_FS_ASSETS_PATH`).
+          description: Root for user avatars/banners and uploaded game artwork (`FUNKBILD_STORAGE_FS_ASSETS_PATH`).
 
     AppearanceConfig:
       type: object
@@ -10881,17 +10881,17 @@ components:
       properties:
         enabled:
           type: boolean
-          description: Built-in default false (`ALLOY_LOGIN_SPLASH_ENABLED`).
+          description: Built-in default false (`FUNKBILD_LOGIN_SPLASH_ENABLED`).
         blurPx:
           type: number
           minimum: 0
           maximum: 48
-          description: Backdrop blur in CSS pixels. Built-in default 24 (`ALLOY_LOGIN_SPLASH_BLUR_PX`).
+          description: Backdrop blur in CSS pixels. Built-in default 24 (`FUNKBILD_LOGIN_SPLASH_BLUR_PX`).
         darkenOpacity:
           type: number
           minimum: 0
           maximum: 1
-          description: Opacity of the darkening overlay. Built-in default 0.8 (`ALLOY_LOGIN_SPLASH_DARKEN_OPACITY`).
+          description: Opacity of the darkening overlay. Built-in default 0.8 (`FUNKBILD_LOGIN_SPLASH_DARKEN_OPACITY`).
 
     VideoCodec:
       type: string
@@ -10949,31 +10949,31 @@ components:
       properties:
         videoCodec:
           $ref: "#/components/schemas/VideoCodec"
-          description: Default codec of every tier. Built-in default h264 (`ALLOY_TRANSCODE_VIDEO_CODEC`).
+          description: Default codec of every tier. Built-in default h264 (`FUNKBILD_TRANSCODE_VIDEO_CODEC`).
         hardwareAcceleration:
           $ref: "#/components/schemas/HardwareAcceleration"
-          description: Built-in default none (`ALLOY_TRANSCODE_HARDWARE_ACCELERATION`).
+          description: Built-in default none (`FUNKBILD_TRANSCODE_HARDWARE_ACCELERATION`).
         vaapiDevice:
           type: string
           minLength: 1
-          description: VAAPI render node. Built-in default /dev/dri/renderD128 (`ALLOY_TRANSCODE_VAAPI_DEVICE`).
+          description: VAAPI render node. Built-in default /dev/dri/renderD128 (`FUNKBILD_TRANSCODE_VAAPI_DEVICE`).
         quality:
           type: integer
           minimum: 10
           maximum: 51
-          description: Built-in default 22 (`ALLOY_TRANSCODE_QUALITY`).
+          description: Built-in default 22 (`FUNKBILD_TRANSCODE_QUALITY`).
         audioBitrateKbps:
           type: integer
           minimum: 64
           maximum: 320
-          description: Built-in default 128 (`ALLOY_TRANSCODE_AUDIO_BITRATE_KBPS`).
+          description: Built-in default 128 (`FUNKBILD_TRANSCODE_AUDIO_BITRATE_KBPS`).
         tiers:
           type: array
           minItems: 1
           maxItems: 6
           items: { $ref: "#/components/schemas/RenditionTierConfig" }
           description: |
-            The ladder (`ALLOY_TRANSCODE_TIERS`, JSON). Tiers must differ in
+            The ladder (`FUNKBILD_TRANSCODE_TIERS`, JSON). Tiers must differ in
             height, max FPS or codec; at most one has `og`. Built-in default
             `[{height:1080,maxFps:60,maxrateKbps:8000,og:true},
             {height:720,maxFps:60,maxrateKbps:5000},

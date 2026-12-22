@@ -17,7 +17,7 @@ let
   cleaned = lib.fileset.fromSource (import ./source.nix { inherit lib root; });
 in
 stdenvNoCC.mkDerivation {
-  pname = "alloy-web";
+  pname = "funkbild-web";
   inherit version pnpmDeps;
 
   # api/ is not needed: web/src/api/schema.gen.ts is generated from
@@ -37,7 +37,7 @@ stdenvNoCC.mkDerivation {
   };
 
   # Only the web app, not the root's lint and format tools.
-  pnpmWorkspaces = [ "@alloy/web" ];
+  pnpmWorkspaces = [ "@funkbild/web" ];
 
   nativeBuildInputs = [
     nodejs_24
@@ -52,7 +52,7 @@ stdenvNoCC.mkDerivation {
     export DO_NOT_TRACK=1
     mkdir -p "$HOME"
 
-    pnpm --filter @alloy/web build
+    pnpm --filter @funkbild/web build
 
     runHook postBuild
   '';
@@ -68,7 +68,7 @@ stdenvNoCC.mkDerivation {
 
   meta = {
     description = "Open-source and self-hostable alternative to Medal.tv (web app)";
-    homepage = "https://github.com/elster-works/alloy";
+    homepage = "https://github.com/elster-works/funkbild";
     license = lib.licenses.mit;
     platforms = lib.platforms.all;
   };

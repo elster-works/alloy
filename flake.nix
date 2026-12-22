@@ -22,19 +22,19 @@
       system = "x86_64-linux";
       pkgs = import nixpkgs { inherit system; };
       # The SolidJS web app (web/), which speaks the server's /api/v1.
-      alloy-web = pkgs.callPackage ./nix/web-package.nix { };
+      funkbild-web = pkgs.callPackage ./nix/web-package.nix { };
       # The Go server (server/) serving the web app.
       # `.override { webDist = null; }` serves the API only.
-      alloy-server = pkgs.callPackage ./nix/server-package.nix {
-        webDist = alloy-web;
-        machine-learning = alloy-ml;
+      funkbild-server = pkgs.callPackage ./nix/server-package.nix {
+        webDist = funkbild-web;
+        machine-learning = funkbild-ml;
       };
       # The game classifier service (machine-learning) the server
-      # calls once it has a classifier URL (ALLOY_ML_URL or the admin setting).
-      alloy-ml = pkgs.callPackage ./nix/ml-package.nix { };
+      # calls once it has a classifier URL (FUNKBILD_ML_URL or the admin setting).
+      funkbild-ml = pkgs.callPackage ./nix/ml-package.nix { };
       dockerImage = pkgs.dockerTools.buildLayeredImage {
-        name = "alloy";
-        tag = alloy-server.version;
+        name = "funkbild";
+        tag = funkbild-server.version;
         # Go reads the system CA store for outbound HTTPS (SteamGridDB, OIDC,
         # webhooks).
         contents = [
@@ -43,15 +43,15 @@
         # os.TempDir() is /tmp, which the image would otherwise lack.
         extraCommands = "mkdir -m 1777 tmp";
         config = {
-          Cmd = [ "${pkgs.lib.getExe alloy-server}" ];
+          Cmd = [ "${pkgs.lib.getExe funkbild-server}" ];
           ExposedPorts."2552/tcp" = { };
           # Uploads live under /data, a volume, so that they outlive the
           # container. Without these the server writes below its working
           # directory, the image's root.
           Env = [
-            "ALLOY_STORAGE_FS_CLIPS_PATH=/data/clips"
-            "ALLOY_STORAGE_FS_THUMBNAILS_PATH=/data/thumbnails"
-            "ALLOY_STORAGE_FS_ASSETS_PATH=/data/assets"
+            "FUNKBILD_STORAGE_FS_CLIPS_PATH=/data/clips"
+            "FUNKBILD_STORAGE_FS_THUMBNAILS_PATH=/data/thumbnails"
+            "FUNKBILD_STORAGE_FS_ASSETS_PATH=/data/assets"
           ];
           Volumes."/data" = { };
         };
@@ -67,18 +67,18 @@
     in
     {
       packages.${system} = {
-        default = alloy-server;
-        alloy = alloy-server;
+        default = funkbild-server;
+        funkbild = funkbild-server;
         inherit
-          alloy-ml
-          alloy-web
+          funkbild-ml
+          funkbild-web
           dockerImage
           ;
       };
 
       checks.${system} = {
-        inherit alloy-ml alloy-server alloy-web;
-        alloy-server-tests = pkgs.callPackage ./nix/server-tests.nix { inherit alloy-server; };
+        inherit funkbild-ml funkbild-server funkbild-web;
+        funkbild-server-tests = pkgs.callPackage ./nix/server-tests.nix { inherit funkbild-server; };
         nixos-module-eval = moduleTests.eval;
         nixos-module-vm = moduleTests.vm;
       };

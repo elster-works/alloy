@@ -8,9 +8,9 @@ import { PasskeySignUpForm } from "@/components/routes/sign-up/passkey-sign-up-f
 import { t } from "@/i18n"
 import { errorMessage } from "@/lib/error-message"
 import { publicConfig } from "@/lib/public-config"
-import { AlloyLogo } from "@/ui/components/alloy-logo"
 import { Button } from "@/ui/components/button"
 import { Field, FieldLabel } from "@/ui/components/field"
+import { FunkbildLogo } from "@/ui/components/funkbild-logo"
 import { Input } from "@/ui/components/input"
 import { Spinner } from "@/ui/components/spinner"
 
@@ -29,7 +29,7 @@ export default function SetupPage() {
     <div class="bg-background text-foreground relative min-h-screen w-full">
       <header class="absolute top-8 left-6 z-10 flex items-center sm:left-10">
         <a href="/" class="inline-flex items-center">
-          <AlloyLogo showText size={36} />
+          <FunkbildLogo showText size={36} />
         </a>
       </header>
 
@@ -38,7 +38,7 @@ export default function SetupPage() {
           fallback={
             <AdminAccountStep
               description={t(
-                "No sign-in method is available. Turn on passkeys, or configure single sign-on with the ALLOY_OIDC_* variables, then reload this page.",
+                "No sign-in method is available. Turn on passkeys, or configure single sign-on with the FUNKBILD_OIDC_* variables, then reload this page.",
               )}
             />
           }
@@ -107,7 +107,7 @@ function VerifyTokenStep(props: { onVerified: (status: SetupStatus) => void }) {
         </h2>
         <p class="text-foreground-muted text-sm">
           {t(
-            "The first account becomes the admin. Enter the setup token from the server log, or the value of ALLOY_SETUP_TOKEN if you set one.",
+            "The first account becomes the admin. Enter the setup token from the server log, or the value of FUNKBILD_SETUP_TOKEN if you set one.",
           )}
         </p>
       </div>

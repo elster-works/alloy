@@ -753,7 +753,7 @@ describe("parseMp4VideoTrack and fMP4 builders", () => {
       ctx.skip("ffmpeg not installed")
       return
     }
-    const dir = mkdtempSync(join(tmpdir(), "alloy-mp4-test-"))
+    const dir = mkdtempSync(join(tmpdir(), "funkbild-mp4-test-"))
     try {
       const normalPath = join(dir, "normal.mp4")
       const trimPath = join(dir, "trim.mp4")

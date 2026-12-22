@@ -3,7 +3,7 @@ package spectest
 import (
 	"testing"
 
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 // Check fails the test unless res, from a testutil.Client, conforms to the

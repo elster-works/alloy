@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/elster-works/alloy/server/internal/storage"
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/storage"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 func TestImageAssets(t *testing.T) {

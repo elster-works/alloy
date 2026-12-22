@@ -7,7 +7,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/elster-works/alloy/server/internal/blurhash"
+	"github.com/elster-works/funkbild/server/internal/blurhash"
 )
 
 // blurHashSampleSize bounds the sample a BlurHash is computed from: the
@@ -80,7 +80,7 @@ func (t *Tools) ImageBlurHash(ctx context.Context, path string) (string, error) 
 // guard (public addresses only, redirects followed and re-checked, size and
 // time bounded) into a temporary file and hashes it.
 func (t *Tools) RemoteImageBlurHash(ctx context.Context, rawURL, label string) (string, error) {
-	file, err := os.CreateTemp("", "alloy-remote-image-*")
+	file, err := os.CreateTemp("", "funkbild-remote-image-*")
 	if err != nil {
 		return "", err
 	}

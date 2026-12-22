@@ -194,7 +194,7 @@ const CATEGORIES = [
     label: message("Transcoding"),
     title: message("Transcoding"),
     description: message(
-      "Choose how Alloy encodes video and audio for playback.",
+      "Choose how Funkbild encodes video and audio for playback.",
     ),
     keywords: [
       message("Quality"),
@@ -231,7 +231,7 @@ const CATEGORIES = [
       message("Classifier"),
       message("Classifier URL"),
       message("Model"),
-      "alloy-ml",
+      "funkbild-ml",
       [message("Classifier"), "status", "machine learning"],
       [message("Game suggestions"), "game detection", "identify games"],
       [message("Model"), "hugging face", "huggingface", "repository"],

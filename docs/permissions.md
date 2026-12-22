@@ -1,6 +1,6 @@
 # Permissions, groups, and storage quotas
 
-Alloy uses permission groups to control what accounts can do and how much clip
+Funkbild uses permission groups to control what accounts can do and how much clip
 storage they can hold. The same permission names scope device sessions (such as
 `alloy-sync`) and personal API tokens.
 
@@ -45,7 +45,7 @@ an optional **OIDC claim value** on each group for SSO mapping (see
 ## Device sessions and personal API tokens
 
 Native clients (like `alloy-sync`) sign in with a browser-approved device
-session; scripts and integrations can use personal API tokens (`alloy_pat_...`),
+session; scripts and integrations can use personal API tokens (`funkbild_pat_...`),
 created under **Settings → Account → API tokens**.
 
 - **Intersection rule:** A Bearer token's effective permissions are the
@@ -65,9 +65,9 @@ created under **Settings → Account → API tokens**.
 Storage quotas can be configured at three levels:
 
 1. **Per-user override** (under **Settings → Administration → Users**, or synced
-   from OIDC when `ALLOY_OIDC_MANAGE_QUOTAS=true`).
+   from OIDC when `FUNKBILD_OIDC_MANAGE_QUOTAS=true`).
 2. **Permission groups** (under **Settings → Administration → Groups**).
-3. **Instance default** (`ALLOY_DEFAULT_STORAGE_QUOTA_BYTES` or **Settings →
+3. **Instance default** (`FUNKBILD_DEFAULT_STORAGE_QUOTA_BYTES` or **Settings →
    Administration → Limits**; unset means unlimited).
 
 Each user override and permission group uses one of three modes:
@@ -82,9 +82,9 @@ Each user override and permission group uses one of three modes:
 
 - If the user override is `limit` or `unlimited`, it wins regardless of group
   quotas.
-- Otherwise, Alloy checks all of the user's permission groups: `unlimited` beats
+- Otherwise, Funkbild checks all of the user's permission groups: `unlimited` beats
   any finite limit, and among finite limits the largest one wins.
-- If every group is set to `inherit` (or the user has no groups), Alloy falls
+- If every group is set to `inherit` (or the user has no groups), Funkbild falls
   back to the instance default.
 
 ### What counts toward quota

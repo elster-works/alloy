@@ -3,8 +3,8 @@ package uploads
 import (
 	"strconv"
 
-	"github.com/elster-works/alloy/server/internal/httpx"
-	"github.com/elster-works/alloy/server/internal/storage"
+	"github.com/elster-works/funkbild/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/storage"
 )
 
 // StorageQuotaExceededDetails is error.details of 413 storage_quota_exceeded.

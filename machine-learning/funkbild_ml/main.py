@@ -1,4 +1,4 @@
-"""FastAPI HTTP entrypoint for the alloy-ml inference microservice."""
+"""FastAPI HTTP entrypoint for the funkbild-ml inference microservice."""
 
 from __future__ import annotations
 
@@ -13,18 +13,18 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import PlainTextResponse
 from pydantic import ValidationError
 
-from alloy_ml import __version__
-from alloy_ml.cache import ModelCache
-from alloy_ml.config import Settings
-from alloy_ml.errors import (
+from funkbild_ml import __version__
+from funkbild_ml.cache import ModelCache
+from funkbild_ml.config import Settings
+from funkbild_ml.errors import (
     InvalidBundleError,
     InvalidImageError,
     InvalidModelNameError,
     ModelNotFoundError,
     ModelUnavailableError,
 )
-from alloy_ml.models.game_classifier import select_execution_providers
-from alloy_ml.schemas import (
+from funkbild_ml.models.game_classifier import select_execution_providers
+from funkbild_ml.schemas import (
     ClassificationOptions,
     InfoResponse,
     PredictEntries,
@@ -32,9 +32,9 @@ from alloy_ml.schemas import (
     PrepareRequest,
     PrepareResponse,
 )
-from alloy_ml.store import Clock
+from funkbild_ml.store import Clock
 
-logger = logging.getLogger("alloy_ml.main")
+logger = logging.getLogger("funkbild_ml.main")
 
 MAX_FRAMES_PER_REQUEST = 8
 MAX_FRAME_BYTES = 16 * 1024 * 1024
@@ -45,7 +45,7 @@ def create_app(
     *,
     clock: Clock = time.monotonic,
 ) -> FastAPI:
-    """Build a configured alloy-ml FastAPI application.
+    """Build a configured funkbild-ml FastAPI application.
 
     `clock` times the hold after a failed download; tests replace it.
     """
@@ -63,7 +63,7 @@ def create_app(
         finally:
             await cache.stop()
 
-    api = FastAPI(title="alloy-ml", version=__version__, lifespan=lifespan)
+    api = FastAPI(title="funkbild-ml", version=__version__, lifespan=lifespan)
     api.state.settings = settings
     api.state.cache = cache
 

@@ -9,8 +9,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/elster-works/alloy/server/internal/web/linkpreview"
-	"github.com/elster-works/alloy/server/internal/work"
+	"github.com/elster-works/funkbild/server/internal/web/linkpreview"
+	"github.com/elster-works/funkbild/server/internal/work"
 )
 
 // Delivery policy from the webhook contract.

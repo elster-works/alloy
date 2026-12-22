@@ -19,7 +19,7 @@ export const ACCOUNT_MESSAGES = {
   "Add or replace banner": "Banner hinzufügen oder ersetzen",
   "Add passkey": "Passkey hinzufügen",
   "All permissions": "Alle Berechtigungen",
-  "Alloy recovery key": "Alloy-Wiederherstellungsschlüssel",
+  "Funkbild recovery key": "Funkbild-Wiederherstellungsschlüssel",
   "Allow access": "Zugriff erlauben",
   "Allow private uploads": "Private Uploads erlauben",
   "Allow uploads": "Uploads erlauben",

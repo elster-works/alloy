@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/elster-works/alloy/server/internal/spectest"
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/spectest"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 var (
@@ -102,7 +102,7 @@ func appGoroutines() []string {
 	}
 	var out []string
 	for _, g := range strings.Split(string(buf), "\n\n") {
-		if strings.Contains(g, "github.com/elster-works/alloy/server/internal/") &&
+		if strings.Contains(g, "github.com/elster-works/funkbild/server/internal/") &&
 			!strings.Contains(g, "internal/server_test.") {
 			out = append(out, g)
 		}
@@ -218,8 +218,8 @@ func TestCloseWithWorkInFlight(t *testing.T) {
 
 // slowLadder makes the long input's renditions take seconds.
 var slowLadder = map[string]string{
-	"ALLOY_TRANSCODE_TIERS":   `[{"height":720,"maxFps":30,"maxrateKbps":2500,"og":true},{"height":480,"maxFps":30,"maxrateKbps":1500}]`,
-	"ALLOY_TRANSCODE_THREADS": "1",
+	"FUNKBILD_TRANSCODE_TIERS":   `[{"height":720,"maxFps":30,"maxrateKbps":2500,"og":true},{"height":480,"maxFps":30,"maxrateKbps":1500}]`,
+	"FUNKBILD_TRANSCODE_THREADS": "1",
 }
 
 // TestDeleteDuringTranscode deletes a clip while its renditions encode:

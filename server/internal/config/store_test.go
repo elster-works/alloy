@@ -13,9 +13,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/elster-works/alloy/server/internal/httpx"
-	"github.com/elster-works/alloy/server/internal/logx"
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/logx"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 type fixture struct {
@@ -29,7 +29,7 @@ func newFixture(t *testing.T) *fixture {
 	return &fixture{t: t, pool: testutil.DB(t), logs: &bytes.Buffer{}}
 }
 
-// load builds a store on the fixture's database with the given ALLOY_*
+// load builds a store on the fixture's database with the given FUNKBILD_*
 // variables, as a server restart would.
 func (f *fixture) load(vars map[string]string) *Store {
 	f.t.Helper()
@@ -108,7 +108,7 @@ func TestLoadEmptyDatabase(t *testing.T) {
 
 func TestOverrideLayering(t *testing.T) {
 	f := newFixture(t)
-	vars := map[string]string{"ALLOY_UPLOAD_TTL_SEC": "1200", "ALLOY_LOGIN_SPLASH_BLUR_PX": "10"}
+	vars := map[string]string{"FUNKBILD_UPLOAD_TTL_SEC": "1200", "FUNKBILD_LOGIN_SPLASH_BLUR_PX": "10"}
 	s := f.load(vars)
 	if s.Limits().UploadTTLSec != 1200 {
 		t.Fatalf("env default not applied: %d", s.Limits().UploadTTLSec)
@@ -129,10 +129,10 @@ func TestOverrideLayering(t *testing.T) {
 	if s.Limits().UploadTTLSec != 300 {
 		t.Fatalf("after reload = %d", s.Limits().UploadTTLSec)
 	}
-	if !strings.Contains(f.logs.String(), "ALLOY_UPLOAD_TTL_SEC is set, but a value saved in the admin settings overrides it.") {
+	if !strings.Contains(f.logs.String(), "FUNKBILD_UPLOAD_TTL_SEC is set, but a value saved in the admin settings overrides it.") {
 		t.Fatalf("missing override log: %s", f.logs.String())
 	}
-	if strings.Contains(f.logs.String(), "ALLOY_LOGIN_SPLASH_BLUR_PX") {
+	if strings.Contains(f.logs.String(), "FUNKBILD_LOGIN_SPLASH_BLUR_PX") {
 		t.Fatalf("logged a variable nothing overrides: %s", f.logs.String())
 	}
 
@@ -146,7 +146,7 @@ func TestOverrideLayering(t *testing.T) {
 
 func TestPutResetsOmittedFields(t *testing.T) {
 	f := newFixture(t)
-	s := f.load(map[string]string{"ALLOY_UPLOAD_AVATAR_MAX_BYTES": "1000"})
+	s := f.load(map[string]string{"FUNKBILD_UPLOAD_AVATAR_MAX_BYTES": "1000"})
 	ctx := context.Background()
 
 	if _, err := s.ReplaceUploadLimits(ctx, decode[UploadLimitsRequest](t, `{"avatarMaxBytes":2000,"bannerMaxBytes":3000}`)); err != nil {
@@ -167,7 +167,7 @@ func TestPutResetsOmittedFields(t *testing.T) {
 	}
 
 	// Limits: null is a value (unlimited), absent resets.
-	s2 := f.load(map[string]string{"ALLOY_DEFAULT_STORAGE_QUOTA_BYTES": "5000"})
+	s2 := f.load(map[string]string{"FUNKBILD_DEFAULT_STORAGE_QUOTA_BYTES": "5000"})
 	if _, err := s2.ReplaceLimits(ctx, decode[LimitsRequest](t, `{"defaultStorageQuotaBytes":null}`)); err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +228,7 @@ func TestPatchKeepsOmittedFields(t *testing.T) {
 
 func TestSavingDefaultRemovesOverride(t *testing.T) {
 	f := newFixture(t)
-	vars := map[string]string{"ALLOY_OPEN_REGISTRATIONS": "true", "ALLOY_TRANSCODE_QUALITY": "28"}
+	vars := map[string]string{"FUNKBILD_OPEN_REGISTRATIONS": "true", "FUNKBILD_TRANSCODE_QUALITY": "28"}
 	s := f.load(vars)
 	ctx := context.Background()
 
@@ -257,7 +257,7 @@ func TestSavingDefaultRemovesOverride(t *testing.T) {
 		t.Fatalf("row = %s", f.row("transcoding"))
 	}
 	// So a later environment change takes effect.
-	s = f.load(map[string]string{"ALLOY_OPEN_REGISTRATIONS": "false", "ALLOY_TRANSCODE_QUALITY": "24"})
+	s = f.load(map[string]string{"FUNKBILD_OPEN_REGISTRATIONS": "false", "FUNKBILD_TRANSCODE_QUALITY": "24"})
 	if s.OpenRegistrations() || s.Transcoding().Quality != 24 {
 		t.Fatal("environment change did not apply")
 	}
@@ -274,9 +274,9 @@ func TestLoadDropsStaleOverrides(t *testing.T) {
 	f.setRow("oidcClientSecret", `"same-secret"`)
 
 	s := f.load(map[string]string{
-		"ALLOY_UPLOAD_TTL_SEC":          "1200",
-		"ALLOY_UPLOAD_AVATAR_MAX_BYTES": "1000",
-		"ALLOY_OIDC_CLIENT_SECRET":      "same-secret",
+		"FUNKBILD_UPLOAD_TTL_SEC":          "1200",
+		"FUNKBILD_UPLOAD_AVATAR_MAX_BYTES": "1000",
+		"FUNKBILD_OIDC_CLIENT_SECRET":      "same-secret",
 	})
 
 	if got := f.row("limits"); got != `{"defaultStorageQuotaBytes":5000}` {
@@ -328,7 +328,7 @@ func TestGameIdentificationLayers(t *testing.T) {
 	}
 
 	// The environment sets the defaults.
-	vars := map[string]string{"ALLOY_ML_URL": " http://ml.internal:3003/ ", "ALLOY_ML_MODEL": "local-bundle"}
+	vars := map[string]string{"FUNKBILD_ML_URL": " http://ml.internal:3003/ ", "FUNKBILD_ML_MODEL": "local-bundle"}
 	s = f.load(vars)
 	fromEnv := GameIdentification{Enabled: true, URL: new("http://ml.internal:3003"), Model: "local-bundle"}
 	if got := s.GameIdentification(); !reflect.DeepEqual(got, fromEnv) || !got.Active() || f.row("gameIdentification") != "" {
@@ -352,8 +352,8 @@ func TestGameIdentificationLayers(t *testing.T) {
 	if !reflect.DeepEqual(s.GameIdentification(), saved) {
 		t.Fatalf("after reload = %+v", s.GameIdentification())
 	}
-	if logs := f.logs.String(); !strings.Contains(logs, "ALLOY_ML_MODEL is set, but a value saved in the admin settings overrides it.") ||
-		strings.Contains(logs, "ALLOY_ML_URL") {
+	if logs := f.logs.String(); !strings.Contains(logs, "FUNKBILD_ML_MODEL is set, but a value saved in the admin settings overrides it.") ||
+		strings.Contains(logs, "FUNKBILD_ML_URL") {
 		t.Fatalf("override log: %s", logs)
 	}
 
@@ -377,7 +377,7 @@ func TestGameIdentificationLayers(t *testing.T) {
 		t.Fatalf("row after resetting everything = %s, settings = %+v", got, s.GameIdentification())
 	}
 	// So a later environment change takes effect.
-	s = f.load(map[string]string{"ALLOY_ML_MODEL": "other-bundle"})
+	s = f.load(map[string]string{"FUNKBILD_ML_MODEL": "other-bundle"})
 	if got := s.GameIdentification(); got.URL != nil || got.Model != "other-bundle" {
 		t.Fatalf("after an environment change = %+v", got)
 	}
@@ -393,7 +393,7 @@ func TestGameIdentificationLayers(t *testing.T) {
 
 func TestGameIdentificationIgnoresInvalidSavedValues(t *testing.T) {
 	f := newFixture(t)
-	vars := map[string]string{"ALLOY_ML_URL": "http://ml.internal:3003"}
+	vars := map[string]string{"FUNKBILD_ML_URL": "http://ml.internal:3003"}
 	fromEnv := GameIdentification{Enabled: true, URL: new("http://ml.internal:3003"), Model: "zekurio/alloy-game-classifier-v1"}
 
 	// A value the rules refuse, a value of the wrong type, and a row that is
@@ -482,7 +482,7 @@ func TestGameIdentificationValidation(t *testing.T) {
 		{`{"url":"/classifier"}`, []string{"url"}},
 		{`{"url":"//ml.internal:3003"}`, []string{"url"}},
 		{`{"url":"ftp://ml.internal"}`, []string{"url"}},
-		{`{"url":"unix:///run/alloy-ml.sock"}`, []string{"url"}},
+		{`{"url":"unix:///run/funkbild-ml.sock"}`, []string{"url"}},
 		{`{"url":"http://"}`, []string{"url"}},
 		{`{"url":"http://:3003"}`, []string{"url"}},
 		{`{"url":"http:ml.internal"}`, []string{"url"}},
@@ -557,7 +557,7 @@ func TestOIDCClientSecretRules(t *testing.T) {
 		return cfg
 	}
 
-	s := f.load(map[string]string{"ALLOY_OIDC_CLIENT_SECRET": "env-secret"})
+	s := f.load(map[string]string{"FUNKBILD_OIDC_CLIENT_SECRET": "env-secret"})
 	if s.OIDCClientSecret() != "env-secret" || s.AdminConfig().OIDC.ClientSecretSource != SecretFromEnvironment {
 		t.Fatal("env secret not in use")
 	}
@@ -602,8 +602,8 @@ func TestOIDCValidationAndMerge(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	s := f.load(map[string]string{
-		"ALLOY_OIDC_ISSUER_URL":  "https://env.example.com",
-		"ALLOY_OIDC_AUTH_PARAMS": `{"prompt":"consent"}`,
+		"FUNKBILD_OIDC_ISSUER_URL":  "https://env.example.com",
+		"FUNKBILD_OIDC_AUTH_PARAMS": `{"prompt":"consent"}`,
 	})
 
 	_, err := s.ReplaceOIDC(ctx, decode[OIDCRequest](t, `{"enabled":true,"clientSecret":"x"}`), nil)
@@ -784,7 +784,7 @@ func TestSubscribe(t *testing.T) {
 func TestGettersReturnCopies(t *testing.T) {
 	f := newFixture(t)
 	s := f.load(map[string]string{
-		"ALLOY_DEFAULT_STORAGE_QUOTA_BYTES": "10", "ALLOY_ML_URL": "http://ml.internal:3003",
+		"FUNKBILD_DEFAULT_STORAGE_QUOTA_BYTES": "10", "FUNKBILD_ML_URL": "http://ml.internal:3003",
 	})
 
 	tc := s.Transcoding()
@@ -813,7 +813,7 @@ func TestGettersReturnCopies(t *testing.T) {
 
 func TestAdminConfigJSON(t *testing.T) {
 	f := newFixture(t)
-	s := f.load(map[string]string{"ALLOY_OIDC_CLIENT_SECRET": "x", "ALLOY_UPLOAD_TTL_SEC": "1200"})
+	s := f.load(map[string]string{"FUNKBILD_OIDC_CLIENT_SECRET": "x", "FUNKBILD_UPLOAD_TTL_SEC": "1200"})
 	raw, err := json.Marshal(s.AdminConfig())
 	testutil.NoError(t, err)
 	var got map[string]any

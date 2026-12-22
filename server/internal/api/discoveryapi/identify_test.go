@@ -16,14 +16,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/elster-works/alloy/server/internal/config"
-	"github.com/elster-works/alloy/server/internal/spectest"
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/config"
+	"github.com/elster-works/funkbild/server/internal/spectest"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 const identifyPath = "/api/v1/games/identify"
 
-// fakeML stands in for alloy-ml: it answers /predict with a scripted status
+// fakeML stands in for funkbild-ml: it answers /predict with a scripted status
 // and body and records what it was sent.
 type fakeML struct {
 	server *httptest.Server

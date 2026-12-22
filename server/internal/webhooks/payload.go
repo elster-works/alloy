@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/elster-works/alloy/server/internal/clips"
-	"github.com/elster-works/alloy/server/internal/db"
-	"github.com/elster-works/alloy/server/internal/games"
-	"github.com/elster-works/alloy/server/internal/httpx"
-	"github.com/elster-works/alloy/server/internal/web/linkpreview"
+	"github.com/elster-works/funkbild/server/internal/clips"
+	"github.com/elster-works/funkbild/server/internal/db"
+	"github.com/elster-works/funkbild/server/internal/games"
+	"github.com/elster-works/funkbild/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/web/linkpreview"
 )
 
 // Events.
@@ -19,7 +19,7 @@ const (
 )
 
 // TestMessageContent is what Discord and Fluxer receive from a test.
-const TestMessageContent = "Alloy webhook test — published clips will be posted here as links that unfurl into a playable preview."
+const TestMessageContent = "Funkbild webhook test — published clips will be posted here as links that unfurl into a playable preview."
 
 // ClipPublishedPayload is the clip.published envelope generic webhooks
 // receive (WebhookClipPublishedPayload).

@@ -5,10 +5,10 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/elster-works/alloy/server/internal/auth"
-	"github.com/elster-works/alloy/server/internal/identity/identitytest"
-	"github.com/elster-works/alloy/server/internal/oidc"
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/auth"
+	"github.com/elster-works/funkbild/server/internal/identity/identitytest"
+	"github.com/elster-works/funkbild/server/internal/oidc"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 const (
@@ -63,7 +63,7 @@ func expectRedirect(t *testing.T, loc *url.URL, path string, query map[string]st
 func TestOAuthFirstSignInAndReturning(t *testing.T) {
 	f, idp := oidcFixture(t)
 	browser := f.NewBrowser()
-	claims := map[string]any{"sub": "sub-1", "preferred_username": "Neo Anderson", "alloy_groups": "user"}
+	claims := map[string]any{"sub": "sub-1", "preferred_username": "Neo Anderson", "funkbild_groups": "user"}
 
 	res, loc := f.oidcSignIn(idp, browser, claims, map[string]any{"callbackURL": " /clips?tab=new#frag "})
 	expectRedirect(t, loc, "/clips", map[string]string{"tab": "new", "welcome": "true"})
@@ -141,7 +141,7 @@ func TestOAuthCallbackFailures(t *testing.T) {
 	// Sign-up through the provider is off.
 	f.settings.Update(func(s *identitytest.Values) { s.OIDC.AllowSignUp = false })
 	_, loc = f.oidcSignIn(idp, f.NewBrowser(), map[string]any{"sub": "sub-new"}, nil)
-	expectRedirect(t, loc, "/login", map[string]string{"oauth_error": "No Alloy account is linked to this OAuth account. " +
+	expectRedirect(t, loc, "/login", map[string]string{"oauth_error": "No Funkbild account is linked to this OAuth account. " +
 		"Sign in with another method and link it from settings."})
 	f.settings.Update(func(s *identitytest.Values) { s.OIDC.AllowSignUp = true })
 
@@ -199,7 +199,7 @@ func TestOAuthSignInEmptyGroups(t *testing.T) {
 		}
 	}
 	checkGroup("admin")
-	claims["alloy_groups"] = []string{}
+	claims["funkbild_groups"] = []string{}
 	checkGroup("member")
 }
 
@@ -207,7 +207,7 @@ func TestOAuthPendingLink(t *testing.T) {
 	f, idp := oidcFixture(t)
 	f.settings.Update(func(s *identitytest.Values) { s.OIDC.ManageGroups = true })
 	alice := f.user(testutil.UserOptions{Username: "alice", Groups: []string{"moderator"}})
-	claims := map[string]any{"sub": "sub-alice", "preferred_username": "Alice", "alloy_groups": []string{}}
+	claims := map[string]any{"sub": "sub-alice", "preferred_username": "Alice", "funkbild_groups": []string{}}
 
 	// No pending link yet.
 	res := f.call(f.Client, "getPendingOAuthLink", "GET", oauthPending, nil).Expect(t, 200)
@@ -267,7 +267,7 @@ func TestOAuthPendingLink(t *testing.T) {
 func TestOAuthPendingSignUpAndDiscard(t *testing.T) {
 	f, idp := oidcFixture(t)
 	bob := f.user(testutil.UserOptions{Username: "bob"})
-	claims := map[string]any{"sub": "sub-bob2", "preferred_username": "bob", "alloy_groups": "user"}
+	claims := map[string]any{"sub": "sub-bob2", "preferred_username": "bob", "funkbild_groups": "user"}
 
 	// Discard.
 	browser := f.NewBrowser()
@@ -383,12 +383,12 @@ func TestOAuthSetupFirstAdmin(t *testing.T) {
 		GroupsClaim *string `json:"groupsClaim"`
 	}
 	f.call(f.Client, "getSetupStatus", "GET", "/api/v1/setup", nil).Expect(t, 200).JSON(t, &status)
-	if status.Mode == nil || *status.Mode != "oidc" || status.GroupsClaim == nil || *status.GroupsClaim != "alloy_groups" {
+	if status.Mode == nil || *status.Mode != "oidc" || status.GroupsClaim == nil || *status.GroupsClaim != "funkbild_groups" {
 		t.Fatalf("setup status %+v", status)
 	}
 
 	// Not an admin by the groups claim: back to where setup started.
-	_, loc := f.oidcSignIn(idp, f.NewBrowser(), map[string]any{"sub": "u", "alloy_groups": "user"},
+	_, loc := f.oidcSignIn(idp, f.NewBrowser(), map[string]any{"sub": "u", "funkbild_groups": "user"},
 		map[string]any{"callbackURL": "/setup"})
 	expectRedirect(t, loc, "/setup", map[string]string{
 		"oauth_error": "Only an account your sign-in provider marks as an admin can finish setup.",
@@ -398,7 +398,7 @@ func TestOAuthSetupFirstAdmin(t *testing.T) {
 	}
 
 	browser := f.NewBrowser()
-	res, loc := f.oidcSignIn(idp, browser, map[string]any{"sub": "root", "preferred_username": "root", "alloy_groups": []any{"member", "admin"}},
+	res, loc := f.oidcSignIn(idp, browser, map[string]any{"sub": "root", "preferred_username": "root", "funkbild_groups": []any{"member", "admin"}},
 		map[string]any{"callbackURL": "/setup"})
 	expectRedirect(t, loc, "/setup", nil)
 	expectCookie(t, res, auth.SessionCookie, "/", 34560000, true)

@@ -39,7 +39,7 @@ import type { ThemeFamily, ThemeVariant } from "@/ui/lib/theme-presets"
  * anything but colors.
  */
 
-export const CUSTOM_THEMES_STORAGE_KEY = "alloy.themes"
+export const CUSTOM_THEMES_STORAGE_KEY = "funkbild.themes"
 const THEME_FILE_VERSION = 2
 const THEME_SOURCE_MAX_BYTES = 256 * 1024
 
@@ -169,7 +169,7 @@ export function serializeThemeFile(theme: ThemeDraft): string {
   return `${JSON.stringify(file, null, 2)}\n`
 }
 
-/** Reads Alloy theme files, as `serializeThemeFile` writes them. */
+/** Reads Funkbild theme files, as `serializeThemeFile` writes them. */
 export function importThemeSources(
   sources: readonly ThemeSource[],
 ): ThemeImport {
@@ -216,7 +216,7 @@ function parseThemeSource(text: string): ThemeDraft | string {
     return t("This isn't valid JSON.")
   }
   if (!isObjectRecord(json)) return t("Expected a theme object.")
-  if (json.version === undefined) return t("Expected an Alloy theme.")
+  if (json.version === undefined) return t("Expected a Funkbild theme.")
   if (json.version !== THEME_FILE_VERSION) {
     return t("Unsupported theme file version.")
   }

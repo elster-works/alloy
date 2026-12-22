@@ -5,16 +5,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/elster-works/alloy/server/internal/httpx"
-	"github.com/elster-works/alloy/server/internal/identity"
-	"github.com/elster-works/alloy/server/internal/logx"
-	"github.com/elster-works/alloy/server/internal/server"
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/identity"
+	"github.com/elster-works/funkbild/server/internal/logx"
+	"github.com/elster-works/funkbild/server/internal/server"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 func TestAccountDeletionSurvivesRestart(t *testing.T) {
 	ctx := t.Context()
-	e := testutil.Env(t, testutil.DatabaseURL(t), map[string]string{"ALLOY_DB_POOL_MAX": "1"})
+	e := testutil.Env(t, testutil.DatabaseURL(t), map[string]string{"FUNKBILD_DB_POOL_MAX": "1"})
 	open := func() *server.App {
 		t.Helper()
 		a, err := server.New(ctx, e, logx.Discard())

@@ -1,17 +1,17 @@
 # Recording clips and screenshots
 
-Alloy does not include a built-in recorder. Capture gameplay with your GPU
+Funkbild does not include a built-in recorder. Capture gameplay with your GPU
 driver, your OS tools, or OBS Studio, save files to a local folder, and either
 upload them in the browser or let `alloy-sync` watch that folder and upload new
 captures as private drafts.
 
-## What Alloy expects
+## What Funkbild expects
 
 Configure your recorder with these constraints in mind:
 
 - **Container and formats:** Videos must be MP4 (`video/mp4`). Screenshots can
   be PNG, JPEG, or WebP.
-- **One audio track:** Alloy only reads the first audio track when building
+- **One audio track:** Funkbild only reads the first audio track when building
   waveforms, trims, and renditions. If your recorder splits game audio and
   microphone onto separate tracks, mix them onto Track 1.
 - **Codecs and HDR:** H.264, H.265/HEVC, and AV1 are accepted, including HDR
@@ -139,7 +139,7 @@ see Apple's guides to
 [OBS Studio](https://obsproject.com/download) runs on Windows, Linux, and macOS.
 Start with the
 [OBS Quick Start Guide](https://obsproject.com/kb/quick-start-guide), then apply
-these settings for Alloy:
+these settings for Funkbild:
 
 - **Recording Format:** Under **Settings → Output**, choose **Hybrid MP4
   (`.mp4`)** ([Hybrid MP4 docs](https://obsproject.com/kb/hybrid-mp4)). It stays

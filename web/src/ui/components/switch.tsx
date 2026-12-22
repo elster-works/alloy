@@ -6,7 +6,7 @@ import { useSettingRowLabelId } from "@/ui/components/setting-row"
 import { cn } from "@/ui/lib/utils"
 
 /**
- * Alloy Switch — 36×20 pill (28×16 in `sm`), tokenised so the thumb animates on
+ * Funkbild Switch — 36×20 pill (28×16 in `sm`), tokenised so the thumb animates on
  * the accent track.
  */
 function SwitchRoot(

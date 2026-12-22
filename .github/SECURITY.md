@@ -10,11 +10,11 @@ reporting.
 
 Please do not open a public issue for a suspected vulnerability. This includes
 problems that could expose private data, bypass authentication or authorization,
-run code unexpectedly, escape filesystem boundaries, or compromise an Alloy
+run code unexpectedly, escape filesystem boundaries, or compromise a Funkbild
 server.
 
 Report vulnerabilities privately through
-[GitHub security advisories](https://github.com/elster-works/alloy/security/advisories/new).
+[GitHub security advisories](https://github.com/elster-works/funkbild/security/advisories/new).
 
 Use this outline so we can understand and reproduce the report quickly:
 
@@ -25,7 +25,7 @@ A short description of the vulnerability.
 
 ## Affected component and version
 
-The Alloy release, commit, or flake revision and the affected component:
+The Funkbild release, commit, or flake revision and the affected component:
 server, web, or another package.
 
 ## Impact
@@ -56,10 +56,10 @@ You should get an initial response within a week. Please give us a chance to
 confirm the report and ship a fix before disclosing it publicly. We may ask for
 more information or invite you to collaborate on the private advisory.
 
-Alloy does not currently offer a bug bounty or guarantee payment for reports.
+Funkbild does not currently offer a bug bounty or guarantee payment for reports.
 
 ## For Server Operators
 
-Alloy is self-hosted software. Server operators are responsible for keeping
+Funkbild is self-hosted software. Server operators are responsible for keeping
 their deployments updated and protecting their own infrastructure, secrets,
 backups, and network configuration.

@@ -1,13 +1,13 @@
-# Contributing to Alloy
+# Contributing to Funkbild
 
-Thanks for your interest in improving Alloy. This guide covers the workflow
+Thanks for your interest in improving Funkbild. This guide covers the workflow
 for getting a change from idea to merged PR. For a tour of the codebase, see
 the repository map in [AGENTS.md](../AGENTS.md).
 
 ## Before You Start
 
 - Bug reports and feature requests go through the
-  [issue templates](https://github.com/elster-works/alloy/issues/new/choose).
+  [issue templates](https://github.com/elster-works/funkbild/issues/new/choose).
 - For anything beyond a small fix, open an issue first so the approach can be
   discussed before you invest time in it.
 - Security issues must be reported privately; see [SECURITY.md](SECURITY.md).

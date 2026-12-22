@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 func TestChallengeStore(t *testing.T) {

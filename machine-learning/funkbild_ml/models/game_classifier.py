@@ -14,8 +14,8 @@ import onnxruntime as ort
 from PIL import Image, ImageOps, UnidentifiedImageError
 from pydantic import BaseModel, ValidationError
 
-from alloy_ml.errors import InvalidBundleError, InvalidImageError, summarize
-from alloy_ml.schemas import LabelEntry, LabelsFile, ModelConfig
+from funkbild_ml.errors import InvalidBundleError, InvalidImageError, summarize
+from funkbild_ml.schemas import LabelEntry, LabelsFile, ModelConfig
 
 PREFERRED_PROVIDERS: tuple[str, ...] = (
     "CUDAExecutionProvider",

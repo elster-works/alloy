@@ -6,11 +6,11 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"github.com/elster-works/alloy/server/internal/clips"
-	"github.com/elster-works/alloy/server/internal/config"
-	"github.com/elster-works/alloy/server/internal/httpx"
-	"github.com/elster-works/alloy/server/internal/storage"
-	"github.com/elster-works/alloy/server/internal/web/linkpreview"
+	"github.com/elster-works/funkbild/server/internal/clips"
+	"github.com/elster-works/funkbild/server/internal/config"
+	"github.com/elster-works/funkbild/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/storage"
+	"github.com/elster-works/funkbild/server/internal/web/linkpreview"
 )
 
 const publicMetaCacheControl = "public, max-age=60, stale-while-revalidate=300"
@@ -29,7 +29,7 @@ type wellKnownDocument struct {
 	Endpoints  wellKnownEndpoints `json:"endpoints"`
 }
 
-// getWellKnown serves /.well-known/alloy: public, unauthenticated instance
+// getWellKnown serves /.well-known/funkbild: public, unauthenticated instance
 // discovery with the server's canonical API and web base URLs.
 func (a *API) getWellKnown(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Cache-Control", "no-store")
@@ -38,7 +38,7 @@ func (a *API) getWellKnown(w http.ResponseWriter, r *http.Request) error {
 	}
 	origin := linkpreview.Origin(a.PublicServerURL)
 	return httpx.OK(w, wellKnownDocument{
-		Product:    "alloy",
+		Product:    "funkbild",
 		Version:    a.Version,
 		APIVersion: 1,
 		Endpoints: wellKnownEndpoints{

@@ -3,11 +3,11 @@ package mediaqueue
 import (
 	"testing"
 
-	"github.com/elster-works/alloy/server/internal/clipops"
-	"github.com/elster-works/alloy/server/internal/clipops/clipopstest"
-	"github.com/elster-works/alloy/server/internal/clips"
-	"github.com/elster-works/alloy/server/internal/httpx"
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/clipops"
+	"github.com/elster-works/funkbild/server/internal/clipops/clipopstest"
+	"github.com/elster-works/funkbild/server/internal/clips"
+	"github.com/elster-works/funkbild/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 func TestDeferredDraft(t *testing.T) {

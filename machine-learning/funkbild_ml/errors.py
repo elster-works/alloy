@@ -1,4 +1,4 @@
-"""Domain error types raised by alloy-ml internals."""
+"""Domain error types raised by funkbild-ml internals."""
 
 from __future__ import annotations
 

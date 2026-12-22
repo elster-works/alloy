@@ -23,7 +23,7 @@
 @custom-variant data-vertical (&:where([data-orientation="vertical"]));
 @custom-variant dark (&:is(.dark *));
 
-/* Maps Alloy design tokens to Tailwind utilities so every component can   */
+/* Maps Funkbild design tokens to Tailwind utilities so every component can   */
 /* use `bg-surface`, `text-foreground-muted`, `border-accent-border` etc.   */
 
 @theme inline {
@@ -32,7 +32,7 @@
   --font-mono: var(--font-mono);
   --font-heading: var(--font-sans);
 
-  /* Alloy type scale — tuned for readable sans-first UI copy. */
+  /* Funkbild type scale — tuned for readable sans-first UI copy. */
   --text-2xs: 11px;
   --text-2xs--line-height: 12px;
   --text-xs: 12px;
@@ -79,21 +79,21 @@
   --color-input: var(--input);
   --color-ring: var(--ring);
 
-  /* Alloy-specific surfaces */
+  /* Funkbild-specific surfaces */
   --color-surface: var(--surface);
   --color-surface-raised: var(--surface-raised);
   --color-surface-sunken: var(--surface-sunken);
 
-  /* Alloy-specific foreground variants */
+  /* Funkbild-specific foreground variants */
   --color-foreground-muted: var(--foreground-muted);
   --color-foreground-dim: var(--foreground-dim);
   --color-foreground-faint: var(--foreground-faint);
 
-  /* Alloy-specific border variants */
+  /* Funkbild-specific border variants */
   --color-border-strong: var(--border-strong);
   --color-border-emphasis: var(--border-emphasis);
 
-  /* Alloy accent variants */
+  /* Funkbild accent variants */
   --color-accent-hover: var(--accent-hover);
   --color-accent-active: var(--accent-active);
   --color-accent-soft: var(--accent-soft);
@@ -127,11 +127,11 @@
   --color-neutral-800: var(--neutral-800);
   --color-neutral-900: var(--neutral-900);
 
-  /* Radius — Alloy's fixed scale */
+  /* Radius — Funkbild's fixed scale */
   --radius-sm: var(--radius-sm);
   --radius-md: var(--radius-md);
   --radius-lg: var(--radius-lg);
-  --radius-xl: var(--radius-lg); /* Alloy caps at lg */
+  --radius-xl: var(--radius-lg); /* Funkbild caps at lg */
   --radius-2xl: var(--radius-lg);
   --radius-full: var(--radius-full);
 
@@ -240,7 +240,7 @@
   --muted: var(--surface-raised);
   --muted-foreground: var(--foreground-dim);
 
-  /* accent variants — iris: Alloy's lavender, saturated enough to read as a
+  /* accent variants — iris: Funkbild's lavender, saturated enough to read as a
      brand colour rather than a tint, on neutrals of the same hue. */
   --accent: oklch(0.76 0.13 293);
   --accent-hover: oklch(0.82 0.11 293);
@@ -403,7 +403,7 @@ html[data-theme-inspecting] *:not([data-theme-editor], [data-theme-editor] *) {
   /* Indeterminate progress sweep — a short segment slides across its track to
      signal an in-flight request without reserving layout or stealing focus
      the way a centred spinner does. Used by the header search popover. */
-  @keyframes alloy-indeterminate {
+  @keyframes funkbild-indeterminate {
     0% {
       transform: translateX(-120%);
     }
@@ -412,7 +412,7 @@ html[data-theme-inspecting] *:not([data-theme-editor], [data-theme-editor] *) {
     }
   }
   .animate-indeterminate {
-    animation: alloy-indeterminate 1.05s var(--ease-out) infinite;
+    animation: funkbild-indeterminate 1.05s var(--ease-out) infinite;
   }
   @media (prefers-reduced-motion: reduce) {
     .animate-indeterminate {
@@ -425,7 +425,7 @@ html[data-theme-inspecting] *:not([data-theme-editor], [data-theme-editor] *) {
 
   /* Side-to-side nudge — the settings save banner replays this when closing
      is blocked by unsaved edits, pointing the eye at the Save/Cancel buttons. */
-  @keyframes alloy-attention-shake {
+  @keyframes funkbild-attention-shake {
     0%,
     100% {
       transform: translateX(0);
@@ -444,7 +444,7 @@ html[data-theme-inspecting] *:not([data-theme-editor], [data-theme-editor] *) {
     }
   }
   .animate-attention-shake {
-    animation: alloy-attention-shake 0.45s var(--ease-out);
+    animation: funkbild-attention-shake 0.45s var(--ease-out);
   }
   @media (prefers-reduced-motion: reduce) {
     .animate-attention-shake {
@@ -467,19 +467,19 @@ html[data-theme-inspecting] *:not([data-theme-editor], [data-theme-editor] *) {
 
   /* Spinners for loads that usually finish quickly: hidden for the first
      150 ms, then faded in, so a fast response never blinks one. */
-  @keyframes alloy-delayed-appear {
+  @keyframes funkbild-delayed-appear {
     from {
       opacity: 0;
     }
   }
   .animate-delayed-appear {
-    animation: alloy-delayed-appear var(--duration-base) var(--ease-out) 150ms
-      backwards;
+    animation: funkbild-delayed-appear var(--duration-base) var(--ease-out)
+      150ms backwards;
   }
 
   /* Work in progress on a sparkles icon: the star breathes while its two
      small marks blink out of step. Used while a game is being detected. */
-  @keyframes alloy-sparkle-star {
+  @keyframes funkbild-sparkle-star {
     0%,
     100% {
       transform: scale(0.8) rotate(-10deg);
@@ -490,7 +490,7 @@ html[data-theme-inspecting] *:not([data-theme-editor], [data-theme-editor] *) {
       opacity: 1;
     }
   }
-  @keyframes alloy-sparkle-mark {
+  @keyframes funkbild-sparkle-mark {
     0%,
     100% {
       transform: scale(0.3);
@@ -504,10 +504,10 @@ html[data-theme-inspecting] *:not([data-theme-editor], [data-theme-editor] *) {
   .animate-sparkle > * {
     transform-box: fill-box;
     transform-origin: center;
-    animation: alloy-sparkle-mark 1.8s var(--ease-in-out) infinite;
+    animation: funkbild-sparkle-mark 1.8s var(--ease-in-out) infinite;
   }
   .animate-sparkle > path:first-child {
-    animation-name: alloy-sparkle-star;
+    animation-name: funkbild-sparkle-star;
   }
   .animate-sparkle > circle {
     animation-delay: -0.9s;
@@ -515,7 +515,7 @@ html[data-theme-inspecting] *:not([data-theme-editor], [data-theme-editor] *) {
 
   /* A highlight that crosses the text from left to right and leaves it
      between passes: the band is narrower than the gap around it. */
-  @keyframes alloy-text-shimmer {
+  @keyframes funkbild-text-shimmer {
     from {
       background-position: 100% 0;
     }
@@ -533,7 +533,7 @@ html[data-theme-inspecting] *:not([data-theme-editor], [data-theme-editor] *) {
       0 0 / 250% 100%;
     background-clip: text;
     color: transparent;
-    animation: alloy-text-shimmer 1.8s linear infinite;
+    animation: funkbild-text-shimmer 1.8s linear infinite;
   }
   @media (prefers-reduced-motion: reduce) {
     .animate-sparkle > * {
@@ -591,7 +591,7 @@ html[data-theme-inspecting] *:not([data-theme-editor], [data-theme-editor] *) {
    the card's height on the right, so it never adds a row. Dismissal is the
    round button on the card's top-right corner. */
 
-.alloy-toaster {
+.funkbild-toaster {
   --toast-gap: 10px;
   --toast-peek: 14px;
 
@@ -621,12 +621,12 @@ html[data-theme-inspecting] *:not([data-theme-editor], [data-theme-editor] *) {
     --app-scroll-bottom: 6rem;
   }
 
-  body:has([data-slot="upload-center"]) .alloy-toaster {
+  body:has([data-slot="upload-center"]) .funkbild-toaster {
     bottom: calc(6rem + env(safe-area-inset-bottom, 0px));
   }
 }
 
-.alloy-toaster[data-expanded] {
+.funkbild-toaster[data-expanded] {
   height: calc(
     var(--toast-stack-height, 0px) + (var(--toast-count, 1) - 1) *
       var(--toast-gap)
@@ -634,7 +634,7 @@ html[data-theme-inspecting] *:not([data-theme-editor], [data-theme-editor] *) {
 }
 
 @media (width < 40rem) {
-  .alloy-toaster {
+  .funkbild-toaster {
     bottom: calc(
       16px + var(--keyboard-inset, 0px) + env(safe-area-inset-bottom, 0px)
     );
@@ -645,7 +645,7 @@ html[data-theme-inspecting] *:not([data-theme-editor], [data-theme-editor] *) {
   }
 }
 
-.alloy-toast {
+.funkbild-toast {
   --y: calc(var(--toast-index) * -1 * var(--toast-peek));
 
   position: absolute;
@@ -680,60 +680,63 @@ html[data-theme-inspecting] *:not([data-theme-editor], [data-theme-editor] *) {
 }
 
 /* Behind the newest one, a collapsed stack shows only the cards' edges. */
-.alloy-toast:not([data-front], [data-expanded]) {
+.funkbild-toast:not([data-front], [data-expanded]) {
   height: var(--toast-front-height);
 }
 
-.alloy-toast > * {
+.funkbild-toast > * {
   transition: opacity 400ms var(--ease-out);
 }
 
-.alloy-toast:not([data-front], [data-expanded]) > * {
+.funkbild-toast:not([data-front], [data-expanded]) > * {
   opacity: 0;
 }
 
-.alloy-toast[data-expanded] {
+.funkbild-toast[data-expanded] {
   --y: calc(-1 * (var(--toast-offset) + var(--toast-index) * var(--toast-gap)));
   scale: 1;
 }
 
-.alloy-toast[data-starting-style] {
+.funkbild-toast[data-starting-style] {
   transition: none;
 }
 
-.alloy-toast[data-starting-style][data-front] {
+.funkbild-toast[data-starting-style][data-front] {
   --y: 100%;
   opacity: 0;
 }
 
-.alloy-toast:is([data-starting-style]:not([data-front]), [data-ending-style]) {
+.funkbild-toast:is(
+  [data-starting-style]:not([data-front]),
+  [data-ending-style]
+) {
   opacity: 0;
 }
 
-.alloy-toast[data-ending-style]:not([data-front]) {
+.funkbild-toast[data-ending-style]:not([data-front]) {
   --y: 0px;
 }
 
-.alloy-toast[data-swiping] {
+.funkbild-toast[data-swiping] {
   transition: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .alloy-toast,
-  .alloy-toaster {
+  .funkbild-toast,
+  .funkbild-toaster {
     transition-property: opacity;
   }
 }
 
 /* Message toasts have no status icon; do not reserve its column. */
-.alloy-toast:not(:has(> [data-icon])) {
+.funkbild-toast:not(:has(> [data-icon])) {
   grid-template-columns: minmax(0, 1fr) auto;
   grid-template-areas:
     "title action"
     "desc  action";
 }
 
-.alloy-toast-icon {
+.funkbild-toast-icon {
   grid-area: icon;
   align-self: center;
   display: inline-flex;
@@ -746,7 +749,7 @@ html[data-theme-inspecting] *:not([data-theme-editor], [data-theme-editor] *) {
   color: var(--foreground-muted);
 }
 
-.alloy-toast-icon svg {
+.funkbild-toast-icon svg {
   width: 100%;
   height: 100%;
   margin: 0;
@@ -754,37 +757,37 @@ html[data-theme-inspecting] *:not([data-theme-editor], [data-theme-editor] *) {
 
 /* Title and description join the card's grid, so the action column can
    span both rows. */
-.alloy-toast > [data-content] {
+.funkbild-toast > [data-content] {
   display: contents;
 }
 
-.alloy-toast > [data-content] > .alloy-toast-title {
+.funkbild-toast > [data-content] > .funkbild-toast-title {
   grid-area: title;
   min-width: 0;
   align-self: center;
 }
 
-.alloy-toast > [data-content] > .alloy-toast-description {
+.funkbild-toast > [data-content] > .funkbild-toast-description {
   grid-area: desc;
   min-width: 0;
   margin-top: 2px;
 }
 
-.alloy-toast[data-type="success"] .alloy-toast-icon {
+.funkbild-toast[data-type="success"] .funkbild-toast-icon {
   color: var(--success);
 }
-.alloy-toast[data-type="info"] .alloy-toast-icon,
-.alloy-toast[data-type="loading"] .alloy-toast-icon {
+.funkbild-toast[data-type="info"] .funkbild-toast-icon,
+.funkbild-toast[data-type="loading"] .funkbild-toast-icon {
   color: var(--accent);
 }
-.alloy-toast[data-type="warning"] .alloy-toast-icon {
+.funkbild-toast[data-type="warning"] .funkbild-toast-icon {
   color: var(--warning);
 }
-.alloy-toast[data-type="error"] .alloy-toast-icon {
+.funkbild-toast[data-type="error"] .funkbild-toast-icon {
   color: var(--danger);
 }
 
-.alloy-toast-title {
+.funkbild-toast-title {
   font-size: var(--text-base);
   font-weight: 600;
   line-height: var(--leading-tight);
@@ -792,7 +795,7 @@ html[data-theme-inspecting] *:not([data-theme-editor], [data-theme-editor] *) {
   letter-spacing: -0.01em;
 }
 
-.alloy-toast-description {
+.funkbild-toast-description {
   font-size: var(--text-base);
   line-height: var(--leading-normal);
   color: var(--foreground-dim);
@@ -800,7 +803,7 @@ html[data-theme-inspecting] *:not([data-theme-editor], [data-theme-editor] *) {
 
 /* Round dismiss button hanging off the card's top-right corner, clear of the
    text. */
-.alloy-toast-close {
+.funkbild-toast-close {
   position: absolute;
   top: 0;
   right: 0;
@@ -824,19 +827,19 @@ html[data-theme-inspecting] *:not([data-theme-editor], [data-theme-editor] *) {
     color var(--duration-fast) var(--ease-out);
 }
 
-.alloy-toast-close:hover {
+.funkbild-toast-close:hover {
   border-color: var(--border-emphasis);
   background: var(--neutral-150);
   color: var(--foreground);
 }
 
-.alloy-toast-close:focus-visible {
+.funkbild-toast-close:focus-visible {
   outline: none;
   box-shadow: 0 0 0 2px var(--accent);
 }
 
 /* The action takes the primary sm button, centred on the card's height. */
-.alloy-toast-action {
+.funkbild-toast-action {
   grid-area: action;
   align-self: center;
   /* A little more room from the text than the grid gap gives. */
@@ -860,42 +863,42 @@ html[data-theme-inspecting] *:not([data-theme-editor], [data-theme-editor] *) {
     border-color var(--duration-fast) var(--ease-out);
 }
 
-.alloy-toast-action:hover {
+.funkbild-toast-action:hover {
   border-color: var(--accent-hover);
   background: var(--accent-hover);
 }
 
-.alloy-toast-action:active {
+.funkbild-toast-action:active {
   border-color: var(--accent-active);
   background: var(--accent-active);
 }
 
-.alloy-toast-action:focus-visible {
+.funkbild-toast-action:focus-visible {
   outline: none;
   box-shadow:
     0 0 0 2px var(--surface-raised),
     0 0 0 4px var(--accent);
 }
 
-.alloy-toast-action[data-pending] {
+.funkbild-toast-action[data-pending] {
   cursor: progress;
   opacity: 0.6;
 }
 
 /* Collapse back to the compact desktop sizing at the sm breakpoint. */
 @media (width >= 40rem) {
-  .alloy-toast {
+  .funkbild-toast {
     column-gap: 8px;
     padding: 12px 14px;
   }
 
-  .alloy-toast-icon {
+  .funkbild-toast-icon {
     width: 16px;
     height: calc(var(--text-sm) * var(--leading-tight));
   }
 
-  .alloy-toast-title,
-  .alloy-toast-description {
+  .funkbild-toast-title,
+  .funkbild-toast-description {
     font-size: var(--text-sm);
   }
 }

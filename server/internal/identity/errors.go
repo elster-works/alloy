@@ -3,7 +3,7 @@ package identity
 import (
 	"net/http"
 
-	"github.com/elster-works/alloy/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/httpx"
 )
 
 // API errors this package returns. Each is a fresh value, so a caller may
@@ -82,7 +82,7 @@ const (
 	reactivationExpired     = "Account reactivation expired."
 	oauthExpired            = "OAuth sign-in expired. Try again."
 	oauthLinkedElsewhere    = "OAuth account is already linked to another user."
-	oauthNoLinkedAccount    = "No Alloy account is linked to this OAuth account. " +
+	oauthNoLinkedAccount    = "No Funkbild account is linked to this OAuth account. " +
 		"Sign in with another method and link it from settings."
 	// OAuthGenericFailure is what a client sees for a failure whose detail
 	// may quote secrets, such as a failed account write.

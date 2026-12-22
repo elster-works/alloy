@@ -79,7 +79,7 @@ jobs:
           trap 'rm -f "$key_file"' EXIT
 
           # Push the package closures (skipping dockerImage) directly to R2.
-          nix build --no-link --print-out-paths .#alloy .#alloy-web .#alloy-ml \
+          nix build --no-link --print-out-paths .#funkbild .#funkbild-web .#funkbild-ml \
             | nix copy --stdin \
                 --to "s3://nix-cache/zekurio?endpoint=https://04de66ad96a4d9db030547f44899566f.r2.cloudflarestorage.com&region=auto&compression=zstd&multipart-upload=true&multipart-chunk-size=33554432&secret-key=$key_file"
 
@@ -94,7 +94,7 @@ jobs:
       # Entering the shell runs its hook, which creates `.env` and starts the
       # repo-local Postgres.
       - name: check dev shell
-        run: nix develop --command bash -c 'go version && pnpm --version && test -s .env && pg_isready && alloy-postgres stop'
+        run: nix develop --command bash -c 'go version && pnpm --version && test -s .env && pg_isready && funkbild-postgres stop'
 
       # Nothing else starts the image the release and dev workflows publish.
       # The temporary server Postgres runs while it sets up has no TCP port,
@@ -104,18 +104,18 @@ jobs:
         run: |
           nix build .#dockerImage --print-build-logs --out-link docker-image
           docker load --input docker-image
-          docker network create alloy
-          docker run --detach --network alloy --name postgres \
-            --env POSTGRES_PASSWORD=postgres --env POSTGRES_DB=alloy postgres:17
+          docker network create funkbild
+          docker run --detach --network funkbild --name postgres \
+            --env POSTGRES_PASSWORD=postgres --env POSTGRES_DB=funkbild postgres:17
           timeout 60 bash -c 'until docker exec postgres pg_isready --quiet --host 127.0.0.1; do sleep 1; done'
-          docker run --detach --network alloy --name alloy --publish 127.0.0.1:2552:2552 \
-            --env DATABASE_URL=postgres://postgres:postgres@postgres/alloy \
-            --env PUBLIC_SERVER_URL=https://alloy.test \
-            "alloy:$(nix eval --raw .#dockerImage.imageTag)"
+          docker run --detach --network funkbild --name funkbild --publish 127.0.0.1:2552:2552 \
+            --env DATABASE_URL=postgres://postgres:postgres@postgres/funkbild \
+            --env PUBLIC_SERVER_URL=https://funkbild.test \
+            "funkbild:$(nix eval --raw .#dockerImage.imageTag)"
           curl --fail --silent --show-error --retry 30 --retry-delay 2 --retry-all-errors \
-            http://127.0.0.1:2552/api/v1/setup || { docker logs alloy; exit 1; }
+            http://127.0.0.1:2552/api/v1/setup || { docker logs funkbild; exit 1; }
           if ! curl --fail --silent --show-error --location --output shell.html http://127.0.0.1:2552/ ||
             ! grep --quiet 'id="boot-splash"' shell.html; then
-            docker logs alloy
+            docker logs funkbild
             exit 1
           fi

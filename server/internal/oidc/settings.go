@@ -1,4 +1,4 @@
-// Package oidc is Alloy's OpenID Connect relying party: provider discovery,
+// Package oidc is Funkbild's OpenID Connect relying party: provider discovery,
 // the authorization request, the code exchange with ID token and userinfo
 // validation, turning claims into a sign-in profile, and the guarded fetch
 // of the provider's avatar. It holds no HTTP handlers, cookies or database
@@ -35,12 +35,8 @@ const (
 	DefaultUIDClaim      = "sub"
 	DefaultUsernameClaim = "preferred_username"
 	DefaultAvatarClaim   = "picture"
-	DefaultQuotaClaim    = "alloy_quota"
-	DefaultGroupsClaim   = "alloy_groups"
-	// LegacyRoleClaim set a user's role before permission groups. Its values
-	// "admin" and "user" match the built-in groups, so a provider set up for
-	// it keeps working while the groups claim is left at its default.
-	LegacyRoleClaim = "alloy_role"
+	DefaultQuotaClaim    = "funkbild_quota"
+	DefaultGroupsClaim   = "funkbild_groups"
 )
 
 // CallbackURL is the redirect URI for a server reachable at publicServerURL

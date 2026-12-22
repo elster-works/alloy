@@ -20,9 +20,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/elster-works/alloy/server/internal/httpx"
-	"github.com/elster-works/alloy/server/internal/httpx/httpxtest"
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/httpx/httpxtest"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 // handlerResult is what a test route saw: the bytes it read and the error

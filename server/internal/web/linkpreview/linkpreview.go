@@ -13,7 +13,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/elster-works/alloy/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/httpx"
 )
 
 // UncategorisedSlug is the game segment of the permalink of a clip without a
@@ -94,11 +94,11 @@ func OEmbedURL(permalink, origin string) string {
 	return origin + "/api/v1/oembed?url=" + httpx.EncodeFormValue(permalink)
 }
 
-// Provider is the small "username on alloy" line above an embed's title,
+// Provider is the small "username on Funkbild" line above an embed's title,
 // linking to the uploader's profile. og:site_name and the oEmbed
 // provider_name are the same string.
 func Provider(username, origin string) (name, profileURL string) {
-	return username + " on alloy", origin + "/u/" + httpx.EncodeURIComponent(username)
+	return username + " on Funkbild", origin + "/u/" + httpx.EncodeURIComponent(username)
 }
 
 // PosterURL is the full thumbnail JPEG of a clip, or "" without one.
@@ -181,7 +181,7 @@ func AppendHead(dst []byte, c *Clip, origin string) []byte {
 
 	dst = append(dst, "<title>"...)
 	dst = AppendHTMLEscaped(dst, c.Title)
-	dst = append(dst, " | alloy</title>"...)
+	dst = append(dst, " | Funkbild</title>"...)
 	dst = append(dst, tagSeparator+`<link rel="alternate" type="application/json+oembed" href="`...)
 	dst = AppendHTMLEscaped(dst, OEmbedURL(permalink, origin))
 	dst = append(dst, `" />`...)

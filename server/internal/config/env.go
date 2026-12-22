@@ -11,10 +11,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/elster-works/alloy/server/internal/env"
+	"github.com/elster-works/funkbild/server/internal/env"
 )
 
-// envSetting is one ALLOY_* variable and the section field it sets.
+// envSetting is one FUNKBILD_* variable and the section field it sets.
 type envSetting struct {
 	name    string
 	section Section
@@ -23,51 +23,49 @@ type envSetting struct {
 }
 
 var envSettings = []envSetting{
-	{"ALLOY_OPEN_REGISTRATIONS", SectionAuth, "openRegistrations", boolean(func(v *Values) *bool { return &v.Auth.OpenRegistrations })},
-	{"ALLOY_PASSKEY_ENABLED", SectionAuth, "passkeyEnabled", boolean(func(v *Values) *bool { return &v.Auth.PasskeyEnabled })},
-	{"ALLOY_REQUIRE_AUTH_TO_BROWSE", SectionAuth, "requireAuthToBrowse", boolean(func(v *Values) *bool { return &v.Auth.RequireAuthToBrowse })},
+	{"FUNKBILD_OPEN_REGISTRATIONS", SectionAuth, "openRegistrations", boolean(func(v *Values) *bool { return &v.Auth.OpenRegistrations })},
+	{"FUNKBILD_PASSKEY_ENABLED", SectionAuth, "passkeyEnabled", boolean(func(v *Values) *bool { return &v.Auth.PasskeyEnabled })},
+	{"FUNKBILD_REQUIRE_AUTH_TO_BROWSE", SectionAuth, "requireAuthToBrowse", boolean(func(v *Values) *bool { return &v.Auth.RequireAuthToBrowse })},
 
-	{"ALLOY_OIDC_ENABLED", SectionOIDC, "enabled", boolean(func(v *Values) *bool { return &v.OIDC.Enabled })},
-	{"ALLOY_OIDC_DISPLAY_NAME", SectionOIDC, "displayName", text(func(v *Values) *string { return &v.OIDC.DisplayName })},
-	{"ALLOY_OIDC_CLIENT_ID", SectionOIDC, "clientId", text(func(v *Values) *string { return &v.OIDC.ClientID })},
-	{"ALLOY_OIDC_ISSUER_URL", SectionOIDC, "issuerUrl", text(func(v *Values) *string { return &v.OIDC.IssuerURL })},
-	{"ALLOY_OIDC_AUTHORIZATION_URL", SectionOIDC, "authorizationUrl", text(func(v *Values) *string { return &v.OIDC.AuthorizationURL })},
-	{"ALLOY_OIDC_TOKEN_URL", SectionOIDC, "tokenUrl", text(func(v *Values) *string { return &v.OIDC.TokenURL })},
-	{"ALLOY_OIDC_USERINFO_URL", SectionOIDC, "userInfoUrl", text(func(v *Values) *string { return &v.OIDC.UserInfoURL })},
-	{"ALLOY_OIDC_SCOPES", SectionOIDC, "scopes", func(v *Values, raw string) error {
+	{"FUNKBILD_OIDC_ENABLED", SectionOIDC, "enabled", boolean(func(v *Values) *bool { return &v.OIDC.Enabled })},
+	{"FUNKBILD_OIDC_DISPLAY_NAME", SectionOIDC, "displayName", text(func(v *Values) *string { return &v.OIDC.DisplayName })},
+	{"FUNKBILD_OIDC_CLIENT_ID", SectionOIDC, "clientId", text(func(v *Values) *string { return &v.OIDC.ClientID })},
+	{"FUNKBILD_OIDC_ISSUER_URL", SectionOIDC, "issuerUrl", text(func(v *Values) *string { return &v.OIDC.IssuerURL })},
+	{"FUNKBILD_OIDC_AUTHORIZATION_URL", SectionOIDC, "authorizationUrl", text(func(v *Values) *string { return &v.OIDC.AuthorizationURL })},
+	{"FUNKBILD_OIDC_TOKEN_URL", SectionOIDC, "tokenUrl", text(func(v *Values) *string { return &v.OIDC.TokenURL })},
+	{"FUNKBILD_OIDC_USERINFO_URL", SectionOIDC, "userInfoUrl", text(func(v *Values) *string { return &v.OIDC.UserInfoURL })},
+	{"FUNKBILD_OIDC_SCOPES", SectionOIDC, "scopes", func(v *Values, raw string) error {
 		v.OIDC.Scopes = splitScopes(raw)
 		return nil
 	}},
-	{"ALLOY_OIDC_ALLOW_SIGN_UP", SectionOIDC, "allowSignUp", boolean(func(v *Values) *bool { return &v.OIDC.AllowSignUp })},
-	{"ALLOY_OIDC_MANAGE_USERNAMES", SectionOIDC, "manageUsernames", boolean(func(v *Values) *bool { return &v.OIDC.ManageUsernames })},
-	{"ALLOY_OIDC_MANAGE_GROUPS", SectionOIDC, "manageGroups", boolean(func(v *Values) *bool { return &v.OIDC.ManageGroups })},
-	{"ALLOY_OIDC_MANAGE_QUOTAS", SectionOIDC, "manageQuotas", boolean(func(v *Values) *bool { return &v.OIDC.ManageQuotas })},
-	{"ALLOY_OIDC_PKCE", SectionOIDC, "pkce", boolean(func(v *Values) *bool { return &v.OIDC.PKCE })},
-	{"ALLOY_OIDC_TOKEN_AUTH_METHOD", SectionOIDC, "tokenAuthMethod", text(func(v *Values) *string { return &v.OIDC.TokenAuthMethod })},
-	{"ALLOY_OIDC_FETCH_USERINFO", SectionOIDC, "fetchUserInfo", boolean(func(v *Values) *bool { return &v.OIDC.FetchUserInfo })},
-	{"ALLOY_OIDC_AUTH_PARAMS", SectionOIDC, "authParams", func(v *Values, raw string) error {
+	{"FUNKBILD_OIDC_ALLOW_SIGN_UP", SectionOIDC, "allowSignUp", boolean(func(v *Values) *bool { return &v.OIDC.AllowSignUp })},
+	{"FUNKBILD_OIDC_MANAGE_USERNAMES", SectionOIDC, "manageUsernames", boolean(func(v *Values) *bool { return &v.OIDC.ManageUsernames })},
+	{"FUNKBILD_OIDC_MANAGE_GROUPS", SectionOIDC, "manageGroups", boolean(func(v *Values) *bool { return &v.OIDC.ManageGroups })},
+	{"FUNKBILD_OIDC_MANAGE_QUOTAS", SectionOIDC, "manageQuotas", boolean(func(v *Values) *bool { return &v.OIDC.ManageQuotas })},
+	{"FUNKBILD_OIDC_PKCE", SectionOIDC, "pkce", boolean(func(v *Values) *bool { return &v.OIDC.PKCE })},
+	{"FUNKBILD_OIDC_TOKEN_AUTH_METHOD", SectionOIDC, "tokenAuthMethod", text(func(v *Values) *string { return &v.OIDC.TokenAuthMethod })},
+	{"FUNKBILD_OIDC_FETCH_USERINFO", SectionOIDC, "fetchUserInfo", boolean(func(v *Values) *bool { return &v.OIDC.FetchUserInfo })},
+	{"FUNKBILD_OIDC_AUTH_PARAMS", SectionOIDC, "authParams", func(v *Values, raw string) error {
 		params, err := stringRecord(raw)
 		v.OIDC.AuthParams = params
 		return err
 	}},
-	{"ALLOY_OIDC_UID_CLAIM", SectionOIDC, "uidClaim", text(func(v *Values) *string { return &v.OIDC.UIDClaim })},
-	{"ALLOY_OIDC_USERNAME_CLAIM", SectionOIDC, "usernameClaim", text(func(v *Values) *string { return &v.OIDC.UsernameClaim })},
-	{"ALLOY_OIDC_AVATAR_CLAIM", SectionOIDC, "avatarClaim", text(func(v *Values) *string { return &v.OIDC.AvatarClaim })},
-	{"ALLOY_OIDC_QUOTA_CLAIM", SectionOIDC, "quotaClaim", text(func(v *Values) *string { return &v.OIDC.QuotaClaim })},
-	// The former name of ALLOY_OIDC_GROUPS_CLAIM, which wins when both are set.
-	{"ALLOY_OIDC_ROLE_CLAIM", SectionOIDC, "groupsClaim", text(func(v *Values) *string { return &v.OIDC.GroupsClaim })},
-	{"ALLOY_OIDC_GROUPS_CLAIM", SectionOIDC, "groupsClaim", text(func(v *Values) *string { return &v.OIDC.GroupsClaim })},
+	{"FUNKBILD_OIDC_UID_CLAIM", SectionOIDC, "uidClaim", text(func(v *Values) *string { return &v.OIDC.UIDClaim })},
+	{"FUNKBILD_OIDC_USERNAME_CLAIM", SectionOIDC, "usernameClaim", text(func(v *Values) *string { return &v.OIDC.UsernameClaim })},
+	{"FUNKBILD_OIDC_AVATAR_CLAIM", SectionOIDC, "avatarClaim", text(func(v *Values) *string { return &v.OIDC.AvatarClaim })},
+	{"FUNKBILD_OIDC_QUOTA_CLAIM", SectionOIDC, "quotaClaim", text(func(v *Values) *string { return &v.OIDC.QuotaClaim })},
+	{"FUNKBILD_OIDC_GROUPS_CLAIM", SectionOIDC, "groupsClaim", text(func(v *Values) *string { return &v.OIDC.GroupsClaim })},
 
-	{"ALLOY_LOGIN_SPLASH_ENABLED", SectionAppearance, "loginSplash.enabled", boolean(func(v *Values) *bool { return &v.Appearance.LoginSplash.Enabled })},
-	{"ALLOY_LOGIN_SPLASH_BLUR_PX", SectionAppearance, "loginSplash.blurPx", decimal(func(v *Values) *float64 { return &v.Appearance.LoginSplash.BlurPx })},
-	{"ALLOY_LOGIN_SPLASH_DARKEN_OPACITY", SectionAppearance, "loginSplash.darkenOpacity", decimal(func(v *Values) *float64 { return &v.Appearance.LoginSplash.DarkenOpacity })},
+	{"FUNKBILD_LOGIN_SPLASH_ENABLED", SectionAppearance, "loginSplash.enabled", boolean(func(v *Values) *bool { return &v.Appearance.LoginSplash.Enabled })},
+	{"FUNKBILD_LOGIN_SPLASH_BLUR_PX", SectionAppearance, "loginSplash.blurPx", decimal(func(v *Values) *float64 { return &v.Appearance.LoginSplash.BlurPx })},
+	{"FUNKBILD_LOGIN_SPLASH_DARKEN_OPACITY", SectionAppearance, "loginSplash.darkenOpacity", decimal(func(v *Values) *float64 { return &v.Appearance.LoginSplash.DarkenOpacity })},
 
-	{"ALLOY_TRANSCODE_VIDEO_CODEC", SectionTranscoding, "videoCodec", text(func(v *Values) *string { return &v.Transcoding.VideoCodec })},
-	{"ALLOY_TRANSCODE_HARDWARE_ACCELERATION", SectionTranscoding, "hardwareAcceleration", text(func(v *Values) *string { return &v.Transcoding.HardwareAcceleration })},
-	{"ALLOY_TRANSCODE_VAAPI_DEVICE", SectionTranscoding, "vaapiDevice", text(func(v *Values) *string { return &v.Transcoding.VAAPIDevice })},
-	{"ALLOY_TRANSCODE_QUALITY", SectionTranscoding, "quality", integer(func(v *Values) *int { return &v.Transcoding.Quality })},
-	{"ALLOY_TRANSCODE_AUDIO_BITRATE_KBPS", SectionTranscoding, "audioBitrateKbps", integer(func(v *Values) *int { return &v.Transcoding.AudioBitrateKbps })},
-	{"ALLOY_TRANSCODE_TIERS", SectionTranscoding, "tiers", func(v *Values, raw string) error {
+	{"FUNKBILD_TRANSCODE_VIDEO_CODEC", SectionTranscoding, "videoCodec", text(func(v *Values) *string { return &v.Transcoding.VideoCodec })},
+	{"FUNKBILD_TRANSCODE_HARDWARE_ACCELERATION", SectionTranscoding, "hardwareAcceleration", text(func(v *Values) *string { return &v.Transcoding.HardwareAcceleration })},
+	{"FUNKBILD_TRANSCODE_VAAPI_DEVICE", SectionTranscoding, "vaapiDevice", text(func(v *Values) *string { return &v.Transcoding.VAAPIDevice })},
+	{"FUNKBILD_TRANSCODE_QUALITY", SectionTranscoding, "quality", integer(func(v *Values) *int { return &v.Transcoding.Quality })},
+	{"FUNKBILD_TRANSCODE_AUDIO_BITRATE_KBPS", SectionTranscoding, "audioBitrateKbps", integer(func(v *Values) *int { return &v.Transcoding.AudioBitrateKbps })},
+	{"FUNKBILD_TRANSCODE_TIERS", SectionTranscoding, "tiers", func(v *Values, raw string) error {
 		var tiers []RenditionTier
 		if err := json.Unmarshal([]byte(raw), &tiers); err != nil {
 			return fmt.Errorf("Expected a JSON array of tiers: %v", err)
@@ -76,13 +74,13 @@ var envSettings = []envSetting{
 		return nil
 	}},
 
-	{"ALLOY_UPLOAD_SCREENSHOT_MAX_BYTES", SectionUploadLimits, "screenshotMaxBytes", integer(func(v *Values) *int64 { return &v.UploadLimits.ScreenshotMaxBytes })},
-	{"ALLOY_UPLOAD_SCREENSHOT_MAX_PIXELS", SectionUploadLimits, "screenshotMaxPixels", integer(func(v *Values) *int64 { return &v.UploadLimits.ScreenshotMaxPixels })},
-	{"ALLOY_UPLOAD_AVATAR_MAX_BYTES", SectionUploadLimits, "avatarMaxBytes", integer(func(v *Values) *int64 { return &v.UploadLimits.AvatarMaxBytes })},
-	{"ALLOY_UPLOAD_BANNER_MAX_BYTES", SectionUploadLimits, "bannerMaxBytes", integer(func(v *Values) *int64 { return &v.UploadLimits.BannerMaxBytes })},
-	{"ALLOY_UPLOAD_GAME_ASSET_MAX_BYTES", SectionUploadLimits, "gameAssetMaxBytes", integer(func(v *Values) *int64 { return &v.UploadLimits.GameAssetMaxBytes })},
+	{"FUNKBILD_UPLOAD_SCREENSHOT_MAX_BYTES", SectionUploadLimits, "screenshotMaxBytes", integer(func(v *Values) *int64 { return &v.UploadLimits.ScreenshotMaxBytes })},
+	{"FUNKBILD_UPLOAD_SCREENSHOT_MAX_PIXELS", SectionUploadLimits, "screenshotMaxPixels", integer(func(v *Values) *int64 { return &v.UploadLimits.ScreenshotMaxPixels })},
+	{"FUNKBILD_UPLOAD_AVATAR_MAX_BYTES", SectionUploadLimits, "avatarMaxBytes", integer(func(v *Values) *int64 { return &v.UploadLimits.AvatarMaxBytes })},
+	{"FUNKBILD_UPLOAD_BANNER_MAX_BYTES", SectionUploadLimits, "bannerMaxBytes", integer(func(v *Values) *int64 { return &v.UploadLimits.BannerMaxBytes })},
+	{"FUNKBILD_UPLOAD_GAME_ASSET_MAX_BYTES", SectionUploadLimits, "gameAssetMaxBytes", integer(func(v *Values) *int64 { return &v.UploadLimits.GameAssetMaxBytes })},
 
-	{"ALLOY_DEFAULT_STORAGE_QUOTA_BYTES", SectionLimits, "defaultStorageQuotaBytes", func(v *Values, raw string) error {
+	{"FUNKBILD_DEFAULT_STORAGE_QUOTA_BYTES", SectionLimits, "defaultStorageQuotaBytes", func(v *Values, raw string) error {
 		var quota int64
 		if err := integer(func(*Values) *int64 { return &quota })(v, raw); err != nil {
 			return err
@@ -90,13 +88,13 @@ var envSettings = []envSetting{
 		v.Limits.DefaultStorageQuotaBytes = &quota
 		return nil
 	}},
-	{"ALLOY_UPLOAD_TTL_SEC", SectionLimits, "uploadTtlSec", integer(func(v *Values) *int { return &v.Limits.UploadTTLSec })},
+	{"FUNKBILD_UPLOAD_TTL_SEC", SectionLimits, "uploadTtlSec", integer(func(v *Values) *int { return &v.Limits.UploadTTLSec })},
 
-	{"ALLOY_ML_URL", SectionGameIdentification, "url", func(v *Values, raw string) error {
+	{"FUNKBILD_ML_URL", SectionGameIdentification, "url", func(v *Values, raw string) error {
 		v.GameIdentification.URL = &raw
 		return nil
 	}},
-	{"ALLOY_ML_MODEL", SectionGameIdentification, "model", text(func(v *Values) *string { return &v.GameIdentification.Model })},
+	{"FUNKBILD_ML_MODEL", SectionGameIdentification, "model", text(func(v *Values) *string { return &v.GameIdentification.Model })},
 }
 
 func boolean(field func(*Values) *bool) func(*Values, string) error {
@@ -188,12 +186,12 @@ type envDefaults struct {
 	// set lists the variables that were set, per section, to report the ones
 	// a saved value overrides.
 	set map[Section][]envSetting
-	// oidcClientSecret is ALLOY_OIDC_CLIENT_SECRET (or the file it names), or
+	// oidcClientSecret is FUNKBILD_OIDC_CLIENT_SECRET (or the file it names), or
 	// "" when there is none.
 	oidcClientSecret string
 }
 
-// parseEnv applies the ALLOY_* variables over the built-in values and
+// parseEnv applies the FUNKBILD_* variables over the built-in values and
 // validates each section. Every invalid variable is reported, and any one of
 // them fails startup.
 func parseEnv(e *env.Env) (envDefaults, error) {
@@ -224,7 +222,7 @@ func parseEnv(e *env.Env) (envDefaults, error) {
 		}
 	}
 
-	secret, err := envSecret(e, "ALLOY_OIDC_CLIENT_SECRET")
+	secret, err := envSecret(e, "FUNKBILD_OIDC_CLIENT_SECRET")
 	if err != nil {
 		problems = append(problems, err.Error())
 	}

@@ -9,7 +9,7 @@ ENV UV_COMPILE_BYTECODE=1 \
 WORKDIR /app
 
 COPY pyproject.toml uv.lock README.md ./
-COPY alloy_ml ./alloy_ml
+COPY funkbild_ml ./funkbild_ml
 
 RUN uv sync --frozen --no-dev
 
@@ -22,16 +22,16 @@ ENV PATH="/app/.venv/bin:$PATH" \
     MACHINE_LEARNING_CACHE_FOLDER="/cache" \
     HF_HOME="/cache/huggingface"
 
-RUN useradd --system --uid 10001 --create-home --shell /usr/sbin/nologin alloy \
+RUN useradd --system --uid 10001 --create-home --shell /usr/sbin/nologin funkbild \
     && mkdir -p /cache \
-    && chown alloy:alloy /cache
+    && chown funkbild:funkbild /cache
 
 WORKDIR /app
 
-COPY --from=builder --chown=alloy:alloy /app/.venv /app/.venv
-COPY --from=builder --chown=alloy:alloy /app/alloy_ml /app/alloy_ml
+COPY --from=builder --chown=funkbild:funkbild /app/.venv /app/.venv
+COPY --from=builder --chown=funkbild:funkbild /app/funkbild_ml /app/funkbild_ml
 
-USER alloy
+USER funkbild
 
 VOLUME ["/cache"]
 EXPOSE 3003
@@ -39,4 +39,4 @@ EXPOSE 3003
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD python -c "import os, urllib.request; port = os.environ.get('MACHINE_LEARNING_PORT', '3003'); urllib.request.urlopen(f'http://127.0.0.1:{port}/ping', timeout=3)"
 
-CMD ["python", "-m", "alloy_ml"]
+CMD ["python", "-m", "funkbild_ml"]

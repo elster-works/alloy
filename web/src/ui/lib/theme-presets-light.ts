@@ -4,7 +4,7 @@ import type { ThemeVariant } from "./theme-presets"
 
 export const LIGHT_THEME_VARIANTS: readonly ThemeVariant[] = [
   {
-    id: "alloy-light",
+    id: "funkbild-light",
     label: message("Light"),
     appearance: "light",
     // Mirrors the `:root.light` overrides in globals.css (plus the status

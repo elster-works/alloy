@@ -9,10 +9,10 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/elster-works/alloy/server/internal/auth"
-	"github.com/elster-works/alloy/server/internal/db"
-	"github.com/elster-works/alloy/server/internal/httpx"
-	"github.com/elster-works/alloy/server/internal/webauthn"
+	"github.com/elster-works/funkbild/server/internal/auth"
+	"github.com/elster-works/funkbild/server/internal/db"
+	"github.com/elster-works/funkbild/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/webauthn"
 )
 
 // PasskeyNameMaxLength bounds a passkey's display name, in UTF-16 code
@@ -234,7 +234,7 @@ func (s *Service) PrepareSignUp(ctx context.Context, username, inviteToken strin
 //   - first admin: the admin and the setup-complete mark are written in one
 //     transaction under the admin-access lock; a second attempt gets 400
 //     "Setup is already complete.". The handler checks setup access again
-//     before calling, and clears alloy_setup_access after;
+//     before calling, and clears funkbild_setup_access after;
 //   - invite: passkeys must still be on, and the invite is used up in the
 //     same transaction (400 PasskeyLinkInvalid when it is gone);
 //   - open sign-up: registrations and passkeys must still be on.

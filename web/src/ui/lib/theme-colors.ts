@@ -66,7 +66,7 @@ export const THEME_COLOR_VARIABLES = {
 
 /**
  * Where each derived step sits between background (0) and text (1), measured
- * off Alloy's own dark and light ramps. Which table applies depends on how
+ * off Funkbild's own dark and light ramps. Which table applies depends on how
  * the background reads, so a dark "light" theme still gets dark spacing.
  */
 const RAMP_POSITIONS = {
@@ -84,7 +84,7 @@ const RAMP_POSITIONS = {
 const STATUS_ROLES = THEME_COLOR_GROUPS.status
 type StatusRole = (typeof STATUS_ROLES)[number]
 
-/** Alloy's own anchors, used for whatever a theme leaves out. */
+/** Funkbild's own anchors, used for whatever a theme leaves out. */
 const DEFAULT_ANCHORS = {
   dark: {
     background: "oklch(0.135 0.004 285)",

@@ -9,9 +9,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/elster-works/alloy/server/internal/db"
-	"github.com/elster-works/alloy/server/internal/testutil"
-	"github.com/elster-works/alloy/server/migrations"
+	"github.com/elster-works/funkbild/server/internal/db"
+	"github.com/elster-works/funkbild/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/migrations"
 )
 
 func emptyDatabase(t *testing.T) *pgx.Conn {
@@ -22,19 +22,25 @@ func emptyDatabase(t *testing.T) *pgx.Conn {
 	return conn
 }
 
-func TestRefusePreV1Database(t *testing.T) {
-	ctx := t.Context()
-	conn := emptyDatabase(t)
-	if _, err := conn.Exec(ctx, `create schema drizzle; create table drizzle.__drizzle_migrations (id integer);
-		create table clip(title text); insert into clip values ('keep me')`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Migrate(ctx, conn, migrations.FS); err == nil || !strings.Contains(err.Error(), "pre-1.0") {
-		t.Fatalf("startup error = %v", err)
-	}
-	var untouched bool
-	if err := conn.QueryRow(ctx, `select title='keep me' and to_regclass('public.alloy_migration') is null from clip`).Scan(&untouched); err != nil || !untouched {
-		t.Fatalf("old database changed: %v", err)
+func TestRefuseAlloyDatabase(t *testing.T) {
+	for release, history := range map[string]string{
+		"0.x":    `create schema drizzle; create table drizzle.__drizzle_migrations (id integer)`,
+		"1.0 rc": `create table alloy_migration (name text)`,
+	} {
+		t.Run(release, func(t *testing.T) {
+			ctx := t.Context()
+			conn := emptyDatabase(t)
+			if _, err := conn.Exec(ctx, history+`; create table clip(title text); insert into clip values ('keep me')`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Migrate(ctx, conn, migrations.FS); err == nil || !strings.Contains(err.Error(), "belongs to Alloy") {
+				t.Fatalf("startup error = %v", err)
+			}
+			var untouched bool
+			if err := conn.QueryRow(ctx, `select title='keep me' and to_regclass('public.funkbild_migration') is null from clip`).Scan(&untouched); err != nil || !untouched {
+				t.Fatalf("old database changed: %v", err)
+			}
+		})
 	}
 }
 

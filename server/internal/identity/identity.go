@@ -19,9 +19,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/elster-works/alloy/server/internal/auth"
-	"github.com/elster-works/alloy/server/internal/config"
-	"github.com/elster-works/alloy/server/internal/db"
+	"github.com/elster-works/funkbild/server/internal/auth"
+	"github.com/elster-works/funkbild/server/internal/config"
+	"github.com/elster-works/funkbild/server/internal/db"
 )
 
 // Settings is the part of *config.Store the identity rules read.
@@ -55,7 +55,7 @@ type Options struct {
 	// development server on a loopback PublicServerURL without SetupToken
 	// skips the token.
 	Production bool
-	// SetupToken is ALLOY_SETUP_TOKEN, or "" to generate one at startup.
+	// SetupToken is FUNKBILD_SETUP_TOKEN, or "" to generate one at startup.
 	SetupToken string
 
 	// SyncAvatar, when set, copies a provider avatar to an account that has

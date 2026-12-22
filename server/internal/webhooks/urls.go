@@ -35,9 +35,9 @@ const (
 
 // Headers sent to generic endpoints.
 const (
-	EventHeader     = "X-Alloy-Event"
-	DeliveryHeader  = "X-Alloy-Delivery"
-	SignatureHeader = "X-Alloy-Signature"
+	EventHeader     = "X-Funkbild-Event"
+	DeliveryHeader  = "X-Funkbild-Delivery"
+	SignatureHeader = "X-Funkbild-Signature"
 )
 
 // The canonical webhook hosts Discord hands out, including PTB and Canary.

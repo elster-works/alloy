@@ -14,7 +14,7 @@ Production requires an `https:` URL that is not a loopback host.
 ## 1. Mounting and route order
 
 1. The web build directory is `WEB_DIST_DIR`, resolved against the process
-   working directory. The Nix package sets it to `$out/share/alloy/web`.
+   working directory. The Nix package sets it to `$out/share/funkbild/web`.
    When it is empty the server serves the API only and every other path
    gets the plain-text 404 (section 6).
 2. At startup the server reads `<dist>/index.html` once and keeps it in
@@ -25,7 +25,7 @@ Production requires an `https:` URL that is not a loopback host.
    outside production no web routes are registered. In development the Vite
    dev server serves the app and proxies `/api`.
 4. Matching order: the API routes (`/api/v1/...`), `GET /health`, and
-   `GET /.well-known/alloy` first, then
+   `GET /.well-known/funkbild` first, then
    `/assets/*`, then the fixed static files, then a catch-all that serves
    the app shell. The web routes answer only `GET` and `HEAD`. Any other
    method on a non-API path gets the plain-text 404 (section 6).
@@ -101,7 +101,7 @@ same 404 rule if the file is missing.
 | `/robots.txt`           | `robots.txt`             |
 
 No other file in the build root is served directly: a request for
-`/alloy-wordmark.svg` or `/index.html` gets the app shell (section 4).
+`/index.html` gets the app shell (section 4).
 `robots.txt` and `logo.svg` take the precompression path described in
 section 2.
 
@@ -120,7 +120,7 @@ Steps, in order:
 
 1. A pathname that starts with `/api/` never reaches this step: an unknown
    API path gets the JSON error of section 6, never HTML, `/health` is
-   the probe endpoint, and `/.well-known/alloy` is the discovery document.
+   the probe endpoint, and `/.well-known/funkbild` is the discovery document.
    `/api` without a trailing slash and `/health/` get
    the app shell.
 2. Compute the clip head (section 5). It is non-empty only for a clip
@@ -140,26 +140,26 @@ Steps, in order:
    response ends here, with no body and no
    `Content-Length`.
 5. Build the body from the in-memory `index.html`:
-   1. **Nonce.** Replace every occurrence of `__ALLOY_CSP_NONCE__` with the
+   1. **Nonce.** Replace every occurrence of `__FUNKBILD_CSP_NONCE__` with the
       request's CSP nonce, HTML-escaped (section 7). The template uses it as
-      `<script nonce="__ALLOY_CSP_NONCE__">` on the inline theme script.
+      `<script nonce="__FUNKBILD_CSP_NONCE__">` on the inline theme script.
       This step runs first, so clip text inserted later is never rewritten.
    2. **Head.** If the clip head is non-empty, replace the first region that
-      matches `<!-- alloy:head -->` … `<!-- /alloy:head -->` (markers
+      matches `<!-- funkbild:head -->` … `<!-- /funkbild:head -->` (markers
       included; non-greedy, across lines) with the clip head. The default
-      region in the template holds `<title>alloy</title>`, a description,
+      region in the template holds `<title>Funkbild</title>`, a description,
       `og:site_name`, `og:title`, `og:description`, `twitter:card`
       (`summary_large_image`), `twitter:title` and `twitter:description`.
       Replacing the whole region means crawlers never see the defaults beside
       the clip tags. With an empty head the region, markers included, stays
       as is.
    3. **Bootstrap.** Replace the first occurrence of
-      `<!-- alloy:bootstrap -->` (placed just before the module script at the
+      `<!-- funkbild:bootstrap -->` (placed just before the module script at the
       end of `<body>`) with:
 
       ```html
       <script nonce="NONCE">
-        globalThis.__ALLOY_PUBLIC_CONFIG__ = JSON
+        globalThis.__FUNKBILD_PUBLIC_CONFIG__ = JSON
       </script>
       ```
 
@@ -183,7 +183,7 @@ Steps, in order:
       `\u003c`, every U+2028 becomes `\u2028`, every U+2029 becomes
       `\u2029`. Nothing else is escaped, and no HTML escaping is applied
       inside the script. Only public, non-secret values go here. The web app
-      reads `globalThis.__ALLOY_PUBLIC_CONFIG__` once at boot and deletes it,
+      reads `globalThis.__FUNKBILD_PUBLIC_CONFIG__` once at boot and deletes it,
       which saves a blocking config request on first paint.
 
    4. Replacement text is inserted literally. `$&`-style patterns in config
@@ -211,10 +211,10 @@ that is not a UUID, are logged and give an empty head (never a 500).
 escaped). In order:
 
 ```html
-<title>{title} | alloy</title>
+<title>{title} | Funkbild</title>
 <link rel="alternate" type="application/json+oembed" href="{oembedUrl}" />
 <meta name="theme-color" content="{accentHex}" />
-<meta property="og:site_name" content="{username} on alloy" />
+<meta property="og:site_name" content="{username} on Funkbild" />
 <meta property="og:type" content="video.other | website" />
 <meta property="og:url" content="{permalink}" />
 <meta property="og:title" content="{title}" />

@@ -7,16 +7,16 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/elster-works/alloy/server/internal/httpx"
-	"github.com/elster-works/alloy/server/internal/identity"
+	"github.com/elster-works/funkbild/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/identity"
 )
 
 // Markers the web build leaves in index.html for the server.
 const (
-	nonceMarker     = "__ALLOY_CSP_NONCE__"
-	headOpenMarker  = "<!-- alloy:head -->"
-	headCloseMarker = "<!-- /alloy:head -->"
-	bootstrapMarker = "<!-- alloy:bootstrap -->"
+	nonceMarker     = "__FUNKBILD_CSP_NONCE__"
+	headOpenMarker  = "<!-- funkbild:head -->"
+	headCloseMarker = "<!-- /funkbild:head -->"
+	bootstrapMarker = "<!-- funkbild:bootstrap -->"
 )
 
 type slot uint8
@@ -106,7 +106,7 @@ func (t *shellTemplate) render(buf *bytes.Buffer, nonce string, head []byte, con
 			// saves a blocking config request on first paint.
 			buf.WriteString(`<script nonce="`)
 			buf.WriteString(nonce)
-			buf.WriteString(`">globalThis.__ALLOY_PUBLIC_CONFIG__=`)
+			buf.WriteString(`">globalThis.__FUNKBILD_PUBLIC_CONFIG__=`)
 			data, err := httpx.AppendJSONValue(buf.AvailableBuffer(), config)
 			if err != nil {
 				return err

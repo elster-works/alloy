@@ -6,9 +6,9 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/elster-works/alloy/server/internal/httpx"
-	"github.com/elster-works/alloy/server/internal/httpx/httpxtest"
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/httpx/httpxtest"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 // TestRenditionStalledReaderIsCutOff: a client that requests a large

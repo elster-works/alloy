@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/elster-works/alloy/server/internal/identity/identitytest"
-	"github.com/elster-works/alloy/server/internal/spectest"
-	"github.com/elster-works/alloy/server/internal/testutil"
-	"github.com/elster-works/alloy/server/internal/webauthn"
+	"github.com/elster-works/funkbild/server/internal/identity/identitytest"
+	"github.com/elster-works/funkbild/server/internal/spectest"
+	"github.com/elster-works/funkbild/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/webauthn"
 )
 
 type passkey struct {
@@ -54,7 +54,7 @@ func TestAddPasskeyEndToEnd(t *testing.T) {
 
 	started := m.startRegistration(t)
 	opts := started.Options
-	if opts.RP.ID != "localhost" || opts.RP.Name != "alloy" {
+	if opts.RP.ID != "localhost" || opts.RP.Name != "Funkbild" {
 		t.Fatalf("rp %+v", opts.RP)
 	}
 	if opts.User.ID != base64.RawURLEncoding.EncodeToString([]byte(m.user.ID)) || opts.User.Name != m.user.Username || opts.User.DisplayName != m.user.Username {

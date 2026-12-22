@@ -1,4 +1,4 @@
-// Command alloy is the Alloy API server.
+// Command funkbild is the Funkbild API server.
 package main
 
 import (
@@ -8,14 +8,14 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/elster-works/alloy/server/internal/env"
-	"github.com/elster-works/alloy/server/internal/logx"
-	"github.com/elster-works/alloy/server/internal/server"
+	"github.com/elster-works/funkbild/server/internal/env"
+	"github.com/elster-works/funkbild/server/internal/logx"
+	"github.com/elster-works/funkbild/server/internal/server"
 )
 
 func main() {
 	if err := run(); err != nil {
-		fmt.Fprintln(os.Stderr, "alloy:", err)
+		fmt.Fprintln(os.Stderr, "funkbild:", err)
 		os.Exit(1)
 	}
 }

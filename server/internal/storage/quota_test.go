@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 func TestQuotaRuleValidationAndResolution(t *testing.T) {

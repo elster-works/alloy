@@ -10,9 +10,9 @@ import (
 	"unicode"
 	"unicode/utf16"
 
-	"github.com/elster-works/alloy/server/internal/cursor"
-	"github.com/elster-works/alloy/server/internal/db"
-	"github.com/elster-works/alloy/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/cursor"
+	"github.com/elster-works/funkbild/server/internal/db"
+	"github.com/elster-works/funkbild/server/internal/httpx"
 )
 
 // MediaKind narrows a listing to one media kind; MediaAll adds nothing.

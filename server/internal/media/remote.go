@@ -10,7 +10,7 @@ import (
 	"net/url"
 	"syscall"
 
-	"github.com/elster-works/alloy/server/internal/remoteimage"
+	"github.com/elster-works/funkbild/server/internal/remoteimage"
 )
 
 const remoteImageMaxBytes = 10 << 20

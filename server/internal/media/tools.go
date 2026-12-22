@@ -18,7 +18,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/elster-works/alloy/server/internal/env"
+	"github.com/elster-works/funkbild/server/internal/env"
 )
 
 // Tools runs the media binaries. Build one with NewTools at startup and

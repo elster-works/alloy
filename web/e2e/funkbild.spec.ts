@@ -14,12 +14,12 @@ const test = base.extend<{ visitor: Page }>({
 })
 
 test.beforeEach(async ({ context, baseURL }) => {
-  const session = process.env.ALLOY_E2E_SESSION
+  const session = process.env.FUNKBILD_E2E_SESSION
   if (!session || !baseURL)
     throw new Error("Run pnpm test:e2e from the repository root")
   await context.addCookies([
-    { name: "alloy_session", value: session, httpOnly: true, url: baseURL },
-    { name: "alloy_is_authenticated", value: "true", url: baseURL },
+    { name: "funkbild_session", value: session, httpOnly: true, url: baseURL },
+    { name: "funkbild_is_authenticated", value: "true", url: baseURL },
   ])
 })
 
@@ -323,6 +323,8 @@ test("pick library clips on a phone, then clear the selection", async ({
   await expect(card).toBeInViewport()
   await page.getByRole("button", { name: "Select", exact: true }).click()
 
+  // Other specs add clips above this one; keep it clear of the bottom bar.
+  await card.evaluate((node) => node.scrollIntoView({ block: "center" }))
   // Phone thumbnails bleed past the page padding; their edge picks too.
   const box = await card.boundingBox()
   if (!box) throw new Error("Missing thumbnail")
@@ -472,7 +474,7 @@ test("unpost a screenshot, then revoke its shared link", async ({
 })
 
 async function selectUpload(page: Page, file: string, title: string) {
-  const inputs = process.env.ALLOY_E2E_INPUTS
+  const inputs = process.env.FUNKBILD_E2E_INPUTS
   if (!inputs) throw new Error("Missing media fixtures")
   await page.goto("/library")
   const chooser = page.waitForEvent("filechooser")

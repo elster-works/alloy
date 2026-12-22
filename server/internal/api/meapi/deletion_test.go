@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/elster-works/alloy/server/internal/spectest"
-	"github.com/elster-works/alloy/server/internal/storage"
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/spectest"
+	"github.com/elster-works/funkbild/server/internal/storage"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 func TestDeleteMe(t *testing.T) {
@@ -33,7 +33,7 @@ func TestDeleteMe(t *testing.T) {
 
 	res := spectest.Check(t, client.Do("DELETE", "/api/v1/me", nil).Expect(t, 204), "deleteMe")
 	cleared := clearedCookies(res)
-	for _, name := range []string{"alloy_session", "alloy_is_authenticated", "alloy_account_reactivation"} {
+	for _, name := range []string{"funkbild_session", "funkbild_is_authenticated", "funkbild_account_reactivation"} {
 		if !cleared[name] {
 			t.Fatalf("cookie %s not cleared: %v", name, res.Header.Values("Set-Cookie"))
 		}

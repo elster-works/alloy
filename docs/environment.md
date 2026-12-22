@@ -7,28 +7,28 @@ Postgres on top. Every variable is optional unless the table says otherwise.
 
 ## Deploy-time
 
-| Variable                                | Type                                 | Default                 | Required | Purpose                                                                                            |
-| --------------------------------------- | ------------------------------------ | ----------------------- | -------- | -------------------------------------------------------------------------------------------------- |
-| `ALLOY_ENV`                             | `development` or `production`        | `production`            | No       | Selects production mode, which requires an HTTPS, non-loopback `PUBLIC_SERVER_URL`.                |
-| `DATABASE_URL`                          | `postgres://` or `postgresql://` URL | none                    | Yes      | Postgres connection URL; migrations run against it at startup.                                     |
-| `PUBLIC_SERVER_URL`                     | URL                                  | `http://localhost:2552` | No       | Public HTTP(S) origin. Required in production. No path, credentials, query or fragment.            |
-| `PORT`                                  | integer, 1 to 65535                  | `2552`                  | No       | Port the server listens on.                                                                        |
-| `WEB_DIST_DIR`                          | path                                 | empty                   | No       | Built web app to serve; empty serves the API only.                                                 |
-| `TRUSTED_ORIGINS`                       | comma-separated origins              | empty                   | No       | Extra origins allowed to send state-changing requests.                                             |
-| `ALLOY_TRUSTED_PROXIES`                 | comma-separated IPs or CIDRs         | empty                   | No       | Peers allowed to report the client address through `X-Forwarded-For`; unset trusts nobody.         |
-| `ALLOY_OAUTH_AVATAR_ALLOW_PRIVATE_URLS` | boolean                              | `false`                 | No       | Disables the SSRF guard that refuses provider avatar URLs on private or loopback addresses.        |
-| `ALLOY_STORAGE_FS_CLIPS_PATH`           | path                                 | `storage/clips`         | No       | Filesystem root for clip sources and renditions.                                                   |
-| `ALLOY_STORAGE_FS_THUMBNAILS_PATH`      | path                                 | `storage/thumbnails`    | No       | Filesystem root for thumbnails and posters.                                                        |
-| `ALLOY_STORAGE_FS_ASSETS_PATH`          | path                                 | `storage/assets`        | No       | Filesystem root for user and game artwork.                                                         |
-| `ALLOY_FFMPEG_PATH`                     | path                                 | empty                   | No       | Explicit ffmpeg binary; empty tries a jellyfin-ffmpeg install, then `ffmpeg` on `PATH`.            |
-| `ALLOY_FFPROBE_PATH`                    | path                                 | empty                   | No       | Explicit ffprobe binary; empty uses the sibling of the resolved ffmpeg, then `ffprobe` on `PATH`.  |
-| `ALLOY_TRANSCODE_CONCURRENCY`           | integer, 1 to 16                     | `1`                     | No       | How many encodes the media queue may run at once.                                                  |
-| `ALLOY_TRANSCODE_THREADS`               | integer, 0 to 64                     | `0`                     | No       | Software encoder threads per ffmpeg run; `0` lets ffmpeg pick.                                     |
-| `ALLOY_STEAMGRIDDB_API_KEY`             | string                               | none                    | No       | Optional SteamGridDB key for game search, artwork and canonical names.                             |
-| `ALLOY_ML_TIMEOUT_MS`                   | integer, 1000 to 60000               | `10000`                 | No       | How long one classification request to `alloy-ml` may take, in milliseconds; read at startup only. |
-| `ALLOY_SETUP_TOKEN`                     | string, at least 32 chars            | empty                   | No       | Fixed first-run setup token; empty generates one.                                                  |
-| `LOG_FORMAT`                            | string                               | empty                   | No       | `json` selects one JSON object per log line; any other value logs human-readable lines.            |
-| `ALLOY_DB_POOL_MAX`                     | integer, 1 to 1000                   | `10`                    | No       | Pool size. Allow one additional Postgres connection for the server lock.                           |
+| Variable                                   | Type                                 | Default                 | Required | Purpose                                                                                               |
+| ------------------------------------------ | ------------------------------------ | ----------------------- | -------- | ----------------------------------------------------------------------------------------------------- |
+| `FUNKBILD_ENV`                             | `development` or `production`        | `production`            | No       | Selects production mode, which requires an HTTPS, non-loopback `PUBLIC_SERVER_URL`.                   |
+| `DATABASE_URL`                             | `postgres://` or `postgresql://` URL | none                    | Yes      | Postgres connection URL; migrations run against it at startup.                                        |
+| `PUBLIC_SERVER_URL`                        | URL                                  | `http://localhost:2552` | No       | Public HTTP(S) origin. Required in production. No path, credentials, query or fragment.               |
+| `PORT`                                     | integer, 1 to 65535                  | `2552`                  | No       | Port the server listens on.                                                                           |
+| `WEB_DIST_DIR`                             | path                                 | empty                   | No       | Built web app to serve; empty serves the API only.                                                    |
+| `TRUSTED_ORIGINS`                          | comma-separated origins              | empty                   | No       | Extra origins allowed to send state-changing requests.                                                |
+| `FUNKBILD_TRUSTED_PROXIES`                 | comma-separated IPs or CIDRs         | empty                   | No       | Peers allowed to report the client address through `X-Forwarded-For`; unset trusts nobody.            |
+| `FUNKBILD_OAUTH_AVATAR_ALLOW_PRIVATE_URLS` | boolean                              | `false`                 | No       | Disables the SSRF guard that refuses provider avatar URLs on private or loopback addresses.           |
+| `FUNKBILD_STORAGE_FS_CLIPS_PATH`           | path                                 | `storage/clips`         | No       | Filesystem root for clip sources and renditions.                                                      |
+| `FUNKBILD_STORAGE_FS_THUMBNAILS_PATH`      | path                                 | `storage/thumbnails`    | No       | Filesystem root for thumbnails and posters.                                                           |
+| `FUNKBILD_STORAGE_FS_ASSETS_PATH`          | path                                 | `storage/assets`        | No       | Filesystem root for user and game artwork.                                                            |
+| `FUNKBILD_FFMPEG_PATH`                     | path                                 | empty                   | No       | Explicit ffmpeg binary; empty tries a jellyfin-ffmpeg install, then `ffmpeg` on `PATH`.               |
+| `FUNKBILD_FFPROBE_PATH`                    | path                                 | empty                   | No       | Explicit ffprobe binary; empty uses the sibling of the resolved ffmpeg, then `ffprobe` on `PATH`.     |
+| `FUNKBILD_TRANSCODE_CONCURRENCY`           | integer, 1 to 16                     | `1`                     | No       | How many encodes the media queue may run at once.                                                     |
+| `FUNKBILD_TRANSCODE_THREADS`               | integer, 0 to 64                     | `0`                     | No       | Software encoder threads per ffmpeg run; `0` lets ffmpeg pick.                                        |
+| `FUNKBILD_STEAMGRIDDB_API_KEY`             | string                               | none                    | No       | Optional SteamGridDB key for game search, artwork and canonical names.                                |
+| `FUNKBILD_ML_TIMEOUT_MS`                   | integer, 1000 to 60000               | `10000`                 | No       | How long one classification request to `funkbild-ml` may take, in milliseconds; read at startup only. |
+| `FUNKBILD_SETUP_TOKEN`                     | string, at least 32 chars            | empty                   | No       | Fixed first-run setup token; empty generates one.                                                     |
+| `LOG_FORMAT`                               | string                               | empty                   | No       | `json` selects one JSON object per log line; any other value logs human-readable lines.               |
+| `FUNKBILD_DB_POOL_MAX`                     | integer, 1 to 1000                   | `10`                    | No       | Pool size. Allow one additional Postgres connection for the server lock.                              |
 
 ## Admin settings
 
@@ -37,58 +37,58 @@ an admin resets it, which hands the setting back to the variable.
 
 ### Sign-in
 
-| Variable                       | Type    | Default | Required | Purpose                                             |
-| ------------------------------ | ------- | ------- | -------- | --------------------------------------------------- |
-| `ALLOY_OPEN_REGISTRATIONS`     | boolean | `false` | No       | Lets anyone sign up with a passkey.                 |
-| `ALLOY_PASSKEY_ENABLED`        | boolean | `true`  | No       | Turns passkeys on for sign-up and sign-in.          |
-| `ALLOY_REQUIRE_AUTH_TO_BROWSE` | boolean | `true`  | No       | Requires sign-in to browse browse-gated operations. |
+| Variable                          | Type    | Default | Required | Purpose                                             |
+| --------------------------------- | ------- | ------- | -------- | --------------------------------------------------- |
+| `FUNKBILD_OPEN_REGISTRATIONS`     | boolean | `false` | No       | Lets anyone sign up with a passkey.                 |
+| `FUNKBILD_PASSKEY_ENABLED`        | boolean | `true`  | No       | Turns passkeys on for sign-up and sign-in.          |
+| `FUNKBILD_REQUIRE_AUTH_TO_BROWSE` | boolean | `true`  | No       | Requires sign-in to browse browse-gated operations. |
 
 ### OpenID Connect
 
-| Variable                        | Type                                          | Default              | Required | Purpose                                                                               |
-| ------------------------------- | --------------------------------------------- | -------------------- | -------- | ------------------------------------------------------------------------------------- |
-| `ALLOY_OIDC_ENABLED`            | boolean                                       | `false`              | No       | Enables the provider.                                                                 |
-| `ALLOY_OIDC_DISPLAY_NAME`       | string                                        | `SSO`                | No       | Name shown on the sign-in button.                                                     |
-| `ALLOY_OIDC_CLIENT_ID`          | string                                        | empty                | No       | OAuth client ID.                                                                      |
-| `ALLOY_OIDC_ISSUER_URL`         | URL                                           | empty                | No       | Issuer, or the full URL of its discovery document.                                    |
-| `ALLOY_OIDC_AUTHORIZATION_URL`  | URL                                           | empty                | No       | Authorization endpoint when no issuer is set.                                         |
-| `ALLOY_OIDC_TOKEN_URL`          | URL                                           | empty                | No       | Token endpoint when no issuer is set.                                                 |
-| `ALLOY_OIDC_USERINFO_URL`       | URL                                           | empty                | No       | Userinfo endpoint when no issuer is set and userinfo is fetched.                      |
-| `ALLOY_OIDC_SCOPES`             | comma- or space-separated list                | `openid profile`     | No       | Scopes requested at the authorization endpoint.                                       |
-| `ALLOY_OIDC_ALLOW_SIGN_UP`      | boolean                                       | `false`              | No       | Creates an account on the first sign-in of an unlinked identity.                      |
-| `ALLOY_OIDC_MANAGE_USERNAMES`   | boolean                                       | `false`              | No       | Sets linked users' usernames from the username claim on every sign-in and locks them. |
-| `ALLOY_OIDC_MANAGE_GROUPS`      | boolean                                       | `false`              | No       | Sets linked users' permission groups from the groups claim on every sign-in.          |
-| `ALLOY_OIDC_MANAGE_QUOTAS`      | boolean                                       | `false`              | No       | Syncs linked users' per-user storage quota override from the quota claim on sign-in.  |
-| `ALLOY_OIDC_PKCE`               | boolean                                       | `true`               | No       | Sends a PKCE challenge.                                                               |
-| `ALLOY_OIDC_TOKEN_AUTH_METHOD`  | `client_secret_post` or `client_secret_basic` | `client_secret_post` | No       | How the client authenticates at the token endpoint.                                   |
-| `ALLOY_OIDC_FETCH_USERINFO`     | boolean                                       | `true`               | No       | Fetches the userinfo endpoint after the code exchange.                                |
-| `ALLOY_OIDC_AUTH_PARAMS`        | JSON object                                   | `{}`                 | No       | Extra authorization request parameters; the variable is their only source.            |
-| `ALLOY_OIDC_UID_CLAIM`          | string                                        | `sub`                | No       | Claim that holds the identity's unique ID.                                            |
-| `ALLOY_OIDC_USERNAME_CLAIM`     | string                                        | `preferred_username` | No       | Claim that holds the username.                                                        |
-| `ALLOY_OIDC_AVATAR_CLAIM`       | string                                        | `picture`            | No       | Claim that holds the avatar URL.                                                      |
-| `ALLOY_OIDC_QUOTA_CLAIM`        | string                                        | `alloy_quota`        | No       | Claim that holds a per-user storage quota override in GiB or `unlimited`.             |
-| `ALLOY_OIDC_GROUPS_CLAIM`       | string                                        | `alloy_groups`       | No       | Claim whose values name permission groups. `ALLOY_OIDC_ROLE_CLAIM` is its old name.   |
-| `ALLOY_OIDC_CLIENT_SECRET`      | string                                        | none                 | No       | OAuth client secret; mutually exclusive with the `_FILE` form.                        |
-| `ALLOY_OIDC_CLIENT_SECRET_FILE` | path                                          | none                 | No       | File whose trimmed content is the client secret.                                      |
+| Variable                           | Type                                          | Default              | Required | Purpose                                                                               |
+| ---------------------------------- | --------------------------------------------- | -------------------- | -------- | ------------------------------------------------------------------------------------- |
+| `FUNKBILD_OIDC_ENABLED`            | boolean                                       | `false`              | No       | Enables the provider.                                                                 |
+| `FUNKBILD_OIDC_DISPLAY_NAME`       | string                                        | `SSO`                | No       | Name shown on the sign-in button.                                                     |
+| `FUNKBILD_OIDC_CLIENT_ID`          | string                                        | empty                | No       | OAuth client ID.                                                                      |
+| `FUNKBILD_OIDC_ISSUER_URL`         | URL                                           | empty                | No       | Issuer, or the full URL of its discovery document.                                    |
+| `FUNKBILD_OIDC_AUTHORIZATION_URL`  | URL                                           | empty                | No       | Authorization endpoint when no issuer is set.                                         |
+| `FUNKBILD_OIDC_TOKEN_URL`          | URL                                           | empty                | No       | Token endpoint when no issuer is set.                                                 |
+| `FUNKBILD_OIDC_USERINFO_URL`       | URL                                           | empty                | No       | Userinfo endpoint when no issuer is set and userinfo is fetched.                      |
+| `FUNKBILD_OIDC_SCOPES`             | comma- or space-separated list                | `openid profile`     | No       | Scopes requested at the authorization endpoint.                                       |
+| `FUNKBILD_OIDC_ALLOW_SIGN_UP`      | boolean                                       | `false`              | No       | Creates an account on the first sign-in of an unlinked identity.                      |
+| `FUNKBILD_OIDC_MANAGE_USERNAMES`   | boolean                                       | `false`              | No       | Sets linked users' usernames from the username claim on every sign-in and locks them. |
+| `FUNKBILD_OIDC_MANAGE_GROUPS`      | boolean                                       | `false`              | No       | Sets linked users' permission groups from the groups claim on every sign-in.          |
+| `FUNKBILD_OIDC_MANAGE_QUOTAS`      | boolean                                       | `false`              | No       | Syncs linked users' per-user storage quota override from the quota claim on sign-in.  |
+| `FUNKBILD_OIDC_PKCE`               | boolean                                       | `true`               | No       | Sends a PKCE challenge.                                                               |
+| `FUNKBILD_OIDC_TOKEN_AUTH_METHOD`  | `client_secret_post` or `client_secret_basic` | `client_secret_post` | No       | How the client authenticates at the token endpoint.                                   |
+| `FUNKBILD_OIDC_FETCH_USERINFO`     | boolean                                       | `true`               | No       | Fetches the userinfo endpoint after the code exchange.                                |
+| `FUNKBILD_OIDC_AUTH_PARAMS`        | JSON object                                   | `{}`                 | No       | Extra authorization request parameters; the variable is their only source.            |
+| `FUNKBILD_OIDC_UID_CLAIM`          | string                                        | `sub`                | No       | Claim that holds the identity's unique ID.                                            |
+| `FUNKBILD_OIDC_USERNAME_CLAIM`     | string                                        | `preferred_username` | No       | Claim that holds the username.                                                        |
+| `FUNKBILD_OIDC_AVATAR_CLAIM`       | string                                        | `picture`            | No       | Claim that holds the avatar URL.                                                      |
+| `FUNKBILD_OIDC_QUOTA_CLAIM`        | string                                        | `funkbild_quota`     | No       | Claim that holds a per-user storage quota override in GiB or `unlimited`.             |
+| `FUNKBILD_OIDC_GROUPS_CLAIM`       | string                                        | `funkbild_groups`    | No       | Claim whose values name permission groups.                                            |
+| `FUNKBILD_OIDC_CLIENT_SECRET`      | string                                        | none                 | No       | OAuth client secret; mutually exclusive with the `_FILE` form.                        |
+| `FUNKBILD_OIDC_CLIENT_SECRET_FILE` | path                                          | none                 | No       | File whose trimmed content is the client secret.                                      |
 
 ### Appearance
 
-| Variable                            | Type    | Default | Required | Purpose                                         |
-| ----------------------------------- | ------- | ------- | -------- | ----------------------------------------------- |
-| `ALLOY_LOGIN_SPLASH_ENABLED`        | boolean | `false` | No       | Shows rotating public clips on the login page.  |
-| `ALLOY_LOGIN_SPLASH_BLUR_PX`        | number  | `24`    | No       | Blur radius of the login splash backdrop.       |
-| `ALLOY_LOGIN_SPLASH_DARKEN_OPACITY` | number  | `0.8`   | No       | Darkening opacity of the login splash backdrop. |
+| Variable                               | Type    | Default | Required | Purpose                                         |
+| -------------------------------------- | ------- | ------- | -------- | ----------------------------------------------- |
+| `FUNKBILD_LOGIN_SPLASH_ENABLED`        | boolean | `false` | No       | Shows rotating public clips on the login page.  |
+| `FUNKBILD_LOGIN_SPLASH_BLUR_PX`        | number  | `24`    | No       | Blur radius of the login splash backdrop.       |
+| `FUNKBILD_LOGIN_SPLASH_DARKEN_OPACITY` | number  | `0.8`   | No       | Darkening opacity of the login splash backdrop. |
 
 ### Transcoding
 
-| Variable                                | Type                                              | Default               | Required | Purpose                                                                            |
-| --------------------------------------- | ------------------------------------------------- | --------------------- | -------- | ---------------------------------------------------------------------------------- |
-| `ALLOY_TRANSCODE_VIDEO_CODEC`           | `h264`, `hevc` or `av1`                           | `h264`                | No       | Default video codec of every rendition tier.                                       |
-| `ALLOY_TRANSCODE_HARDWARE_ACCELERATION` | `none`, `nvenc`, `qsv`, `vaapi` or `videotoolbox` | `none`                | No       | Hardware encoder used for renditions.                                              |
-| `ALLOY_TRANSCODE_VAAPI_DEVICE`          | path                                              | `/dev/dri/renderD128` | No       | VAAPI render device.                                                               |
-| `ALLOY_TRANSCODE_QUALITY`               | integer                                           | `22`                  | No       | CRF-scale quality, lower is better; the variable is its only source.               |
-| `ALLOY_TRANSCODE_AUDIO_BITRATE_KBPS`    | integer                                           | `128`                 | No       | Audio bitrate of every rendition.                                                  |
-| `ALLOY_TRANSCODE_TIERS`                 | JSON array of tiers                               | 1080p, 720p, 480p     | No       | Tiers specify `height`, `maxFps`, `maxrateKbps` and optional `codec`, `og`, `hdr`. |
+| Variable                                   | Type                                              | Default               | Required | Purpose                                                                            |
+| ------------------------------------------ | ------------------------------------------------- | --------------------- | -------- | ---------------------------------------------------------------------------------- |
+| `FUNKBILD_TRANSCODE_VIDEO_CODEC`           | `h264`, `hevc` or `av1`                           | `h264`                | No       | Default video codec of every rendition tier.                                       |
+| `FUNKBILD_TRANSCODE_HARDWARE_ACCELERATION` | `none`, `nvenc`, `qsv`, `vaapi` or `videotoolbox` | `none`                | No       | Hardware encoder used for renditions.                                              |
+| `FUNKBILD_TRANSCODE_VAAPI_DEVICE`          | path                                              | `/dev/dri/renderD128` | No       | VAAPI render device.                                                               |
+| `FUNKBILD_TRANSCODE_QUALITY`               | integer                                           | `22`                  | No       | CRF-scale quality, lower is better; the variable is its only source.               |
+| `FUNKBILD_TRANSCODE_AUDIO_BITRATE_KBPS`    | integer                                           | `128`                 | No       | Audio bitrate of every rendition.                                                  |
+| `FUNKBILD_TRANSCODE_TIERS`                 | JSON array of tiers                               | 1080p, 720p, 480p     | No       | Tiers specify `height`, `maxFps`, `maxrateKbps` and optional `codec`, `og`, `hdr`. |
 
 Every eligible tier produces SDR. Set `"hdr": true` on a tier to also encode a
 10-bit version for PQ and HLG sources. AV1 tiers use AV1 for HDR. H.264 and
@@ -99,39 +99,39 @@ queue probes older clips and rebuilds the ladder for HDR sources.
 
 ### Upload limits
 
-| Variable                             | Type    | Default    | Required | Purpose                                 |
-| ------------------------------------ | ------- | ---------- | -------- | --------------------------------------- |
-| `ALLOY_UPLOAD_SCREENSHOT_MAX_BYTES`  | integer | `52428800` | No       | Byte limit for an uploaded screenshot.  |
-| `ALLOY_UPLOAD_SCREENSHOT_MAX_PIXELS` | integer | `64000000` | No       | Pixel limit for an uploaded screenshot. |
-| `ALLOY_UPLOAD_AVATAR_MAX_BYTES`      | integer | `5242880`  | No       | Byte limit for an avatar upload.        |
-| `ALLOY_UPLOAD_BANNER_MAX_BYTES`      | integer | `10485760` | No       | Byte limit for a banner upload.         |
-| `ALLOY_UPLOAD_GAME_ASSET_MAX_BYTES`  | integer | `10485760` | No       | Byte limit for admin game artwork.      |
+| Variable                                | Type    | Default    | Required | Purpose                                 |
+| --------------------------------------- | ------- | ---------- | -------- | --------------------------------------- |
+| `FUNKBILD_UPLOAD_SCREENSHOT_MAX_BYTES`  | integer | `52428800` | No       | Byte limit for an uploaded screenshot.  |
+| `FUNKBILD_UPLOAD_SCREENSHOT_MAX_PIXELS` | integer | `64000000` | No       | Pixel limit for an uploaded screenshot. |
+| `FUNKBILD_UPLOAD_AVATAR_MAX_BYTES`      | integer | `5242880`  | No       | Byte limit for an avatar upload.        |
+| `FUNKBILD_UPLOAD_BANNER_MAX_BYTES`      | integer | `10485760` | No       | Byte limit for a banner upload.         |
+| `FUNKBILD_UPLOAD_GAME_ASSET_MAX_BYTES`  | integer | `10485760` | No       | Byte limit for admin game artwork.      |
 
 ### Limits
 
-| Variable                            | Type                 | Default | Required | Purpose                                                                                              |
-| ----------------------------------- | -------------------- | ------- | -------- | ---------------------------------------------------------------------------------------------------- |
-| `ALLOY_DEFAULT_STORAGE_QUOTA_BYTES` | integer              | none    | No       | Fallback storage quota when neither a user override nor their groups set one; unset means unlimited. |
-| `ALLOY_UPLOAD_TTL_SEC`              | integer, 60 to 86400 | `900`   | No       | How long an upload ticket stays valid after it is issued.                                            |
+| Variable                               | Type                 | Default | Required | Purpose                                                                                              |
+| -------------------------------------- | -------------------- | ------- | -------- | ---------------------------------------------------------------------------------------------------- |
+| `FUNKBILD_DEFAULT_STORAGE_QUOTA_BYTES` | integer              | none    | No       | Fallback storage quota when neither a user override nor their groups set one; unset means unlimited. |
+| `FUNKBILD_UPLOAD_TTL_SEC`              | integer, 60 to 86400 | `900`   | No       | How long an upload ticket stays valid after it is issued.                                            |
 
 ### Game identification
 
-Upload-time game suggestions from an `alloy-ml` classifier. They are on while
+Upload-time game suggestions from a `funkbild-ml` classifier. They are on while
 the setting is enabled and a URL is set. Enabled has no variable: it is on
-until an admin turns it off. `ALLOY_ML_TIMEOUT_MS` is a deploy-time variable.
+until an admin turns it off. `FUNKBILD_ML_TIMEOUT_MS` is a deploy-time variable.
 
-| Variable         | Type                        | Default                            | Required | Purpose                                                                                                                                                                               |
-| ---------------- | --------------------------- | ---------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ALLOY_ML_URL`   | `http://` or `https://` URL | none                               | No       | Base URL of the classifier, without userinfo, query or fragment.                                                                                                                      |
-| `ALLOY_ML_MODEL` | string                      | `zekurio/alloy-game-classifier-v1` | No       | Model the classifier is asked for: a Hugging Face repository (`owner/name`, optionally `@revision`) it downloads on first use, or the name of a bundle placed in its model directory. |
+| Variable            | Type                        | Default                            | Required | Purpose                                                                                                                                                                               |
+| ------------------- | --------------------------- | ---------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `FUNKBILD_ML_URL`   | `http://` or `https://` URL | none                               | No       | Base URL of the classifier, without userinfo, query or fragment.                                                                                                                      |
+| `FUNKBILD_ML_MODEL` | string                      | `zekurio/alloy-game-classifier-v1` | No       | Model the classifier is asked for: a Hugging Face repository (`owner/name`, optionally `@revision`) it downloads on first use, or the name of a bundle placed in its model directory. |
 
 ## Test-only
 
 These are read by tests, not by the running server.
 
-| Variable                  | Type | Default | Required | Purpose                                                                            |
-| ------------------------- | ---- | ------- | -------- | ---------------------------------------------------------------------------------- |
-| `ALLOY_TEST_DATABASE_URL` | URL  | none    | No       | Database for `testutil`; preferred over `DATABASE_URL`. Tests skip without either. |
+| Variable                     | Type | Default | Required | Purpose                                                                            |
+| ---------------------------- | ---- | ------- | -------- | ---------------------------------------------------------------------------------- |
+| `FUNKBILD_TEST_DATABASE_URL` | URL  | none    | No       | Database for `testutil`; preferred over `DATABASE_URL`. Tests skip without either. |
 
 ## Backup and restore
 
@@ -141,21 +141,21 @@ and artwork live on disk. A database dump alone cannot recover them.
 
 1. Record the deployed version, configuration and storage paths. Keep a
    protected copy of the secrets needed to run that version.
-2. Finish active uploads, then stop every Alloy server using the database
-   and storage. Leave PostgreSQL running. Keep Alloy stopped until both the
+2. Finish active uploads, then stop every Funkbild server using the database
+   and storage. Leave PostgreSQL running. Keep Funkbild stopped until both the
    database dump and file copy or snapshot are complete.
-3. With PostgreSQL client tools configured for the Alloy database, take a
+3. With PostgreSQL client tools configured for the Funkbild database, take a
    custom-format dump. Include every schema. For example,
    with `PGHOST`, `PGUSER` and `PGDATABASE` set and a new private backup
-   directory as the working directory, run `pg_dump -Fc -f alloy.dump`.
-4. Copy the full trees at `ALLOY_STORAGE_FS_CLIPS_PATH`,
-   `ALLOY_STORAGE_FS_THUMBNAILS_PATH` and `ALLOY_STORAGE_FS_ASSETS_PATH`,
+   directory as the working directory, run `pg_dump -Fc -f funkbild.dump`.
+4. Copy the full trees at `FUNKBILD_STORAGE_FS_CLIPS_PATH`,
+   `FUNKBILD_STORAGE_FS_THUMBNAILS_PATH` and `FUNKBILD_STORAGE_FS_ASSETS_PATH`,
    preserving relative paths and permissions. The NixOS defaults are under
-   `/var/lib/alloy/storage`. The container defaults are under `/data`.
-5. Restore into an **empty, separate database** owned by the Alloy role.
+   `/var/lib/funkbild/storage`. The container defaults are under `/data`.
+5. Restore into an **empty, separate database** owned by the Funkbild role.
    With the same PostgreSQL connection settings and `PGUSER` set to that
    role, run `pg_restore --exit-on-error --single-transaction --no-owner
-   --no-privileges --dbname=alloy_restore alloy.dump`. Substitute the new
+   --no-privileges --dbname=funkbild_restore funkbild.dump`. Substitute the new
    database name. Restore the three trees to separate paths writable by
    the service account.
 6. Point an isolated instance at the restored database and files. Block

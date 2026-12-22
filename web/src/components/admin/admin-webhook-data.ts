@@ -15,7 +15,7 @@ export const WEBHOOK_PROVIDER_LABELS = {
 export const WEBHOOK_URL_PLACEHOLDERS = {
   discord: "https://discord.com/api/webhooks/…",
   fluxer: "https://api.fluxer.app/webhooks/…",
-  generic: "https://example.com/hooks/alloy",
+  generic: "https://example.com/hooks/funkbild",
 } satisfies Record<WebhookProvider, string>
 
 /** Every webhook, newest first (the list never pages). */

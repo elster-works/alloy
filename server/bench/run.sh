@@ -18,7 +18,7 @@ bench_dir="$root/data/bench"
 storage="${BENCH_STORAGE:-$bench_dir/storage}"
 results="${BENCH_RESULTS:-$bench_dir/results-$label.json}"
 log="$bench_dir/server-$label.log"
-db="alloy_bench_run"
+db="funkbild_bench_run"
 
 if [[ -z "${DATABASE_URL:-}" ]]; then
   echo "DATABASE_URL is not set; run inside 'nix develop'" >&2
@@ -26,7 +26,7 @@ if [[ -z "${DATABASE_URL:-}" ]]; then
 fi
 if [[ ! -f "$storage/seed.json" ]]; then
   echo "missing seeded storage at $storage" >&2
-  echo "run: nix develop -c bash -c 'cd server && go run ./bench seed --database-url \"\$DATABASE_URL\" --name alloy_bench_seed --storage ../data/bench/storage'" >&2
+  echo "run: nix develop -c bash -c 'cd server && go run ./bench seed --database-url \"\$DATABASE_URL\" --name funkbild_bench_seed --storage ../data/bench/storage'" >&2
   exit 2
 fi
 mkdir -p "$bench_dir"
@@ -44,10 +44,10 @@ if [[ "$db_prefix" == "$db_base" ]]; then
 fi
 target_url="${db_prefix}/${db}${db_query}"
 
-echo "fresh database $db from alloy_bench_seed"
+echo "fresh database $db from funkbild_bench_seed"
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -c "drop database if exists \"$db\" with (force);" >/dev/null
-if ! createdb --maintenance-db="$DATABASE_URL" -T alloy_bench_seed "$db"; then
-  echo "could not clone alloy_bench_seed; run the seed command from server/bench/README.md first" >&2
+if ! createdb --maintenance-db="$DATABASE_URL" -T funkbild_bench_seed "$db"; then
+  echo "could not clone funkbild_bench_seed; run the seed command from server/bench/README.md first" >&2
   exit 2
 fi
 
@@ -69,12 +69,12 @@ env_args=(
   "DATABASE_URL=$target_url"
   "PORT=$port"
   "PUBLIC_SERVER_URL=http://localhost:$port"
-  "ALLOY_STORAGE_FS_CLIPS_PATH=$storage/clips"
-  "ALLOY_STORAGE_FS_THUMBNAILS_PATH=$storage/thumbnails"
-  "ALLOY_STORAGE_FS_ASSETS_PATH=$storage/assets"
-  "ALLOY_ENV=development"
-  "ALLOY_STEAMGRIDDB_API_KEY="
-  "ALLOY_REQUIRE_AUTH_TO_BROWSE=false"
+  "FUNKBILD_STORAGE_FS_CLIPS_PATH=$storage/clips"
+  "FUNKBILD_STORAGE_FS_THUMBNAILS_PATH=$storage/thumbnails"
+  "FUNKBILD_STORAGE_FS_ASSETS_PATH=$storage/assets"
+  "FUNKBILD_ENV=development"
+  "FUNKBILD_STEAMGRIDDB_API_KEY="
+  "FUNKBILD_REQUIRE_AUTH_TO_BROWSE=false"
   "LOG_FORMAT=json"
 )
 
@@ -91,11 +91,11 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-build_dir="$(mktemp -d "${TMPDIR:-/tmp}/alloy-bench.XXXXXX")"
-( cd "$root/server" && go build -o "$build_dir/alloy" ./cmd/alloy )
+build_dir="$(mktemp -d "${TMPDIR:-/tmp}/funkbild-bench.XXXXXX")"
+( cd "$root/server" && go build -o "$build_dir/funkbild" ./cmd/funkbild )
 
 echo "starting server on port $port (log: $log)"
-env -u ALLOY_SETUP_TOKEN "${env_args[@]}" "$build_dir/alloy" >"$log" 2>&1 &
+env -u FUNKBILD_SETUP_TOKEN "${env_args[@]}" "$build_dir/funkbild" >"$log" 2>&1 &
 server_pid=$!
 
 ready=0

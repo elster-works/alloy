@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 // largePNG writes a PNG of w×h that compresses to almost nothing, like the

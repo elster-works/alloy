@@ -36,7 +36,7 @@ const PRIMARY_FONT_ASSET = /^assets\/mona-sans-latin-wght-normal-.*\.woff2$/
 const BOOT_MARK_PATH = fileURLToPath(
   new URL("./src/ui/brand/mark.svg", import.meta.url),
 )
-const BOOT_MARK_MARKER = "<!-- alloy:boot-mark -->"
+const BOOT_MARK_MARKER = "<!-- funkbild:boot-mark -->"
 
 /**
  * Inlines the synced brand mark into the boot splash so index.html stays in
@@ -44,7 +44,7 @@ const BOOT_MARK_MARKER = "<!-- alloy:boot-mark -->"
  */
 function inlineBootMark(): Plugin {
   return {
-    name: "alloy:inline-boot-mark",
+    name: "funkbild:inline-boot-mark",
     async transformIndexHtml(html) {
       const mark = (await readFile(BOOT_MARK_PATH, "utf8")).trim()
       if (!html.includes(BOOT_MARK_MARKER)) {
@@ -61,7 +61,7 @@ function inlineBootMark(): Plugin {
  */
 function preloadPrimaryFont(): Plugin {
   return {
-    name: "alloy:preload-primary-font",
+    name: "funkbild:preload-primary-font",
     apply: "build",
     transformIndexHtml: {
       order: "post",
@@ -98,7 +98,7 @@ function preloadPrimaryFont(): Plugin {
 function precompressAssets(): Plugin {
   let outDir = ""
   return {
-    name: "alloy:precompress-assets",
+    name: "funkbild:precompress-assets",
     apply: "build",
     configResolved(config) {
       outDir = config.build.outDir
@@ -166,7 +166,7 @@ function apiProxy(mode: string): ProxyOptions {
           JSON.stringify({
             error: {
               code: "upstream_unavailable",
-              message: `Could not reach the Alloy server at ${target}.`,
+              message: `Could not reach the Funkbild server at ${target}.`,
             },
           }),
         )
@@ -194,7 +194,7 @@ export default defineConfig(({ mode }) => ({
     fs: { allow: [workspaceRoot] },
     proxy: {
       "/api": apiProxy(mode),
-      "/.well-known/alloy": apiProxy(mode),
+      "/.well-known/funkbild": apiProxy(mode),
     },
   },
   preview: { host: true, port: 5173, strictPort: true },
@@ -241,7 +241,7 @@ export default defineConfig(({ mode }) => ({
             },
             {
               name: "ui-core",
-              test: /[\\/]web[\\/]src[\\/]ui[\\/]components[\\/](?:alert-dialog|alloy-logo|avatar|button|chip|clip-card|dialog|feedback-button|game-icon|loading-state|media-placeholder|page-toolbar|skeleton|spinner|toast)/,
+              test: /[\\/]web[\\/]src[\\/]ui[\\/]components[\\/](?:alert-dialog|funkbild-logo|avatar|button|chip|clip-card|dialog|feedback-button|game-icon|loading-state|media-placeholder|page-toolbar|skeleton|spinner|toast)/,
               minShareCount: 2,
               priority: 15,
             },

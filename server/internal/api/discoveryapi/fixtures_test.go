@@ -9,15 +9,15 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/elster-works/alloy/server/internal/auth"
-	"github.com/elster-works/alloy/server/internal/config"
-	"github.com/elster-works/alloy/server/internal/games"
-	"github.com/elster-works/alloy/server/internal/games/gamestest"
-	"github.com/elster-works/alloy/server/internal/httpx"
-	"github.com/elster-works/alloy/server/internal/logx"
-	"github.com/elster-works/alloy/server/internal/ml"
-	"github.com/elster-works/alloy/server/internal/profiles"
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/auth"
+	"github.com/elster-works/funkbild/server/internal/config"
+	"github.com/elster-works/funkbild/server/internal/games"
+	"github.com/elster-works/funkbild/server/internal/games/gamestest"
+	"github.com/elster-works/funkbild/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/logx"
+	"github.com/elster-works/funkbild/server/internal/ml"
+	"github.com/elster-works/funkbild/server/internal/profiles"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 type fixture struct {
@@ -33,13 +33,13 @@ func setup(t *testing.T, gated bool) *fixture {
 	return setupWith(t, gated, "", 5*time.Second)
 }
 
-// setupWith is setup with ALLOY_ML_URL pointing at a game classifier ("" for
+// setupWith is setup with FUNKBILD_ML_URL pointing at a game classifier ("" for
 // none) that gets timeout to answer a classification.
 func setupWith(t *testing.T, gated bool, classifierURL string, timeout time.Duration) *fixture {
 	t.Helper()
 	ctx := context.Background()
 	pool := testutil.DB(t)
-	vars := map[string]string{"ALLOY_REQUIRE_AUTH_TO_BROWSE": strconv.FormatBool(gated), "ALLOY_ML_URL": classifierURL}
+	vars := map[string]string{"FUNKBILD_REQUIRE_AUTH_TO_BROWSE": strconv.FormatBool(gated), "FUNKBILD_ML_URL": classifierURL}
 	cfg, err := config.Load(ctx, pool, testutil.Env(t, pool.Config().ConnString(), vars), logx.Discard())
 	if err != nil {
 		t.Fatalf("load config: %v", err)

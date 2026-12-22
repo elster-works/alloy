@@ -7,12 +7,12 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/elster-works/alloy/server/internal/api/webhooksapi"
-	"github.com/elster-works/alloy/server/internal/httpx"
-	"github.com/elster-works/alloy/server/internal/logx"
-	"github.com/elster-works/alloy/server/internal/spectest"
-	"github.com/elster-works/alloy/server/internal/testutil"
-	"github.com/elster-works/alloy/server/internal/webhooks"
+	"github.com/elster-works/funkbild/server/internal/api/webhooksapi"
+	"github.com/elster-works/funkbild/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/logx"
+	"github.com/elster-works/funkbild/server/internal/spectest"
+	"github.com/elster-works/funkbild/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/webhooks"
 )
 
 type fixture struct {
@@ -25,7 +25,7 @@ func setup(t *testing.T) fixture {
 	t.Helper()
 	pool := testutil.DB(t)
 	sessions := testutil.Sessions(pool)
-	service := webhooks.New(webhooks.Options{Pool: pool, PublicServerURL: "https://alloy.example", Log: logx.Discard()})
+	service := webhooks.New(webhooks.Options{Pool: pool, PublicServerURL: "https://funkbild.example", Log: logx.Discard()})
 	t.Cleanup(service.Stop)
 	r := httpx.NewRouter("/api/v1")
 	webhooksapi.API{Sessions: sessions, Webhooks: service}.Register(r)

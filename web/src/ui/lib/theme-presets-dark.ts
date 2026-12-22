@@ -4,7 +4,7 @@ import type { ThemeVariant } from "./theme-presets"
 
 export const DARK_THEME_VARIANTS: readonly ThemeVariant[] = [
   {
-    id: "alloy-dark",
+    id: "funkbild-dark",
     label: message("Dark"),
     appearance: "dark",
     // Mirrors the `:root, .dark` defaults in globals.css.

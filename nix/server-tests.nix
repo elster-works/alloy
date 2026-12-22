@@ -1,20 +1,20 @@
 # gofmt, go vet and the whole Go test suite, against a throwaway Postgres in
 # the build sandbox. It reuses the server package's vendored modules.
 {
-  alloy-server,
+  funkbild-server,
   postgresql_17,
 }:
 
-alloy-server.overrideAttrs (previous: {
-  pname = "alloy-server-tests";
+funkbild-server.overrideAttrs (previous: {
+  pname = "funkbild-server-tests";
   # Renaming would otherwise refetch the same modules under a new name.
-  inherit (alloy-server) goModules;
+  inherit (funkbild-server) goModules;
 
   nativeCheckInputs = (previous.nativeCheckInputs or [ ]) ++ [
     postgresql_17
     # The media tests run ffmpeg and ffprobe; they skip when neither is on
     # PATH, which would hide a broken pipeline.
-    alloy-server.ffmpegPackage
+    funkbild-server.ffmpegPackage
   ];
 
   doCheck = true;

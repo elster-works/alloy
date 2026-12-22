@@ -40,7 +40,7 @@ type Env struct {
 	Storage                     Storage
 	Transcode                   Transcode
 	SteamGridDBAPIKey           string
-	// MLTimeout bounds one classification request to alloy-ml. The
+	// MLTimeout bounds one classification request to funkbild-ml. The
 	// classifier's URL and model are admin settings (internal/config).
 	MLTimeout time.Duration
 	// SetupToken is the fixed first-run setup token, or empty to generate one.
@@ -70,7 +70,7 @@ type Transcode struct {
 }
 
 // Lookup returns a raw environment variable, trimmed, and whether it was set
-// to a non-empty value. internal/config reads the ALLOY_* admin-setting
+// to a non-empty value. internal/config reads the FUNKBILD_* admin-setting
 // defaults through it so tests can supply their own environment.
 func (e *Env) Lookup(name string) (string, bool) {
 	value, ok := e.lookup(name)
@@ -81,7 +81,7 @@ func (e *Env) Lookup(name string) (string, bool) {
 // Load parses the process environment. In explicit development mode it fills
 // unset variables from the nearest .env file.
 func Load() (*Env, error) {
-	if strings.TrimSpace(os.Getenv("ALLOY_ENV")) == "development" {
+	if strings.TrimSpace(os.Getenv("FUNKBILD_ENV")) == "development" {
 		if err := loadDotenv(); err != nil {
 			return nil, err
 		}
@@ -95,11 +95,11 @@ func Parse(lookup func(string) (string, bool)) (*Env, error) {
 	p := &parser{lookup: lookup}
 	e := &Env{lookup: lookup}
 
-	mode := p.text("ALLOY_ENV", "production")
+	mode := p.text("FUNKBILD_ENV", "production")
 	switch mode {
 	case "development", "production":
 	default:
-		p.fail("ALLOY_ENV", `expected "development" or "production"`)
+		p.fail("FUNKBILD_ENV", `expected "development" or "production"`)
 	}
 	e.Production = mode == "production"
 
@@ -143,39 +143,39 @@ func Parse(lookup func(string) (string, bool)) (*Env, error) {
 		e.TrustedOrigins = append(e.TrustedOrigins, e.PublicServerURL)
 	}
 
-	for _, entry := range splitList(p.text("ALLOY_TRUSTED_PROXIES", "")) {
+	for _, entry := range splitList(p.text("FUNKBILD_TRUSTED_PROXIES", "")) {
 		prefix, err := parsePrefix(entry)
 		if err != nil {
-			p.fail("ALLOY_TRUSTED_PROXIES", "expected comma-separated IP addresses or CIDR ranges")
+			p.fail("FUNKBILD_TRUSTED_PROXIES", "expected comma-separated IP addresses or CIDR ranges")
 			break
 		}
 		e.TrustedProxies = append(e.TrustedProxies, prefix)
 	}
 
-	e.OAuthAvatarAllowPrivateURLs = p.boolean("ALLOY_OAUTH_AVATAR_ALLOW_PRIVATE_URLS", false)
+	e.OAuthAvatarAllowPrivateURLs = p.boolean("FUNKBILD_OAUTH_AVATAR_ALLOW_PRIVATE_URLS", false)
 	e.Storage = Storage{
-		ClipsPath:      p.text("ALLOY_STORAGE_FS_CLIPS_PATH", "storage/clips"),
-		ThumbnailsPath: p.text("ALLOY_STORAGE_FS_THUMBNAILS_PATH", "storage/thumbnails"),
-		AssetsPath:     p.text("ALLOY_STORAGE_FS_ASSETS_PATH", "storage/assets"),
+		ClipsPath:      p.text("FUNKBILD_STORAGE_FS_CLIPS_PATH", "storage/clips"),
+		ThumbnailsPath: p.text("FUNKBILD_STORAGE_FS_THUMBNAILS_PATH", "storage/thumbnails"),
+		AssetsPath:     p.text("FUNKBILD_STORAGE_FS_ASSETS_PATH", "storage/assets"),
 	}
 	e.Transcode = Transcode{
-		FfmpegPath:  p.text("ALLOY_FFMPEG_PATH", ""),
-		FfprobePath: p.text("ALLOY_FFPROBE_PATH", ""),
-		Concurrency: p.integer("ALLOY_TRANSCODE_CONCURRENCY", 1, 1, 16),
-		Threads:     p.integer("ALLOY_TRANSCODE_THREADS", 0, 0, 64),
+		FfmpegPath:  p.text("FUNKBILD_FFMPEG_PATH", ""),
+		FfprobePath: p.text("FUNKBILD_FFPROBE_PATH", ""),
+		Concurrency: p.integer("FUNKBILD_TRANSCODE_CONCURRENCY", 1, 1, 16),
+		Threads:     p.integer("FUNKBILD_TRANSCODE_THREADS", 0, 0, 64),
 	}
 
-	e.SteamGridDBAPIKey = p.text("ALLOY_STEAMGRIDDB_API_KEY", "")
+	e.SteamGridDBAPIKey = p.text("FUNKBILD_STEAMGRIDDB_API_KEY", "")
 
-	e.MLTimeout = time.Duration(p.integer("ALLOY_ML_TIMEOUT_MS", 10_000, 1000, 60_000)) * time.Millisecond
+	e.MLTimeout = time.Duration(p.integer("FUNKBILD_ML_TIMEOUT_MS", 10_000, 1000, 60_000)) * time.Millisecond
 
-	e.SetupToken = p.text("ALLOY_SETUP_TOKEN", "")
+	e.SetupToken = p.text("FUNKBILD_SETUP_TOKEN", "")
 	if e.SetupToken != "" && len(e.SetupToken) < 32 {
-		p.fail("ALLOY_SETUP_TOKEN", "must be at least 32 characters")
+		p.fail("FUNKBILD_SETUP_TOKEN", "must be at least 32 characters")
 	}
 
 	e.LogJSON = p.text("LOG_FORMAT", "") == "json"
-	e.DBPoolMax = p.integer("ALLOY_DB_POOL_MAX", 25, 1, 1000)
+	e.DBPoolMax = p.integer("FUNKBILD_DB_POOL_MAX", 25, 1, 1000)
 
 	if len(p.problems) > 0 {
 		return nil, errors.New("invalid environment:\n  " + strings.Join(p.problems, "\n  "))

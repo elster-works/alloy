@@ -22,7 +22,7 @@ func Migrate(ctx context.Context, conn *pgx.Conn, files fs.FS) ([]string, error)
 	}
 	var applied []string
 	err = pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `select pg_advisory_xact_lock(hashtext('alloy_migrations'))`); err != nil {
+		if _, err := tx.Exec(ctx, `select pg_advisory_xact_lock(hashtext('funkbild_migrations'))`); err != nil {
 			return fmt.Errorf("lock migrations: %w", err)
 		}
 		if _, err := tx.Exec(ctx, `set local timezone = 'UTC'; set local search_path = public`); err != nil {
@@ -30,13 +30,13 @@ func Migrate(ctx context.Context, conn *pgx.Conn, files fs.FS) ([]string, error)
 		}
 		var old bool
 		if err := tx.QueryRow(ctx, `select to_regclass('drizzle.__drizzle_migrations') is not null
-			or (to_regclass('public.clip') is not null and to_regclass('public.alloy_migration') is null)`).Scan(&old); err != nil {
+			or (to_regclass('public.clip') is not null and to_regclass('public.funkbild_migration') is null)`).Scan(&old); err != nil {
 			return fmt.Errorf("check database version: %w", err)
 		}
 		if old {
-			return fmt.Errorf("pre-1.0 Alloy database detected: start with a fresh database and storage directories")
+			return fmt.Errorf("this database belongs to Alloy, the release before the rename: start Funkbild with a fresh database and storage directories")
 		}
-		if _, err := tx.Exec(ctx, `create table if not exists public.alloy_migration (
+		if _, err := tx.Exec(ctx, `create table if not exists public.funkbild_migration (
 			name text primary key,
 			sha256 text not null,
 			applied_at timestamptz not null default now()
@@ -44,7 +44,7 @@ func Migrate(ctx context.Context, conn *pgx.Conn, files fs.FS) ([]string, error)
 			return fmt.Errorf("prepare migrations: %w", err)
 		}
 		type record struct{ Name, Hash string }
-		history, err := Collect(ctx, tx, pgx.RowToStructByPos[record], "select name, sha256 from public.alloy_migration order by name")
+		history, err := Collect(ctx, tx, pgx.RowToStructByPos[record], "select name, sha256 from public.funkbild_migration order by name")
 		if err != nil {
 			return err
 		}
@@ -69,7 +69,7 @@ func Migrate(ctx context.Context, conn *pgx.Conn, files fs.FS) ([]string, error)
 			if _, err := tx.Exec(ctx, string(sql)); err != nil {
 				return fmt.Errorf("apply %s: %w", name, err)
 			}
-			if _, err := tx.Exec(ctx, "insert into public.alloy_migration (name, sha256) values ($1,$2)", name, hash); err != nil {
+			if _, err := tx.Exec(ctx, "insert into public.funkbild_migration (name, sha256) values ($1,$2)", name, hash); err != nil {
 				return fmt.Errorf("record %s: %w", name, err)
 			}
 			applied = append(applied, name)

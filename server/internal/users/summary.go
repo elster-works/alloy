@@ -5,7 +5,7 @@
 // internal/accounts, credentials and sign-in in internal/identity.
 package users
 
-import "github.com/elster-works/alloy/server/internal/httpx"
+import "github.com/elster-works/funkbild/server/internal/httpx"
 
 // Summary is a user wherever one is referenced inline (the UserSummary
 // schema): clip mentions, search results, creators.

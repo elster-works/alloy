@@ -12,8 +12,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/elster-works/alloy/server/internal/db"
-	"github.com/elster-works/alloy/server/internal/env"
+	"github.com/elster-works/funkbild/server/internal/db"
+	"github.com/elster-works/funkbild/server/internal/env"
 )
 
 // instance_setting keys outside the config sections.
@@ -64,7 +64,7 @@ type Storage struct {
 // Load reads the environment defaults and the saved overrides, drops saved
 // values that now equal their default (the environment caught up with the
 // admin's choice), and logs each environment variable a saved value
-// overrides. Invalid ALLOY_* variables fail with an error naming them.
+// overrides. Invalid FUNKBILD_* variables fail with an error naming them.
 // Saved values that no longer validate are ignored, not fatal.
 func Load(ctx context.Context, pool *pgxpool.Pool, e *env.Env, log *slog.Logger) (*Store, error) {
 	defaults, err := parseEnv(e)
@@ -118,7 +118,7 @@ func Load(ctx context.Context, pool *pgxpool.Pool, e *env.Env, log *slog.Logger)
 		next.savedSecret = ""
 	}
 	if next.savedSecret != "" && s.envSecret != "" {
-		s.log.Info("ALLOY_OIDC_CLIENT_SECRET is set, but a secret saved in the admin settings overrides it.")
+		s.log.Info("FUNKBILD_OIDC_CLIENT_SECRET is set, but a secret saved in the admin settings overrides it.")
 	}
 
 	if raw, ok := rows[setupKey]; ok {

@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/elster-works/alloy/server/internal/httpx"
-	"github.com/elster-works/alloy/server/internal/httpx/httpxtest"
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/httpx/httpxtest"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 // TestUploadPartDeadlines: a part upload runs under the minimum-progress

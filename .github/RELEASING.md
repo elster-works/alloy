@@ -1,6 +1,6 @@
 # Releasing
 
-Alloy has a single long-lived branch (`main`) for stable releases and release candidates.
+Funkbild has a single long-lived branch (`main`) for stable releases and release candidates.
 Releases are cut on demand by the **publish** workflow, tagged `vX.Y.Z` or `vX.Y.Z-rc.N`, and
 named after the tag.
 
@@ -36,7 +36,7 @@ for example `1.0.0-rc.2` or `1.0.0`.
 ## Container images
 
 The server image is built from the flake's `dockerImage` output and pushed to
-`ghcr.io/elster-works/alloy` (the lowercased repository name). It exposes port 2552
+`ghcr.io/elster-works/funkbild` (the lowercased repository name). It exposes port 2552
 and stores uploads in the `/data` volume. Three kinds of tag exist:
 
 | Tag        | Pushed by                | Meaning                                                                                |

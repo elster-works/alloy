@@ -1,4 +1,4 @@
-// Package ml calls alloy-ml, the game classifier behind upload-time game
+// Package ml calls funkbild-ml, the game classifier behind upload-time game
 // identification. The contract is section 4 of machine-learning/SPEC.md.
 //
 // Everything the service answers is untrusted: responses are bounded in
@@ -24,7 +24,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/elster-works/alloy/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/httpx"
 )
 
 const (
@@ -56,7 +56,7 @@ const (
 	msgInvalidJSON = "Game identification service returned invalid JSON"
 )
 
-// Error is a failed alloy-ml call. Message is safe to show a client; the
+// Error is a failed funkbild-ml call. Message is safe to show a client; the
 // cause carries the detail for the log.
 type Error struct {
 	Message string
@@ -88,7 +88,7 @@ func (e *Error) HTTPError() *httpx.Error {
 	return httpx.NewError(http.StatusBadGateway, "upstream_error", e.Message).WithCause(e.cause)
 }
 
-// HTTPError maps err to its API error when it is an alloy-ml failure and
+// HTTPError maps err to its API error when it is a funkbild-ml failure and
 // returns it unchanged otherwise.
 func HTTPError(err error) error {
 	if upstream, ok := errors.AsType[*Error](err); ok {
@@ -140,7 +140,7 @@ type Options struct {
 	PrepareTimeout time.Duration
 }
 
-// Client calls alloy-ml. The service's URL and the model are arguments of
+// Client calls funkbild-ml. The service's URL and the model are arguments of
 // each call, not of the client, because both are admin settings that change
 // while the server runs. One client serves the whole process, so its
 // connections are reused from request to request and survive a settings
@@ -406,7 +406,7 @@ const (
 
 // ModelStatus is the service's answer to PrepareModel.
 type ModelStatus struct {
-	// ServiceVersion is alloy-ml's version, or "" when it gave none.
+	// ServiceVersion is funkbild-ml's version, or "" when it gave none.
 	ServiceVersion string
 	// State is one of the Model* constants.
 	State string

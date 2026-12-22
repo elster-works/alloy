@@ -217,7 +217,7 @@ export function OidcSettings(props: { config: AdminConfig }) {
             hint={
               defaults().issuerUrl
                 ? t(
-                    "Set by ALLOY_OIDC_ISSUER_URL. Unset it to use manual endpoints instead.",
+                    "Set by FUNKBILD_OIDC_ISSUER_URL. Unset it to use manual endpoints instead.",
                   )
                 : t("Provider issuer or discovery document URL.")
             }
@@ -345,7 +345,7 @@ function ClientSecretRow(props: {
     savedHere()
       ? t("Unchanged")
       : fromEnvironment()
-        ? t("Set by ALLOY_OIDC_CLIENT_SECRET")
+        ? t("Set by FUNKBILD_OIDC_CLIENT_SECRET")
         : t("Not set")
 
   return (

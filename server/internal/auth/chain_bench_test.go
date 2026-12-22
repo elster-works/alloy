@@ -6,10 +6,10 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/elster-works/alloy/server/internal/auth"
-	"github.com/elster-works/alloy/server/internal/httpx"
-	"github.com/elster-works/alloy/server/internal/logx"
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/auth"
+	"github.com/elster-works/funkbild/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/logx"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 // benchWriter stands in for net/http's response: a fresh header map per
@@ -89,7 +89,7 @@ func BenchmarkChainHealth(b *testing.B) {
 func BenchmarkChainAnonymousAPI(b *testing.B) {
 	sessions := auth.NewSessions(nil, httpx.NewClientIPResolver(nil, logx.Discard()), false)
 	req := browserRequest("GET", "/api/v1/anon")
-	req.Header.Set("Cookie", "theme=dark; alloy_is_authenticated=false")
+	req.Header.Set("Cookie", "theme=dark; funkbild_is_authenticated=false")
 	benchChain(b, chain(benchRouter(sessions)), req, 200)
 }
 
@@ -99,6 +99,6 @@ func BenchmarkChainSession(b *testing.B) {
 	user := testutil.CreateUser(b, pool, testutil.UserOptions{})
 	cookie := testutil.SessionCookie(b, pool, user.ID)
 	req := browserRequest("GET", "/api/v1/whoami")
-	req.Header.Set("Cookie", "theme=dark; alloy_is_authenticated=true; "+cookie.Name+"="+cookie.Value)
+	req.Header.Set("Cookie", "theme=dark; funkbild_is_authenticated=true; "+cookie.Name+"="+cookie.Value)
 	benchChain(b, chain(benchRouter(sessions)), req, 200)
 }

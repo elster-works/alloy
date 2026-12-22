@@ -59,7 +59,7 @@ export function setCurrentUser(user: AuthUser): void {
 function hasSessionCookie(): boolean {
   return document.cookie
     .split(";")
-    .some((part) => part.trim() === "alloy_is_authenticated=true")
+    .some((part) => part.trim() === "funkbild_is_authenticated=true")
 }
 
 let pending: Promise<Session | null> | null = null

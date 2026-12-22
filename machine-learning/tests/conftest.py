@@ -1,4 +1,4 @@
-"""Fixtures every alloy-ml test gets: no test may reach Hugging Face."""
+"""Fixtures every funkbild-ml test gets: no test may reach Hugging Face."""
 
 from __future__ import annotations
 

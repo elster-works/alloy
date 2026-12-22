@@ -3,7 +3,7 @@ import { Show } from "solid-js"
 
 import type { LoginSplashConfig } from "@/api/schema.gen"
 import { LoginBackdrop } from "@/components/auth/login-backdrop"
-import { AlloyLogo } from "@/ui/components/alloy-logo"
+import { FunkbildLogo } from "@/ui/components/funkbild-logo"
 import { cn } from "@/ui/lib/utils"
 
 interface AuthPageFrameProps {
@@ -52,7 +52,7 @@ export function AuthPageFrame(props: AuthPageFrameProps) {
           )}
         >
           <a href="/" class="inline-flex items-center">
-            <AlloyLogo showText size={props.fill ? 24 : 32} />
+            <FunkbildLogo showText size={props.fill ? 24 : 32} />
           </a>
         </header>
 

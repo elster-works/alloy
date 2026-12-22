@@ -7,12 +7,12 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/elster-works/alloy/server/internal/auth"
-	"github.com/elster-works/alloy/server/internal/httpx"
-	"github.com/elster-works/alloy/server/internal/identity"
-	"github.com/elster-works/alloy/server/internal/oidc"
-	"github.com/elster-works/alloy/server/internal/storage"
-	"github.com/elster-works/alloy/server/internal/webauthn"
+	"github.com/elster-works/funkbild/server/internal/auth"
+	"github.com/elster-works/funkbild/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/identity"
+	"github.com/elster-works/funkbild/server/internal/oidc"
+	"github.com/elster-works/funkbild/server/internal/storage"
+	"github.com/elster-works/funkbild/server/internal/webauthn"
 )
 
 const msgSignInAgainToLink = "Sign in again before linking this account."
@@ -245,7 +245,7 @@ func (a *API) finishOAuthCallback(w http.ResponseWriter, r *http.Request, state,
 	return callbackURL, nil
 }
 
-// callbackErrorMessage is what the oauth_error parameter may say: Alloy's
+// callbackErrorMessage is what the oauth_error parameter may say: Funkbild's
 // own API error messages, the oidc package's safe messages, and otherwise
 // the generic one, since other errors can quote provider tokens or SQL.
 func callbackErrorMessage(err error) string {

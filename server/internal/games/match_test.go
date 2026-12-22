@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 func TestMatchNames(t *testing.T) {

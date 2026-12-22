@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 // secretVideo writes the file a hostile upload tries to pull in: a short

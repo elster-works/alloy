@@ -1,4 +1,4 @@
-module github.com/elster-works/alloy/server
+module github.com/elster-works/funkbild/server
 
 go 1.26.0
 

@@ -491,7 +491,7 @@ function CreateTokenDialog(props: {
                 <div class="text-foreground-muted flex flex-col gap-1 text-xs">
                   <p>{t("Send it with every API request in this header:")}</p>
                   <code class="text-foreground font-mono break-all">
-                    Authorization: Bearer alloy_pat_…
+                    Authorization: Bearer funkbild_pat_…
                   </code>
                 </div>
               </ResponsiveDialogBody>

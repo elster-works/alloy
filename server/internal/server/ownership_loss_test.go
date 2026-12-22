@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/elster-works/alloy/server/internal/logx"
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/logx"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 func TestLostDatabaseOwnership(t *testing.T) {

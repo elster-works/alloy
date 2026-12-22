@@ -3,7 +3,7 @@ import type { TranslationCatalog } from "../catalog"
 export const COMMON_MESSAGES = {
   "(unavailable)": "(nicht verfügbar)",
   Added: "Hinzugefügt",
-  "Alloy was updated": "Alloy wurde aktualisiert",
+  "Funkbild was updated": "Funkbild wurde aktualisiert",
   Apply: "Anwenden",
   "Applying...": "Wird angewendet...",
   Back: "Zurück",
@@ -61,8 +61,8 @@ export const COMMON_MESSAGES = {
   "Skip to content": "Zum Inhalt springen",
   "Start typing to search": "Tippe los, um zu suchen",
   "This can't be undone.": "Das kann nicht rückgängig gemacht werden.",
-  "This server now runs a newer version of Alloy. Reload to use it.":
-    "Auf dem Server läuft jetzt eine neuere Alloy-Version. Lade neu, um sie zu nutzen.",
+  "This server now runs a newer version of Funkbild. Reload to use it.":
+    "Auf dem Server läuft jetzt eine neuere Funkbild-Version. Lade neu, um sie zu nutzen.",
   Today: "Heute",
   "Try again": "Erneut versuchen",
   Unavailable: "Nicht verfügbar",

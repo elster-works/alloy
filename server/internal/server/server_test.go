@@ -11,8 +11,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/elster-works/alloy/server/internal/spectest"
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/spectest"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 func TestRoutesMatchSpec(t *testing.T) {
@@ -32,7 +32,7 @@ func TestServesThroughFullStack(t *testing.T) {
 	} {
 		client.Get(path).Expect(t, http.StatusNotFound)
 	}
-	client.Get("/.well-known/alloy").Expect(t, 200)
+	client.Get("/.well-known/funkbild").Expect(t, 200)
 	spectest.Check(t, client.Get("/api/v1/feed").Expect(t, 200), "listFeed")
 	spectest.Check(t, client.Get("/api/v1/instance/auth").Expect(t, 200), "getPublicAuthConfig")
 	spectest.Check(t, client.Get("/api/v1/games").Expect(t, 200), "listGames")
@@ -45,7 +45,7 @@ func TestServesThroughFullStack(t *testing.T) {
 }
 
 // Game identification follows the admin settings through the whole stack:
-// ALLOY_ML_URL and ALLOY_ML_MODEL are their defaults, and a saved change
+// FUNKBILD_ML_URL and FUNKBILD_ML_MODEL are their defaults, and a saved change
 // applies to the instance metadata, identifyGame and the status read without
 // a restart.
 func TestGameIdentificationFollowsSettings(t *testing.T) {
@@ -145,9 +145,9 @@ func TestGameIdentificationFollowsSettings(t *testing.T) {
 
 	// No variables: on by default, but there is no classifier.
 	plain := start(nil)
-	expectDisabled(plain, "without ALLOY_ML_URL")
+	expectDisabled(plain, "without FUNKBILD_ML_URL")
 	if got := state(plain); got != "unconfigured zekurio/alloy-game-classifier-v1" {
-		t.Fatalf("status without ALLOY_ML_URL = %q", got)
+		t.Fatalf("status without FUNKBILD_ML_URL = %q", got)
 	}
 	// An admin points the running server at a classifier.
 	save(plain, map[string]any{"url": classifier.URL + "/"})
@@ -164,8 +164,8 @@ func TestGameIdentificationFollowsSettings(t *testing.T) {
 	}
 
 	// The variables alone turn it on, and a saved value overrides them.
-	fromEnv := start(map[string]string{"ALLOY_ML_URL": classifier.URL + "/", "ALLOY_ML_MODEL": "custom-model"})
-	expectIdentified(fromEnv, "with ALLOY_ML_URL", "custom-model")
+	fromEnv := start(map[string]string{"FUNKBILD_ML_URL": classifier.URL + "/", "FUNKBILD_ML_MODEL": "custom-model"})
+	expectIdentified(fromEnv, "with FUNKBILD_ML_URL", "custom-model")
 	save(fromEnv, map[string]any{"url": nil})
 	expectDisabled(fromEnv, "after removing the url")
 	if got := state(fromEnv); got != "unconfigured custom-model" {

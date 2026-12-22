@@ -2,7 +2,7 @@
 # (<name>.service), so one host can run several instances; see README.md.
 {
   self,
-  name ? "alloy-server",
+  name ? "funkbild-server",
 }:
 
 {
@@ -19,7 +19,7 @@ let
 
   packagesForSystem =
     self.packages.${pkgs.stdenv.hostPlatform.system}
-      or (throw "alloy only packages x86_64-linux for now");
+      or (throw "funkbild only packages x86_64-linux for now");
   systemdDirectoryName =
     root: path:
     let
@@ -69,7 +69,7 @@ let
   # neither can lower production mode or replace the asserted HTTPS origin.
   serverStart = pkgs.writeShellScript "${name}-start" ''
     exec ${pkgs.coreutils}/bin/env \
-      ALLOY_ENV=production \
+      FUNKBILD_ENV=production \
       PUBLIC_SERVER_URL=${lib.escapeShellArg publicServerUrlForService} \
       ${lib.getExe cfg.package}
   '';
@@ -142,13 +142,13 @@ let
 in
 {
   options.services.${name} = {
-    enable = lib.mkEnableOption "Alloy";
+    enable = lib.mkEnableOption "Funkbild";
 
     package = lib.mkOption {
       type = lib.types.package;
-      default = packagesForSystem.alloy.override { ffmpegPackage = cfg.ffmpegPackage; };
-      defaultText = lib.literalExpression "inputs.alloy.packages.\${pkgs.stdenv.hostPlatform.system}.alloy.override { ffmpegPackage = config.services.${name}.ffmpegPackage; }";
-      description = "Alloy package to run.";
+      default = packagesForSystem.funkbild.override { ffmpegPackage = cfg.ffmpegPackage; };
+      defaultText = lib.literalExpression "inputs.funkbild.packages.\${pkgs.stdenv.hostPlatform.system}.funkbild.override { ffmpegPackage = config.services.${name}.ffmpegPackage; }";
+      description = "Funkbild package to run.";
     };
 
     ffmpegPackage = lib.mkOption {
@@ -157,7 +157,7 @@ in
       defaultText = lib.literalExpression "pkgs.ffmpeg-headless";
       example = lib.literalExpression "pkgs.jellyfin-ffmpeg";
       description = ''
-        ffmpeg package placed on Alloy's PATH. Use pkgs.jellyfin-ffmpeg for
+        ffmpeg package placed on Funkbild's PATH. Use pkgs.jellyfin-ffmpeg for
         hardware acceleration support (NVENC, Intel Quick Sync, VA-API); the
         default ffmpeg-headless only carries software encoders. Hardware
         encoding additionally requires services.${name}.accelerationDevices
@@ -194,40 +194,40 @@ in
 
     user = lib.mkOption {
       type = lib.types.str;
-      default = "alloy";
-      description = "User account the Alloy service runs as.";
+      default = "funkbild";
+      description = "User account the Funkbild service runs as.";
     };
 
     group = lib.mkOption {
       type = lib.types.str;
-      default = "alloy";
-      description = "Group account the Alloy service runs as.";
+      default = "funkbild";
+      description = "Group account the Funkbild service runs as.";
     };
 
     extraGroups = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];
-      description = "Extra groups for the Alloy service user.";
+      description = "Extra groups for the Funkbild service user.";
     };
 
     port = lib.mkOption {
       type = lib.types.port;
       default = 2552;
-      description = "TCP port Alloy listens on.";
+      description = "TCP port Funkbild listens on.";
     };
 
     publicServerUrl = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
-      example = "https://alloy.example.com";
-      description = "Externally reachable HTTPS Alloy origin. Required in production.";
+      example = "https://funkbild.example.com";
+      description = "Externally reachable HTTPS Funkbild origin. Required in production.";
     };
 
     trustedOrigins = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];
-      example = [ "https://alloy.example.com" ];
-      description = "Additional trusted browser origins for Alloy requests.";
+      example = [ "https://funkbild.example.com" ];
+      description = "Additional trusted browser origins for Funkbild requests.";
     };
 
     trustedProxies = lib.mkOption {
@@ -243,7 +243,7 @@ in
         use the right-most address not listed here; requests from other peers
         are keyed on their socket address. The default trusts a TLS-terminating
         proxy on the same host. Add the proxy's address when it runs elsewhere,
-        or set this to [ ] when clients connect to Alloy directly.
+        or set this to [ ] when clients connect to Funkbild directly.
       '';
     };
 
@@ -255,8 +255,8 @@ in
         systemd TasksMax for the service: the most threads and processes it
         may have at once, ffmpeg children included. Unset keeps systemd's
         default (DefaultTasksMax, 15% of the kernel's limit). Each transcode
-        is one ffmpeg process with up to ALLOY_TRANSCODE_THREADS threads
-        (0 means one per CPU), times ALLOY_TRANSCODE_CONCURRENCY, so leave
+        is one ffmpeg process with up to FUNKBILD_TRANSCODE_THREADS threads
+        (0 means one per CPU), times FUNKBILD_TRANSCODE_CONCURRENCY, so leave
         room for those on top of the server's own threads.
       '';
     };
@@ -268,7 +268,7 @@ in
       description = ''
         systemd MemoryHigh for the service: above it the kernel throttles
         the service and reclaims its memory aggressively, so a burst of
-        transcodes slows Alloy down instead of pushing the rest of the host
+        transcodes slows Funkbild down instead of pushing the rest of the host
         into swap. Unset means no limit. The right value depends on the
         transcoding load: each concurrent ffmpeg transcode can take several
         hundred MB at high resolutions, on top of the server itself.
@@ -290,14 +290,14 @@ in
     openFirewall = lib.mkOption {
       type = lib.types.bool;
       default = false;
-      description = "Open the Alloy port in the NixOS firewall.";
+      description = "Open the Funkbild port in the NixOS firewall.";
     };
 
     stateDir = lib.mkOption {
       type = lib.types.path;
-      default = "/var/lib/alloy";
+      default = "/var/lib/funkbild";
       description = ''
-        Mutable Alloy state directory. Paths below /var/lib are managed with
+        Mutable Funkbild state directory. Paths below /var/lib are managed with
         systemd StateDirectory. Other paths must be created by the operator.
       '';
     };
@@ -306,12 +306,12 @@ in
       type = lib.types.attrsOf lib.types.str;
       default = { };
       example = {
-        ALLOY_DEFAULT_STORAGE_QUOTA_BYTES = "107374182400";
+        FUNKBILD_DEFAULT_STORAGE_QUOTA_BYTES = "107374182400";
       };
       description = ''
-        Additional environment variables for Alloy; see `.env.example` for
+        Additional environment variables for Funkbild; see `.env.example` for
         the full list. Values here override the ones this module sets. The
-        `ALLOY_*` admin settings (sign-in, limits, transcoding, appearance)
+        `FUNKBILD_*` admin settings (sign-in, limits, transcoding, appearance)
         are defaults: an admin can change each one in the admin UI, and a
         value saved there wins until the admin resets it.
       '';
@@ -320,11 +320,11 @@ in
     environmentFile = lib.mkOption {
       type = lib.types.nullOr lib.types.path;
       default = null;
-      example = "/run/secrets/alloy.env";
+      example = "/run/secrets/funkbild.env";
       description = ''
-        Optional systemd environment file containing secret Alloy environment
-        variables such as ALLOY_STEAMGRIDDB_API_KEY, DATABASE_URL,
-        PGPASSWORD, ALLOY_OIDC_CLIENT_SECRET, and ALLOY_SETUP_TOKEN. The file is read by systemd
+        Optional systemd environment file containing secret Funkbild environment
+        variables such as FUNKBILD_STEAMGRIDDB_API_KEY, DATABASE_URL,
+        PGPASSWORD, FUNKBILD_OIDC_CLIENT_SECRET, and FUNKBILD_SETUP_TOKEN. The file is read by systemd
         at service start and is not copied into the Nix store.
       '';
     };
@@ -357,7 +357,7 @@ in
 
     machineLearning = {
       enable = lib.mkEnableOption ''
-        a local alloy-ml classifier (${mlUnit}.service) for upload-time game
+        a local funkbild-ml classifier (${mlUnit}.service) for upload-time game
         suggestions. It downloads the model it is asked for from Hugging
         Face, about 190 MiB for the default one, into /var/cache/${mlUnit};
         see offline to forbid that
@@ -375,7 +375,7 @@ in
         default = "127.0.0.1";
         description = ''
           Address the local classifier listens on. It has no authentication,
-          so keep it on loopback unless an Alloy server on another host uses
+          so keep it on loopback unless a Funkbild server on another host uses
           it.
         '';
       };
@@ -391,7 +391,7 @@ in
         default = null;
         example = "zekurio/alloy-game-classifier-v1@main";
         description = ''
-          Model Alloy asks the classifier for (ALLOY_ML_MODEL): a Hugging
+          Model Funkbild asks the classifier for (FUNKBILD_ML_MODEL): a Hugging
           Face repository as owner/name or owner/name@revision, which the
           classifier downloads, or the plain name of a bundle placed by hand
           (see offline). Null leaves the server's built-in default,
@@ -437,35 +437,35 @@ in
         defaultText = lib.literalExpression ''if config.services.${name}.machineLearning.enable then "http://''${host}:''${toString port}" else null'';
         example = "http://ml.internal:3003";
         description = ''
-          Base URL of the alloy-ml classifier Alloy asks for game suggestions
-          (ALLOY_ML_URL). Null sets no URL, which leaves the feature off
+          Base URL of the funkbild-ml classifier Funkbild asks for game suggestions
+          (FUNKBILD_ML_URL). Null sets no URL, which leaves the feature off
           until an admin enters one under Settings → Administration. Set
           only this, without enable, to use a classifier that runs
-          elsewhere. Set ALLOY_ML_TIMEOUT_MS through environment.
+          elsewhere. Set FUNKBILD_ML_TIMEOUT_MS through environment.
         '';
       };
     };
 
     database = {
-      enable = lib.mkEnableOption "a local PostgreSQL server for Alloy" // {
+      enable = lib.mkEnableOption "a local PostgreSQL server for Funkbild" // {
         default = true;
       };
 
       createDB = lib.mkOption {
         type = lib.types.bool;
         default = true;
-        description = "Whether to automatically create the Alloy PostgreSQL database and role.";
+        description = "Whether to automatically create the Funkbild PostgreSQL database and role.";
       };
 
       name = lib.mkOption {
         type = lib.types.str;
-        default = "alloy";
+        default = "funkbild";
         description = "PostgreSQL database name.";
       };
 
       user = lib.mkOption {
         type = lib.types.str;
-        default = "alloy";
+        default = "funkbild";
         description = "PostgreSQL role name.";
       };
 
@@ -504,8 +504,8 @@ in
         message = "The effective services.${name} PUBLIC_SERVER_URL must be an HTTPS origin in production.";
       }
       {
-        assertion = !hasEnv "ALLOY_ENV" || cfg.environment.ALLOY_ENV == "production";
-        message = "services.${name}.environment.ALLOY_ENV must be production.";
+        assertion = !hasEnv "FUNKBILD_ENV" || cfg.environment.FUNKBILD_ENV == "production";
+        message = "services.${name}.environment.FUNKBILD_ENV must be production.";
       }
       {
         assertion =
@@ -523,11 +523,11 @@ in
         assertion =
           !(
             mlDynamicUser
-            && name == "alloy-server"
-            && (mlEffectiveUser == "alloy-ml" || mlEffectiveGroup == "alloy-ml")
+            && name == "funkbild-server"
+            && (mlEffectiveUser == "funkbild-ml" || mlEffectiveGroup == "funkbild-ml")
           )
-          || !(config.systemd.services ? alloy-ml);
-        message = "services.${name}.machineLearning runs ${mlUnit}.service as the dynamic alloy-ml account, which collides with systemd.services.alloy-ml.";
+          || !(config.systemd.services ? funkbild-ml);
+        message = "services.${name}.machineLearning runs ${mlUnit}.service as the dynamic funkbild-ml account, which collides with systemd.services.funkbild-ml.";
       }
     ];
 
@@ -561,7 +561,7 @@ in
     );
 
     systemd.services.${name} = {
-      description = if name == "alloy-server" then "Alloy server" else "Alloy server (${name})";
+      description = if name == "funkbild-server" then "Funkbild server" else "Funkbild server (${name})";
       wantedBy = [ "multi-user.target" ];
       requires = lib.optional cfg.database.enable "postgresql.target";
       # Game suggestions are optional, so the classifier is wanted, never
@@ -581,10 +581,10 @@ in
         DATABASE_URL = databaseUrl;
         PORT = toString cfg.port;
         TRUSTED_ORIGINS = lib.concatStringsSep "," ([ publicServerUrlForService ] ++ cfg.trustedOrigins);
-        ALLOY_TRUSTED_PROXIES = lib.concatStringsSep "," cfg.trustedProxies;
-        ALLOY_STORAGE_FS_CLIPS_PATH = toString cfg.storage.fs.clipsPath;
-        ALLOY_STORAGE_FS_THUMBNAILS_PATH = toString cfg.storage.fs.thumbnailsPath;
-        ALLOY_STORAGE_FS_ASSETS_PATH = toString cfg.storage.fs.assetsPath;
+        FUNKBILD_TRUSTED_PROXIES = lib.concatStringsSep "," cfg.trustedProxies;
+        FUNKBILD_STORAGE_FS_CLIPS_PATH = toString cfg.storage.fs.clipsPath;
+        FUNKBILD_STORAGE_FS_THUMBNAILS_PATH = toString cfg.storage.fs.thumbnailsPath;
+        FUNKBILD_STORAGE_FS_ASSETS_PATH = toString cfg.storage.fs.assetsPath;
         PGHOST = cfg.database.host;
         PGUSER = cfg.database.user;
         PGDATABASE = cfg.database.name;
@@ -593,10 +593,10 @@ in
         PGPORT = toString cfg.database.port;
       }
       // lib.optionalAttrs (ml.url != null) {
-        ALLOY_ML_URL = ml.url;
+        FUNKBILD_ML_URL = ml.url;
       }
       // lib.optionalAttrs (ml.model != null) {
-        ALLOY_ML_MODEL = ml.model;
+        FUNKBILD_ML_MODEL = ml.model;
       }
       // cfg.environment;
 
@@ -647,7 +647,7 @@ in
 
     systemd.services.${mlUnit} = lib.mkIf ml.enable {
       description =
-        if name == "alloy-server" then "Alloy game classifier" else "Alloy game classifier (${name})";
+        if name == "funkbild-server" then "Funkbild game classifier" else "Funkbild game classifier (${name})";
       wantedBy = [ "multi-user.target" ];
       after = [ "network.target" ];
 
@@ -690,7 +690,7 @@ in
 
         # The server's sandbox (sandbox above), with three differences.
         # MemoryDenyWriteExecute is off: nixpkgs' ONNX Runtime has the
-        # OpenVINO provider, which alloy-ml prefers and which JIT-compiles
+        # OpenVINO provider, which funkbild-ml prefers and which JIT-compiles
         # its kernels; under it the first /predict fails ("can't protect").
         # ProcSubset=pid is off: ONNX Runtime reads the CPU's features from
         # /proc/cpuinfo and warns of slower inference without it. AF_UNIX
@@ -730,14 +730,14 @@ in
         ];
         RemoveIPC = true;
       }
-      # The default instance's server runs as `alloy` rather than `alloy-server`,
-      # so pair it with a dynamic `alloy-ml` account instead of `alloy-server-ml`.
+      # The default instance's server runs as `funkbild` rather than `funkbild-server`,
+      # so pair it with a dynamic `funkbild-ml` account instead of `funkbild-server-ml`.
       # Named instances (lib.nixosModule) omit User/Group so systemd keeps
       # deriving distinct dynamic accounts from `<name>-ml` and hashing names
       # longer than 31 characters.
-      // lib.optionalAttrs (name == "alloy-server") {
-        User = "alloy-ml";
-        Group = "alloy-ml";
+      // lib.optionalAttrs (name == "funkbild-server") {
+        User = "funkbild-ml";
+        Group = "funkbild-ml";
       }
       # Offline the classifier makes no connections of its own, so it may
       # only talk to loopback. IPAddressDeny also filters by the peer's

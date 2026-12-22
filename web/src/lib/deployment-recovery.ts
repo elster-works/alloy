@@ -7,8 +7,8 @@ import {
 } from "./browser-storage"
 import { clientLogger } from "./client-log"
 
-const RELOADED_ASSET_SIGNATURE_KEY = "alloy.deployment-recovery-target"
-const WEB_BUILD_TOAST_ID = "alloy-web-build-update"
+const RELOADED_ASSET_SIGNATURE_KEY = "funkbild.deployment-recovery-target"
+const WEB_BUILD_TOAST_ID = "funkbild-web-build-update"
 
 /** How often a visible tab re-reads the app shell to spot a server redeploy. */
 const WEB_BUILD_CHECK_INTERVAL_MS = 15 * 60_000
@@ -68,7 +68,7 @@ async function checkForDeployment(
   const latestAssetSignature = await fetchLatestAssetSignature().catch(
     (cause: unknown) => {
       clientLogger.warn(
-        "Could not check for an updated Alloy web build:",
+        "Could not check for an updated Funkbild web build:",
         cause,
       )
       return null
@@ -98,10 +98,10 @@ async function checkForDeployment(
 }
 
 function showWebBuildUpdateNotice(latestAssetSignature: string): void {
-  toast.info(t("Alloy was updated"), {
+  toast.info(t("Funkbild was updated"), {
     id: WEB_BUILD_TOAST_ID,
     description: t(
-      "This server now runs a newer version of Alloy. Reload to use it.",
+      "This server now runs a newer version of Funkbild. Reload to use it.",
     ),
     duration: Infinity,
     action: {

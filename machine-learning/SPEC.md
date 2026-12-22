@@ -1,8 +1,8 @@
-# Alloy game classifier
+# Funkbild game classifier
 
 ## 1. Components
 
-The Alloy server sends clip frames to `alloy-ml` for game suggestions at upload time. The [runtime guide](README.md) covers installation and configuration.
+The Funkbild server sends clip frames to `funkbild-ml` for game suggestions at upload time. The [runtime guide](README.md) covers installation and configuration.
 
 ## 2. Model preparation
 
@@ -10,7 +10,7 @@ The Alloy server sends clip frames to `alloy-ml` for game suggestions at upload 
 
 ## 3. Model Bundle Contract
 
-A bundle is three files, plus `model.onnx.data` when the ONNX model stores tensors externally. `alloy-ml` finds a bundle by its model name.
+A bundle is three files, plus `model.onnx.data` when the ONNX model stores tensors externally. `funkbild-ml` finds a bundle by its model name.
 
 ### Model names
 
@@ -22,8 +22,8 @@ A model name is a Hugging Face repository id or a plain name. Anything else is i
 | Repository id, pinned | the same, followed by `@<revision>`, where the revision matches `[A-Za-z0-9][A-Za-z0-9._-]{0,63}` | `_hf/<owner>/<name>@<revision>/`                                       |
 | Plain name            | `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`, without `..`                                                | `<name>/`                                                              |
 
-- `alloy-ml` downloads a repository id from Hugging Face the first time a request needs it. The three files must be at the repository root. `<revision>` is a branch, a tag or a commit sha.
-- A plain name is a bundle placed in the cache folder by hand. `alloy-ml` never downloads it.
+- `funkbild-ml` downloads a repository id from Hugging Face the first time a request needs it. The three files must be at the repository root. `<revision>` is a branch, a tag or a commit sha.
+- A plain name is a bundle placed in the cache folder by hand. `funkbild-ml` never downloads it.
 - Two names never map to one directory, and no name maps outside the cache folder. `owner/name` and `owner/name@main` are different names.
 - Default model name: `zekurio/alloy-game-classifier-v1`.
 
@@ -69,7 +69,7 @@ A model name is a Hugging Face repository id or a plain name. Anything else is i
    - `resize_mode`:
      - `"direct"`: resize full image directly to `(width, height)` preserving all 4 corners (HUD, minimap, killfeed).
      - `"letterbox"`: aspect-preserving resize to fit within `(width, height)` and pad symmetrically with black (`(0, 0, 0)`).
-   - Inference preprocessing in `alloy-ml` MUST follow `input_size`, `resize_mode`, `interpolation`, `mean`, and `std` from `model_config.json` identically to training/validation.
+   - Inference preprocessing in `funkbild-ml` MUST follow `input_size`, `resize_mode`, `interpolation`, `mean`, and `std` from `model_config.json` identically to training/validation.
    - Multi-frame aggregation: given `N` frames from one clip, run batch inference `[N, 3, H, W]`, average `logits` across the `N` frames (`mean_logits = logits.mean(axis=0)`), compute `energy = -T * logsumexp(mean_logits / T)` (where `T = temperature`), compute `probs = softmax(mean_logits / T)`, and mark `isOutOfDistribution = (top1_prob < confidence_threshold) or (energy > ood_energy_threshold)`.
 
 3. **`labels.json`**
@@ -90,7 +90,7 @@ A model name is a Hugging Face repository id or a plain name. Anything else is i
 
 ---
 
-## 4. `alloy-ml` HTTP API Contract
+## 4. `funkbild-ml` HTTP API Contract
 
 Default listen address: `0.0.0.0:3003`.
 
@@ -160,7 +160,7 @@ Response `200 OK` JSON:
 
 `modelName` in the response is the name the request asked for.
 
-`/predict` never waits for a download. If the model is a repository id that is not on disk, `alloy-ml` starts downloading it in the background and answers `503` at once:
+`/predict` never waits for a download. If the model is a repository id that is not on disk, `funkbild-ml` starts downloading it in the background and answers `503` at once:
 
 ```json
 {
@@ -181,7 +181,7 @@ Every error response is a JSON object with a `detail` field that gives the reaso
 
 ### `POST /models/prepare`
 
-Reports the state of one model and starts its download if it is missing. It never loads the model into memory. The Alloy server calls it for the admin status page.
+Reports the state of one model and starts its download if it is missing. It never loads the model into memory. The Funkbild server calls it for the admin status page.
 
 Request body, JSON:
 
@@ -208,7 +208,7 @@ Response `200 OK` JSON:
 }
 ```
 
-- `version` is the `alloy-ml` version. `modelName` is the name the request asked for.
+- `version` is the `funkbild-ml` version. `modelName` is the name the request asked for.
 - `state` is one of:
   - `loaded`: the model is in memory.
   - `cached`: the bundle is complete on disk.
@@ -221,29 +221,29 @@ An invalid model name is `400` with `detail`. A malformed body is `422`.
 
 ### Downloads
 
-- A download belongs to the service, not to the request that started it. `alloy-ml` runs one at a time per model, and a client that disconnects does not stop it.
-- `alloy-ml` fetches the files into a staging directory and renames the finished bundle to its model directory. A model directory either does not exist or is complete.
-- After a failed download, `alloy-ml` answers with that failure for 60 seconds and starts no new download for the model. The first `/predict` or `/models/prepare` after that tries again.
+- A download belongs to the service, not to the request that started it. `funkbild-ml` runs one at a time per model, and a client that disconnects does not stop it.
+- `funkbild-ml` fetches the files into a staging directory and renames the finished bundle to its model directory. A model directory either does not exist or is complete.
+- After a failed download, `funkbild-ml` answers with that failure for 60 seconds and starts no new download for the model. The first `/predict` or `/models/prepare` after that tries again.
 - Shutdown cancels running downloads and deletes their staging directories.
-- With `HF_HUB_OFFLINE=true`, `alloy-ml` downloads nothing.
+- With `HF_HUB_OFFLINE=true`, `funkbild-ml` downloads nothing.
 
 ---
 
-## 5. Alloy Server & Web Integration Contract
+## 5. Funkbild Server & Web Integration Contract
 
 ### Settings
 
 The classifier is an admin setting, `gameIdentification` in the runtime configuration (`getAdminConfig`), edited under Settings → Administration → Game suggestions and saved with `updateAdminGameIdentificationConfig`:
 
 - `enabled` (boolean, default `true`).
-- `url` (the `alloy-ml` base URL, default none; `ALLOY_ML_URL` sets the default).
-- `model` (a Hugging Face repository id or a plain bundle name, default `zekurio/alloy-game-classifier-v1`; `ALLOY_ML_MODEL` sets the default).
+- `url` (the `funkbild-ml` base URL, default none; `FUNKBILD_ML_URL` sets the default).
+- `model` (a Hugging Face repository id or a plain bundle name, default `zekurio/alloy-game-classifier-v1`; `FUNKBILD_ML_MODEL` sets the default).
 
 Game identification is on while `enabled` is true and `url` is set. A saved value wins over the environment, and a change applies to the next request.
 
-`ALLOY_ML_TIMEOUT_MS` (integer, default `10000`, range `1000..60000`) is read at startup only.
+`FUNKBILD_ML_TIMEOUT_MS` (integer, default `10000`, range `1000..60000`) is read at startup only.
 
-`getAdminGameIdentificationStatus` calls `alloy-ml`'s `POST /models/prepare` for the configured model and reports `disabled`, `unconfigured`, `unreachable`, `downloading`, `ready` or `failed`. The settings page polls it while a model downloads.
+`getAdminGameIdentificationStatus` calls `funkbild-ml`'s `POST /models/prepare` for the configured model and reports `disabled`, `unconfigured`, `unreachable`, `downloading`, `ready` or `failed`. The settings page polls it while a model downloads.
 
 The API contract is `api/openapi.yaml`; the operations below are named by their `operationId`.
 
@@ -259,16 +259,16 @@ export type InstanceInfo = {
 }
 ```
 
-`gameIdentificationEnabled` is `true` while the setting is enabled and has a URL. It says nothing about `alloy-ml` being reachable.
+`gameIdentificationEnabled` is `true` while the setting is enabled and has a URL. It says nothing about `funkbild-ml` being reachable.
 
 ### `POST /api/v1/games/identify` (`identifyGame`)
 
 - Requires an authenticated session, rate-limited to 20 requests per minute per user.
 - Accepts `multipart/form-data` with 1 to 5 image files under field name `frames` (each <= 2 MiB and <= 4,194,304 pixels, total body <= 10 MiB, JPEG/PNG/WebP).
-- Returns `503 game_identification_disabled` while game identification is off, `503 upstream_unavailable` if `alloy-ml` is unreachable, times out, or answers 5xx (which includes a model that is still downloading), and `502 upstream_error` for any other status or an unusable body.
-- Forwards frames to `alloy-ml`'s `POST /predict`.
-- Resolves each predicted game name and its aliases against the catalogue rows Alloy already has (`game`), and if there is none, searches SteamGridDB read-only to attach a matching `CatalogGameSearchResult` (`catalogMatch`) without persisting unpicked rows. The client passes `catalogMatch.id` to `resolveGame` when the user picks that suggestion.
-- When `alloy-ml` marks the frames out of distribution, `isOutOfDistribution` is `true` and `items` is empty.
+- Returns `503 game_identification_disabled` while game identification is off, `503 upstream_unavailable` if `funkbild-ml` is unreachable, times out, or answers 5xx (which includes a model that is still downloading), and `502 upstream_error` for any other status or an unusable body.
+- Forwards frames to `funkbild-ml`'s `POST /predict`.
+- Resolves each predicted game name and its aliases against the catalogue rows Funkbild already has (`game`), and if there is none, searches SteamGridDB read-only to attach a matching `CatalogGameSearchResult` (`catalogMatch`) without persisting unpicked rows. The client passes `catalogMatch.id` to `resolveGame` when the user picks that suggestion.
+- When `funkbild-ml` marks the frames out of distribution, `isOutOfDistribution` is `true` and `items` is empty.
 - Response JSON (`IdentifyGameResponse`):
 
   ```ts

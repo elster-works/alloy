@@ -30,8 +30,8 @@ let
       export PATH=${lib.makeBinPath tools}:$PATH
       exec ${lib.getExe bash} ${file} "$@"
     '';
-  alloy-dotenv = script "alloy-dotenv" ./dev-dotenv.sh [ coreutils ];
-  alloy-postgres = script "alloy-postgres" ./dev-postgres.sh [
+  funkbild-dotenv = script "funkbild-dotenv" ./dev-dotenv.sh [ coreutils ];
+  funkbild-postgres = script "funkbild-postgres" ./dev-postgres.sh [
     postgresql_17
     util-linuxMinimal
   ];
@@ -50,16 +50,16 @@ mkShell {
     ffmpeg-headless
     nixd
     nil
-    alloy-dotenv
-    alloy-postgres
+    funkbild-dotenv
+    funkbild-postgres
   ];
 
   # The static part of the dev environment. `pnpm dev` passes all of it to
   # the server and web processes. Admin settings are intentionally NOT set
   # here, so dev starts from the built-in defaults; export
-  # ALLOY_OPEN_REGISTRATIONS etc. to test env defaults under admin overrides.
+  # FUNKBILD_OPEN_REGISTRATIONS etc. to test env defaults under admin overrides.
   env = {
-    ALLOY_ENV = "development";
+    FUNKBILD_ENV = "development";
     PORT = "2552";
     PUBLIC_SERVER_URL = "http://localhost:2552";
     # Dev serves the web app from Vite (5173); the server adds its own public
@@ -67,7 +67,7 @@ mkShell {
     TRUSTED_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173";
     # The PG* variables let psql and the pg_* tools connect without flags.
     PGUSER = "postgres";
-    PGDATABASE = "alloy";
+    PGDATABASE = "funkbild";
     # The server is pure Go and ships as a static binary.
     CGO_ENABLED = "0";
     # Git worktrees and sandboxes cannot always report VCS state to `go build`.
@@ -81,21 +81,21 @@ mkShell {
   shellHook = ''
     DEVSHELL_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
     # Short enough for a Unix socket path and unique per checkout.
-    DEVSHELL_RUNTIME="''${XDG_RUNTIME_DIR:-/tmp}/alloy-dev-$(printf %s "$DEVSHELL_ROOT" | sha256sum | cut -c1-8)"
+    DEVSHELL_RUNTIME="''${XDG_RUNTIME_DIR:-/tmp}/funkbild-dev-$(printf %s "$DEVSHELL_ROOT" | sha256sum | cut -c1-8)"
     export DEVSHELL_ROOT DEVSHELL_RUNTIME
 
     # The repo-local Postgres listens on a Unix socket only, so the URL takes
     # precedence over the `.env` fallback. dev-postgres.sh uses the same
     # socket directory.
     export PGHOST="$DEVSHELL_RUNTIME/postgres"
-    export DATABASE_URL="postgres://postgres@localhost/alloy?host=$PGHOST"
-    export ALLOY_STORAGE_FS_CLIPS_PATH="$DEVSHELL_ROOT/data/storage/clips"
-    export ALLOY_STORAGE_FS_THUMBNAILS_PATH="$DEVSHELL_ROOT/data/storage/thumbnails"
-    export ALLOY_STORAGE_FS_ASSETS_PATH="$DEVSHELL_ROOT/data/storage/assets"
+    export DATABASE_URL="postgres://postgres@localhost/funkbild?host=$PGHOST"
+    export FUNKBILD_STORAGE_FS_CLIPS_PATH="$DEVSHELL_ROOT/data/storage/clips"
+    export FUNKBILD_STORAGE_FS_THUMBNAILS_PATH="$DEVSHELL_ROOT/data/storage/thumbnails"
+    export FUNKBILD_STORAGE_FS_ASSETS_PATH="$DEVSHELL_ROOT/data/storage/assets"
 
-    alloy-dotenv || exit $?
-    alloy-postgres start || exit $?
+    funkbild-dotenv || exit $?
+    funkbild-postgres start || exit $?
 
-    echo "Alloy dev Postgres: $DATABASE_URL" >&2
+    echo "Funkbild dev Postgres: $DATABASE_URL" >&2
   '';
 }

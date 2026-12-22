@@ -8,7 +8,7 @@ func TestJSLength(t *testing.T) {
 		want     int
 	}{
 		{"empty", "", 0},
-		{"ascii", "alloy", 5},
+		{"ascii", "funkbild", 8},
 		{"latin-1 supplement", "é", 1},
 		{"Japanese", "日本", 2},
 		{"emoji", "😀", 2},

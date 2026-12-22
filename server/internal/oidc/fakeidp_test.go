@@ -22,11 +22,11 @@ import (
 )
 
 const (
-	testClientID = "alloy-client"
+	testClientID = "funkbild-client"
 	testSecret   = "s3cret-value"
 	testCode     = "the-code"
 	testToken    = "access-token-1"
-	testRedirect = "https://alloy.example.com/api/v1/auth/oauth/callback/oidc"
+	testRedirect = "https://funkbild.example.com/api/v1/auth/oauth/callback/oidc"
 )
 
 var (
@@ -263,11 +263,11 @@ func (idp *fakeIdP) idToken(cfg idpConfig) string {
 		"iss": idp.issuer(),
 		"aud": testClientID,
 		"sub": "user-1", "nonce": "nonce-1",
-		"exp":          now + 300,
-		"iat":          now,
-		"picture":      "HTTPS://CDN.Example.com:443/a.png",
-		"alloy_groups": []any{"user", "Admin"},
-		"alloy_quota":  "2.5",
+		"exp":             now + 300,
+		"iat":             now,
+		"picture":         "HTTPS://CDN.Example.com:443/a.png",
+		"funkbild_groups": []any{"user", "Admin"},
+		"funkbild_quota":  "2.5",
 	}
 	applyOverrides(claims, cfg.idClaims)
 	return signJWT(idp.t, cfg.idHeader, claims, cfg.idKey)

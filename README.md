@@ -1,18 +1,16 @@
-<p align="center">
-  <img src="./public/alloy-wordmark.svg" alt="Alloy" width="300" />
-</p>
+<h1 align="center">Funkbild</h1>
 
 <hr />
 
-The open-source, self-hosted alternative to Medal.tv. Alloy handles clip and
+The open-source, self-hosted alternative to Medal.tv. Funkbild handles clip and
 screenshot uploads, playback, editing, profiles, search, and server
 administration through a single Go server and the web app it serves.
 
-Alloy is early and under active development. Expect sharp edges.
+Funkbild is early and under active development. Expect sharp edges.
 
 ## Recording
 
-Alloy does not bundle a recorder. Upload `.mp4` clips and screenshots directly
+Funkbild does not bundle a recorder. Upload `.mp4` clips and screenshots directly
 in the browser, or record into a local folder for `alloy-sync` to upload as
 private drafts. See [the recording guide](docs/recording.md) for Windows, Linux,
 and macOS setups.
@@ -20,33 +18,33 @@ and macOS setups.
 ## Server
 
 > [!NOTE]
-> **1.0 requires a fresh installation.** The server refuses pre-1.0 databases.
-> Keep the previous instance's
-> [database and media together](docs/environment.md#backup-and-restore) and
-> start 1.0 with a new database and empty storage directories. If you use OIDC,
-> update the redirect URI to `<public URL>/api/v1/auth/oauth/callback/oidc`.
-> Unversioned API links no longer resolve.
+> **Funkbild was called Alloy up to 1.0.0-rc.3 and does not upgrade an Alloy
+> installation.** The server refuses Alloy databases. Keep the previous
+> instance's [database and media together](docs/environment.md#backup-and-restore)
+> and start Funkbild with a new database and empty storage directories. Every
+> `ALLOY_*` variable is now `FUNKBILD_*`, and the old names are ignored. If you
+> use OIDC, the redirect URI is `<public URL>/api/v1/auth/oauth/callback/oidc`.
 
 ### NixOS
 
-The NixOS module is the recommended deployment path. Add Alloy to your flake
+The NixOS module is the recommended deployment path. Add Funkbild to your flake
 inputs:
 
 ```nix
-inputs.alloy.url = "github:elster-works/alloy/vX.Y.Z";
+inputs.funkbild.url = "github:elster-works/funkbild/vX.Y.Z";
 ```
 
 Import and enable the module:
 
 ```nix
 {
-  imports = [ inputs.alloy.nixosModules.default ];
+  imports = [ inputs.funkbild.nixosModules.default ];
 
-  services.alloy-server = {
+  services.funkbild-server = {
     enable = true;
-    publicServerUrl = "https://alloy.example.com";
+    publicServerUrl = "https://funkbild.example.com";
     openFirewall = true;
-    # environmentFile = "/run/secrets/alloy.env";
+    # environmentFile = "/run/secrets/funkbild.env";
   };
 }
 ```
@@ -57,12 +55,12 @@ canonical names, uncomment `environmentFile` and add a key (local games work
 without it):
 
 ```sh
-ALLOY_STEAMGRIDDB_API_KEY=replace-with-your-steamgriddb-api-key
+FUNKBILD_STEAMGRIDDB_API_KEY=replace-with-your-steamgriddb-api-key
 ```
 
 ### Container image
 
-The same server build is published at `ghcr.io/elster-works/alloy` with `X.Y.Z`
+The same server build is published at `ghcr.io/elster-works/funkbild` with `X.Y.Z`
 release tags, `latest` for the newest release, and `unstable` tracking `main`.
 The image listens on port `2552` and stores clips, thumbnails, and assets under
 `/data` (mount a persistent volume there). See
@@ -74,21 +72,20 @@ reverse proxy configuration, and
 
 Open the server in a browser to create the first (admin) account:
 
-- **With OIDC (`ALLOY_OIDC_*`)**: setup uses only the provider and asks for no
-  token. The first sign-in whose `alloy_groups` claim
-  (`ALLOY_OIDC_GROUPS_CLAIM`) contains `admin` becomes admin; everyone else is
-  turned away. In Pocket ID, assign a group such as `alloy-admins` the custom
-  claim `alloy_groups` with value `admin`. Claim values match permission group
-  slugs; turn on `ALLOY_OIDC_MANAGE_GROUPS` to apply them on every sign-in. The
-  older `alloy_role` claim is still read when `alloy_groups` is absent.
+- **With OIDC (`FUNKBILD_OIDC_*`)**: setup uses only the provider and asks for no
+  token. The first sign-in whose `funkbild_groups` claim
+  (`FUNKBILD_OIDC_GROUPS_CLAIM`) contains `admin` becomes admin; everyone else is
+  turned away. In Pocket ID, assign a group such as `funkbild-admins` the custom
+  claim `funkbild_groups` with value `admin`. Claim values match permission group
+  slugs; turn on `FUNKBILD_OIDC_MANAGE_GROUPS` to apply them on every sign-in.
 - **Without OIDC**: enter the setup token logged at startup (or
-  `ALLOY_SETUP_TOKEN`) and create the admin with a username and passkey.
+  `FUNKBILD_SETUP_TOKEN`) and create the admin with a username and passkey.
 
 Additional users can get accounts in three ways:
 
-- Open passkey sign-up (`ALLOY_OPEN_REGISTRATIONS`).
+- Open passkey sign-up (`FUNKBILD_OPEN_REGISTRATIONS`).
 - One-time invite links created under **Settings → Administration → Users**.
-- First-time OIDC sign-in (`ALLOY_OIDC_ALLOW_SIGN_UP`).
+- First-time OIDC sign-in (`FUNKBILD_OIDC_ALLOW_SIGN_UP`).
 
 Passkey accounts receive a one-time recovery key at creation, used under "Lost
 your passkey?" on the sign-in page to register a new passkey and rotate the key.
@@ -97,13 +94,13 @@ Without it, an admin can generate a passkey link from the user's menu.
 ### Configuration
 
 Sign-in, OIDC, branding, upload limits, transcoding, and game suggestions can be
-configured via `ALLOY_*` environment variables (under
-`services.alloy-server.environment` on NixOS). Each variable sets a default that
+configured via `FUNKBILD_*` environment variables (under
+`services.funkbild-server.environment` on NixOS). Each variable sets a default that
 admins can override live under **Settings → Administration** and reset back to
 the environment default at any time.
 
 For OIDC, register `<public URL>/api/v1/auth/oauth/callback/oidc` as the
-redirect URI and keep `ALLOY_OIDC_CLIENT_SECRET` in your environment file. See
+redirect URI and keep `FUNKBILD_OIDC_CLIENT_SECRET` in your environment file. See
 [`docs/oidc.md`](docs/oidc.md) for provider examples.
 
 See [`.env.example`](.env.example) for common options and the guides in `docs/`:
@@ -123,10 +120,10 @@ See [`.env.example`](.env.example) for common options and the guides in `docs/`:
 ### Game suggestions
 
 The upload dialog can suggest games from clip frames using the optional
-[`alloy-ml`](machine-learning/README.md) classifier. Point `ALLOY_ML_URL` at it
+[`funkbild-ml`](machine-learning/README.md) classifier. Point `FUNKBILD_ML_URL` at it
 (or set the URL under **Settings → Administration → Game suggestions**). The
 default model (`zekurio/alloy-game-classifier-v1`, ~190 MiB) is downloaded from
-Hugging Face on first use. On NixOS, `services.alloy-server.machineLearning.enable`
+Hugging Face on first use. On NixOS, `services.funkbild-server.machineLearning.enable`
 runs the classifier alongside the server; see
 [`nix/README.md`](nix/README.md#game-classifier).
 
@@ -142,9 +139,9 @@ Discord and Fluxer webhooks receive the clip URL as message content for an
 embedded preview. Generic webhooks receive a JSON `POST`
 (`WebhookClipPublishedPayload` in [`api/openapi.yaml`](api/openapi.yaml)) with:
 
-- `X-Alloy-Event`: `clip.published` (or `test` for the admin test button).
-- `X-Alloy-Delivery`: stable UUID across retries for deduplication.
-- `X-Alloy-Signature`: `sha256=<hex>` HMAC-SHA256 of the raw request body when a
+- `X-Funkbild-Event`: `clip.published` (or `test` for the admin test button).
+- `X-Funkbild-Delivery`: stable UUID across retries for deduplication.
+- `X-Funkbild-Signature`: `sha256=<hex>` HMAC-SHA256 of the raw request body when a
   signing secret is set. Verify over the exact bytes before parsing JSON.
 
 ## Development
@@ -191,7 +188,7 @@ subsystem details.
 ## Contributing
 
 Found a bug or have an idea?
-[Open an issue](https://github.com/elster-works/alloy/issues/new/choose). For security
+[Open an issue](https://github.com/elster-works/funkbild/issues/new/choose). For security
 reports, follow the [security policy](.github/SECURITY.md).
 
 ## License

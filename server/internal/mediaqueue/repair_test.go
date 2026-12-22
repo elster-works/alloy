@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/elster-works/alloy/server/internal/media"
-	"github.com/elster-works/alloy/server/internal/testutil"
+	"github.com/elster-works/funkbild/server/internal/media"
+	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
 // The background repair of existing ready clips must leave current media

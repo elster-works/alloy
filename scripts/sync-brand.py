@@ -19,7 +19,7 @@ from pathlib import Path, PurePosixPath
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
-USER_AGENT = "alloy-brand-sync/1"
+USER_AGENT = "funkbild-brand-sync/1"
 
 
 class SyncError(RuntimeError):

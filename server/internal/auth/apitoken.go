@@ -10,13 +10,13 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/elster-works/alloy/server/internal/db"
+	"github.com/elster-works/funkbild/server/internal/db"
 )
 
 const (
 	// APITokenPrefix identifies personal API tokens so Bearer lookup dispatches
 	// directly to api_token without touching auth_session.
-	APITokenPrefix = "alloy_pat_"
+	APITokenPrefix = "funkbild_pat_"
 	// MaxAPITokensPerUser caps how many personal API tokens an account may hold.
 	MaxAPITokensPerUser = 50
 )

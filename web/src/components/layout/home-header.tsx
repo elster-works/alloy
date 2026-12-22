@@ -4,12 +4,12 @@ import { createEffect, createSignal, Show } from "solid-js"
 
 import { HeaderSearch } from "@/components/search/header-search"
 import { t } from "@/i18n"
-import { AlloyLogo } from "@/ui/components/alloy-logo"
 import {
   AppHeader,
   AppHeaderActions,
   AppHeaderBrand,
 } from "@/ui/components/app-header"
+import { FunkbildLogo } from "@/ui/components/funkbild-logo"
 import {
   Tooltip,
   TooltipContent,
@@ -30,7 +30,7 @@ export function HomeHeader() {
           aria-label={t("Home")}
           class="focus-visible:ring-ring flex items-center rounded-sm outline-none focus-visible:ring-2"
         >
-          <AlloyLogo
+          <FunkbildLogo
             size={28}
             showText
             spacing={8}
@@ -44,7 +44,7 @@ export function HomeHeader() {
         aria-label={t("Home")}
         class="flex items-center justify-self-start pl-1.5 md:hidden"
       >
-        <AlloyLogo size={32} />
+        <FunkbildLogo size={32} />
       </a>
       <HeaderNav />
       <HeaderSearch />
