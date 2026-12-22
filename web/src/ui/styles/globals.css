@@ -101,7 +101,7 @@
   --color-accent-glow: var(--accent-glow);
   --color-accent-dim: var(--accent-dim);
 
-  /* The logo's sun and video progress */
+  /* The logo's front frame and video progress */
   --color-signal: var(--signal);
 
   /* Status */
@@ -250,7 +250,7 @@
   --accent-glow: color-mix(in oklab, var(--accent) 36%, transparent);
   --accent-dim: #646465;
 
-  /* The one spot of color: the logo's sun and the played part of a video.
+  /* The one spot of color: the logo's front frame and the played part of a video.
      Themes with a colored accent use that instead (see theme-colors.ts). */
   --signal: var(--live);
   --signal-glow: color-mix(in srgb, var(--signal) 38%, transparent);
