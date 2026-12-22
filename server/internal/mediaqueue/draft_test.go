@@ -53,7 +53,7 @@ func TestDeferredDraft(t *testing.T) {
 					t.Fatal("unexpected draft request")
 				}
 				q.snap.generation.Generation++
-				q.snap.settings.Quality++
+				q.snap.settings.AudioBitrateKbps++
 				f.runNext(q, actionSkip)
 				f.runNext(q, noClaim)
 				share(clips.PrivacyUnlisted)

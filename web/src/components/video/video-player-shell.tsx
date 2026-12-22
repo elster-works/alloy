@@ -6,22 +6,22 @@ import { Spinner } from "@/ui/components/spinner"
 import { CLIP_MEDIA_BACKGROUND_CLASS } from "@/ui/lib/media-frame"
 import { cn } from "@/ui/lib/utils"
 
-import {
-  handleVideoKeyCommand,
-  shouldHandleVideoShortcut,
-  type VideoKeyCommand,
-} from "./video-keyboard"
+import { handlePlayerKeyDown, type VideoKeyCommand } from "./video-keyboard"
 import { type LoadStatus, usePlayerState } from "./video-player-store"
 
 export { ChromeBar } from "./video-player-chrome"
 
-export {
-  handleVideoKeyCommand,
-  shouldHandleGlobalVideoShortcut,
-  type VideoKeyCommand,
-} from "./video-keyboard"
-
 type DivHandler<E extends Event> = JSX.EventHandler<HTMLDivElement, E>
+
+/**
+ * The shortcuts work while the player has focus, so it shows when it does.
+ * The ring sits over the media: the shell clips anything outside its box.
+ */
+const PLAYER_FOCUS_CLASS_NAME = cn(
+  "focus:outline-none",
+  "after:pointer-events-none after:absolute after:inset-0 after:z-50 after:rounded-[inherit]",
+  "focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset",
+)
 
 export function BareShell(props: {
   containerRef?: (element: HTMLDivElement) => void
@@ -31,8 +31,8 @@ export function BareShell(props: {
   loadingLabel?: string
   aspectRatio?: number
   maxDisplayHeight?: string
-  onPointerDown?: DivHandler<PointerEvent>
-  onFocus?: DivHandler<FocusEvent>
+  onKeyCommand: VideoKeyCommand
+  enableHorizontalSeekShortcuts?: boolean
   children: JSX.Element
 }) {
   return (
@@ -40,18 +40,23 @@ export function BareShell(props: {
       ref={props.containerRef}
       data-slot="video-player"
       data-mode="bare"
-      tabindex={-1}
+      role="group"
+      aria-label={t("Video player")}
+      tabindex={0}
+      onKeyDown={(event) =>
+        handlePlayerKeyDown(event, event.currentTarget, props.onKeyCommand, {
+          enableHorizontalSeek: props.enableHorizontalSeekShortcuts ?? true,
+        })
+      }
       class={cn(
         "relative isolate w-full overflow-hidden",
         CLIP_MEDIA_BACKGROUND_CLASS,
         props.maxDisplayHeight && "mx-auto",
         !props.aspectRatio && "aspect-video",
-        "focus:outline-none",
+        PLAYER_FOCUS_CLASS_NAME,
         props.class,
       )}
       style={videoPlayerSizingStyle(props.aspectRatio, props.maxDisplayHeight)}
-      onPointerDown={(event) => props.onPointerDown?.(event)}
-      onFocus={(event) => props.onFocus?.(event)}
     >
       {props.children}
       <LoadOverlay
@@ -69,10 +74,8 @@ export function ChromeShell(props: {
   aspectRatio?: number
   maxDisplayHeight?: string
   playing: boolean
-  onPointerDown?: DivHandler<PointerEvent>
   onPointerMove?: DivHandler<PointerEvent>
   onPointerLeave?: DivHandler<PointerEvent>
-  onFocus?: DivHandler<FocusEvent>
   isFullscreen: boolean
   onKeyCommand: VideoKeyCommand
   enableHorizontalSeekShortcuts?: boolean
@@ -90,13 +93,6 @@ export function ChromeShell(props: {
   const mediaSizingStyle = (): JSX.CSSProperties | undefined =>
     props.isFullscreen ? undefined : { flex: "1 1 0", "min-height": 0 }
 
-  const onKeyDown: DivHandler<KeyboardEvent> = (event) => {
-    if (!shouldHandleVideoShortcut(event.target, event.currentTarget)) return
-    handleVideoKeyCommand(event, props.onKeyCommand, {
-      enableHorizontalSeek: props.enableHorizontalSeekShortcuts ?? true,
-    })
-  }
-
   return (
     <div
       ref={props.containerRef}
@@ -108,11 +104,13 @@ export function ChromeShell(props: {
       role="group"
       aria-label={t("Video player")}
       tabindex={0}
-      onKeyDown={onKeyDown}
-      onPointerDown={(event) => props.onPointerDown?.(event)}
+      onKeyDown={(event) =>
+        handlePlayerKeyDown(event, event.currentTarget, props.onKeyCommand, {
+          enableHorizontalSeek: props.enableHorizontalSeekShortcuts ?? true,
+        })
+      }
       onPointerMove={(event) => props.onPointerMove?.(event)}
       onPointerLeave={(event) => props.onPointerLeave?.(event)}
-      onFocus={(event) => props.onFocus?.(event)}
       style={mediaShellSizingStyle(
         props.aspectRatio,
         props.maxDisplayHeight,
@@ -124,7 +122,7 @@ export function ChromeShell(props: {
         props.isFullscreen && "h-dvh w-dvw",
         !props.aspectRatio && !props.isFullscreen && "aspect-video",
         props.maxDisplayHeight && !props.isFullscreen && "mx-auto",
-        "focus:outline-none",
+        PLAYER_FOCUS_CLASS_NAME,
         props.class,
       )}
     >

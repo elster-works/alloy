@@ -12,10 +12,9 @@ import (
 
 	"github.com/elster-works/funkbild/server/internal/auth"
 	"github.com/elster-works/funkbild/server/internal/db"
-	"github.com/elster-works/funkbild/server/internal/httpx"
 )
 
-// Username and display name limits count UTF-16 code units like the web client.
+// Username and display name limits count code points.
 const (
 	UsernameMinLength    = 1
 	UsernameMaxLength    = 24
@@ -49,7 +48,7 @@ func hasControl(s string) bool {
 // not reserved. The error is a 400 invalid_username with the reason.
 func NormalizeUsername(input string) (string, error) {
 	username := strings.TrimSpace(input)
-	if n := httpx.JSLength(username); n < UsernameMinLength || n > UsernameMaxLength {
+	if n := utf8.RuneCountInString(username); n < UsernameMinLength || n > UsernameMaxLength {
 		return "", invalidUsername(fmt.Sprintf("Username must be between %d and %d characters.",
 			UsernameMinLength, UsernameMaxLength))
 	}
@@ -76,7 +75,7 @@ func NormalizeDisplayName(input string) (*string, error) {
 	if name == "" {
 		return nil, nil
 	}
-	if httpx.JSLength(name) > DisplayNameMaxLength {
+	if utf8.RuneCountInString(name) > DisplayNameMaxLength {
 		return nil, invalidDisplayName(fmt.Sprintf("Display name must be at most %d characters.", DisplayNameMaxLength))
 	}
 	if hasControl(name) {

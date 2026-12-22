@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/elster-works/funkbild/server/internal/auth"
+	"github.com/elster-works/funkbild/server/internal/httpx"
 	"github.com/elster-works/funkbild/server/internal/identity"
 	"github.com/elster-works/funkbild/server/internal/identity/identitytest"
 	"github.com/elster-works/funkbild/server/internal/testutil"
@@ -156,16 +157,85 @@ func TestFinishPasskeySignUpErrors(t *testing.T) {
 	// A stored username that no longer passes the rules (a challenge written
 	// before they changed) fails at account creation.
 	wctx := webauthn.Context{Origin: publicOrigin, RPID: rpID}
-	bad := "a/b"
-	id, err := webauthn.NewChallenges(nil).Insert(f.ctx, f.Pool, webauthn.NewChallengeRow{
-		Purpose: webauthn.PurposeRegistration, Identifier: bad, Challenge: "c2lnbg",
-		Payload: webauthn.RegistrationPayload{Username: &bad, FirstAdmin: new(bool), Context: wctx}, TTL: webauthn.RegistrationTTL,
-	})
+	craft := func(payload webauthn.RegistrationPayload) testutil.Ceremony {
+		t.Helper()
+		payload.FirstAdmin, payload.Context = new(bool), wctx
+		id, err := webauthn.NewChallenges(nil).Insert(f.ctx, f.Pool, webauthn.NewChallengeRow{
+			Purpose: webauthn.PurposeRegistration, Identifier: "crafted", Challenge: "c2lnbg",
+			Payload: payload, TTL: webauthn.RegistrationTTL,
+		})
+		testutil.NoError(t, err)
+		crafted := testutil.Ceremony{ChallengeID: id}
+		crafted.Options.Challenge = "c2lnbg"
+		crafted.Options.RP.ID = rpID
+		return crafted
+	}
+	bad, good, accountID := "a/b", "crafted", httpx.NewUUID()
+	f.call(c, "finishPasskeySignUp", "POST", signUpVerify,
+		a.Register(craft(webauthn.RegistrationPayload{AccountID: &accountID, Username: &bad}))).ExpectError(t, 400, "invalid_username")
+
+	// The account's id comes from the challenge, never from the request.
+	for _, id := range []*string{nil, &bad} {
+		body := a.Register(craft(webauthn.RegistrationPayload{AccountID: id, Username: &good}))
+		body["accountId"] = accountID
+		f.call(c, "finishPasskeySignUp", "POST", signUpVerify, body).ExpectError(t, 400, "invalid_passkey_registration")
+	}
+}
+
+// Every passkey of an account carries the account's id as its user handle,
+// and signs in only with it.
+func TestPasskeyUserHandle(t *testing.T) {
+	f := newFixture(t)
+	c := f.NewBrowser()
+	first := newAuthenticator(t)
+	user := f.signUp(f.NewBrowser(), first, "handled").User
+	handle := b64([]byte(user.ID))
+	link, err := f.identity.CreateAccountPasskeyLink(f.ctx, user.ID)
 	testutil.NoError(t, err)
-	crafted := testutil.Ceremony{ChallengeID: id}
-	crafted.Options.Challenge = "c2lnbg"
-	crafted.Options.RP.ID = rpID
-	f.call(c, "finishPasskeySignUp", "POST", signUpVerify, a.Register(crafted)).ExpectError(t, 400, "invalid_username")
+	second := newAuthenticator(t)
+	enroll := testutil.ReadCeremony(t, f.call(c, "startPasskeyEnroll", "POST", enrollOptions, map[string]any{"token": linkToken(t, link.URL)}).Expect(t, 200))
+	f.call(c, "finishPasskeyEnroll", "POST", enrollVerify, second.Register(enroll)).Expect(t, 200)
+	if first.UserHandle != handle || second.UserHandle != handle {
+		t.Fatalf("user handles %q and %q, want %q", first.UserHandle, second.UserHandle, handle)
+	}
+
+	signIn := func(a *testutil.Authenticator, handle string) *testutil.Response {
+		t.Helper()
+		a.UserHandle = handle
+		return f.call(c, "finishPasskeySignIn", "POST", signInVerify, a.Assert(t, identitytest.StartSignIn(t, c)))
+	}
+	foreign := b64([]byte(httpx.NewUUID()))
+	signIn(second, foreign).ExpectError(t, 400, "bad_request")
+	signIn(second, handle).Expect(t, 200)
+
+	body := second.Assert(t, identitytest.StartSignIn(t, c))
+	inner := body["response"].(map[string]any)["response"].(map[string]any)
+	delete(inner, "userHandle")
+	f.call(c, "finishPasskeySignIn", "POST", signInVerify, body).ExpectError(t, 400, "validation_failed")
+	for _, malformed := range []any{nil, "", 7, "not base64url!", b64(make([]byte, 65))} {
+		inner["userHandle"] = malformed
+		f.call(c, "finishPasskeySignIn", "POST", signInVerify, body).ExpectError(t, 400, "validation_failed")
+	}
+
+	// A passkey from before handles were stored gets its handle from the
+	// first sign-in that verifies, and is held to it afterwards.
+	f.Exec(`update user_passkey set user_handle = null where credential_id = $1`, first.ID())
+	stored := func() *string {
+		return testutil.Value[*string](t, f.Pool, `select user_handle from user_passkey where credential_id = $1`, first.ID())
+	}
+	impostor := newAuthenticator(t)
+	impostor.CredentialID = first.CredentialID
+	signIn(impostor, foreign).ExpectError(t, 400, "passkey_verification_failed")
+	if got := stored(); got != nil {
+		t.Fatalf("an unverified sign-in recorded the handle %q", *got)
+	}
+	random := b64([]byte(httpx.NewUUID()))
+	signIn(first, random+"=").Expect(t, 200) // the padding browsers leave out
+	if got := stored(); got == nil || *got != random {
+		t.Fatalf("recorded handle %v, want %q", got, random)
+	}
+	signIn(first, handle).ExpectError(t, 400, "bad_request")
+	signIn(first, random).Expect(t, 200)
 }
 
 func TestPasskeySetupFirstAdmin(t *testing.T) {
@@ -224,7 +294,9 @@ func TestPasskeySignInErrors(t *testing.T) {
 	f.call(c, "finishPasskeySignIn", "POST", signInVerify, a.Assert(t, unknown)).ExpectError(t, 400, "passkey_challenge_expired")
 
 	// An unknown credential.
-	res := f.call(c, "finishPasskeySignIn", "POST", signInVerify, newAuthenticator(t).Assert(t, identitytest.StartSignIn(t, c)))
+	stranger := newAuthenticator(t)
+	stranger.UserHandle = a.UserHandle
+	res := f.call(c, "finishPasskeySignIn", "POST", signInVerify, stranger.Assert(t, identitytest.StartSignIn(t, c)))
 	res.ExpectError(t, 400, "bad_request")
 	if res.ErrorMessage(t) != msgPasskeyNotRegistered {
 		t.Fatalf("message %q", res.ErrorMessage(t))
@@ -232,7 +304,7 @@ func TestPasskeySignInErrors(t *testing.T) {
 
 	// A signature from another key.
 	impostor := newAuthenticator(t)
-	impostor.CredentialID = a.CredentialID
+	impostor.CredentialID, impostor.UserHandle = a.CredentialID, a.UserHandle
 	f.call(c, "finishPasskeySignIn", "POST", signInVerify, impostor.Assert(t, identitytest.StartSignIn(t, c))).ExpectError(t, 400, "passkey_verification_failed")
 
 	// A suspended account never gets a session.

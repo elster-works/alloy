@@ -1,18 +1,22 @@
 import { createSignal, onSettled } from "solid-js"
 
 import type { ClipPrivacy } from "@/api/schema.gen"
+import { isUploadableImage } from "@/components/media/image-signature"
 import {
   exportScreenshot,
+  isNeutralScreenshotEdit,
   type ScreenshotEdit,
 } from "@/components/media/screenshot-edit"
 import { loadLibraryEditorPage } from "@/components/routes/library/load-library-editor-page"
 import { t } from "@/i18n"
-import { absoluteClipHref } from "@/lib/app-paths"
+import { clientLogger } from "@/lib/client-log"
 import type { ClipMetadata } from "@/lib/clip-fields"
-import { copyTextToClipboard } from "@/lib/clipboard"
 import { normalizeTags } from "@/lib/contracts"
+import { holdDeploymentReload } from "@/lib/deployment-recovery"
 import { errorMessage } from "@/lib/error-message"
 import { createObjectUrl, revokeObjectUrl } from "@/lib/object-url"
+import { useBeforeUnload } from "@/ui/hooks/use-event-listener"
+import { toast } from "@/ui/lib/toast"
 
 import {
   prepareSelectedClipFile,
@@ -20,6 +24,7 @@ import {
   type SelectedFile,
 } from "./new-clip-helpers"
 import { fetchUploadLimits } from "./new-clip-media"
+import { shareUploadLink } from "./upload-link"
 import { publishClip } from "./upload-queue-store"
 
 /**
@@ -32,14 +37,16 @@ export interface WebUploadAction {
   readonly picking: boolean
   readonly publishing: boolean
   readonly error: string | null
-  readonly awaitingLinkCopy: boolean
   readonly selected: SelectedFile | null
+  /** A picked file that waits because the editor's code didn't load. */
+  readonly blocked: SelectedFile | null
   /** Object URL for the picked file, driving the editor's preview + trimmer. */
   readonly previewUrl: string | null
   select: (file: File | null) => Promise<void>
+  /** Loads the editor again for the blocked file. */
+  retryEditor: () => Promise<void>
   discard: () => void
   publish: (metadata: WebUploadMetadata) => Promise<void>
-  retryLinkCopy: () => Promise<void>
 }
 
 export interface WebUploadMetadata extends ClipMetadata {
@@ -54,20 +61,19 @@ export interface WebUploadMetadata extends ClipMetadata {
 interface WebUploadState {
   picking: boolean
   selected: SelectedFile | null
+  blocked: SelectedFile | null
   previewUrl: string | null
   publishing: boolean
   error: string | null
-  /** Keep an unlisted link after a failed copy so retry never uploads twice. */
-  linkToCopy: string | null
 }
 
 const initialState: WebUploadState = {
   picking: false,
   selected: null,
+  blocked: null,
   previewUrl: null,
   publishing: false,
   error: null,
-  linkToCopy: null,
 }
 
 export function useWebUploadAction(): WebUploadAction {
@@ -79,78 +85,109 @@ export function useWebUploadAction(): WebUploadAction {
     setCurrent(state)
   }
 
+  // An edited screenshot is exported before its upload starts. From then on
+  // the upload queue guards it.
+  useBeforeUnload(() => current().publishing)
+
   let disposed = false
+  let releaseReload = () => {}
   onSettled(() => () => {
     disposed = true
+    releaseReload()
     revokeObjectUrl(state.previewUrl, "upload preview URL")
   })
 
   const clear = () => {
+    releaseReload()
     revokeObjectUrl(state.previewUrl, "upload preview URL")
-    update({ selected: null, previewUrl: null, error: null, linkToCopy: null })
+    update({ selected: null, blocked: null, previewUrl: null, error: null })
   }
 
-  const select = async (file: File | null) => {
-    if (!file || state.picking || state.publishing || state.selected) return
-    update({ picking: true, error: null })
-    // Fetch the editor while the picked file is still being probed.
-    const editorReady = loadLibraryEditorPage().catch(() => {})
+  // Keep the current page, and the trigger's spinner, up until the editor's
+  // code is here instead of blanking the main area. When it doesn't come, the
+  // file waits for another try.
+  const openEditor = async (
+    file: SelectedFile,
+    editor: Promise<unknown> = loadLibraryEditorPage(),
+  ) => {
     try {
-      const prepared = await prepareSelectedClipFile(file)
-      // Keep the current page, and the trigger's spinner, up until the
-      // editor's chunk is here instead of blanking the main area.
-      await editorReady
-      // Unmounted while preparing: nothing would ever revoke a new URL.
-      if (disposed) return
-      update({
-        picking: false,
-        selected: prepared,
-        previewUrl: createObjectUrl(prepared.file, "upload preview URL"),
-      })
+      await editor
     } catch (cause) {
-      update({
-        picking: false,
-        error: errorMessage(cause, t("Could not prepare clip.")),
-      })
+      clientLogger.warn("[upload] Failed to load the upload editor.", cause)
+      if (!disposed) update({ picking: false, blocked: file })
+      return
+    }
+    // Unmounted while loading: nothing would ever revoke a new URL.
+    if (disposed) return
+    const previewUrl = createObjectUrl(file.file, "upload preview URL")
+    if (!previewUrl) throw new Error(t("Could not prepare clip."))
+    update({ picking: false, blocked: null, selected: file, previewUrl })
+  }
+
+  const pickFailed = (cause: unknown) => {
+    releaseReload()
+    if (disposed) return
+    const error = errorMessage(cause, t("Could not prepare clip."))
+    update({ picking: false, blocked: null, error })
+    // A phone's upload button has no room for the reason.
+    toast.error(error)
+  }
+
+  const busy = () =>
+    state.picking || state.publishing || state.selected || state.blocked
+
+  const select = async (file: File | null) => {
+    if (!file || busy()) return
+    update({ picking: true, error: null })
+    releaseReload = holdDeploymentReload()
+    // Fetch the editor while the picked file is still being probed.
+    const editor = loadLibraryEditorPage()
+    editor.catch(() => {})
+    try {
+      await openEditor(await prepareSelectedClipFile(file), editor)
+    } catch (cause) {
+      pickFailed(cause)
     }
   }
 
-  const publish = async (metadata: WebUploadMetadata | null) => {
-    const { selected, linkToCopy } = state
-    if (!selected || state.publishing) return
-    if (metadata ? linkToCopy : !linkToCopy) return
-    update({ publishing: true, error: null })
+  const retryEditor = async () => {
+    if (!state.blocked || state.picking) return
+    update({ picking: true })
     try {
-      let link = linkToCopy
-      if (metadata) {
-        const clipId = publishClip({
-          title: metadata.title,
-          sizeBytes: selected.sizeBytes,
-          prepare: (signal) =>
-            prepareWebUploadPayload(selected, metadata, signal),
-        })
-        if (metadata.privacy === "unlisted") {
-          link = absoluteClipHref(
-            metadata.game?.slug ?? null,
-            clipId,
-            window.location.origin,
-          )
-        }
-      }
-      if (
-        link &&
-        !(await copyTextToClipboard(link, {
-          action: "copy uploaded clip link",
-        }))
-      ) {
-        update({
-          linkToCopy: link,
-          error: t("Upload started, but the clip link couldn't be copied."),
-        })
+      await openEditor(state.blocked)
+    } catch (cause) {
+      pickFailed(cause)
+    }
+  }
+
+  const publish = async (metadata: WebUploadMetadata) => {
+    const { selected } = state
+    if (!selected || state.publishing) return
+    update({ publishing: true, error: null })
+    // Claimed before anything is awaited: only the click itself may write to
+    // the clipboard.
+    const link =
+      metadata.privacy === "unlisted"
+        ? shareUploadLink(metadata.game?.slug ?? null)
+        : undefined
+    try {
+      // An edit that can't be exported fails here, while the editor is still
+      // open to change it.
+      const file = await editedUploadFile(selected, metadata.screenshotEdit)
+      if (disposed) {
+        link?.cancelled()
         return
       }
+      const payload = webUploadPayload(file, metadata)
+      publishClip({
+        title: payload.title,
+        sizeBytes: payload.sizeBytes,
+        prepare: () => Promise.resolve(payload),
+        link,
+      })
       clear()
     } catch (cause) {
+      link?.failed()
       update({ error: errorMessage(cause, t("Could not start upload.")) })
     } finally {
       update({ publishing: false })
@@ -168,40 +205,52 @@ export function useWebUploadAction(): WebUploadAction {
     get error() {
       return current().error
     },
-    get awaitingLinkCopy() {
-      return current().linkToCopy !== null
-    },
     get selected() {
       return current().selected
+    },
+    get blocked() {
+      return current().blocked
     },
     get previewUrl() {
       return current().previewUrl
     },
     select,
+    retryEditor,
     discard: () => {
-      if (!state.publishing) clear()
+      if (!state.publishing && !state.picking) clear()
     },
     publish,
-    retryLinkCopy: () => publish(null),
   }
 }
 
-async function prepareWebUploadPayload(
+/**
+ * The file to upload: the picked one, or a PNG of it when it was edited or
+ * the server wouldn't take it. Rejects when that PNG, which the server also
+ * makes of other images, is over the instance's limits.
+ */
+async function editedUploadFile(
+  selected: SelectedFile,
+  edit: ScreenshotEdit | undefined,
+): Promise<SelectedFile> {
+  if (!edit) return selected
+  const limits = await fetchUploadLimits()
+  const unedited =
+    isNeutralScreenshotEdit(edit) &&
+    (await isUploadableImage(selected.file, selected.contentType))
+  // A PNG holds at most four bytes per pixel and little else, so most images
+  // need no trial export.
+  const mayOutgrow =
+    selected.contentType !== "image/png" &&
+    selected.width * selected.height * 4 > limits.screenshotMaxBytes
+  if (unedited && !mayOutgrow) return selected
+  const exported = await exportScreenshot(selected.file, edit, limits)
+  return unedited ? selected : prepareSelectedClipFile(exported)
+}
+
+function webUploadPayload(
   selected: SelectedFile,
   metadata: WebUploadMetadata,
-  signal: AbortSignal,
-): Promise<PublishPayload> {
-  if (selected.contentType.startsWith("image/") && metadata.screenshotEdit) {
-    const limits = await fetchUploadLimits()
-    signal.throwIfAborted()
-    const edited = await exportScreenshot(
-      selected.file,
-      metadata.screenshotEdit,
-      limits,
-    )
-    signal.throwIfAborted()
-    selected = await prepareSelectedClipFile(edited)
-  }
+): PublishPayload {
   return {
     file: selected.file,
     contentType: selected.contentType,

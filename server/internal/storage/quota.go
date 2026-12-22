@@ -162,11 +162,11 @@ func EffectiveQuota(ctx context.Context, q db.Querier, userID string, userRule Q
 	return ResolveQuota(userRule, groupRule, defaultQuota), nil
 }
 
-// A clip's source counts against its author's quota unless the clip failed.
-// The exception is a clip whose processing failed before it committed a
-// source: it keeps its upload for a re-encode (its upload ticket still
-// exists), and that upload counts until it is released.
-const clipHoldsStorage = `(c.status <> 'failed'
+// A clip's source counts against its author's quota as long as the clip owns
+// it. A failed clip still does when it committed a source, or keeps its staged
+// upload for a re-encode (its upload ticket exists). A clip whose upload
+// failed has neither, so its declared size stops counting.
+const clipHoldsStorage = `(c.status <> 'failed' or c.source_key is not null
 	or exists (select 1 from upload_ticket t where t.target_id = c.id))`
 
 // SourceStorageUsedBytes is the bytes of clip sources counted against a
@@ -215,6 +215,14 @@ func SourceStorageUsedBytesByUserIDs(ctx context.Context, q db.Querier, userIDs 
 // reprocessed.
 func UploadWouldExceedQuota(quotaBytes, usedBytes, incomingBytes, reservedBytes int64) bool {
 	return usedBytes-reservedBytes+incomingBytes > quotaBytes
+}
+
+// ReplacementWouldExceedQuota is UploadWouldExceedQuota for bytes that take
+// the place of a stored source. A user who is over the quota already, say
+// after an admin lowered it, can still replace a source with one that is no
+// larger.
+func ReplacementWouldExceedQuota(quotaBytes, usedBytes, incomingBytes, replacedBytes int64) bool {
+	return incomingBytes > replacedBytes && UploadWouldExceedQuota(quotaBytes, usedBytes, incomingBytes, replacedBytes)
 }
 
 // QuotaState is a user's quota and usage read under the user's row lock.

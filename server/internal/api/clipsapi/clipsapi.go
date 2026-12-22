@@ -65,9 +65,10 @@ func (a API) Register(r *httpx.Router) {
 	writeOwn := httpx.Use(a.Sessions.RequirePerm(auth.PermClipsWrite))
 	queueRead := httpx.Use(a.Sessions.RequireAnyPerm(auth.PermClipsRead, auth.PermClipsUploadDraft))
 	moderate := a.Sessions.RequirePerm(auth.PermClipsModerate)
+	optional := httpx.Use(a.Sessions.Optional())
 	r.Handle("batchUpdateClips", http.MethodPost, "/clips/batch-update", a.batchUpdateClips, writeOrMod)
 	r.Handle("batchDeleteClips", http.MethodPost, "/clips/batch-delete", a.batchDeleteClips, deleteOrMod)
-	r.Handle("getClip", http.MethodGet, "/clips/{clipId}", httpx.WithUUID("clipId", a.getClip))
+	r.Handle("getClip", http.MethodGet, "/clips/{clipId}", httpx.WithUUID("clipId", a.getClip), optional)
 	r.Handle("updateClip", http.MethodPatch, "/clips/{clipId}", httpx.WithUUID("clipId", a.updateClip), writeOrMod)
 	r.Handle("deleteClip", http.MethodDelete, "/clips/{clipId}", httpx.WithUUID("clipId", a.deleteClip), deleteOrMod)
 	r.Handle("trimClip", http.MethodPost, "/clips/{clipId}/trim", httpx.WithUUID("clipId", a.trimClip), writeOwn)
@@ -75,7 +76,7 @@ func (a API) Register(r *httpx.Router) {
 		writeOrMod, httpx.Use(reEncode))
 	r.Handle("reannounceClip", http.MethodPost, "/clips/{clipId}/reannounce", httpx.WithUUID("clipId", a.reannounceClip),
 		httpx.Use(moderate, reannounce))
-	r.Handle("recordClipView", http.MethodPost, "/clips/{clipId}/views", httpx.WithUUID("clipId", a.recordClipView))
+	r.Handle("recordClipView", http.MethodPost, "/clips/{clipId}/views", httpx.WithUUID("clipId", a.recordClipView), optional)
 	r.Handle("dismissClipFromQueue", http.MethodPost, "/clips/{clipId}/queue-dismissal", httpx.WithUUID("clipId", a.dismissClipFromQueue), writeOwn)
 	r.Handle("getMyClipQueue", http.MethodGet, "/me/clip-queue", a.getMyClipQueue, queueRead)
 	r.Handle("streamClipQueueEvents", http.MethodGet, "/me/clip-queue/events", a.streamClipQueueEvents,
@@ -105,10 +106,10 @@ func (a *API) getClip(w http.ResponseWriter, r *http.Request, id string) error {
 			return err
 		}
 		if data == nil {
-			return httpx.Unauthorized()
+			return auth.UnauthorizedBearer(r)
 		}
-		if !data.User.Active() || !data.EffectivePerms().Has(auth.PermClipsUploadDraft) {
-			return httpx.Forbidden()
+		if err := data.Require(auth.PermClipsRead, auth.PermClipsModerate, auth.PermClipsUploadDraft); err != nil {
+			return err
 		}
 		viewer, ownerOnly = data.EffectiveUser(), true
 	}

@@ -68,6 +68,23 @@ function FieldLabel(
   )
 }
 
+/**
+ * The visible label of a field made of several controls, which no single
+ * `for` can bind. Name the field's group with it:
+ * `<Field aria-labelledby={id}><FieldTitle id={id}>…</FieldTitle>…</Field>`.
+ */
+function FieldTitle(props: ComponentProps<"span">) {
+  return (
+    <span
+      data-slot="field-title"
+      {...styledProps(
+        props,
+        "text-sm leading-tight font-medium tracking-[-0.01em] text-foreground",
+      )}
+    />
+  )
+}
+
 function FieldDescription(props: ComponentProps<"p">) {
   return (
     <p
@@ -126,4 +143,4 @@ function FieldError(
   )
 }
 
-export { Field, FieldDescription, FieldError, FieldLabel }
+export { Field, FieldDescription, FieldError, FieldLabel, FieldTitle }

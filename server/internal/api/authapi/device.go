@@ -25,20 +25,23 @@ var (
 	deviceVerifier = regexp.MustCompile(`^[A-Za-z0-9._~-]{43,128}$`)
 )
 
-// The client binds an ephemeral port on loopback (IPv4 127.0.0.1 or IPv6 [::1]).
+const (
+	deviceCallbackPrefix = "http://127.0.0.1:"
+	msgDeviceCallback    = "Must be http://127.0.0.1:<port>/callback with a port from 1024 to 65535"
+)
+
+// The client binds an ephemeral port on IPv4 loopback. The consent page's CSP
+// has to name the callback, and a CSP host source cannot name an IPv6 address,
+// so browsers would block the redirect to [::1].
+//
 // Compare the literal spelling, including the path, rather than normalizing a
 // URL that the browser and the server might parse differently.
 func deviceCallback(raw string) bool {
-	var port string
-	switch {
-	case strings.HasPrefix(raw, "http://127.0.0.1:"):
-		port = strings.TrimPrefix(raw, "http://127.0.0.1:")
-	case strings.HasPrefix(raw, "http://[::1]:"):
-		port = strings.TrimPrefix(raw, "http://[::1]:")
-	default:
+	port, ok := strings.CutPrefix(raw, deviceCallbackPrefix)
+	if !ok {
 		return false
 	}
-	port, ok := strings.CutSuffix(port, "/callback")
+	port, ok = strings.CutSuffix(port, "/callback")
 	if !ok || len(port) < 4 || len(port) > 5 || port[0] == '0' {
 		return false
 	}
@@ -48,7 +51,7 @@ func deviceCallback(raw string) bool {
 
 func deviceParameters(values url.Values) (url.Values, auth.PermSet, error) {
 	v := httpx.NewValidator("device sign-in")
-	v.Check(len(values["redirect_uri"]) == 1 && deviceCallback(values.Get("redirect_uri")), "redirect_uri", "Invalid loopback callback")
+	v.Check(len(values["redirect_uri"]) == 1 && deviceCallback(values.Get("redirect_uri")), "redirect_uri", msgDeviceCallback)
 	v.Check(len(values["state"]) == 1 && deviceState.MatchString(values.Get("state")), "state", "Invalid state")
 	v.Check(len(values["code_challenge"]) == 1 && deviceDigest.MatchString(values.Get("code_challenge")), "code_challenge", "Expected a PKCE S256 challenge")
 	v.Check(len(values["code_challenge_method"]) == 1 && values.Get("code_challenge_method") == "S256", "code_challenge_method", "Expected S256")
@@ -233,7 +236,7 @@ func (a *API) exchangeDeviceCode(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	v := httpx.NewValidator("request body")
-	v.Check(deviceCallback(body.RedirectURI), "redirectUri", "Invalid loopback callback")
+	v.Check(deviceCallback(body.RedirectURI), "redirectUri", msgDeviceCallback)
 	v.Check(deviceDigest.MatchString(body.Code), "code", "Invalid device login code")
 	v.Check(deviceVerifier.MatchString(body.CodeVerifier), "codeVerifier", "Invalid PKCE verifier")
 	v.Check(utf8.RuneCountInString(body.DeviceName) <= 256, "deviceName", "Must be at most 256 characters")
@@ -273,7 +276,7 @@ func (a *API) exchangeDeviceCode(w http.ResponseWriter, r *http.Request) error {
 		DeviceName:       deviceName,
 		Perms:            perms,
 	})
-	if errors.Is(err, auth.ErrInactiveAccount) || errors.Is(err, auth.ErrPermissionNotHeld) {
+	if errors.Is(err, auth.ErrInactiveAccount) || errors.Is(err, auth.ErrSessionEnded) || errors.Is(err, auth.ErrPermissionNotHeld) {
 		return httpx.Forbidden()
 	}
 	if err != nil {

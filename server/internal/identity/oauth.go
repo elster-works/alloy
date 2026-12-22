@@ -14,6 +14,7 @@ import (
 	"github.com/elster-works/funkbild/server/internal/auth"
 	"github.com/elster-works/funkbild/server/internal/db"
 	"github.com/elster-works/funkbild/server/internal/httpx"
+	"github.com/elster-works/funkbild/server/internal/oidc"
 	"github.com/elster-works/funkbild/server/internal/storage"
 )
 
@@ -22,10 +23,14 @@ const pendingLinkTTL = 10 * time.Minute
 
 // OAuthProfile is the identity the oidc package read from a verified token
 // response, in the form this package stores. The JSON form is what a
-// pending link stores; it must not change, so a pending link survives an
-// upgrade.
+// pending link stores.
 type OAuthProfile struct {
-	// ProviderAccountID is the subject (the configured UID claim). Required.
+	// Issuer is the ID token's validated issuer. Required: a subject names a
+	// person only at the issuer that assigned it.
+	Issuer string `json:"issuer"`
+	// UIDClaim names the claim that ProviderAccountID holds, the subject by
+	// default. Both are required.
+	UIDClaim          string `json:"uidClaim"`
 	ProviderAccountID string `json:"providerAccountId"`
 	// UsernameHint is the username claim, trimmed, or nil. It becomes the
 	// linked account's label and seeds the username.
@@ -41,16 +46,11 @@ type OAuthProfile struct {
 	// StorageQuotaInvalid is true when the provider sent a non-empty quota
 	// claim that could not be parsed; sync leaves the existing override alone.
 	StorageQuotaInvalid bool `json:"storageQuotaInvalid,omitempty"`
-	// StorageQuotaBytes is the legacy pending-link form of a limit quota claim.
-	StorageQuotaBytes *int64 `json:"storageQuotaBytes,omitempty"`
 }
 
 func (p OAuthProfile) quotaOverride() storage.QuotaRule {
 	if p.StorageQuota != nil && p.StorageQuota.Valid() {
 		return p.StorageQuota.Normalized()
-	}
-	if p.StorageQuotaBytes != nil && *p.StorageQuotaBytes >= 1 && *p.StorageQuotaBytes <= storage.MaxQuotaBytes {
-		return storage.LimitQuotaRule(*p.StorageQuotaBytes)
 	}
 	return storage.InheritQuotaRule()
 }
@@ -60,6 +60,7 @@ type LinkedAccount struct {
 	ID           string     `json:"id"`
 	AccountID    string     `json:"accountId"`
 	AccountLabel *string    `json:"accountLabel"`
+	Usable       bool       `json:"usable"`
 	CreatedAt    httpx.Time `json:"createdAt"`
 }
 
@@ -71,9 +72,16 @@ type PendingOAuthLink struct {
 // ListLinkedAccounts returns the user's linked OIDC identities, oldest
 // first, whether or not the provider is enabled (listMyLinkedAccounts).
 func (s *Service) ListLinkedAccounts(ctx context.Context, userID string) ([]LinkedAccount, error) {
-	return db.Collect(ctx, s.pool, pgx.RowToStructByPos[LinkedAccount],
-		`select id, provider_account_id, account_label, created_at from auth_account
-		 where user_id = $1 and provider_id = $2 order by created_at`, userID, oidcProviderID)
+	methods := s.currentSignInMethods()
+	return db.Collect(ctx, s.pool, func(row pgx.CollectableRow) (LinkedAccount, error) {
+		var account LinkedAccount
+		var issuer *string
+		var uidClaim string
+		err := row.Scan(&account.ID, &account.AccountID, &account.AccountLabel, &issuer, &uidClaim, &account.CreatedAt)
+		account.Usable = issuer != nil && uidClaim == methods.OIDCUIDClaim && matchIssuer(methods, *issuer) != oidc.IssuerDiffers
+		return account, err
+	}, `select id, provider_account_id, account_label, issuer, uid_claim, created_at from auth_account
+		where user_id = $1 and provider_id = $2 order by created_at`, userID, oidc.ProviderID)
 }
 
 type linkedAccountRow struct {
@@ -81,11 +89,12 @@ type linkedAccountRow struct {
 	UserID string
 }
 
-func findLinkedAccount(ctx context.Context, q db.Querier, providerAccountID string) (*linkedAccountRow, error) {
+func findLinkedAccount(ctx context.Context, q db.Querier, profile OAuthProfile) (*linkedAccountRow, error) {
 	var row linkedAccountRow
 	err := q.QueryRow(ctx,
-		`select id, user_id from auth_account where provider_id = $1 and provider_account_id = $2 limit 1`,
-		oidcProviderID, providerAccountID,
+		`select id, user_id from auth_account
+		 where provider_id = $1 and issuer = $2 and uid_claim = $3 and provider_account_id = $4`,
+		oidc.ProviderID, profile.Issuer, profile.UIDClaim, profile.ProviderAccountID,
 	).Scan(&row.ID, &row.UserID)
 	if db.IsNoRows(err) {
 		return nil, nil
@@ -106,42 +115,40 @@ func (s *Service) updateLinkedAccount(ctx context.Context, accountID string, pro
 // A competing sign-up or link may claim the identity after the lookup.
 func insertLinkedAccount(ctx context.Context, q db.Querier, userID string, profile OAuthProfile) error {
 	tag, err := q.Exec(ctx, `
-		insert into auth_account (user_id, provider_id, provider_account_id, account_label)
-		values ($1, $2, $3, $4)
-		on conflict (provider_id, provider_account_id) do nothing`,
-		userID, oidcProviderID, profile.ProviderAccountID, profile.UsernameHint)
+		insert into auth_account (user_id, provider_id, issuer, uid_claim, provider_account_id, account_label)
+		values ($1, $2, $3, $4, $5, $6)
+		on conflict (provider_id, issuer, uid_claim, provider_account_id) do nothing`,
+		userID, oidc.ProviderID, profile.Issuer, profile.UIDClaim, profile.ProviderAccountID, profile.UsernameHint)
 	if err == nil && tag.RowsAffected() == 0 {
 		return httpx.BadRequest(oauthLinkedElsewhere)
 	}
 	return err
 }
 
-// oidcManagesUsernames reports whether OIDC sign-ins set the usernames of
-// linked users.
-func (s *Service) oidcManagesUsernames() bool {
-	return s.settings.OIDCUsable() && s.settings.OIDC().ManageUsernames
-}
-
-// oidcManagesUsername reports whether the user's username is managed by the
-// provider, so they cannot edit it: while the provider manages usernames and
-// a linked identity's last sign-in sent a usable username claim. A provider
-// that sends none hands the username back to the user.
-func (s *Service) oidcManagesUsername(ctx context.Context, userID string) (bool, error) {
-	if !s.oidcManagesUsernames() {
-		return false, nil
+// OIDCManaged reports what OIDC sign-ins set on each of these users, so
+// nobody edits it here; a user without anything managed is left out. It
+// follows the links the configured provider can sign in: an identity from
+// another issuer never syncs again.
+func (s *Service) OIDCManaged(ctx context.Context, userIDs ...string) (map[string]OIDCManagedProfile, error) {
+	provider := s.settings.OIDC()
+	if !provider.ManageUsernames && !provider.ManageGroups && !provider.ManageQuotas {
+		return nil, nil
 	}
-	labels, err := db.Collect(ctx, s.pool, pgx.RowTo[*string],
-		`select account_label from auth_account where user_id = $1 and provider_id = $2`,
-		userID, oidcProviderID)
+	links, err := usableLinks(ctx, s.pool, s.currentSignInMethods(), userIDs)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	for _, label := range labels {
-		if UsernameFromHint(label) != "" {
-			return true, nil
+	managed := make(map[string]OIDCManagedProfile, len(links))
+	for _, link := range links {
+		managed[link.UserID] = OIDCManagedProfile{
+			// A provider that sends no usable username claim hands the
+			// username back to the user.
+			Username: managed[link.UserID].Username || provider.ManageUsernames && UsernameFromHint(link.Label) != "",
+			Groups:   provider.ManageGroups,
+			Quota:    provider.ManageQuotas,
 		}
 	}
-	return false, nil
+	return managed, nil
 }
 
 // OIDCManagesGroups reports whether OIDC sign-ins set the permission groups
@@ -150,36 +157,10 @@ func (s *Service) OIDCManagesGroups() bool {
 	return s.settings.OIDCUsable() && s.settings.OIDC().ManageGroups
 }
 
-// oidcManagesUserGroups reports whether the user's groups are managed by OIDC.
-func (s *Service) oidcManagesUserGroups(ctx context.Context, userID string) (bool, error) {
-	if !s.OIDCManagesGroups() {
-		return false, nil
-	}
-	var linked bool
-	err := s.pool.QueryRow(ctx,
-		`select exists (select 1 from auth_account where user_id = $1 and provider_id = $2)`,
-		userID, oidcProviderID,
-	).Scan(&linked)
-	return linked, err
-}
-
 // OIDCManagesQuotas reports whether OIDC sign-ins sync linked users' per-user
 // storage quota override from the quota claim.
 func (s *Service) OIDCManagesQuotas() bool {
 	return s.settings.OIDCUsable() && s.settings.OIDC().ManageQuotas
-}
-
-// oidcManagesUserQuota reports whether the user's quota override is managed by OIDC.
-func (s *Service) oidcManagesUserQuota(ctx context.Context, userID string) (bool, error) {
-	if !s.OIDCManagesQuotas() {
-		return false, nil
-	}
-	var linked bool
-	err := s.pool.QueryRow(ctx,
-		`select exists (select 1 from auth_account where user_id = $1 and provider_id = $2)`,
-		userID, oidcProviderID,
-	).Scan(&linked)
-	return linked, err
 }
 
 // createOAuthUser creates the user, assigns its initial groups, and links its
@@ -260,13 +241,21 @@ func (s *Service) CreateFirstAdminForOAuth(ctx context.Context, profile OAuthPro
 // LinkOAuthAccount links an OIDC identity to the signed-in user (the link
 // mode of the callback, and linkPendingOAuth), syncing role, managed
 // username and missing avatar as a sign-in would. 400 when the identity is
-// linked to another user. The caller checked that the provider is usable
-// and the session is the one that started the link.
-func (s *Service) LinkOAuthAccount(ctx context.Context, userID string, profile OAuthProfile) error {
+// linked to another user, 401 when the browser session sessionID has ended.
+// The caller checked that the provider is usable and the session is the one
+// that started the link.
+func (s *Service) LinkOAuthAccount(ctx context.Context, userID, sessionID string, profile OAuthProfile) error {
 	if err := validateProfile(profile); err != nil {
 		return err
 	}
-	existing, err := findLinkedAccount(ctx, s.pool, profile.ProviderAccountID)
+	var existing *linkedAccountRow
+	err := s.credentialTx(ctx, userID, sessionID, func(tx pgx.Tx) (err error) {
+		existing, err = findLinkedAccount(ctx, tx, profile)
+		if err != nil || existing != nil {
+			return err
+		}
+		return insertLinkedAccount(ctx, tx, userID, profile)
+	})
 	if err != nil {
 		return err
 	}
@@ -278,9 +267,6 @@ func (s *Service) LinkOAuthAccount(ctx context.Context, userID string, profile O
 			return err
 		}
 	} else {
-		if err := insertLinkedAccount(ctx, s.pool, userID, profile); err != nil {
-			return err
-		}
 		if err := s.syncOAuthUserGroups(ctx, userID, profile); err != nil {
 			return err
 		}
@@ -319,7 +305,7 @@ func (s *Service) resolveSignInUser(ctx context.Context, profile OAuthProfile) (
 		id, err := s.CreateFirstAdminForOAuth(ctx, profile)
 		return OAuthFirstAdmin, id, err
 	}
-	existing, err := findLinkedAccount(ctx, s.pool, profile.ProviderAccountID)
+	existing, err := findLinkedAccount(ctx, s.pool, profile)
 	if err != nil {
 		return "", "", err
 	}
@@ -409,7 +395,7 @@ func (s *Service) OAuthSignIn(ctx context.Context, r *http.Request, callbackURL 
 // link: the username while the provider manages usernames, and the avatar
 // for a user who has none yet. Failures are logged, never returned.
 func (s *Service) syncOAuthProfile(ctx context.Context, userID string, profile OAuthProfile) {
-	if s.oidcManagesUsernames() {
+	if s.settings.OIDCUsable() && s.settings.OIDC().ManageUsernames {
 		s.syncOAuthUsername(ctx, userID, profile)
 	}
 	s.syncOAuthAvatar(ctx, userID, profile)
@@ -563,7 +549,10 @@ func (s *Service) syncOAuthUserQuota(ctx context.Context, userID string, profile
 }
 
 func validateProfile(profile OAuthProfile) error {
-	if profile.ProviderAccountID == "" {
+	if profile.Issuer == "" {
+		return httpx.BadRequest("OAuth profile is missing an issuer.")
+	}
+	if profile.UIDClaim == "" || profile.ProviderAccountID == "" {
 		return httpx.BadRequest("OAuth profile is missing a subject.")
 	}
 	return nil
@@ -583,11 +572,10 @@ func pendingLinkFromPayload(raw json.RawMessage) (callbackURL string, profile *O
 	if json.Unmarshal(raw, &payload) != nil || payload.CallbackURL == "" || payload.Profile == nil {
 		return "", nil
 	}
-	p := payload.Profile
-	if p.ProviderAccountID == "" {
+	if validateProfile(*payload.Profile) != nil {
 		return "", nil
 	}
-	return payload.CallbackURL, p
+	return payload.CallbackURL, payload.Profile
 }
 
 // SavePendingOAuthLink keeps a verified sign-in identity whose username claim
@@ -651,7 +639,7 @@ func (s *Service) consumePendingOAuthLink(ctx context.Context, token string) (st
 // LinkPendingOAuth uses up the pending link and links its identity to the
 // signed-in user (linkPendingOAuth), returning the callback URL the sign-in
 // started from. The handler clears the cookie before calling.
-func (s *Service) LinkPendingOAuth(ctx context.Context, token, userID string) (string, error) {
+func (s *Service) LinkPendingOAuth(ctx context.Context, token, userID, sessionID string) (string, error) {
 	callbackURL, profile, err := s.consumePendingOAuthLink(ctx, token)
 	if err != nil {
 		return "", s.oauthFailure("link", err)
@@ -660,7 +648,7 @@ func (s *Service) LinkPendingOAuth(ctx context.Context, token, userID string) (s
 	if !s.settings.OIDCUsable() {
 		return "", OAuthDisabled()
 	}
-	if err := s.LinkOAuthAccount(ctx, userID, *profile); err != nil {
+	if err := s.LinkOAuthAccount(ctx, userID, sessionID, *profile); err != nil {
 		return "", s.oauthFailure("link", err)
 	}
 	s.log.Info("linked pending OIDC account", "user", userID)

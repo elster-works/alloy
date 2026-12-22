@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import fcntl
 import hashlib
+import json
 import logging
 import os
 import shutil
@@ -35,6 +36,9 @@ logger = logging.getLogger("funkbild_ml.store")
 TASK_NAME = "game-classification"
 REQUIRED_MODEL_FILES = ("model.onnx", "model_config.json", "labels.json")
 OPTIONAL_MODEL_FILES = ("model.onnx.data",)
+
+# Written next to the files of a downloaded bundle: where they came from.
+DOWNLOAD_RECORD = "download.json"
 
 # How long a failed download keeps the next one from starting.
 RETRY_HOLD_S = 60.0
@@ -179,12 +183,13 @@ class ModelStore:
                 tempfile.mkdtemp(prefix=f"{STAGING_PREFIX}{key}-", dir=staging_parent)
             )
 
-            bundle = await _fetch_in_thread(ref, staging, cancelled)
+            bundle, commit = await _fetch_in_thread(ref, staging, cancelled)
             _move_into_place(bundle, target, staging)
             self._failures.pop(ref.name, None)
             logger.info(
-                "Downloaded model '%s' in %.1f s",
+                "Downloaded model '%s' at commit %s in %.1f s",
                 ref.name,
+                commit,
                 time.monotonic() - started,
             )
         except asyncio.CancelledError:
@@ -230,6 +235,28 @@ def _is_complete(model_dir: Path) -> bool:
     return all((model_dir / filename).is_file() for filename in REQUIRED_MODEL_FILES)
 
 
+# Identifies the files of a bundle without reading them.
+BundleFingerprint = tuple[tuple[str, int, int, int, int], ...]
+
+
+def bundle_fingerprint(model_dir: Path) -> BundleFingerprint:
+    """Return a value that changes when a file of the bundle is replaced or edited.
+
+    The change time is part of it, so making an unreadable file readable
+    counts as a change too.
+    """
+    fingerprint = []
+    for filename in REQUIRED_MODEL_FILES + OPTIONAL_MODEL_FILES:
+        try:
+            stat = (model_dir / filename).stat()
+        except OSError:
+            continue
+        fingerprint.append(
+            (filename, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+        )
+    return tuple(fingerprint)
+
+
 def _move_into_place(bundle: Path, target: Path, staging: Path) -> None:
     """Rename a finished bundle to its model directory."""
     if _is_complete(target):
@@ -245,9 +272,9 @@ def _move_into_place(bundle: Path, target: Path, staging: Path) -> None:
 
 async def _fetch_in_thread(
     ref: ModelRef, staging: Path, cancelled: threading.Event
-) -> Path:
+) -> tuple[Path, str]:
     loop = asyncio.get_running_loop()
-    fetched: Future[Path] = Future()
+    fetched: Future[tuple[Path, str]] = Future()
 
     def run() -> None:
         if not fetched.set_running_or_notify_cancel():
@@ -266,26 +293,31 @@ async def _fetch_in_thread(
     return await asyncio.wrap_future(fetched)
 
 
-def _fetch_bundle(ref: ModelRef, staging: Path, cancelled: threading.Event) -> Path:
-    """Download one repository's bundle into `staging` and return its directory."""
+def _fetch_bundle(
+    ref: ModelRef, staging: Path, cancelled: threading.Event
+) -> tuple[Path, str]:
+    """Download one repository's bundle into `staging`.
+
+    Returns the bundle's directory and the commit every file in it is from.
+    """
     repo_id = ref.repo_id
     assert repo_id is not None
     repository = f"Hugging Face repository '{repo_id}'"
-    # huggingface-hub writes each file to `local_dir/<filename>` and keeps its
-    # own bookkeeping in `local_dir/.cache`, which is why the bundle is put
-    # together in a second directory.
-    download_dir = staging / "download"
-    fetched: list[str] = []
 
-    def fetch(filename: str, *, required: bool = True) -> None:
+    def fetch(filename: str, revision: str | None, cache_dir: Path) -> Path | None:
+        """Download one file to `<repository>/snapshots/<commit>/<filename>`, the
+        layout of huggingface-hub's cache. Returns None for a missing optional file.
+        """
         if cancelled.is_set():
             raise _DownloadCancelled
         try:
-            huggingface_hub.hf_hub_download(
-                repo_id=repo_id,
-                filename=filename,
-                revision=ref.revision,
-                local_dir=download_dir,
+            return Path(
+                huggingface_hub.hf_hub_download(
+                    repo_id=repo_id,
+                    filename=filename,
+                    revision=revision,
+                    cache_dir=cache_dir,
+                )
             )
         except (hf_errors.RepositoryNotFoundError, hf_errors.HFValidationError) as exc:
             raise ModelNotFoundError(
@@ -294,7 +326,7 @@ def _fetch_bundle(ref: ModelRef, staging: Path, cancelled: threading.Event) -> P
             ) from exc
         except hf_errors.RevisionNotFoundError as exc:
             raise ModelNotFoundError(
-                f"{repository} has no revision '{ref.revision or 'main'}'."
+                f"{repository} has no revision '{revision or 'main'}'."
             ) from exc
         except hf_errors.LocalEntryNotFoundError as exc:
             # huggingface-hub's name for "the Hub did not answer".
@@ -302,8 +334,8 @@ def _fetch_bundle(ref: ModelRef, staging: Path, cancelled: threading.Event) -> P
                 f"{repository} could not be reached: {summarize(exc.__cause__ or exc)}."
             ) from exc
         except hf_errors.EntryNotFoundError as exc:
-            if not required:
-                return
+            if filename in OPTIONAL_MODEL_FILES:
+                return None
             raise ModelNotFoundError(
                 f"{repository} has no file '{filename}' at its root."
             ) from exc
@@ -311,31 +343,57 @@ def _fetch_bundle(ref: ModelRef, staging: Path, cancelled: threading.Event) -> P
             raise ModelUnavailableError(
                 f"The download of '{filename}' from {repository} failed: {summarize(exc)}."
             ) from exc
-        fetched.append(filename)
+
+    # A branch or tag can move between two requests, and labels in another
+    # order still pass every check. So the revision is looked up once, through
+    # the smallest file, and every file of the bundle is fetched at its commit.
+    described = fetch("model_config.json", ref.revision, staging / "revision")
+    assert described is not None
+    commit = described.parent.name
+
+    fetched: dict[str, Path] = {}
+
+    def fetch_at_commit(filename: str) -> None:
+        path = fetch(filename, commit, staging / "download")
+        if path is None:
+            return
+        if path.parent.name != commit:
+            raise ModelUnavailableError(
+                f"{repository} answered with '{filename}' of commit "
+                f"{path.parent.name} instead of {commit}."
+            )
+        fetched[filename] = path
 
     # The small files first: a repository that holds no usable bundle fails
     # before the model itself is fetched.
-    fetch("model_config.json")
-    fetch("labels.json")
+    fetch_at_commit("model_config.json")
+    fetch_at_commit("labels.json")
     try:
-        read_bundle_metadata(download_dir)
+        read_bundle_metadata(fetched["model_config.json"].parent)
     except InvalidBundleError as exc:
         raise ModelUnavailableError(
             f"{repository} holds a bundle that cannot be used: {exc.reason}"
         ) from exc
-    fetch("model.onnx")
+    fetch_at_commit("model.onnx")
     for filename in OPTIONAL_MODEL_FILES:
-        fetch(filename, required=False)
+        fetch_at_commit(filename)
 
     if cancelled.is_set():
         raise _DownloadCancelled
     bundle = staging / "bundle"
     bundle.mkdir()
-    for filename in fetched:
-        os.replace(download_dir / filename, bundle / filename)
+    for filename, path in fetched.items():
+        # A snapshot holds links into huggingface-hub's blob store. Move the
+        # file itself.
+        os.replace(path.resolve(), bundle / filename)
         _sync(bundle / filename)
+    record = {"repository": repo_id, "revision": ref.revision, "commit": commit}
+    (bundle / DOWNLOAD_RECORD).write_text(
+        json.dumps(record, indent=2) + "\n", encoding="utf-8"
+    )
+    _sync(bundle / DOWNLOAD_RECORD)
     _sync(bundle)
-    return bundle
+    return bundle, commit
 
 
 def _sync(path: Path) -> None:

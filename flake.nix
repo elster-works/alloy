@@ -32,6 +32,11 @@
       # The game classifier service (machine-learning) the server
       # calls once it has a classifier URL (FUNKBILD_ML_URL or the admin setting).
       funkbild-ml = pkgs.callPackage ./nix/ml-package.nix { };
+      # The commit an image is built from; a tree with uncommitted changes has
+      # none. The publish workflow checks it before it reuses a pushed image.
+      revisionLabel = pkgs.lib.optionalAttrs (self ? rev) {
+        "org.opencontainers.image.revision" = self.rev;
+      };
       dockerImage = pkgs.dockerTools.buildLayeredImage {
         name = "funkbild";
         tag = funkbild-server.version;
@@ -54,6 +59,7 @@
             "FUNKBILD_STORAGE_FS_ASSETS_PATH=/data/assets"
           ];
           Volumes."/data" = { };
+          Labels = revisionLabel;
         };
       };
       mlDockerImage = pkgs.dockerTools.buildLayeredImage {
@@ -98,7 +104,8 @@
           Labels = {
             "org.opencontainers.image.source" = "https://github.com/elster-works/funkbild";
             "org.opencontainers.image.licenses" = "MIT";
-          };
+          }
+          // revisionLabel;
           Healthcheck = {
             Test = [
               "CMD"

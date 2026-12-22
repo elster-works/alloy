@@ -115,17 +115,36 @@ class GameClassifier:
         except Exception as exc:
             raise InvalidBundleError(model_dir, summarize(exc)) from exc
 
-        input_names = {item.name for item in self._session.get_inputs()}
-        output_names = {item.name for item in self._session.get_outputs()}
-        if "pixel_values" not in input_names:
+        inputs = {item.name: item.shape for item in self._session.get_inputs()}
+        outputs = {item.name: item.shape for item in self._session.get_outputs()}
+        if "pixel_values" not in inputs:
             raise InvalidBundleError(
                 model_dir,
-                f"ONNX model is missing expected input 'pixel_values'; found {sorted(input_names)}",
+                f"ONNX model is missing expected input 'pixel_values'; found {sorted(inputs)}",
             )
-        if "logits" not in output_names:
+        # Either side may be open in the export, which then takes any size.
+        size = inputs["pixel_values"][-2:]
+        if any(
+            isinstance(side, int) and side != configured
+            for side, configured in zip(size, self.config.input_size)
+        ):
             raise InvalidBundleError(
                 model_dir,
-                f"ONNX model is missing expected output 'logits'; found {sorted(output_names)}",
+                f"ONNX model takes images of {size}, but input_size is "
+                f"{list(self.config.input_size)}",
+            )
+        if "logits" not in outputs:
+            raise InvalidBundleError(
+                model_dir,
+                f"ONNX model is missing expected output 'logits'; found {sorted(outputs)}",
+            )
+        # The export may leave the size open, in which case predict() checks it.
+        classes = outputs["logits"][-1] if outputs["logits"] else None
+        if isinstance(classes, int) and classes != self.config.num_classes:
+            raise InvalidBundleError(
+                model_dir,
+                f"ONNX model tells {classes} classes apart, but num_classes is "
+                f"{self.config.num_classes}",
             )
 
     def close(self) -> None:

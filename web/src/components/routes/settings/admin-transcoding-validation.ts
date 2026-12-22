@@ -57,11 +57,11 @@ export const TIER_FIELDS = [
   },
   {
     key: "maxrateKbps",
-    label: message("Max bitrate"),
+    label: message("Bitrate"),
     unit: message("kbps"),
     min: 100,
     max: 100000,
-    error: message("Max bitrate must be from 100 to 100000 kbps."),
+    error: message("Bitrate must be from 100 to 100000 kbps."),
   },
 ] as const
 
@@ -163,7 +163,6 @@ export function formsEqual(
   if (form.videoCodec !== saved.videoCodec) return false
   if (form.hardwareAcceleration !== saved.hardwareAcceleration) return false
   if (form.vaapiDevice !== saved.vaapiDevice) return false
-  if (form.quality !== saved.quality) return false
   if (form.audioBitrateKbps !== saved.audioBitrateKbps) return false
   if (form.tiers.length !== saved.tiers.length) return false
   // The form lists tiers sorted (see formFromConfig); the saved list, such

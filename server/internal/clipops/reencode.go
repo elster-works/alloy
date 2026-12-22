@@ -23,6 +23,11 @@ func retryFailed(ctx context.Context, tx pgx.Tx, clipID string) error {
 		update clip c set status = 'processing'
 		where c.id = $1 and c.status = 'failed' and c.encode_run_id is null
 			and (c.source_key is not null or `+clipOwnsUpload+`)`, clipID)
+	// A failed clip gives up its dedup key, and an upload of the same
+	// recording may have claimed it since. The newer clip keeps it.
+	if db.IsUniqueViolation(err, "clip_author_upload_dedup_idx") {
+		return httpx.Conflict("A newer upload replaced this clip; delete the failed one").WithCode("clip_superseded")
+	}
 	if err != nil {
 		return fmt.Errorf("reset failed clip: %w", err)
 	}

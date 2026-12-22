@@ -1216,7 +1216,8 @@ func TestEndToEnd(t *testing.T) {
 		spectest.Check(t, admin.c.Do("PATCH", "/api/v1/admin/users/"+alice.id,
 			map[string]any{"storageQuotaOverride": map[string]any{"mode": "inherit"}}).Expect(t, 200), "updateAdminUser")
 
-		// The default quota applies to accounts created afterwards.
+		// The default quota applies at once to every account that inherits it,
+		// new and existing.
 		spectest.Check(t, admin.c.Do("PUT", "/api/v1/admin/config/limits",
 			spectest.Request(t, "replaceAdminLimits", map[string]any{"defaultStorageQuotaBytes": 123456})).Expect(t, 200), "replaceAdminLimits")
 		dave := x.signUp(t, "dave")
@@ -1224,6 +1225,10 @@ func TestEndToEnd(t *testing.T) {
 		spectest.Check(t, dave.c.Get("/api/v1/me/storage").Expect(t, 200), "getMyStorage").JSON(t, &usage)
 		if usage.QuotaBytes == nil || *usage.QuotaBytes != 123456 || usage.UsedBytes != 0 {
 			t.Errorf("new account storage: %+v", usage)
+		}
+		spectest.Check(t, alice.c.Get("/api/v1/me/storage").Expect(t, 200), "getMyStorage").JSON(t, &usage)
+		if usage.QuotaBytes == nil || *usage.QuotaBytes != 123456 {
+			t.Errorf("existing account storage: %+v", usage)
 		}
 		spectest.Check(t, admin.c.Do("PUT", "/api/v1/admin/config/limits", map[string]any{}).Expect(t, 200), "replaceAdminLimits")
 	})

@@ -127,7 +127,7 @@ func TestVideoInputsRefuseReferenceFormats(t *testing.T) {
 					t.Fatalf("ffprobe with the input options read the file: %s", probeOut.buf.String())
 				}
 
-				step := exactCutStep(160, 120, nil)
+				step := exactCutStep(160, 120, nil, 0)
 				settings := DefaultSettings()
 				outputs := []string{}
 				if _, err := tools.EncodeRendition(ctx, EncodeOptions{

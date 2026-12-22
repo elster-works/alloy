@@ -356,6 +356,7 @@ func (a *App) Start(ctx context.Context) error {
 		return err
 	}
 	a.started = true
+	a.Games.Start()
 	if err := a.Queue.Start(ctx); err != nil {
 		return err
 	}

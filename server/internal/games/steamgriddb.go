@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/elster-works/funkbild/server/internal/db"
 	"github.com/elster-works/funkbild/server/internal/httpx"
 )
 
@@ -33,6 +34,8 @@ const (
 	defaultRequestTimeout = 10 * time.Second
 	// Asset listings for popular games run to a few hundred KB.
 	maxResponseBytes = 4 << 20
+	// Names go into the catalogue. This only stops an absurd one.
+	nameMaxChars = 300
 	// SteamGridDB rate-limits per key. A library lookup fans out to one search
 	// per unmatched name, so the whole process shares one small window.
 	defaultMaxConcurrent = 4
@@ -262,7 +265,7 @@ func (c *Client) Search(ctx context.Context, query string) ([]SearchResult, erro
 				return nil, newUpstreamError(http.StatusOK, nil, "Unexpected SteamGridDB response data: search result without id or name")
 			}
 			results = append(results, SearchResult{
-				ID: *row.ID, Name: *row.Name, ReleaseDate: row.ReleaseDate, Types: row.Types, Verified: row.Verified,
+				ID: *row.ID, Name: db.CleanText(*row.Name, nameMaxChars), ReleaseDate: row.ReleaseDate, Types: row.Types, Verified: row.Verified,
 			})
 		}
 		return results, nil
@@ -282,7 +285,7 @@ func (c *Client) Game(ctx context.Context, id int32) (*GameDetail, error) {
 		if raw == nil || raw.ID == nil || raw.Name == nil {
 			return nil, newUpstreamError(http.StatusOK, nil, "Unexpected SteamGridDB response data: game without id or name")
 		}
-		return &GameDetail{ID: *raw.ID, Name: *raw.Name, ReleaseDate: raw.ReleaseDate}, nil
+		return &GameDetail{ID: *raw.ID, Name: db.CleanText(*raw.Name, nameMaxChars), ReleaseDate: raw.ReleaseDate}, nil
 	})
 }
 

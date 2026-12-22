@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode"
 )
 
 func TestNormalizedNameKey(t *testing.T) {
@@ -86,24 +87,37 @@ func TestSlug(t *testing.T) {
 	}
 }
 
+func TestExactNamesShareTheirNormalizedKey(t *testing.T) {
+	for r := range rune(unicode.MaxRune + 1) {
+		if unicode.ToLower(r) == r {
+			continue
+		}
+		name := "Game " + string(r) + " 2"
+		if got, want := normalizedNameKey(exactNameKey(name)), normalizedNameKey(name); got != want {
+			t.Errorf("%U: %q in lower case, %q as written", r, got, want)
+		}
+	}
+}
+
 func TestPickSlug(t *testing.T) {
-	reserved := map[string]struct{}{}
-	if got := pickSlug("hades", reserved); got != "hades" {
+	taken := map[string]bool{}
+	free := func(slug string) bool { return !taken[slug] }
+	if got := pickSlug("hades", free); got != "hades" {
 		t.Fatalf("free base: %q", got)
 	}
-	reserved["hades"] = struct{}{}
-	if got := pickSlug("hades", reserved); got != "hades-variant" {
+	taken["hades"] = true
+	if got := pickSlug("hades", free); got != "hades-variant" {
 		t.Fatalf("first collision: %q", got)
 	}
-	reserved["hades-variant"] = struct{}{}
-	reserved["hades-variant-2"] = struct{}{}
-	if got := pickSlug("hades", reserved); got != "hades-variant-3" {
+	taken["hades-variant"] = true
+	taken["hades-variant-2"] = true
+	if got := pickSlug("hades", free); got != "hades-variant-3" {
 		t.Fatalf("third collision: %q", got)
 	}
 	for i := 3; i < 10_000; i++ {
-		reserved["hades-variant-"+strconv.Itoa(i)] = struct{}{}
+		taken["hades-variant-"+strconv.Itoa(i)] = true
 	}
-	got := pickSlug("hades", reserved)
+	got := pickSlug("hades", free)
 	if !strings.HasPrefix(got, "hades-") || len(got) != len("hades-")+8 || strings.Contains(got, "variant") {
 		t.Fatalf("exhausted variants: %q", got)
 	}

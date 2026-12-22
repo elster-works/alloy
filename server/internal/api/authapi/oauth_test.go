@@ -157,10 +157,39 @@ func TestOAuthCallbackFailures(t *testing.T) {
 	f.Client.Get("/api/v1/auth/oauth/callback/github").Expect(t, http.StatusNotFound)
 }
 
+// Providers hand out subjects like "1000" independently of each other.
+func TestOAuthSubjectOfAnotherIssuer(t *testing.T) {
+	f, first := oidcFixture(t)
+	claims := map[string]any{"sub": "1000", "preferred_username": "first"}
+	browser := f.NewBrowser()
+	f.oidcSignIn(first, browser, claims, nil)
+	owner := identitytest.CurrentSession(t, browser)
+	if owner == nil {
+		t.Fatal("first sign-in failed")
+	}
+
+	second := newIdP(t)
+	f.enableOIDC(second)
+	browser = f.NewBrowser()
+	f.oidcSignIn(second, browser, map[string]any{"sub": "1000", "preferred_username": "second"}, nil)
+	stranger := identitytest.CurrentSession(t, browser)
+	if stranger == nil || stranger.User.ID == owner.User.ID {
+		t.Fatalf("the same subject of another provider signed in as %+v", stranger)
+	}
+
+	// The link works again once its issuer does.
+	f.enableOIDC(first)
+	browser = f.NewBrowser()
+	f.oidcSignIn(first, browser, claims, nil)
+	if again := identitytest.CurrentSession(t, browser); again == nil || again.User.ID != owner.User.ID {
+		t.Fatalf("back at the first provider: %+v", again)
+	}
+}
+
 func TestOAuthAccountStates(t *testing.T) {
 	f, idp := oidcFixture(t)
 	banned := f.user(testutil.UserOptions{Username: "banned"})
-	f.Exec(`insert into auth_account (user_id, provider_id, provider_account_id) values ($1, 'oidc', 'sub-banned')`, banned.ID)
+	identitytest.LinkFrom(t, f.Pool, banned.ID, idp.srv.URL, "sub-banned")
 	f.suspend(banned.ID)
 	res, loc := f.oidcSignIn(idp, f.NewBrowser(), map[string]any{"sub": "sub-banned"}, map[string]any{"callbackURL": "/x"})
 	expectRedirect(t, loc, "/login", map[string]string{"oauth_error": "This account has been banned by an administrator."})
@@ -169,7 +198,7 @@ func TestOAuthAccountStates(t *testing.T) {
 	}
 
 	resting := f.user(testutil.UserOptions{Username: "resting"})
-	f.Exec(`insert into auth_account (user_id, provider_id, provider_account_id) values ($1, 'oidc', 'sub-resting')`, resting.ID)
+	identitytest.LinkFrom(t, f.Pool, resting.ID, idp.srv.URL, "sub-resting")
 	f.selfDisable(resting.ID)
 	browser := f.NewBrowser()
 	res, loc = f.oidcSignIn(idp, browser, map[string]any{"sub": "sub-resting"}, map[string]any{"callbackURL": "/x?y=1"})
@@ -184,7 +213,7 @@ func TestOAuthSignInEmptyGroups(t *testing.T) {
 	// Another admin can still sign in after Alice loses the admin group.
 	for _, name := range []string{"alice", "bob"} {
 		user := f.user(testutil.UserOptions{Username: name, Groups: []string{"admin"}})
-		identitytest.Link(t, f.Pool, user.ID, "sub-"+name)
+		identitytest.LinkFrom(t, f.Pool, user.ID, idp.srv.URL, "sub-"+name)
 	}
 
 	claims := map[string]any{"sub": "sub-alice"}
@@ -245,7 +274,7 @@ func TestOAuthPendingLink(t *testing.T) {
 	if to.URL != publicURL+"/settings?a=1" {
 		t.Fatalf("link redirect %q", to.URL)
 	}
-	if n := f.Count(`select count(*) from auth_account where user_id = $1 and provider_account_id = 'sub-alice'`, alice.ID); n != 1 {
+	if n := f.Count(`select count(*) from auth_account where user_id = $1 and issuer = $2 and provider_account_id = 'sub-alice'`, alice.ID, idp.srv.URL); n != 1 {
 		t.Fatal("pending identity not linked")
 	}
 	// The empty claim must survive storage and apply before the next sign-in.
@@ -334,7 +363,7 @@ func TestOAuthLinkMode(t *testing.T) {
 	idp.as(map[string]any{"sub": "sub-link", "preferred_username": "someone-else"})
 	_, loc := callback(t, browser, codeQuery(state))
 	expectRedirect(t, loc, "/settings/accounts", nil)
-	if n := f.Count(`select count(*) from auth_account where user_id = $1 and provider_account_id = 'sub-link'`, user.ID); n != 1 {
+	if n := f.Count(`select count(*) from auth_account where user_id = $1 and issuer = $2 and provider_account_id = 'sub-link'`, user.ID, idp.srv.URL); n != 1 {
 		t.Fatal("identity not linked")
 	}
 

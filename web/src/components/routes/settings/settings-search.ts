@@ -198,6 +198,7 @@ const CATEGORIES = [
     ),
     keywords: [
       message("Quality"),
+      message("Bitrate"),
       message("Audio"),
       message("Audio bitrate"),
       message("Video codec"),

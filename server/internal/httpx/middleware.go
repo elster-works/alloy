@@ -31,6 +31,8 @@ type request struct {
 	idHeader [1]string
 	log      *slog.Logger
 	session  any
+	// access is the rule of the matched operation, set by the router.
+	access *Access
 	// conn moves the connection's deadlines; nil when the writer cannot
 	// (an httptest.ResponseRecorder).
 	conn     connDeadlines
@@ -198,7 +200,7 @@ func ObserveWithTimeouts(log *slog.Logger, timeouts Timeouts, next http.Handler)
 
 		sw := &req.status
 		sw.ResponseWriter = w
-		sw.acceptsGzip = r.Method != http.MethodHead && AcceptsGzip(r.Header.Get("Accept-Encoding"))
+		sw.acceptsGzip = requestAcceptsGzip(r)
 		defer func() {
 			if recovered := recover(); recovered != nil {
 				// http.ErrAbortHandler is how a handler deliberately drops
@@ -244,6 +246,9 @@ func ObserveWithTimeouts(log *slog.Logger, timeouts Timeouts, next http.Handler)
 // the request: public media is cacheable, and a shared cache must not hand
 // a response stored for a request without Origin (so without
 // Access-Control-Allow-Origin) to a trusted site's cross-origin request.
+//
+// A preflight for a write that CSRF would refuse is refused here, so the
+// browser reports it before sending the write.
 func CORS(trustedOrigins []string, next http.Handler) http.Handler {
 	trusted := make(map[string]bool, len(trustedOrigins))
 	for _, origin := range trustedOrigins {
@@ -265,9 +270,18 @@ func CORS(trustedOrigins []string, next http.Handler) http.Handler {
 			header["Access-Control-Allow-Origin"] = []string{origin}
 			header["Access-Control-Allow-Credentials"] = allowCredentials
 		}
-		if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {
+		if requestedMethod := r.Header.Get("Access-Control-Request-Method"); r.Method == http.MethodOptions && requestedMethod != "" {
+			crossSite := r.Header.Get("Sec-Fetch-Site") == "cross-site"
+			if trusted[origin] && crossSite && isWrite(requestedMethod) {
+				WriteError(w, r, crossSiteWrite())
+				return
+			}
 			if trusted[origin] {
-				header.Set("Access-Control-Allow-Methods", "GET,HEAD,PUT,POST,DELETE,PATCH")
+				methods := "GET,HEAD,PUT,POST,DELETE,PATCH"
+				if crossSite {
+					methods = "GET,HEAD"
+				}
+				header.Set("Access-Control-Allow-Methods", methods)
 				if requested := r.Header.Get("Access-Control-Request-Headers"); requested != "" {
 					header.Set("Access-Control-Allow-Headers", requested)
 					header.Add("Vary", "Access-Control-Request-Headers")
@@ -334,8 +348,26 @@ var secureHeaders = [...]struct {
 // map only under its canonical key, and never write through it.
 func headerValue(v string) []string { return []string{v}[:1:1] }
 
+func isWrite(method string) bool {
+	switch method {
+	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+		return true
+	}
+	return false
+}
+
+// crossSiteWrite explains the refusal that trusting the origin cannot lift.
+// Requests from another site would not carry the SameSite=Lax session cookie
+// anyway.
+func crossSiteWrite() *Error {
+	return NewError(http.StatusForbidden, "forbidden",
+		"A browser may change data only from a page on the same site as this server, "+
+			"even from an origin in TRUSTED_ORIGINS.")
+}
+
 // CSRF rejects state-changing requests that do not come from our own pages
-// or a trusted origin. There is no token: the browser attests the source.
+// or a trusted origin on the same site. There is no token: the browser attests
+// the source.
 //
 // Sec-Fetch-Site is a forbidden header name (page script can never set it),
 // so "same-origin" is proof the request came from our pages. It is checked
@@ -347,9 +379,7 @@ func CSRF(trustedOrigins []string, next http.Handler) http.Handler {
 		trusted[origin] = true
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.Method {
-		case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
-		default:
+		if !isWrite(r.Method) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -357,12 +387,16 @@ func CSRF(trustedOrigins []string, next http.Handler) http.Handler {
 		case "same-origin":
 			next.ServeHTTP(w, r)
 			return
-		case "cross-site", "none":
+		case "cross-site":
+			WriteError(w, r, crossSiteWrite())
+			return
+		case "none":
 			WriteError(w, r, Forbidden())
 			return
 		}
 		if origin := r.Header.Get("Origin"); origin != "" && !trusted[origin] {
-			WriteError(w, r, Forbidden())
+			WriteError(w, r, NewError(http.StatusForbidden, "forbidden",
+				"This origin may not change data. Add it to TRUSTED_ORIGINS if it is on the same site as this server."))
 			return
 		}
 		next.ServeHTTP(w, r)

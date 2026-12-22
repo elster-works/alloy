@@ -63,16 +63,16 @@ func (f *fixture) user(opts testutil.UserOptions) auth.User {
 
 func (f *fixture) passkey(userID string) Passkey {
 	f.t.Helper()
-	p, err := f.svc.AddPasskey(f.ctx, userID, identitytest.Credential(f.t), nil)
+	p, err := f.svc.AddPasskey(f.ctx, userID, testutil.WebSession(f.t, f.pool, userID), identitytest.Credential(f.t), nil)
 	if err != nil {
 		f.t.Fatalf("add passkey: %v", err)
 	}
 	return p
 }
 
-func (f *fixture) link(userID, providerAccountID string) {
+func (f *fixture) link(userID, providerAccountID string) string {
 	f.t.Helper()
-	identitytest.Link(f.t, f.pool, userID, providerAccountID)
+	return identitytest.Link(f.t, f.pool, userID, providerAccountID)
 }
 
 func request() *http.Request {

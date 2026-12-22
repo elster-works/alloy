@@ -9,6 +9,7 @@ import (
 	"github.com/elster-works/funkbild/server/internal/auth"
 	"github.com/elster-works/funkbild/server/internal/clips"
 	"github.com/elster-works/funkbild/server/internal/db"
+	"github.com/elster-works/funkbild/server/internal/games"
 	"github.com/elster-works/funkbild/server/internal/httpx"
 )
 
@@ -40,11 +41,12 @@ func (s *Service) Update(ctx context.Context, viewer *auth.User, clipID string, 
 				description = case when $3 then $4 else description end,
 				game_id = case when $5 then $6 else game_id end,
 				game = case when $5 then $7 else game end,
+				game_key = case when $5 then $9 else game_key end,
 				privacy = coalesce($8, privacy),
 				published_at = case when $8 = 'public' and status = 'ready'
 					then coalesce(published_at, now()) else published_at end
 			where id = $1`,
-			clipID, u.Title, req.Description.Set, u.Description, req.GameID.Set, u.GameID, gameName, u.Privacy)
+			clipID, u.Title, req.Description.Set, u.Description, req.GameID.Set, u.GameID, gameName, u.Privacy, games.NameKey(gameName))
 		if err != nil {
 			return 0, fmt.Errorf("update clip: %w", err)
 		}

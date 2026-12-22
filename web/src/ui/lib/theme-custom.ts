@@ -18,6 +18,7 @@ import {
   type ContractJsonValue,
 } from "@/lib/contracts"
 import { fieldValues } from "@/lib/field-values"
+import { codePointLength, truncateCodePoints } from "@/lib/text-length"
 import { createLocalStorageDriver } from "@/ui/lib/local-storage"
 import {
   canonicalThemeColors,
@@ -199,7 +200,7 @@ export function uniqueThemeName(
   if (!names.has(name.toLowerCase())) return name
   for (let index = 2; ; index += 1) {
     const suffix = ` ${index}`
-    const candidate = `${name.slice(0, THEME_NAME_MAX_LENGTH - suffix.length)}${suffix}`
+    const candidate = `${truncateCodePoints(name, THEME_NAME_MAX_LENGTH - suffix.length)}${suffix}`
     if (!names.has(candidate.toLowerCase())) return candidate
   }
 }
@@ -221,7 +222,7 @@ function parseThemeSource(text: string): ThemeDraft | string {
     return t("Unsupported theme file version.")
   }
   const name = isStringValue(json.name) ? json.name.trim() : ""
-  if (!name || name.length > THEME_NAME_MAX_LENGTH) {
+  if (!name || codePointLength(name) > THEME_NAME_MAX_LENGTH) {
     return t("A theme needs a name of 1 to {max} characters.", {
       max: THEME_NAME_MAX_LENGTH,
     })
@@ -265,7 +266,10 @@ function parseThemeVariants(
 /** A trimmed name that fits, or null for one that's missing or blank. */
 export function normalizeVariantName(value: ContractJsonValue): string | null {
   if (!isStringValue(value)) return null
-  return value.trim().slice(0, THEME_VARIANT_NAME_MAX_LENGTH).trim() || null
+  return (
+    truncateCodePoints(value.trim(), THEME_VARIANT_NAME_MAX_LENGTH).trim() ||
+    null
+  )
 }
 
 function parseThemeColors(
@@ -322,7 +326,7 @@ function normalizeCustomTheme(value: unknown): CustomTheme | null {
   if (variants.length === 0) return null
   return {
     id,
-    name: name.trim().slice(0, THEME_NAME_MAX_LENGTH),
+    name: truncateCodePoints(name.trim(), THEME_NAME_MAX_LENGTH),
     variants,
     guided: value.guided === true,
   }

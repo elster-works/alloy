@@ -4,6 +4,7 @@ import type { Accessor } from "solid-js"
 
 import { t } from "@/i18n"
 import { flushPlayerVolume, usePlayerVolume } from "@/lib/player-volume"
+import { handleSliderKey } from "@/lib/slider-keyboard"
 import { Button } from "@/ui/components/button"
 import { Volume1Icon, Volume2Icon, VolumeXIcon } from "@/ui/icons"
 import { cn } from "@/ui/lib/utils"
@@ -11,6 +12,9 @@ import { cn } from "@/ui/lib/utils"
 import type { VideoPlayerHandle } from "./video-player-types"
 
 type RailHandler<E extends Event> = JSX.EventHandler<HTMLDivElement, E>
+
+const VOLUME_STEP = 0.1
+const VOLUME_PAGE_STEP = 0.2
 
 /** Volume controls for a player whose chrome lives outside it. */
 export function useExternalVideoVolume(
@@ -93,18 +97,21 @@ export function VolumeControl(props: {
   }
 
   const onKeyDown: RailHandler<KeyboardEvent> = (e) => {
-    if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
-      e.preventDefault()
-      props.onVolumeChange(Math.max(0, effective() - 0.1))
-    } else if (e.key === "ArrowRight" || e.key === "ArrowUp") {
-      e.preventDefault()
-      props.onVolumeChange(Math.min(1, effective() + 0.1))
-    }
+    handleSliderKey(
+      e,
+      {
+        value: effective(),
+        min: 0,
+        max: 1,
+        step: VOLUME_STEP,
+        pageStep: VOLUME_PAGE_STEP,
+      },
+      (next) => props.onVolumeChange(next),
+    )
   }
 
   return (
     <div
-      data-video-player-control
       class={cn(
         "group/vol relative flex items-center select-none before:absolute before:bottom-full before:left-1/2 before:h-3 before:w-8 before:-translate-x-1/2 before:content-['']",
         props.class,

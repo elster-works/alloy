@@ -24,7 +24,7 @@ import {
 } from "@/lib/storage-format"
 import { Badge } from "@/ui/components/badge"
 import { Callout } from "@/ui/components/callout"
-import { Field, FieldError, FieldLabel } from "@/ui/components/field"
+import { Field, FieldError, FieldTitle } from "@/ui/components/field"
 import {
   ResponsiveDialog,
   ResponsiveDialogBody,
@@ -33,6 +33,7 @@ import {
   ResponsiveDialogHeader,
   ResponsiveDialogTitle,
 } from "@/ui/components/responsive-dialog"
+import { useDialogSession } from "@/ui/hooks/use-dialog-session"
 import { SaveIcon } from "@/ui/icons"
 
 import { AdminDialogFooter } from "./admin-dialog-footer"
@@ -132,21 +133,30 @@ export function EditUserDialog(
     },
   )
 
+  const session = useDialogSession(
+    () => props.open,
+    () => props.onOpenChange(false),
+  )
+
   return (
     <ResponsiveDialog open={props.open} onOpenChange={props.onOpenChange}>
       <ResponsiveDialogContent variant="secondary">
         {/* Saved changes reseed the draft; closing discards it. */}
-        <Show when={stored()} keyed>
-          {(initial) => (
-            <EditUserForm
-              initial={initial}
-              user={props.user}
-              groups={props.groups}
-              self={props.self}
-              busy={props.busy}
-              onClose={() => props.onOpenChange(false)}
-              onUpdate={props.onUpdate}
-            />
+        <Show when={session()} keyed>
+          {(opening) => (
+            <Show when={stored()} keyed>
+              {(initial) => (
+                <EditUserForm
+                  initial={initial}
+                  user={props.user}
+                  groups={props.groups}
+                  self={props.self}
+                  busy={props.busy}
+                  onClose={opening.close}
+                  onUpdate={props.onUpdate}
+                />
+              )}
+            </Show>
           )}
         </Show>
       </ResponsiveDialogContent>
@@ -215,8 +225,10 @@ function EditUserForm(
         </ResponsiveDialogDescription>
       </ResponsiveDialogHeader>
       <ResponsiveDialogBody class="flex flex-col gap-4 md:my-3 md:max-h-[70vh] md:overflow-y-auto md:py-1">
-        <Field>
-          <FieldLabel>{t("Permission groups")}</FieldLabel>
+        <Field aria-labelledby={`groups-${props.user.id}-title`}>
+          <FieldTitle id={`groups-${props.user.id}-title`}>
+            {t("Permission groups")}
+          </FieldTitle>
           <div class="border-border bg-surface divide-border divide-y overflow-hidden rounded-lg border">
             <For each={props.groups}>
               {(group) => {

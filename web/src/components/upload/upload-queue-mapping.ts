@@ -1,20 +1,20 @@
 import type { QueueClip } from "@/api/schema.gen"
 import { t } from "@/i18n"
+import { clipFailureText } from "@/lib/clip-failure"
+import { PRIVACY_BY_VALUE } from "@/lib/clip-fields"
 import { clipThumbnailUrl, clipThumbnailSrcSet } from "@/lib/clip-urls"
 
 import { encodeProgress } from "./queue-progress"
-import type { ActiveUpload } from "./upload-queue-store"
+import { type ActiveUpload, uploadFailureText } from "./upload-queue-store"
 import type { QueueItem } from "./upload-queue-types"
 
-type QueueProgress = Pick<QueueItem, "status" | "progress" | "label" | "detail">
+type QueueProgress = Pick<
+  QueueItem,
+  "status" | "progress" | "label" | "detail" | "privacy"
+>
 
-function failed(reason?: string | null): QueueProgress {
-  return {
-    status: "failed",
-    label: t("Failed"),
-    detail: reason ?? t("Upload failed"),
-    progress: 0,
-  }
+function failed(detail: string): QueueProgress {
+  return { status: "failed", label: t("Failed"), detail, progress: 0 }
 }
 
 function localProgress(entry: ActiveUpload): QueueProgress {
@@ -39,7 +39,7 @@ function localProgress(entry: ActiveUpload): QueueProgress {
     case "finalizing":
       return { status: "uploading", label: t("Uploaded"), progress: null }
     case "error":
-      return failed(entry.errorMessage)
+      return failed(uploadFailureText(entry.failure))
   }
 }
 
@@ -67,8 +67,13 @@ function serverProgress(row: QueueClip): QueueProgress {
     return { status: "uploading", label, progress: progress || null }
   }
   if (row.status === "failed" || row.failureReason)
-    return failed(row.failureReason)
-  return { status: "published", label: t("Published"), progress: 100 }
+    return failed(clipFailureText(row.failureReason) ?? t("Processing failed"))
+  return {
+    status: "finished",
+    label: PRIVACY_BY_VALUE[row.privacy].label,
+    privacy: row.privacy,
+    progress: 100,
+  }
 }
 
 export function serverToQueueItem(row: QueueClip): QueueItem {

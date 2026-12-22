@@ -35,16 +35,18 @@ func legacySearchClips(ctx context.Context, s *Service, pattern string, limit in
 	return s.clips.List(ctx, &q)
 }
 
-// legacySearchLocalGames is the local game search the two-part statement
-// replaced, kept as its reference.
-func legacySearchLocalGames(ctx context.Context, s *Service, pattern string, limit int) ([]games.ListItem, error) {
+// referenceSearchLocalGames says plainly what searchLocalGames computes: every
+// visible clip of a matching game counts, whichever name it carries.
+func referenceSearchLocalGames(ctx context.Context, s *Service, pattern, media string, limit int) ([]games.ListItem, error) {
 	rows, err := s.pool.Query(ctx,
 		`select `+games.RefColumns+`, count(*)::int as clip_count
 		 from clip c
 		 join "user" u on u.id = c.author_id
 		 join game g on g.id = c.game_id
-		 where `+visibleClipsSQL(clips.MediaVideo)+`
-		   and (g.name ilike $1 or g.slug ilike $1 or c.game ilike $1)
+		 where `+visibleClipsSQL(media)+`
+		   and (g.name ilike $1 or g.slug ilike $1 or g.id in (
+			select c.game_id from clip c join "user" u on u.id = c.author_id
+			where `+visibleClipsSQL(clips.MediaAll)+` and c.game ilike $1))
 		 group by g.id
 		 order by clip_count desc, g.name, g.id
 		 limit $2`, pattern, limit)
@@ -266,10 +268,10 @@ func (f *searchFixture) queries(r *rand.Rand, n int) []string {
 	return out
 }
 
-// TestSearchMatchesLegacy compares the tiered clip search and the two-part
-// local game search with the single statements they replaced, on a few
-// hundred random queries at several page sizes.
-func TestSearchMatchesLegacy(t *testing.T) {
+// TestSearchMatchesReference compares the tiered clip search with the single
+// statement it replaced and the local game search with a plain formulation, on
+// a few hundred random queries at several page sizes.
+func TestSearchMatchesReference(t *testing.T) {
 	ctx := context.Background()
 	f := newSearchFixture(t, 7)
 	r := rand.New(rand.NewPCG(11, 3))
@@ -288,12 +290,13 @@ func TestSearchMatchesLegacy(t *testing.T) {
 				nonEmpty++
 			}
 
-			wantGames, err := legacySearchLocalGames(ctx, f.svc, pattern, limit)
+			media := []string{clips.MediaVideo, clips.MediaImage, clips.MediaAll}[r.IntN(3)]
+			wantGames, err := referenceSearchLocalGames(ctx, f.svc, pattern, media, limit)
 			testutil.NoError(t, err)
-			gotGames, err := f.svc.searchLocalGames(ctx, pattern, clips.MediaVideo, limit)
+			gotGames, err := f.svc.searchLocalGames(ctx, pattern, media, limit)
 			testutil.NoError(t, err)
 			if !reflect.DeepEqual(gotGames, wantGames) {
-				t.Errorf("searchLocalGames(%q, %d) = %v, want %v", q, limit, gotGames, wantGames)
+				t.Errorf("searchLocalGames(%q, %s, %d) = %v, want %v", q, media, limit, gotGames, wantGames)
 			}
 		}
 	}
@@ -309,4 +312,50 @@ func clipIDs(cs []clips.Clip) []string {
 		ids[i] = c.ID
 	}
 	return ids
+}
+
+// A search for a game's old name must report the count its page shows.
+func TestSearchByOldGameNameCountsEveryClip(t *testing.T) {
+	ctx := t.Context()
+	pool := testutil.DB(t)
+	gameService := games.New(games.Options{Pool: pool, SteamGridDB: games.NewClient(games.ClientOptions{}), Logger: logx.Discard()})
+	t.Cleanup(gameService.Close)
+	svc := New(pool, gameService, logx.Discard())
+	author := testutil.CreateUser(t, pool, testutil.UserOptions{})
+	disabled := testutil.CreateUser(t, pool, testutil.UserOptions{Status: "disabled"})
+	testutil.Exec(t, pool, `update "user" set disabled_at = now() where id = $1`, disabled.ID)
+	game := testutil.Value[string](t, pool, `insert into game (source, name, slug) values ('custom', 'Counter-Strike 2', 'counter-strike-2') returning id`)
+	clip := func(authorID, snapshot, kind, status, privacy string) {
+		testutil.Exec(t, pool, `insert into clip (author_id, title, game_id, game, media_kind, status, privacy, published_at)
+			values ($1, 'clip', $2, $3, $4, $5, $6, now())`, authorID, game, snapshot, kind, status, privacy)
+	}
+	clip(author.ID, "Global Offensive", "video", "ready", "public")
+	for range 3 {
+		clip(author.ID, "Counter-Strike 2", "video", "ready", "public")
+	}
+	clip(author.ID, "Global Offensive", "image", "ready", "public")
+	clip(author.ID, "Counter-Strike 2", "video", "ready", "private")
+	clip(author.ID, "Counter-Strike 2", "video", "processing", "public")
+	clip(disabled.ID, "Counter-Strike 2", "video", "ready", "public")
+	// Names nobody may see on a clip do not find the game.
+	clip(author.ID, "Codename Secret", "video", "ready", "private")
+	clip(disabled.ID, "Codename Removed", "video", "ready", "public")
+
+	for media, count := range map[string]int{clips.MediaVideo: 4, clips.MediaImage: 1, clips.MediaAll: 5} {
+		page, err := gameService.GameDetail(ctx, "counter-strike-2", media)
+		if err != nil || page.ClipCount != count {
+			t.Fatalf("game page of %s: %+v, %v", media, page, err)
+		}
+		for _, q := range []string{"global offensive", "counter-strike"} {
+			found, err := svc.Search(ctx, SearchOptions{Query: q, Media: media, Limit: 8, WantGames: true})
+			testutil.NoError(t, err)
+			if len(found.Games) != 1 || found.Games[0].ClipCount != count {
+				t.Errorf("search %q in %s = %+v, want %d clips", q, media, found.Games, count)
+			}
+		}
+		found, err := svc.Search(ctx, SearchOptions{Query: "codename", Media: media, Limit: 8, WantGames: true})
+		if err != nil || len(found.Games) != 0 {
+			t.Errorf("hidden names in %s found %+v, %v", media, found.Games, err)
+		}
+	}
 }

@@ -16,6 +16,8 @@ import (
 const (
 	deletionReconcileInterval = time.Minute
 	deletionErrorRetry        = 5 * time.Second
+	// lastErrorLimit bounds a stored failure, in characters.
+	lastErrorLimit = 500
 )
 
 type pendingDeletion struct {
@@ -174,7 +176,7 @@ func (w *DeletionWorker) recordFailure(ctx context.Context, row pendingDeletion,
 		`update storage_deletion
 		 set attempts = attempts + 1, last_error = $3, next_attempt_at = $4, updated_at = $5
 		 where id = $1 and revision = $2`,
-		row.id, row.revision, message, retryAt(row.attempts, attemptedAt), attemptedAt)
+		row.id, row.revision, db.CleanText(message, lastErrorLimit), retryAt(row.attempts, attemptedAt), attemptedAt)
 	if err != nil {
 		return false, fmt.Errorf("record storage deletion failure: %w", err)
 	}

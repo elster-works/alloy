@@ -31,7 +31,7 @@ from tests.helpers import (
     write_test_model_bundle,
 )
 
-BUNDLE_FILES = {"model.onnx", "model_config.json", "labels.json"}
+BUNDLE_FILES = {"model.onnx", "model_config.json", "labels.json", "download.json"}
 BUNDLE_CONFIG = {
     "modelName": PLAIN_MODEL,
     "numClasses": 3,
@@ -116,13 +116,22 @@ def test_prepare_downloads_a_repository_then_predict_uses_it(
 
         model_dir = repo_dir(cache_root)
         assert {path.name for path in model_dir.iterdir()} == BUNDLE_FILES
+        assert not any(path.is_symlink() for path in model_dir.iterdir())
         assert staging_dirs(cache_root) == []
+        # The branch is looked up once. The bundle's files come from its commit.
+        commit = hub.commit(REPO_MODEL)
         assert hub.calls == [
             (REPO_MODEL, "model_config.json"),
-            (REPO_MODEL, "labels.json"),
-            (REPO_MODEL, "model.onnx"),
-            (REPO_MODEL, "model.onnx.data"),
+            (f"{REPO_MODEL}@{commit}", "model_config.json"),
+            (f"{REPO_MODEL}@{commit}", "labels.json"),
+            (f"{REPO_MODEL}@{commit}", "model.onnx"),
+            (f"{REPO_MODEL}@{commit}", "model.onnx.data"),
         ]
+        assert json.loads((model_dir / "download.json").read_text()) == {
+            "repository": REPO_MODEL,
+            "revision": None,
+            "commit": commit,
+        }
 
         result = predict(client, REPO_MODEL)
         assert result.status_code == 200
@@ -134,7 +143,7 @@ def test_prepare_downloads_a_repository_then_predict_uses_it(
         assert client.get("/info").json()["loadedModels"] == [REPO_MODEL]
 
         # Nothing is fetched again once the bundle is on disk.
-        assert len(hub.calls) == 4
+        assert len(hub.calls) == 5
 
 
 def test_predict_answers_503_while_downloading_and_200_afterwards(
@@ -210,7 +219,75 @@ def test_revision_gets_its_own_directory(
 
     assert repo_dir(cache_root).is_dir()
     assert repo_dir(cache_root, pinned).is_dir()
-    assert (pinned, "model.onnx") in hub.calls
+    commit = hub.commit(pinned)
+    assert (f"{REPO_MODEL}@{commit}", "model.onnx") in hub.calls
+    record = json.loads((repo_dir(cache_root, pinned) / "download.json").read_text())
+    assert record == {"repository": REPO_MODEL, "revision": "v2", "commit": commit}
+
+
+def write_reordered_bundle(model_dir: Path) -> Path:
+    """The same classes as `write_bundle`, with the labels in another order."""
+    write_bundle(model_dir)
+    labels = json.loads((model_dir / "labels.json").read_text())
+    for entry in labels["labels"]:
+        entry["index"] = 2 - entry["index"]
+    (model_dir / "labels.json").write_text(json.dumps(labels))
+    (model_dir / "model.onnx.data").write_bytes(b"of the new commit")
+    return model_dir
+
+
+@pytest.mark.parametrize("moved_during", ["labels.json", "model.onnx"])
+def test_branch_that_moves_during_a_download_does_not_mix_commits(
+    cache_root: Path, hub: FakeHub, tmp_path: Path, moved_during: str
+) -> None:
+    first = hub.commit(REPO_MODEL)
+    original = hub.repos[REPO_MODEL]
+    hub.block_on = moved_during
+    hub.gate.clear()
+
+    with TestClient(create_app(make_settings(cache_root))) as client:
+        assert prepare(client, REPO_MODEL)["state"] == "downloading"
+        assert hub.blocked.wait(timeout=5)
+        hub.repos[REPO_MODEL] = write_reordered_bundle(tmp_path / "hub-next")
+        hub.gate.set()
+        wait_for_state(client, REPO_MODEL, "cached")
+        result = predict(client, REPO_MODEL).json()["game-classification"]
+        assert result["predictions"][0]["slug"] == "counter-strike-2"
+
+    model_dir = repo_dir(cache_root)
+    for filename in ("model.onnx", "model_config.json", "labels.json"):
+        assert (model_dir / filename).read_bytes() == (original / filename).read_bytes()
+    # The new commit's external data does not belong to this model.
+    assert not (model_dir / "model.onnx.data").exists()
+    assert json.loads((model_dir / "download.json").read_text())["commit"] == first
+
+
+def test_interrupted_download_is_not_completed_with_another_commit(
+    cache_root: Path, hub: FakeHub, tmp_path: Path
+) -> None:
+    clock = FakeClock()
+    model = hub.repos[REPO_MODEL] / "model.onnx"
+    content = model.read_bytes()
+    model.unlink()
+
+    with TestClient(create_app(make_settings(cache_root), clock=clock)) as client:
+        prepare(client, REPO_MODEL)
+        wait_for_state(client, REPO_MODEL, "failed")
+        # The config and labels of the first commit had arrived.
+        assert hub.downloads_of("labels.json") == 1
+        model.write_bytes(content)
+
+        following = write_reordered_bundle(tmp_path / "hub-next")
+        hub.repos[REPO_MODEL] = following
+        clock.now += 60.0
+        prepare(client, REPO_MODEL)
+        wait_for_state(client, REPO_MODEL, "cached")
+
+    model_dir = repo_dir(cache_root)
+    for path in following.iterdir():
+        assert (model_dir / path.name).read_bytes() == path.read_bytes()
+    record = json.loads((model_dir / "download.json").read_text())
+    assert record["commit"] == hub.commit(REPO_MODEL)
 
 
 def test_incomplete_directory_is_replaced_by_the_download(
@@ -352,7 +429,8 @@ def test_failed_download_is_held_for_60_seconds_then_retried(
         wait_for_state(client, REPO_MODEL, "cached")
         assert predict(client, REPO_MODEL).status_code == 200
 
-    assert hub.downloads_of("model_config.json") == 2
+    # The failed lookup, then a lookup and the file itself.
+    assert hub.downloads_of("model_config.json") == 3
     assert hub.downloads_of("model.onnx") == 1
 
 
@@ -404,7 +482,7 @@ def test_concurrent_requests_share_one_download(cache_root: Path, hub: FakeHub) 
             await cache.stop()
 
     asyncio.run(asyncio.wait_for(scenario(), timeout=20))
-    assert hub.downloads_of("model_config.json") == 1
+    assert hub.downloads_of("labels.json") == 1
     assert hub.downloads_of("model.onnx") == 1
 
 

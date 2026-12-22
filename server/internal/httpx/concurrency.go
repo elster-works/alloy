@@ -48,12 +48,13 @@ func (l *ConcurrencyLimiter) Release(key string) {
 
 // Limit is middleware holding a slot under key(r) for as long as the
 // handler runs; over the cap it answers 429 rate_limited with Retry-After.
-// An empty key is not limited.
+// An empty key is not limited, and neither is HEAD: its response ends with the
+// headers.
 func (l *ConcurrencyLimiter) Limit(key func(r *http.Request) string) Middleware {
-	return func(next HandlerFunc) HandlerFunc {
+	return Middleware{Wrap: func(next HandlerFunc) HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) error {
 			k := key(r)
-			if k == "" {
+			if k == "" || r.Method == http.MethodHead {
 				return next(w, r)
 			}
 			if !l.Acquire(k) {
@@ -62,5 +63,5 @@ func (l *ConcurrencyLimiter) Limit(key func(r *http.Request) string) Middleware 
 			defer l.Release(k)
 			return next(w, r)
 		}
-	}
+	}}
 }

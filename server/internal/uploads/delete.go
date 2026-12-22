@@ -30,9 +30,17 @@ func (s *Service) DeleteClipRowAndAssets(ctx context.Context, clipID string) (bo
 	return deleted, err
 }
 
-// deleteClipRow runs with both gates held. Scheduled cleanup passes the
+// deleteClipRow runs with both gates held, or the activity gate for a clip
+// read as pending inside it. Scheduled cleanup passes the
 // deadline it selected so the locking read can reject stale work.
 func (s *Service) deleteClipRow(ctx context.Context, clipID string, deadline *time.Time) (bool, error) {
+	return s.deleteClipRowWhere(ctx, clipID, `$2::timestamptz is null or (`+pendingCleanupSQL+`)`, deadline)
+}
+
+// deleteClipRowWhere deletes the clip only while condition still holds under
+// the row lock. The condition's parameters start at $2. Any other row,
+// a missing one included, returns false and changes nothing.
+func (s *Service) deleteClipRowWhere(ctx context.Context, clipID, condition string, args ...any) (bool, error) {
 	snapshot := storage.ClipDeletionSnapshot{ClipID: clipID, StoredObjects: s.listStoredClipObjects(ctx, clipID)}
 	var authorID string
 	var queued int
@@ -44,8 +52,8 @@ func (s *Service) deleteClipRow(ctx context.Context, clipID string, deadline *ti
 		// this snapshot.
 		err := tx.QueryRow(ctx, `
 			select author_id, coalesce(source_key,''), coalesce(waveform_key,''), coalesce(cut_key,''), coalesce(thumb_key,'')
-			from clip where id = $1 and ($2::timestamptz is null or (`+pendingCleanupSQL+`))
-			for update`, clipID, deadline,
+			from clip where id = $1 and (`+condition+`)
+			for update`, append([]any{clipID}, args...)...,
 		).Scan(&authorID, &snapshot.SourceKey, &snapshot.WaveformKey, &snapshot.CutKey, &snapshot.ThumbKey)
 		if db.IsNoRows(err) {
 			return nil

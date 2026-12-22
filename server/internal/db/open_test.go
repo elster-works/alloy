@@ -24,3 +24,20 @@ func TestSetsStatementCache(t *testing.T) {
 		}
 	}
 }
+
+func TestCleanText(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"", ""},
+		{"plain", "plain"},
+		{"a\x00b\x00", "ab"},
+		{"\xff\xfeok\xc3", "\uFFFDok\uFFFD"},
+		{"äöü€𝄞z", "äöü€𝄞z"},
+		{"äöü€𝄞zz", "äöü€𝄞z"}, // cut between characters, not bytes
+		{"\x00\x00abcdef", "abcdef"},
+		{"\xed\xa0\x80 half a surrogate pair", "\uFFFD half"},
+	} {
+		if got := CleanText(tc.in, 6); got != tc.want {
+			t.Errorf("CleanText(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

@@ -95,7 +95,7 @@ func (q *Queue) commitReadyTx(ctx context.Context, tx pgx.Tx, claim *Claim, patc
 		return readyResult{}, err
 	}
 	if quota != nil && quota.QuotaBytes != nil &&
-		storage.UploadWouldExceedQuota(*quota.QuotaBytes, quota.UsedBytes, patch.SourceSizeBytes, reserved) {
+		storage.ReplacementWouldExceedQuota(*quota.QuotaBytes, quota.UsedBytes, patch.SourceSizeBytes, reserved) {
 		return readyResult{}, errScreenshotQuota
 	}
 

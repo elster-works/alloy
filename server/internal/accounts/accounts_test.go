@@ -66,6 +66,20 @@ func TestParseThemeInput(t *testing.T) {
 			t.Errorf("accepted %s", body)
 		}
 	}
+
+	// Name limits count code points.
+	themed := func(name, variant string) []byte {
+		return []byte(`{"name":"` + name + `","guided":true,"variants":[{"id":"a","name":"` + variant + `","appearance":"dark","colors":{}}]}`)
+	}
+	emoji := func(n int) string { return strings.Repeat("😀", n) }
+	if _, err := ParseThemeInput(themed(emoji(48), emoji(32)), "request body"); err != nil {
+		t.Errorf("names at the limit: %v", err)
+	}
+	for _, body := range [][]byte{themed(emoji(49), "V"), themed("N", emoji(33))} {
+		if _, err := ParseThemeInput(body, "request body"); err == nil {
+			t.Errorf("accepted %s", body)
+		}
+	}
 }
 
 // ---- Database-backed tests ----

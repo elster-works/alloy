@@ -77,7 +77,6 @@ export function TranscodingSettingsContent(props: { config: AdminConfig }) {
           videoCodec: value.videoCodec,
           hardwareAcceleration: value.hardwareAcceleration,
           vaapiDevice: value.vaapiDevice.trim(),
-          quality: value.quality,
           audioBitrateKbps: value.audioBitrateKbps,
           // Rows stay put while being edited; they settle into order on save.
           tiers: sortTiers(value.tiers).map((tier) => {

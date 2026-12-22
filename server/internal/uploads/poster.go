@@ -1,11 +1,11 @@
 package uploads
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"os"
-	"strconv"
 	"time"
 
 	"github.com/elster-works/funkbild/server/internal/auth"
@@ -23,8 +23,8 @@ const (
 	posterRetention = time.Minute
 )
 
-// SetPoster extracts the frame at timeMs (source time) from the clip's
-// stored source and makes it the clip's thumbnail.
+// SetPoster makes the frame on screen at timeMs (source time) the clip's
+// thumbnail.
 func (s *Service) SetPoster(ctx context.Context, clipID string, viewer *auth.User, timeMs int64) (*clips.Clip, error) {
 	row, err := clips.LoadMutable(ctx, s.deps.Pool, clipID, viewer, clips.MutationRule{AllowAdmin: true, Statuses: []string{clips.StatusReady}})
 	if err != nil {
@@ -35,58 +35,82 @@ func (s *Service) SetPoster(ctx context.Context, clipID string, viewer *auth.Use
 		return nil, err
 	}
 
-	// Timestamps are source time; clamping into the committed trim range
-	// keeps the poster on a frame the published clip actually contains.
-	low, high := int64(0), durationMs
-	if row.TrimStartMs != nil {
-		low = *row.TrimStartMs
+	// The frame must be one the published clip contains, so a trimmed clip's
+	// comes from its committed cut.
+	pick := media.FramePick{AtMs: min(max(timeMs, 0), durationMs)}
+	if row.TrimStartMs != nil && row.TrimEndMs != nil {
+		pick.Trim = &media.Trim{StartMs: *row.TrimStartMs, EndMs: *row.TrimEndMs}
 	}
-	if row.TrimEndMs != nil {
-		high = *row.TrimEndMs
+	var cutKey string
+	if row.CutKey != nil {
+		cutKey = *row.CutKey
 	}
-	timeMs = min(max(timeMs, low), high)
 
-	// Identical requests share one grab. The key names the source, so a
-	// clip whose media changed never gets a frame of the old file.
-	key := clipID + ":" + sourceKey + ":" + strconv.FormatInt(timeMs, 10)
-	poster, err := s.posterWork.Do(ctx, key, func(ctx context.Context) (*media.Poster, error) {
-		return s.grabPoster(ctx, sourceKey, durationMs, timeMs)
+	// Identical requests share one grab. The key names the media and the
+	// range, so a clip that changed never gets a frame of its old self.
+	key := fmt.Sprintf("%s:%s:%s:%v:%d", clipID, sourceKey, cutKey, pick.Trim, pick.AtMs)
+	poster, err := s.posterWork.Do(ctx, key, func(ctx context.Context) (*mediaEdit, error) {
+		return s.grabPoster(ctx, sourceKey, cutKey, pick)
 	})
-	if err != nil {
-		if errors.Is(err, media.ErrBusy) {
-			busy := httpx.TooManyRequests(5)
-			busy.Message = "Too many posters are being made"
-			return nil, busy
-		}
-		if ctx.Err() != nil {
-			// The client went away, so nothing reads this answer.
-			return nil, httpx.BadRequest("The request was cancelled")
-		}
-		return nil, err
+	if errors.Is(err, media.ErrBusy) {
+		busy := httpx.TooManyRequests(5)
+		busy.Message = "Too many posters are being made"
+		return nil, busy
 	}
-	if poster == nil {
+	if ctx.Err() != nil {
+		// The client went away, so nothing reads this answer.
+		return nil, httpx.BadRequest("The request was cancelled")
+	}
+	if err != nil || poster == nil {
+		// A trim that finished meanwhile retired the cut under the grab.
+		if replaced, checkErr := s.cutReplaced(ctx, row); checkErr != nil || replaced {
+			return nil, cmp.Or[error](checkErr, clips.ProcessingConflict())
+		}
+		if err != nil {
+			return nil, err
+		}
 		return nil, httpx.BadRequest("Could not extract a poster frame")
 	}
-
-	return s.publishEdit(ctx, row, mediaEdit{jpegPath: poster.JPEGPath, blurHash: poster.BlurHash, timeMs: timeMs})
+	return s.publishEdit(ctx, row, *poster)
 }
 
-// grabPoster is the shared job: one frame grab from the committed source,
-// read where it is stored rather than copied.
-func (s *Service) grabPoster(ctx context.Context, sourceKey string, durationMs, atMs int64) (*media.Poster, error) {
-	sourcePath, err := s.deps.Storage.Clips.LocalPath(sourceKey)
+func (s *Service) cutReplaced(ctx context.Context, row *clips.Mutable) (bool, error) {
+	var replaced bool
+	err := s.deps.Pool.QueryRow(ctx,
+		`select not exists (select 1 from clip where id = $1 and cut_key is not distinct from $2)`,
+		row.ID, row.CutKey).Scan(&replaced)
 	if err != nil {
+		return false, fmt.Errorf("recheck clip cut: %w", err)
+	}
+	return replaced, nil
+}
+
+// grabPoster is the shared job: one frame grab from the committed media, read
+// where it is stored rather than copied. It returns nil when there is no
+// frame to grab.
+func (s *Service) grabPoster(ctx context.Context, sourceKey, cutKey string, pick media.FramePick) (*mediaEdit, error) {
+	var err error
+	if pick.SourcePath, err = s.deps.Storage.Clips.LocalPath(sourceKey); err != nil {
 		return nil, fmt.Errorf("poster source: %w", err)
+	}
+	if cutKey != "" {
+		if pick.CutPath, err = s.deps.Storage.Clips.LocalPath(cutKey); err != nil {
+			return nil, fmt.Errorf("poster cut: %w", err)
+		}
+	}
+	frame, err := s.deps.Tools.PickFrame(ctx, pick)
+	if err != nil || frame == nil {
+		return nil, err
 	}
 	dir, err := s.deps.Storage.MakeMediaWorkDir("poster")
 	if err != nil {
 		return nil, err
 	}
-	poster, err := s.deps.Tools.ExtractPoster(ctx, sourcePath, dir, media.PosterOptions{DurationMs: durationMs, AtMs: &atMs})
+	poster, err := s.deps.Tools.ExtractPoster(ctx, frame.Path, dir, media.PosterOptions{At: &frame.At})
 	if err != nil || poster == nil {
 		os.RemoveAll(dir) //nolint:errcheck
 		return nil, err
 	}
 	time.AfterFunc(posterRetention, func() { os.RemoveAll(dir) }) //nolint:errcheck
-	return poster, nil
+	return &mediaEdit{jpegPath: poster.JPEGPath, blurHash: poster.BlurHash, timeMs: frame.SourceMs}, nil
 }

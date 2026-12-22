@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/elster-works/funkbild/server/internal/auth"
 	"github.com/elster-works/funkbild/server/internal/clips"
@@ -137,7 +138,7 @@ func (a *API) search(w http.ResponseWriter, r *http.Request) error {
 	wantClips, wantGames, wantUsers := true, true, true
 	if rawTypes := strings.TrimSpace(q.Get("types")); rawTypes != "" {
 		wantClips, wantGames, wantUsers = false, false, false
-		if httpx.JSLength(rawTypes) > 64 {
+		if utf8.RuneCountInString(rawTypes) > 64 {
 			q.Add("types", "Must be at most 64 characters")
 		} else {
 			for part := range strings.SplitSeq(rawTypes, ",") {
@@ -174,7 +175,7 @@ func (a *API) listTagSuggestions(w http.ResponseWriter, r *http.Request) error {
 	// "_" anyway.
 	prefix := q.Required("q")
 	media := mediaParam(q, clips.MediaVideo)
-	q.Check(httpx.JSLength(prefix) <= 64, "q", "Must be at most 64 characters")
+	q.Check(utf8.RuneCountInString(prefix) <= 64, "q", "Must be at most 64 characters")
 	if err := q.Err(); err != nil {
 		return err
 	}
@@ -186,7 +187,7 @@ func (a *API) listTagSuggestions(w http.ResponseWriter, r *http.Request) error {
 // 404 for a tag with nothing usable left after canonicalisation.
 func tagParam(r *http.Request, queryErr error) (string, error) {
 	raw := r.PathValue("tag")
-	if n := httpx.JSLength(raw); n < 1 || n > 64 {
+	if n := utf8.RuneCountInString(raw); n < 1 || n > 64 {
 		return "", httpx.ValidationFailed("path parameters", httpx.Issue{Path: "tag", Message: "Must be 1 to 64 characters"})
 	}
 	if queryErr != nil {
@@ -326,7 +327,7 @@ func (a *API) lookupGames(w http.ResponseWriter, r *http.Request) error {
 				continue
 			}
 			name = strings.TrimSpace(name)
-			if n := httpx.JSLength(name); n < 1 || n > 120 {
+			if n := utf8.RuneCountInString(name); n < 1 || n > 120 {
 				v.Add(path, "Must be 1 to 120 characters after trimming")
 				continue
 			}
@@ -440,7 +441,7 @@ func (a *API) listUserClips(w http.ResponseWriter, r *http.Request) error {
 		Limit:  q.Limit(30, 50),
 		Cursor: q.Get("cursor"),
 	}
-	if httpx.JSLength(opts.Game) > 200 {
+	if utf8.RuneCountInString(opts.Game) > 200 {
 		q.Add("game", "Must be at most 200 characters")
 	}
 	if err := q.Err(); err != nil {
@@ -494,14 +495,14 @@ func uuidParam(q *httpx.Query, name string) string {
 }
 
 // trimmedParam reads a required text parameter, trimmed like JavaScript's
-// String.prototype.trim, 1 to max UTF-16 code units after trimming.
+// String.prototype.trim, 1 to max code points after trimming.
 func trimmedParam(q *httpx.Query, name string, max int) string {
 	raw := q.Required(name)
 	if raw == "" {
 		return ""
 	}
 	value := strings.TrimSpace(raw)
-	switch n := httpx.JSLength(value); {
+	switch n := utf8.RuneCountInString(value); {
 	case n < 1:
 		q.Add(name, "Must not be blank")
 	case n > max:

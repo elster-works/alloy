@@ -225,19 +225,19 @@ func TestEncodingNegotiation(t *testing.T) {
 		{script, "br;q=0, gzip", "gzip", "GZ-JS!"},
 		{script, "br;q=0.0, gzip;q=0", "", identity},
 		{script, "br;q=0.001", "br", "BR-JS"},
-		{script, "gzip;q=1, br;q=0.1", "br", "BR-JS"}, // q-values do not rank
+		{script, "gzip;q=1, br;q=0.1", "gzip", "GZ-JS!"},
 		{script, "br; Q=0, gzip", "gzip", "GZ-JS!"},
 		{script, "br;q=", "", identity},
-		{script, "*", "", identity},
+		{script, "*", "br", "BR-JS"},
+		{script, "*, br;q=0", "gzip", "GZ-JS!"},
+		{script, "identity, gzip;q=0.5", "", identity},
 		{script, "identity", "", identity},
-		{script, "br ;q=1", "", identity},
+		{script, "br ;q=1", "br", "BR-JS"},
 		{script, "br;level=1;q=0", "", identity},
-		{script, "br;q=0;q=1", "", identity},
-		{script, "br;q=1;q=0", "br", "BR-JS"},
-		{script, "br;q=abc", "br", "BR-JS"},
+		{script, "br;q=abc", "", identity},
 		{script, "x-gzip", "", identity},
 		{script, "gzip;q=0, gzip", "gzip", "GZ-JS!"},
-		{script, "gzip ;q=1", "", identity},
+		{script, "gzip ;q=1", "gzip", "GZ-JS!"},
 		{"/assets/style-1.css", " Gzip;q=0.5 ,BR;q=1", "gzip", "GZ-CSS"},
 		{"/assets/style-1.css", "br, gzip", "gzip", "GZ-CSS"},
 		{"/assets/style-1.css", "br", "", "body{}"},
@@ -700,7 +700,9 @@ func TestDeviceContentPolicies(t *testing.T) {
 
 	r = f.do(t, "GET", "/device/authorize")
 	csp := r.header.Get("Content-Security-Policy")
-	if !strings.Contains(csp, "form-action 'self' http://127.0.0.1:*/callback") ||
+	// A CSP has no way to name an IPv6 address, so the policy must not pretend
+	// to: browsers drop the whole source and log an error.
+	if !strings.HasSuffix(csp, "form-action 'self' http://127.0.0.1:*/callback") ||
 		!strings.Contains(csp, "frame-ancestors 'none'") ||
 		!strings.Contains(csp, "connect-src 'self';") ||
 		!strings.Contains(csp, "script-src 'self' 'nonce-") {

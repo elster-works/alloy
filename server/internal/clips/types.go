@@ -107,6 +107,7 @@ type QueueClip struct {
 	ID              string     `json:"id"`
 	MediaKind       string     `json:"mediaKind"`
 	Title           string     `json:"title"`
+	Privacy         string     `json:"privacy"`
 	Status          string     `json:"status"`
 	EncodeActive    bool       `json:"encodeActive"`
 	EncodeProgress  int32      `json:"encodeProgress"`

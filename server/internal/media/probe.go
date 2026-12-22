@@ -2,10 +2,13 @@ package media
 
 import (
 	"context"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
+	"math/bits"
 	"strconv"
 	"strings"
 	"time"
@@ -28,14 +31,29 @@ type ProbeStream struct {
 	CodecType      string
 	CodecName      string
 	CodecTagString string
-	Width          int
-	Height         int
-	Profile        string
-	Level          *int
+	// Width and Height are the coded size, before Rotation is applied.
+	Width  int
+	Height int
+	// Rotation is the angle of the track's display matrix in degrees.
+	Rotation float64
+	Profile  string
+	// Extradata starts with the first extradataPrefix bytes of the decoder
+	// configuration record (avcC, hvcC, av1C).
+	Extradata []byte
 	// AvgFrameRate is a fraction like "30/1"; "0/0" when unknown.
 	AvgFrameRate  string
 	PixFmt        string
 	ColorTransfer string
+}
+
+// displaySize is the size of the picture a player shows and ffmpeg decodes:
+// both apply the display matrix, so a quarter turn swaps the sides. ffmpeg
+// treats an angle within one degree as a quarter turn.
+func (s ProbeStream) displaySize() (width, height int) {
+	if math.Abs(math.Mod(math.Abs(s.Rotation), 180)-90) < 1 {
+		return s.Height, s.Width
+	}
+	return s.Width, s.Height
 }
 
 func (s ProbeStream) isHDR() bool {
@@ -46,6 +64,9 @@ func (s ProbeStream) isHDR() bool {
 type ProbeOutput struct {
 	Streams        []ProbeStream
 	FormatDuration string
+	// StartTime is the container time in microseconds that ffmpeg's -ss
+	// counts from; 0 when unknown.
+	StartTime int64
 }
 
 // Probe runs ffprobe on a video file and returns its parsed streams and
@@ -63,8 +84,10 @@ func (t *Tools) Probe(ctx context.Context, path string) (*ProbeOutput, error) {
 // probeInput runs ffprobe on the given input options.
 func (t *Tools) probeInput(ctx context.Context, input []string) (*ProbeOutput, error) {
 	out := &limitedBuffer{limit: probeOutputLimit}
-	const fields = "format=duration:stream=index,codec_type,codec_name,codec_tag_string,width,height,profile,level,avg_frame_rate,pix_fmt,color_transfer"
-	args := append([]string{"-v", "quiet", "-print_format", "json", "-show_entries", fields}, input...)
+	const fields = "format=duration,start_time" +
+		":stream=index,codec_type,codec_name,codec_tag_string,width,height,profile,avg_frame_rate,pix_fmt,color_transfer,extradata" +
+		":stream_side_data=rotation"
+	args := append([]string{"-v", "quiet", "-print_format", "json", "-show_data", "-show_entries", fields}, input...)
 	err := Run(ctx, Process{
 		Name:    "ffprobe",
 		Command: t.FFprobe,
@@ -93,6 +116,8 @@ func parseProbeJSON(data []byte) (*ProbeOutput, bool) {
 	var format map[string]any
 	if json.Unmarshal(top["format"], &format) == nil {
 		out.FormatDuration, _ = format["duration"].(string)
+		startTime, _ := format["start_time"].(string)
+		out.StartTime, _ = parseMicros(startTime)
 	}
 	var streams []json.RawMessage
 	_ = json.Unmarshal(top["streams"], &streams)
@@ -111,9 +136,9 @@ func parseProbeJSON(data []byte) (*ProbeOutput, bool) {
 		stream.Width, _ = intField(fields["width"])
 		stream.Height, _ = intField(fields["height"])
 		stream.Profile, _ = fields["profile"].(string)
-		if v, ok := intField(fields["level"]); ok {
-			stream.Level = &v
-		}
+		stream.Rotation = rotationField(fields["side_data_list"])
+		extradata, _ := fields["extradata"].(string)
+		stream.Extradata = parseHexDump(extradata, extradataPrefix)
 		stream.AvgFrameRate, _ = fields["avg_frame_rate"].(string)
 		stream.PixFmt, _ = fields["pix_fmt"].(string)
 		stream.ColorTransfer, _ = fields["color_transfer"].(string)
@@ -127,9 +152,67 @@ func intField(v any) (int, bool) {
 	return int(f), ok
 }
 
+func rotationField(sideData any) float64 {
+	list, _ := sideData.([]any)
+	for _, entry := range list {
+		fields, _ := entry.(map[string]any)
+		if rotation, ok := fields["rotation"].(float64); ok {
+			return rotation
+		}
+	}
+	return 0
+}
+
+// parseMicros reads one of ffprobe's timestamps, seconds with six decimals,
+// as microseconds.
+func parseMicros(value string) (int64, bool) {
+	seconds, err := parseJSNumber(value)
+	if err != nil {
+		return 0, false
+	}
+	return int64(math.Round(seconds * 1e6)), true
+}
+
+// extradataPrefix is how much of a decoder configuration record is kept. The
+// profile, compatibility and level fields of every codec fit in it; the
+// parameter sets after them can run to kilobytes.
+const extradataPrefix = 16
+
+// parseHexDump reads the first limit bytes of ffprobe's -show_data output:
+//
+//	00000000: 0142 c00a ffe1 0018 6742 c00a d902 0bf9  .B......gB......
+//
+// The hex column has a fixed width, so text that looks like hex in the
+// column after it is never read.
+func parseHexDump(dump string, limit int) []byte {
+	const hexColumn, hexWidth = 10, 40
+	var data []byte
+	for line := range strings.Lines(dump) {
+		if len(data) >= limit {
+			break
+		}
+		line = strings.TrimRight(line, "\n")
+		if line == "" {
+			continue
+		}
+		if len(line) < hexColumn {
+			return nil
+		}
+		column := line[hexColumn:min(len(line), hexColumn+hexWidth)]
+		decoded, err := hex.DecodeString(strings.ReplaceAll(column, " ", ""))
+		if err != nil {
+			return nil
+		}
+		data = append(data, decoded...)
+	}
+	return data[:min(len(data), limit)]
+}
+
 // MediaProbe is what the pipeline needs to know about a media file.
 type MediaProbe struct {
 	DurationMs int64
+	// Width and Height are the size the video is shown at, so a phone's
+	// portrait recording is taller than wide.
 	Width      int
 	Height     int
 	VideoCodec string
@@ -202,13 +285,14 @@ func mediaProbeFrom(probed *ProbeOutput) (*MediaProbe, error) {
 	if err != nil || math.IsNaN(durationSec) || math.IsInf(durationSec, 0) || durationSec <= 0 {
 		return nil, errors.New("Could not determine media duration")
 	}
-	if video.Width <= 0 || video.Height <= 0 {
+	width, height := video.displaySize()
+	if width <= 0 || height <= 0 {
 		return nil, errors.New("Missing video dimensions")
 	}
 	probe := &MediaProbe{
 		DurationMs:       int64(math.Round(durationSec * 1000)),
-		Width:            video.Width,
-		Height:           video.Height,
+		Width:            width,
+		Height:           height,
 		VideoCodec:       video.CodecName,
 		HDR:              video.isHDR(),
 		PixFmt:           video.PixFmt,
@@ -256,47 +340,65 @@ func parseJSNumber(s string) (float64, error) {
 	return v, nil
 }
 
-// h264ProfileIDC maps ffprobe's profile names to profile_idc for the H.264
-// profiles the ladder can produce.
-var h264ProfileIDC = map[string]int{
-	"Baseline":             0x42,
-	"Constrained Baseline": 0x42,
-	"Main":                 0x4d,
-	"High":                 0x64,
-	"High 10":              0x6e,
-}
-
+// videoCodecString is the RFC 6381 string of a video track, read from the
+// sample entry and the decoder configuration record. Browsers answer
+// canPlayType from the exact profile, compatibility and level, so nothing in
+// it is guessed: a track without a readable record has no string. The web
+// app derives the same strings in web/src/lib/mp4-fragment.ts.
 func videoCodecString(s *ProbeStream) string {
-	switch s.CodecName {
+	switch config := s.Extradata; s.CodecName {
 	case "h264":
-		idc, ok := h264ProfileIDC[s.Profile]
-		if !ok || s.Level == nil {
+		if len(config) < 4 || config[0] != 1 {
 			return ""
 		}
-		return fmt.Sprintf("avc1.%s00%s", hexByte(idc), hexByte(*s.Level))
+		tag := "avc1"
+		if s.CodecTagString == "avc3" {
+			tag = "avc3"
+		}
+		return fmt.Sprintf("%s.%02X%02X%02X", tag, config[1], config[2], config[3])
 	case "hevc":
-		// Raw uploaded sources can carry hev1 sample entries, and Safari
-		// refuses HEVC that is mis-signalled. Renditions still use hvc1.
-		if s.Level == nil {
+		if len(config) < 13 || config[0] != 1 {
 			return ""
 		}
+		// Safari refuses HEVC whose sample entry is mis-signalled. The Dolby
+		// Vision entries wrap the same configuration: dvhe allows in-band
+		// parameter sets like hev1, dvh1 does not.
 		tag := "hvc1"
-		if s.CodecTagString == "hev1" {
+		if s.CodecTagString == "hev1" || s.CodecTagString == "dvhe" {
 			tag = "hev1"
 		}
-		if s.Profile == "Main 10" {
-			return fmt.Sprintf("%s.2.4.L%d.B0", tag, *s.Level)
+		space := [...]string{"", "A", "B", "C"}[config[1]>>6]
+		tier := "L"
+		if config[1]&0x20 != 0 {
+			tier = "H"
 		}
-		return fmt.Sprintf("%s.1.6.L%d.B0", tag, *s.Level)
+		compatibility := bits.Reverse32(binary.BigEndian.Uint32(config[2:6]))
+		constraints := config[6:12]
+		for len(constraints) > 1 && constraints[len(constraints)-1] == 0 {
+			constraints = constraints[:len(constraints)-1]
+		}
+		codec := fmt.Sprintf("%s.%s%d.%X.%s%d", tag, space, config[1]&0x1f, compatibility, tier, config[12])
+		for _, constraint := range constraints {
+			codec += fmt.Sprintf(".%X", constraint)
+		}
+		return codec
 	case "av1":
-		if s.Level == nil {
+		// The first byte is the marker bit and version 1.
+		if len(config) < 4 || config[0] != 0x81 {
 			return ""
 		}
+		tier := "M"
+		if config[2]&0x80 != 0 {
+			tier = "H"
+		}
 		depth := "08"
-		if strings.Contains(s.PixFmt, "10") {
+		switch {
+		case config[2]&0x60 == 0x60:
+			depth = "12"
+		case config[2]&0x40 != 0:
 			depth = "10"
 		}
-		return fmt.Sprintf("av01.0.%02dM.%s", *s.Level, depth)
+		return fmt.Sprintf("av01.%d.%02d%s.%s", config[1]>>5, config[1]&0x1f, tier, depth)
 	}
 	return ""
 }
@@ -322,10 +424,4 @@ func audioCodecString(s *ProbeStream) string {
 		return mapped
 	}
 	return s.CodecName
-}
-
-// hexByte formats v as upper-case hex padded to two digits; values above
-// 0xff keep all their digits.
-func hexByte(v int) string {
-	return fmt.Sprintf("%02X", v)
 }

@@ -1,11 +1,11 @@
 import { query, revalidate } from "@solidjs/router"
 import { createMemo, type Accessor } from "solid-js"
 
-import { api } from "@/api/client"
+import { api, isApiError } from "@/api/client"
 import type {
-  BatchClipFailure,
   Clip,
   ClipPage,
+  ClipPrivacy,
   MediaFilter,
   QueueClip,
   UpdateClipRequest,
@@ -13,8 +13,9 @@ import type {
 import { t } from "@/i18n"
 import { toast } from "@/ui/lib/toast"
 
-import { createChannel } from "./channel"
 import { clientLogger } from "./client-log"
+import { type ClipBatchOutcome, runClipBatches } from "./clip-batches"
+import { clipEdits, clipListEdits } from "./clip-edits"
 import {
   cachedQueryValue,
   hasQueryEntry,
@@ -22,17 +23,18 @@ import {
 } from "./clip-query-cache"
 import { errorMessage } from "./error-message"
 import { getFeedChips } from "./feed-queries"
-import {
-  createInfiniteList,
-  type InfiniteList,
-  type ListEdit,
-} from "./infinite-list"
+import { getGame, getGameCreators, getGamesList } from "./game-queries"
+import { isHttpNotFound } from "./http-not-found"
+import { createInfiniteList, type InfiniteList } from "./infinite-list"
 import { queryPrefix } from "./query-keys"
 import { retryRateLimited } from "./retry-rate-limited"
+import { getTagSummary } from "./tag-queries"
 import { usePolling } from "./use-polling"
 import {
+  getProfileGamesPage,
   getStorageUsage,
   getUserProfile,
+  getUserProfileViewer,
   invalidateStorageUsage,
 } from "./user-queries"
 
@@ -48,20 +50,14 @@ import {
 export type ClipRow = Clip
 
 /**
- * In-place edits for every mounted clip list (feeds, tags, profiles, the
- * library). Pass it as `edits` to `createInfiniteList`; emit after a write:
- *
- *   clipListEdits.emit({ id, patch: { title } })
- *   clipListEdits.emit({ id, remove: true })
+ * All clip lists share identity and in-place edits, regardless of the query.
+ * `page` comes from the query cache, and may have been read before an edit.
  */
-export const clipListEdits = createChannel<ListEdit<Clip>>()
-
-/** All clip lists share identity and in-place edits, regardless of the query. */
 export function createClipList(
   page: (cursor: string | null) => Promise<ClipPage>,
 ): InfiniteList<Clip> {
   return createInfiniteList({
-    page,
+    page: async (cursor) => clipEdits.replay(await page(cursor)),
     id: (clip) => clip.id,
     edits: clipListEdits,
   })
@@ -220,10 +216,12 @@ function userMediaPage(
   limit: number,
   cursor: string | null,
 ): Promise<ClipPage> {
-  return api.listUserClips({
-    path: { username },
-    query: { ...filters, limit, cursor: cursor ?? undefined },
-  })
+  return clipEdits.read(() =>
+    api.listUserClips({
+      path: { username },
+      query: { ...filters, limit, cursor: cursor ?? undefined },
+    }),
+  )
 }
 
 export const getProfileMediaPage = query(
@@ -252,14 +250,46 @@ const listingKeys = [
   queryPrefix.games,
 ]
 
+/**
+ * What the server derives from the clips a viewer can see: storage, clip
+ * counts, and the games and creators listed because they have clips. An
+ * upload, a move to another game, a visibility change and a deletion each
+ * change all of it, so every such write refreshes this whole list. Signed-in
+ * viewers see the profile counts of the relationship read.
+ */
+const derivedKeys = [
+  getStorageUsage.key,
+  getUserProfile.key,
+  getUserProfileViewer.key,
+  getProfileGamesPage.key,
+  getFeedChips.key,
+  getGamesList.key,
+  getGame.key,
+  getGameCreators.key,
+  getTagSummary.key,
+]
+
 /** Mounted lists start over from page one. Prefer `clipListEdits` for field changes. */
 export function invalidateClipCaches(): void {
-  revalidate([queryPrefix.clips, ...listingKeys, getStorageUsage.key])
+  revalidate([queryPrefix.clips, ...listingKeys, ...derivedKeys])
 }
 
 /** An upload finished or was removed. */
 export function invalidateClips(): void {
-  revalidate([queryPrefix.clips, getStorageUsage.key])
+  revalidate([queryPrefix.clips, ...derivedKeys])
+}
+
+/**
+ * Clips changed game, visibility or tags. The library lists every clip of
+ * its owner either way, so it keeps its place; `clipListEdits` updates it.
+ */
+function invalidateClipMembership(): void {
+  revalidate([...listingKeys, ...derivedKeys, getProfileMediaPage.key])
+}
+
+/** Deleted clips have left the clip lists; the rest catches up here. */
+function invalidateDeletedClips(): void {
+  revalidate([...derivedKeys, queryPrefix.search])
 }
 
 /** The fields of an update that are also clip fields, for the optimistic edit. */
@@ -299,61 +329,91 @@ export async function updateClip(
     input.gameId !== undefined ||
     input.tags !== undefined
   ) {
-    revalidate(listingKeys)
+    invalidateClipMembership()
   }
   return row
 }
 
-const BATCH_CLIP_LIMIT = 100
-
-/** Updates privacy, game, or tags across clips in chunked batch requests. */
-export async function batchUpdateClips(
-  clipIds: string[],
-  input: Pick<UpdateClipRequest, "privacy" | "gameId" | "tags">,
-) {
-  const updatedIds: string[] = []
-  const failed: BatchClipFailure[] = []
-  for (let i = 0; i < clipIds.length; i += BATCH_CLIP_LIMIT) {
-    const chunk = clipIds.slice(i, i + BATCH_CLIP_LIMIT)
-    const result = await api.batchUpdateClips({
-      body: { clipIds: chunk, ...input },
-    })
-    updatedIds.push(...result.updatedIds)
-    failed.push(...result.failed)
+/** A clip as the server has it now, or null once it is gone. */
+async function readClip(clipId: string): Promise<Clip | null> {
+  try {
+    return await api.getClip({ path: { clipId } })
+  } catch (cause) {
+    if (isHttpNotFound(cause)) return null
+    throw cause
   }
-  for (const id of updatedIds) {
-    warmedAt.delete(id)
-    if (input.privacy !== undefined) {
-      clipListEdits.emit({ id, patch: { privacy: input.privacy } })
-    }
-  }
-  if (updatedIds.length > 0) revalidate(listingKeys)
-  return { updatedIds, failed }
 }
 
-/** Deletes clips in chunked batch requests and refreshes storage/listings. */
-export async function batchDeleteClips(clipIds: string[]) {
-  const deletedIds: string[] = []
-  const failed: BatchClipFailure[] = []
-  for (let i = 0; i < clipIds.length; i += BATCH_CLIP_LIMIT) {
-    const chunk = clipIds.slice(i, i + BATCH_CLIP_LIMIT)
-    const result = await api.batchDeleteClips({ body: { clipIds: chunk } })
-    deletedIds.push(...result.deletedIds)
-    failed.push(...result.failed)
-  }
-  for (const id of deletedIds) {
-    warmedAt.delete(id)
-    clipListEdits.emit({ id, remove: true })
-  }
-  if (deletedIds.length > 0) {
-    revalidate([
-      getStorageUsage.key,
-      getUserProfile.key,
-      queryPrefix.games,
-      getFeedChips.key,
-    ])
-  }
-  return { deletedIds, failed }
+/** A 4xx turned the request down before it changed anything. */
+function isRefusal(cause: unknown): boolean {
+  return isApiError(cause) && cause.status < 500
+}
+
+/**
+ * Sets the privacy of any number of clips. Lists show each batch as it
+ * finishes, and `onDone` gets its clips. Never rejects: the outcome says
+ * which clips have the new privacy.
+ */
+export function batchUpdateClips(
+  clipIds: readonly string[],
+  privacy: ClipPrivacy,
+  onDone: (clipIds: string[]) => void,
+): Promise<ClipBatchOutcome> {
+  return runClipBatches({
+    clipIds,
+    send: async (batch) => {
+      const { updatedIds, failed } = await api.batchUpdateClips({
+        body: { clipIds: batch, privacy },
+      })
+      return { done: updatedIds, failed }
+    },
+    isRefusal,
+    check: async (clipId) => {
+      const row = await readClip(clipId)
+      if (row) applyClipRow(row)
+      else clipListEdits.emit({ id: clipId, remove: true })
+      return row?.privacy === privacy
+    },
+    onDone: (updatedIds) => {
+      for (const id of updatedIds) {
+        warmedAt.delete(id)
+        clipListEdits.emit({ id, patch: { privacy } })
+      }
+      revalidate(updatedIds.map((id) => getClip.keyFor(id)))
+      invalidateClipMembership()
+      onDone(updatedIds)
+    },
+  })
+}
+
+/**
+ * Deletes any number of clips and refreshes storage and listings. Clips
+ * leave the lists as their batch finishes, and `onDone` gets them. Never
+ * rejects: the outcome says which clips are gone.
+ */
+export function batchDeleteClips(
+  clipIds: readonly string[],
+  onDone: (clipIds: string[]) => void,
+): Promise<ClipBatchOutcome> {
+  return runClipBatches({
+    clipIds,
+    send: async (batch) => {
+      const { deletedIds, failed } = await api.batchDeleteClips({
+        body: { clipIds: batch },
+      })
+      return { done: deletedIds, failed }
+    },
+    isRefusal,
+    check: async (clipId) => (await readClip(clipId)) === null,
+    onDone: (deletedIds) => {
+      for (const id of deletedIds) {
+        warmedAt.delete(id)
+        clipListEdits.emit({ id, remove: true })
+      }
+      invalidateDeletedClips()
+      onDone(deletedIds)
+    },
+  })
 }
 
 function applyMediaChange(row: Clip): Clip {
@@ -481,10 +541,7 @@ export async function deleteClip(clipId: string): Promise<void> {
     invalidateClipCaches()
     throw cause
   }
-  revalidate([
-    getStorageUsage.key,
-    getUserProfile.key,
-    queryPrefix.games,
-    getFeedChips.key,
-  ])
+  // A list read while the request ran may still have the clip.
+  clipListEdits.emit({ id: clipId, remove: true })
+  invalidateDeletedClips()
 }

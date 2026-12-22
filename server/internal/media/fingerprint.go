@@ -38,7 +38,6 @@ type fingerprintStep struct {
 
 type fingerprint struct {
 	SourceHDR    bool              `json:"hdr,omitempty"`
-	Quality      int               `json:"q"`
 	AudioBitrate int               `json:"a"`
 	Cut          *[2]int64         `json:"cut"`
 	Steps        []fingerprintStep `json:"steps"`
@@ -48,7 +47,7 @@ type fingerprint struct {
 // media. A stored fingerprint that differs from the current one means the
 // renditions are stale. Only the effective ladder matters for this clip.
 func EncodeFingerprint(s Settings, facts FingerprintFacts) string {
-	fp := fingerprint{SourceHDR: facts.SourceHDR, Quality: s.Quality, AudioBitrate: s.AudioBitrateKbps, Steps: []fingerprintStep{}}
+	fp := fingerprint{SourceHDR: facts.SourceHDR, AudioBitrate: s.AudioBitrateKbps, Steps: []fingerprintStep{}}
 	if facts.TrimStartMs != nil && facts.TrimEndMs != nil {
 		fp.Cut = &[2]int64{*facts.TrimStartMs, *facts.TrimEndMs}
 	}

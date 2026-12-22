@@ -6,7 +6,11 @@
 //
 // Two gates order the work on one clip. The media queue's "media stopped"
 // gate (MediaQueue.WithClipMediaStopped) is always taken outside the upload
-// activity gate (Activity.Exclusive), never the other way round.
+// activity gate (Activity.Exclusive), never the other way round. Taking it
+// cancels a running encode, so a caller checks that the clip may change
+// before it does, and again inside. A pending clip never has a run, and every
+// way out of that state takes the activity gate, so work on pending uploads
+// needs that gate alone.
 package uploads
 
 import (
@@ -53,7 +57,7 @@ type Options struct {
 type Service struct {
 	deps       Options
 	expiry     *work.SerialWorker
-	posterWork *media.KeyedWork[*media.Poster]
+	posterWork *media.KeyedWork[*mediaEdit]
 }
 
 // New builds the service. The expiry worker does not run until Start.
@@ -71,7 +75,7 @@ func New(opts Options) *Service {
 		// A poster grab runs ffmpeg in the request, outside the media
 		// worker and its concurrency, so at most two run at a time across
 		// requests, with a short queue behind them.
-		posterWork: media.NewKeyedWork[*media.Poster](posterConcurrency, posterMaxWaiting),
+		posterWork: media.NewKeyedWork[*mediaEdit](posterConcurrency, posterMaxWaiting),
 	}
 	s.expiry = newExpiryWorker(s, log.With("scope", "upload-expiry"))
 	return s

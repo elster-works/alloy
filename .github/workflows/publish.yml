@@ -18,6 +18,11 @@ on:
         description: "Exact version override (e.g. 1.2.3 or 1.2.3-rc.1)"
         required: false
         type: string
+      backfill:
+        description: "Release a version older than the one on main or the newest stable one"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -32,6 +37,9 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: write
+      packages: read
     services:
       postgres:
         image: postgres:17
@@ -51,8 +59,8 @@ jobs:
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
 
     outputs:
-      version: ${{ steps.release.outputs.version }}
-      tag: ${{ steps.release.outputs.tag }}
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
       ref: ${{ steps.release.outputs.ref }}
 
     steps:
@@ -72,86 +80,50 @@ jobs:
           node-version: 24
           cache: pnpm
 
-      - id: release
-        name: prepare the release commit locally
-        shell: bash
+      - id: plan
+        name: choose the version
         env:
           INPUT_BUMP: ${{ inputs.bump }}
           INPUT_VERSION: ${{ inputs.version }}
+          INPUT_BACKFILL: ${{ inputs.backfill }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          # JavaScript template expressions must remain literal for node -e.
-          # shellcheck disable=SC2016
-          current="$(node -e '
-            const { readFileSync } = require("node:fs");
-            const version = JSON.parse(readFileSync("package.json", "utf8")).version;
-            if (!/^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$/.test(String(version))) {
-              console.error(`Invalid package.json version: ${version}`);
-              process.exit(1);
-            }
-            console.log(version);
-          ')"
+          # A resumed tag may be older than the script.
+          cp scripts/release.mjs "$RUNNER_TEMP/release.mjs"
+          node scripts/release.mjs plan >> "$GITHUB_OUTPUT"
 
-          release_published() {
-            gh release view "$1" --json isDraft --jq 'if .isDraft then "draft" else "published" end' 2>/dev/null |
-              grep -qx "published"
-          }
-
-          if [[ -n "$INPUT_VERSION" ]]; then
-            if [[ ! "$INPUT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ ]]; then
-              echo "Version override must be X.Y.Z or X.Y.Z-rc.N, got: $INPUT_VERSION" >&2
-              exit 1
-            fi
-            version="$INPUT_VERSION"
-          elif ! git rev-parse -q --verify "refs/tags/v$current" >/dev/null; then
-            # The checked-in version was bumped but never tagged: a previous
-            # run failed after its release commit. Release the pending version
-            # instead of bumping again.
-            echo "Recovering untagged version $current."
-            version="$current"
-          elif ! release_published "v$current"; then
-            # The tag exists but the release never published: a previous run
-            # failed after tagging. Finish that release instead of bumping.
-            echo "Recovering unpublished release v$current."
-            version="$current"
-          elif [[ "$current" == *-rc.* ]]; then
-            echo "Set an exact version to publish the next RC or the stable release." >&2
-            exit 1
-          else
-            # shellcheck disable=SC2016
-            version="$(CURRENT="$current" BUMP="$INPUT_BUMP" node -e '
-              const [major, minor, patch] = process.env.CURRENT.split(".").map(Number);
-              const bump = process.env.BUMP || "patch";
-              if (bump === "major") console.log(`${major + 1}.0.0`);
-              else if (bump === "minor") console.log(`${major}.${minor + 1}.0`);
-              else console.log(`${major}.${minor}.${patch + 1}`);
-            ')"
+      - id: release
+        name: prepare the release commit locally
+        env:
+          CURRENT_VERSION: ${{ steps.plan.outputs.current }}
+          RELEASE_VERSION: ${{ steps.plan.outputs.version }}
+          RELEASE_TAG: ${{ steps.plan.outputs.tag }}
+          RESUME: ${{ steps.plan.outputs.resume }}
+        run: |
+          if [[ "$RESUME" == true ]]; then
+            git checkout --detach "refs/tags/$RELEASE_TAG"
+          elif [[ "$RELEASE_VERSION" != "$CURRENT_VERSION" ]]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            node scripts/update-release-package-versions.mjs "$RELEASE_VERSION"
+            git commit -m "chore: release $RELEASE_TAG" -- package.json
           fi
+          echo "ref=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-          tag="v$version"
+      - name: log in to ghcr
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
 
-          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
-            if release_published "$tag"; then
-              echo "Release $tag is already published." >&2
-              exit 1
-            fi
-            # Rebuild the pending release from the exact tagged commit.
-            git checkout --detach "refs/tags/$tag"
-          else
-            if [[ "$version" != "$current" ]]; then
-              git config user.name "github-actions[bot]"
-              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-              node scripts/update-release-package-versions.mjs "$version"
-              git commit -m "chore: release $tag" -- package.json
-            fi
-            echo "push=true" >> "$GITHUB_OUTPUT"
-          fi
-
-          {
-            echo "version=$version"
-            echo "tag=$tag"
-            echo "ref=$(git rev-parse HEAD)"
-          } >> "$GITHUB_OUTPUT"
+      # Before the tag exists, as a version whose images are taken cannot be
+      # finished.
+      - name: check that no other commit published these images
+        env:
+          RELEASE_VERSION: ${{ steps.plan.outputs.version }}
+          RELEASE_REF: ${{ steps.release.outputs.ref }}
+        run: node "$RUNNER_TEMP/release.mjs" check-images "$RELEASE_VERSION" "$RELEASE_REF"
 
       - name: set up go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -186,16 +158,22 @@ jobs:
         run: corepack pnpm test:e2e
 
       - name: push verified commit and tag
-        if: steps.release.outputs.push == 'true'
+        if: steps.plan.outputs.resume == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          RELEASE_TAG: ${{ steps.plan.outputs.tag }}
           RELEASE_REF: ${{ steps.release.outputs.ref }}
+          BACKFILL: ${{ steps.plan.outputs.backfill }}
         run: |
           git diff --exit-code "$RELEASE_REF"
           git tag "$RELEASE_TAG" "$RELEASE_REF"
+          refs=("refs/tags/$RELEASE_TAG")
+          # A backfill leaves the version on main alone, which is newer.
+          if [[ "$BACKFILL" != true ]]; then
+            refs+=("$RELEASE_REF:refs/heads/main")
+          fi
           git push --atomic "https://x-access-token:${GH_TOKEN}@${GITHUB_SERVER_URL#https://}/${GITHUB_REPOSITORY}.git" \
-            "$RELEASE_REF:refs/heads/main" "refs/tags/$RELEASE_TAG"
+            "${refs[@]}"
 
   image:
     name: publish container images
@@ -213,18 +191,20 @@ jobs:
           persist-credentials: false
           ref: ${{ needs.preflight.outputs.ref }}
 
+      # From the commit this workflow runs from, as a resumed tag may be older
+      # than the script.
+      - name: checkout release script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: release-tools
+          sparse-checkout: scripts
+
       - name: install nix
         uses: cachix/install-nix-action@448cde739abec1eaf0646249e3d25bb8d9bc7702 # v31.11.2
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
-
-      - name: build and load container images
-        run: |
-          nix build .#dockerImage --out-link docker-image
-          docker load --input docker-image
-          nix build .#mlDockerImage --out-link ml-docker-image
-          docker load --input ml-docker-image
 
       - name: log in to ghcr
         uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
@@ -233,15 +213,11 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
 
-      - name: tag and push container images
+      - name: build and push missing container images
         env:
           RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
-        run: |
-          repo="ghcr.io/${GITHUB_REPOSITORY,,}"
-          docker tag "funkbild:$RELEASE_VERSION" "$repo:$RELEASE_VERSION"
-          docker push "$repo:$RELEASE_VERSION"
-          docker tag "funkbild-ml:$RELEASE_VERSION" "$repo-ml:$RELEASE_VERSION"
-          docker push "$repo-ml:$RELEASE_VERSION"
+          RELEASE_REF: ${{ needs.preflight.outputs.ref }}
+        run: node release-tools/scripts/release.mjs push-images "$RELEASE_VERSION" "$RELEASE_REF"
 
   publish:
     name: publish github release
@@ -252,6 +228,12 @@ jobs:
     timeout-minutes: 15
 
     steps:
+      - name: checkout release script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+
       # GitHub's notes for the pull requests merged since the last release,
       # in the categories of .github/release.yml. Written here rather than by
       # the release action's `generate_release_notes`, which on a re-run, with
@@ -264,6 +246,13 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
             -f tag_name="$RELEASE_TAG" --jq .body > release-notes.md
 
+      - id: latest
+        name: compare with the newest stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+        run: node scripts/release.mjs latest "$RELEASE_VERSION" >> "$GITHUB_OUTPUT"
+
       - name: publish github release
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
         with:
@@ -273,9 +262,10 @@ jobs:
           name: ${{ needs.preflight.outputs.tag }}
           body_path: release-notes.md
           prerelease: ${{ contains(needs.preflight.outputs.version, '-rc.') }}
-          make_latest: ${{ !contains(needs.preflight.outputs.version, '-rc.') }}
+          make_latest: ${{ steps.latest.outputs.latest }}
 
-  # `latest` moves only once the GitHub Release is published.
+  # `latest` moves only once the GitHub Release is published, and only to the
+  # newest stable one. This job can be run again long after its release.
   promote:
     if: ${{ !contains(needs.preflight.outputs.version, '-rc.') }}
     name: promote latest container images
@@ -289,6 +279,19 @@ jobs:
       packages: write
 
     steps:
+      - name: checkout release script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+
+      - id: latest
+        name: compare with the newest stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+        run: node scripts/release.mjs latest "$RELEASE_VERSION" >> "$GITHUB_OUTPUT"
+
       - name: log in to ghcr
         uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
         with:
@@ -297,6 +300,7 @@ jobs:
           password: ${{ github.token }}
 
       - name: promote immutable images to latest
+        if: steps.latest.outputs.latest == 'true'
         env:
           RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
         run: |

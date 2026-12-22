@@ -81,10 +81,10 @@ func (game CustomGame) insert(ctx context.Context, tx pgx.Tx, id, slug string, n
 		art.setAsset(asset.Role, &url, asset.BlurHash)
 	}
 	_, err := tx.Exec(ctx, `insert into game (id, source, name, slug, release_date,
-		hero_url, hero_blur_hash, grid_url, grid_blur_hash, logo_url, icon_url, updated_at)
-		values ($1, 'custom', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+		hero_url, hero_blur_hash, grid_url, grid_blur_hash, logo_url, icon_url, updated_at, name_key)
+		values ($1, 'custom', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
 		id, game.Name, slug, game.ReleaseDate, art.HeroURL, art.HeroBlurHash,
-		art.GridURL, art.GridBlurHash, art.LogoURL, art.IconURL, now)
+		art.GridURL, art.GridBlurHash, art.LogoURL, art.IconURL, now, NameKey(&game.Name))
 	if err != nil {
 		return fmt.Errorf("insert custom game: %w", err)
 	}

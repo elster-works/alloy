@@ -32,9 +32,12 @@ paths:
       tags: [auth]
       summary: Read the current session
       description: |
-        Returns the session for the cookie or bearer token, with its user,
-        or JSON `null` when no valid session exists. Never answers 401.
-        Bearer requests do not renew or clear cookies.
+        Returns the browser session the `funkbild_session` cookie names, with
+        its user, or JSON `null` when there is none. Never answers 401.
+
+        Only the cookie is read. An `Authorization` header is ignored, so a
+        request with just a Bearer token answers `null`. Native and CLI clients
+        read their token's account and permissions from `GET /auth/token`.
 
         The session is returned whatever the account's status: a session whose
         user has `status: disabled` is still returned, and clients use
@@ -54,7 +57,6 @@ paths:
       security:
         - {}
         - sessionCookie: []
-        - bearerAuth: []
       responses:
         "200":
           description: The session, or `null` when signed out.
@@ -235,7 +237,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/TokenStatus" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "500": { $ref: "#/components/responses/Internal" }
     delete:
@@ -251,7 +253,7 @@ paths:
       responses:
         "204":
           description: Token revoked.
-        "401": { $ref: "#/components/responses/Unauthorized" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/Internal" }
@@ -347,7 +349,9 @@ paths:
 
         The supported credential algorithms are EdDSA (Ed25519), ES256 (P-256)
         and RS256. The options use attestation `none`, resident key required, user
-        verification required, RP name `Funkbild`. The RP ID and expected origin
+        verification required, RP name `Funkbild`. The user handle is the id the
+        account will get (UTF-8 bytes, base64url), the same as for every
+        passkey added to it later. The RP ID and expected origin
         come from the request's `Origin` header when it is in TRUSTED_ORIGINS,
         else from PUBLIC_SERVER_URL; the RP ID is PUBLIC_SERVER_URL's hostname
         when it is a registrable suffix of the origin's hostname, else the
@@ -402,8 +406,9 @@ paths:
       summary: Finish a passkey sign-up
       description: |
         Verifies the registration response against the challenge from
-        `startPasskeySignUp`, creates the account with its passkey (named
-        "<username>'s passkey"), creates a session and sets the session cookies.
+        `startPasskeySignUp`, creates the account, under the id the options
+        gave as user handle, with its passkey (named "<username>'s passkey"),
+        creates a session and sets the session cookies.
         Clears `funkbild_account_reactivation`.
 
         The challenge is single-use and is consumed before anything else is
@@ -424,8 +429,9 @@ paths:
         - Open sign-up: open registrations and passkeys must still be on, else
           400 "Passkey sign-up is currently disabled.".
 
-        New accounts get role `user` (or `admin` for the first admin) and the
-        instance's default storage quota.
+        New accounts join the default permission groups (the `admin` group for
+        the first admin). Their storage quota is inherited from their groups and
+        the instance default.
       security: []
       x-rate-limit: 30 per minute per IP (shared auth bucket; see updateMe)
       requestBody:
@@ -533,8 +539,11 @@ paths:
       description: |
         Verifies the assertion against the challenge from `startPasskeySignIn`
         (single-use, consumed first) and the stored credential found by
-        `response.id`, then stores the authenticator's new signature counter and
-        `last_used_at`.
+        `response.id` and `response.response.userHandle` together, then stores
+        the authenticator's new signature counter and `last_used_at`. A
+        credential registered before the server stored user handles gets the
+        first one that comes with a valid assertion, and only that one works
+        from then on.
 
         Then the account's state decides the result:
         - active: a session is created, the session cookies are set,
@@ -575,7 +584,8 @@ paths:
             are disabled. `passkey_challenge_expired`: the challenge expired or
             was used ("Passkey sign-in expired. Try again.").
             `passkey_verification_failed`: verification failed. `bad_request`:
-            the credential is unknown ("Passkey is not registered.").
+            the credential is unknown or was registered with another user
+            handle ("Passkey is not registered.").
           content:
             application/json:
               schema:
@@ -1000,22 +1010,24 @@ paths:
         3. Require the cookie's nonce to equal the stored one ("OAuth sign-in
            did not start in this browser."), exchange the code at the token
            endpoint (with the PKCE verifier; the token request's redirect URI is
-           the same registered URI used in the authorization request), and
-           read the profile (UID, username, avatar, quota, role claims; userinfo
+           the same registered URI used in the authorization request), and read
+           the profile (UID, username, avatar, quota, groups claims; userinfo
            endpoint when configured).
+           An identity is the ID token's issuer together with the UID claim,
+           both compared exactly.
         4. Decide, by the mode the flow started in:
            - **link** (started by the signed-in account-linking route): the
              current session must exist, be active and belong to the user who
              started it ("Sign in again before linking this account."). Links
              the identity and redirects to `callbackURL`.
            - **sign-in during setup** (no admin yet): only an identity whose
-             role claim says `admin` is accepted ("Only an account your sign-in
-             provider marks as an admin can finish setup."). Creates the first
-             admin, marks setup complete, sets the session cookies, redirects to
-             `callbackURL`.
+             groups claim maps to a full admin group is accepted ("Only an
+             account your sign-in provider marks as an admin can finish
+             setup."). Creates the first admin, marks setup complete, sets the
+             session cookies, redirects to `callbackURL`.
            - **sign-in**: an identity already linked signs in to its user (the
-             link's label, the role from the role claim, the username when the
-             provider manages usernames, and a missing avatar are synced). An
+             link's label, the permission groups, quota override and username
+             the provider manages, and a missing avatar are synced). An
              unlinked identity whose username claim matches an existing,
              non-suspended user (exactly, or as slugified) is not linked: a
              pending link is stored for 10 minutes, `funkbild_oauth_pending_link`
@@ -1147,7 +1159,7 @@ paths:
       description: |
         Requires an active session. Clears `funkbild_oauth_pending_link`, uses up
         the pending record, links its identity to the signed-in user (syncing
-        role, managed username and missing avatar as a sign-in would) and
+        what the provider manages and a missing avatar as a sign-in would) and
         returns the `callbackURL` the sign-in started from for the client to
         navigate to.
 
@@ -1211,9 +1223,11 @@ paths:
 
         The new account gets a unique username derived from the username claim
         (slugified, `user` fallback, numeric or random suffix on collision), the
-        role claim's role or `user`, and the quota claim or the default quota.
-        Requires the provider to allow sign-up ("No Funkbild account is linked to
-        this OAuth account. Sign in with another method and link it from
+        permission groups its groups claim names (the default groups when it
+        names none), and the quota claim as its own quota. Without that claim
+        the account inherits its quota from its groups and the instance default.
+        Requires the provider to allow sign-up ("No Funkbild account is linked
+        to this OAuth account. Sign in with another method and link it from
         settings."). A missing or expired record answers 400 "OAuth sign-in
         expired. Try again.". Database errors are logged and answered as 400
         "OAuth sign-in failed.".
@@ -1284,7 +1298,7 @@ paths:
         memory, so a restart before setup finishes logs a new one).
 
         On a match, sets `funkbild_setup_access` (HttpOnly, Lax, Path `/api`,
-        Max-Age 3600) to the token itself, which lets this browser call
+        Max-Age 3600) to the token's SHA-256 digest, hex, which lets this browser call
         `startPasskeySignUp` / `finishPasskeySignUp` as the first admin, and
         returns the setup state with `tokenRequired: false`. The cookie is
         cleared when the first admin is created by passkey.
@@ -1399,8 +1413,9 @@ paths:
       summary: Read the signed-in account
       description: |
         Returns the signed-in account's full `AuthUser` profile, including
-        role, status, quota, OIDC management flags and theme preferences.
-        Requires an active account (`requireSession`).
+        permission groups, status, quota, OIDC management flags and theme
+        preferences.
+        Requires an active account.
       security:
         - sessionCookie: []
         - bearerAuth: []
@@ -1412,7 +1427,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/AuthUser"
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          $ref: "#/components/responses/BearerUnauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
         "500":
@@ -1423,7 +1438,7 @@ paths:
       summary: Update the signed-in account's profile fields
       description: |
         Partially updates the signed-in account. Absent fields are untouched.
-        Requires an active account (`requireSession`): a disabled account's
+        Requires an active account: a disabled account's
         session gets `403 forbidden`.
 
         - `username` is trimmed, then must be 1–24 characters, must not contain
@@ -1445,6 +1460,9 @@ paths:
       x-rate-limit: "30 per minute per IP (shared auth bucket: one bucket for every state-changing auth operation and the state-changing /me, /me/sessions, /me/passkeys, /me/recovery-key and /me/accounts calls, except those on the strict auth bucket and the theme calls)"
       security:
         - sessionCookie: []
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [profile:write]
       requestBody:
         required: true
         content:
@@ -1461,9 +1479,9 @@ paths:
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          $ref: "#/components/responses/BearerUnauthorized"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/BearerForbidden"
         "409":
           $ref: "#/components/responses/Conflict"
         "429":
@@ -1478,7 +1496,7 @@ paths:
       tags: [me]
       summary: Permanently delete the signed-in account
       description: |
-        Deletes the caller's account and everything it owns. Accepts the
+        Deletes the caller's account and everything it owns. Accepts the browser
         session of a disabled account too. After a restart the server resumes
         pending deletions automatically. Ordinary suspension or self-disable
         never requests deletion.
@@ -1515,6 +1533,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "429":
           $ref: "#/components/responses/RateLimited"
         "500":
@@ -1537,10 +1557,13 @@ paths:
         frequent and `updatedAt` is the revision avatar/banner writes are
         versioned by).
 
-        Requires an active account (`requireSession`).
+        Requires an active account.
       x-rate-limit: "120 per minute per user (one bucket shared with saveMyTheme and deleteMyTheme)"
       security:
         - sessionCookie: []
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [profile:write]
       requestBody:
         required: true
         content:
@@ -1557,9 +1580,9 @@ paths:
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          $ref: "#/components/responses/BearerUnauthorized"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/BearerForbidden"
         "429":
           $ref: "#/components/responses/RateLimited"
         "500":
@@ -1580,9 +1603,10 @@ paths:
         example after a color role is renamed) is silently left out rather
         than failing the list.
 
-        Requires an active account (`requireSession`).
+        Requires an active account.
       security:
         - sessionCookie: []
+        - bearerAuth: []
       responses:
         "200":
           description: The user's themes.
@@ -1591,7 +1615,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/UserThemeList"
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          $ref: "#/components/responses/BearerUnauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
         "500":
@@ -1614,10 +1638,13 @@ paths:
         String fields are trimmed before they are stored and returned. Variant
         ids must be unique within the theme.
 
-        Requires an active account (`requireSession`).
+        Requires an active account.
       x-rate-limit: "120 per minute per user (one bucket shared with updateMyThemePreferences and deleteMyTheme)"
       security:
         - sessionCookie: []
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [profile:write]
       requestBody:
         required: true
         content:
@@ -1634,9 +1661,9 @@ paths:
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          $ref: "#/components/responses/BearerUnauthorized"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/BearerForbidden"
         "409":
           $ref: "#/components/responses/Conflict"
         "429":
@@ -1655,19 +1682,22 @@ paths:
         device) also answers `204`. The synced theme choice is not changed;
         clients fall back when it points at a deleted theme.
 
-        Requires an active account (`requireSession`).
+        Requires an active account.
       x-rate-limit: "120 per minute per user (one bucket shared with updateMyThemePreferences and saveMyTheme)"
       security:
         - sessionCookie: []
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [profile:write]
       responses:
         "204":
           description: The theme is gone.
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          $ref: "#/components/responses/BearerUnauthorized"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/BearerForbidden"
         "429":
           $ref: "#/components/responses/RateLimited"
         "500":
@@ -1686,7 +1716,7 @@ paths:
         `lastSeenAt`, `expiresAt` and `ipAddress` move at most once an hour
         per session (the idle deadline is 90 days after the last such move).
 
-        Requires an active account (`requireSession`).
+        Requires an active account.
       security:
         - sessionCookie: []
       responses:
@@ -1710,7 +1740,7 @@ paths:
         Deletes every session of the caller except the one making the request,
         expired ones included. The current session stays signed in.
 
-        Requires an active account (`requireSession`).
+        Requires an active account.
       x-rate-limit: "30 per minute per IP (shared auth bucket; see updateMe)"
       security:
         - sessionCookie: []
@@ -1745,7 +1775,7 @@ paths:
         instead. A session id that does not exist or belongs to another user
         answers `404`.
 
-        Requires an active account (`requireSession`).
+        Requires an active account.
       x-rate-limit: "30 per minute per IP (shared auth bucket; see updateMe)"
       security:
         - sessionCookie: []
@@ -1878,7 +1908,7 @@ paths:
         passkey sign-in is currently enabled on the instance. The list never
         pages.
 
-        Requires an active account (`requireSession`).
+        Requires an active account.
       security:
         - sessionCookie: []
       responses:
@@ -1913,7 +1943,7 @@ paths:
         This call does not check whether passkey sign-in is enabled on the
         instance.
 
-        Requires an active account (`requireSession`).
+        Requires an active account.
       x-rate-limit: "30 per minute per IP (shared auth bucket; see updateMe)"
       security:
         - sessionCookie: []
@@ -1974,7 +2004,7 @@ paths:
         This call does not check whether passkey sign-in is enabled on the
         instance. Takes no request body.
 
-        Requires an active account (`requireSession`).
+        Requires an active account.
       x-rate-limit: "30 per minute per IP (shared auth bucket; see updateMe)"
       security:
         - sessionCookie: []
@@ -2015,7 +2045,7 @@ paths:
         passkey id that does not exist or belongs to another user answers
         `404`.
 
-        Requires an active account (`requireSession`).
+        Requires an active account.
       x-rate-limit: "30 per minute per IP (shared auth bucket; see updateMe)"
       security:
         - sessionCookie: []
@@ -2053,7 +2083,8 @@ paths:
         without a usable sign-in method (`last_sign_in_method`). Usable sign-in
         methods are: another passkey, counted only while passkey sign-in is
         enabled on the instance; and a linked OIDC account, counted only while
-        the OIDC provider is configured and enabled. The check and the delete
+        the configured and enabled OIDC provider signs in with the account's
+        issuer. The check and the delete
         run in one transaction holding the user row lock, under the
         instance-wide admin-access lock.
 
@@ -2062,7 +2093,7 @@ paths:
         unknown passkey id. A passkey id that does not exist or belongs to
         another user otherwise answers `404`.
 
-        Requires an active account (`requireSession`).
+        Requires an active account.
       x-rate-limit: "30 per minute per IP (shared auth bucket; see updateMe)"
       security:
         - sessionCookie: []
@@ -2094,7 +2125,7 @@ paths:
         one. The key itself is never readable after it is made; the server
         keeps only its SHA-256 hash.
 
-        Requires an active account (`requireSession`).
+        Requires an active account.
       security:
         - sessionCookie: []
       responses:
@@ -2129,7 +2160,7 @@ paths:
         the instance (a recovery key only works through passkey
         registration). Takes no request body.
 
-        Requires an active account (`requireSession`).
+        Requires an active account.
       x-rate-limit: "30 per minute per IP (shared auth bucket; see updateMe)"
       security:
         - sessionCookie: []
@@ -2160,9 +2191,10 @@ paths:
       summary: List the OIDC accounts linked to the signed-in user
       description: |
         The caller's linked OIDC identities, oldest first. Listed even while
-        the OIDC provider is disabled or unconfigured. The list never pages.
+        the OIDC provider cannot sign them in (`usable` is false then). The
+        list never pages.
 
-        Requires an active account (`requireSession`).
+        Requires an active account.
       security:
         - sessionCookie: []
       responses:
@@ -2201,7 +2233,7 @@ paths:
         one of the trusted origins (`untrusted_callback_url`). Absent, null or
         empty means the public server URL.
 
-        Requires an active account (`requireSession`).
+        Requires an active account.
       x-rate-limit: "10 per minute per IP (strict auth bucket, shared with startPasskeySignUp, startPasskeySignIn, startOAuthSignIn and signUpPendingOAuth)"
       security:
         - sessionCookie: []
@@ -2231,37 +2263,36 @@ paths:
       x-error-codes:
         "400": [oauth_disabled, untrusted_callback_url]
 
-  /me/accounts/{accountId}:
+  /me/accounts/{linkId}:
     parameters:
-      - name: accountId
+      - name: linkId
         in: path
         required: true
         description: |
-          The linked identity's provider account id (`LinkedAccount.accountId`,
-          the provider's UID claim), not `LinkedAccount.id`. Percent-encode it:
-          provider UIDs may contain characters that are not path-safe. Matched
-          exactly after trimming surrounding whitespace.
+          `LinkedAccount.id`, not `accountId`: two issuers may use the same
+          account id.
         schema:
           type: string
-          minLength: 1
+          format: uuid
     delete:
       operationId: unlinkMyAccount
       tags: [me]
       summary: Unlink an OIDC account
       description: |
-        Removes the caller's linked OIDC identity with this provider account
-        id, unless the account would be left without a usable sign-in method
+        Removes this linked OIDC identity of the caller, unless the account
+        would be left without a usable sign-in method
         (`last_sign_in_method`). Usable sign-in methods are: a passkey,
         counted only while passkey sign-in is enabled on the instance; and
-        another linked OIDC account, counted only while the OIDC provider is
-        configured and enabled. The check and the delete run in one
+        another linked OIDC account, counted only while the configured and
+        enabled OIDC provider signs in with the account's issuer. The check and
+        the delete run in one
         transaction holding the user row lock, under the instance-wide
         admin-access lock.
 
         The sign-in-method check runs before the existence check. An unknown
-        account id otherwise answers `404`.
+        link id, or one of another user, otherwise answers `404`.
 
-        Requires an active account (`requireSession`).
+        Requires an active account.
       x-rate-limit: "30 per minute per IP (shared auth bucket; see updateMe)"
       security:
         - sessionCookie: []
@@ -2290,15 +2321,17 @@ paths:
       summary: The signed-in user's storage usage and quota
       description: |
         `usedBytes` is the sum of the source file sizes of the caller's clips
-        and screenshots. Clips whose processing failed do not count, except a
-        failed clip that still owns its upload (kept for a re-encode), which
-        counts until the upload is released. Renditions, thumbnails, avatar and
-        banner do not count.
+        and screenshots. A failed clip counts while the server keeps its
+        source or its staged upload for a re-encode; deleting the clip frees
+        that space. A clip whose upload failed holds neither and does not
+        count. Renditions, thumbnails, avatar and banner do not count.
 
         Requires an active account with `clips:read` or `clips:upload_draft`.
       security:
         - sessionCookie: []
         - bearerAuth: []
+      x-permissions:
+        anyOf: [clips:read, clips:upload_draft]
       responses:
         "200":
           description: Storage usage.
@@ -2307,9 +2340,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/StorageUsage"
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          $ref: "#/components/responses/BearerUnauthorized"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/BearerForbidden"
         "500":
           $ref: "#/components/responses/Internal"
 
@@ -2334,7 +2367,7 @@ paths:
         active admin and no other admin keeps a usable sign-in method. Takes
         no request body.
 
-        Requires an active account (`requireSession`).
+        Requires an active account.
       security:
         - sessionCookie: []
       responses:
@@ -2362,7 +2395,7 @@ paths:
       summary: Reactivate the signed-in account after a self-disable
       description: |
         Sets a self-disabled account back to `active` (clearing `disabledAt`).
-        Accepts the session of a disabled account (`requireAnySession`); for
+        Accepts the browser session of a disabled account; for
         an already active account it is a no-op that also answers `204`.
 
         Fails with `account_banned` when an administrator suspended the
@@ -2405,6 +2438,8 @@ paths:
       security:
         - sessionCookie: []
         - bearerAuth: []
+      x-permissions:
+        anyOf: [clips:read]
       parameters:
         - name: media
           in: query
@@ -2445,8 +2480,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ClipPage" }
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "403": { $ref: "#/components/responses/BearerForbidden" }
         "500": { $ref: "#/components/responses/Internal" }
     delete:
       operationId: deleteMyClips
@@ -2472,6 +2507,8 @@ paths:
         `clips:moderate`. Device and personal API tokens cannot use this operation.
       security:
         - sessionCookie: []
+      x-permissions:
+        anyOf: [clips:delete, clips:moderate]
       parameters:
         - name: limit
           in: query
@@ -2526,11 +2563,16 @@ paths:
         Headers: `Content-Type: application/zip`; `Content-Disposition:
         attachment; filename="funkbild-clips-YYYY-MM-DD.zip"; filename*=UTF-8''funkbild-clips-YYYY-MM-DD.zip`
         with the current UTC date; `Cache-Control: no-store` (and no `Vary:
-        Cookie`), instead of the default caching headers.
+        Cookie`), instead of the default caching headers. `HEAD` answers these
+        headers without reading any clip and does not count toward the limit on
+        concurrent downloads.
 
-        Requires an active account (`requireSession`).
+        Requires an active account.
       security:
         - sessionCookie: []
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [clips:read]
       x-rate-limit: "2 concurrent downloads per user (429 with Retry-After: 60 over that)"
       responses:
         "200":
@@ -2551,9 +2593,9 @@ paths:
                 type: string
                 contentMediaType: application/zip
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          $ref: "#/components/responses/BearerUnauthorized"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/BearerForbidden"
         "429":
           $ref: "#/components/responses/RateLimited"
         "500":
@@ -2590,9 +2632,12 @@ paths:
         bumped, and the previous avatar object is queued for deletion. The
         image URL is immutable, so clients may cache it forever.
 
-        Requires an active account (`requireSession`).
+        Requires an active account.
       security:
         - sessionCookie: []
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [profile:write]
       requestBody:
         required: true
         content:
@@ -2618,9 +2663,9 @@ paths:
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          $ref: "#/components/responses/BearerUnauthorized"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/BearerForbidden"
         "413":
           $ref: "#/components/responses/PayloadTooLarge"
         "429": { $ref: "#/components/responses/RateLimited" }
@@ -2640,16 +2685,19 @@ paths:
         Idempotent: removing an absent avatar also answers `204` (and still
         bumps `updatedAt`).
 
-        Requires an active account (`requireSession`).
+        Requires an active account.
       security:
         - sessionCookie: []
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [profile:write]
       responses:
         "204":
           description: The avatar is removed.
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          $ref: "#/components/responses/BearerUnauthorized"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/BearerForbidden"
         "500":
           $ref: "#/components/responses/Internal"
 
@@ -2684,9 +2732,12 @@ paths:
         object is queued for deletion. The image URL is immutable, so clients
         may cache it forever.
 
-        Requires an active account (`requireSession`).
+        Requires an active account.
       security:
         - sessionCookie: []
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [profile:write]
       requestBody:
         required: true
         content:
@@ -2712,9 +2763,9 @@ paths:
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          $ref: "#/components/responses/BearerUnauthorized"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/BearerForbidden"
         "413":
           $ref: "#/components/responses/PayloadTooLarge"
         "429": { $ref: "#/components/responses/RateLimited" }
@@ -2734,16 +2785,19 @@ paths:
         Idempotent: removing an absent banner also answers `204` (and still
         bumps `updatedAt`).
 
-        Requires an active account (`requireSession`).
+        Requires an active account.
       security:
         - sessionCookie: []
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [profile:write]
       responses:
         "204":
           description: The banner is removed.
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          $ref: "#/components/responses/BearerUnauthorized"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/BearerForbidden"
         "500":
           $ref: "#/components/responses/Internal"
 
@@ -2793,9 +2847,12 @@ paths:
            refused for missing bytes, size or type mismatch, quota, or an
            expired ticket also marks the clip `failed`.
 
-        `DELETE /clips/{clipId}/upload` cancels an open ticket and discards
-        its parts. The clip row stays `pending`, so call
-        `POST /clips/{clipId}/fail` or `DELETE /clips/{clipId}` afterwards.
+        `POST /clips/{clipId}/discard` cancels the upload: it deletes the
+        clip and its staged bytes, but only while the clip is `pending`.
+        `DELETE /clips/{clipId}/upload` cancels just the open ticket and
+        discards its parts. The clip row stays `pending`, so call
+        `POST /clips/{clipId}/discard` or `POST /clips/{clipId}/fail`
+        afterwards.
 
         ## Expiry
 
@@ -2811,8 +2868,9 @@ paths:
         ## Quota
 
         A user's usage is the sum of `sourceSizeBytes` over their clips that
-        are not `failed`, plus failed clips that still hold a staged upload
-        for a re-encode. A pending clip counts at its declared `sizeBytes`
+        are not `failed`, plus failed clips that still hold a stored source
+        or a staged upload for a re-encode. Deleting such a clip frees its
+        space. A pending clip counts at its declared `sizeBytes`
         from creation, so concurrent uploads cannot overcommit. Creation
         fails with `413 storage_quota_exceeded` when
         `usage + sizeBytes > storageQuotaBytes`; its `error.details` is a
@@ -2837,13 +2895,12 @@ paths:
         ## Validation
 
         - `title` is trimmed, then must be 1 to 100 characters.
-        - `description` is trimmed and may be up to 2000 characters. A blank
-          string is stored as `null`. JSON `null` is rejected.
+        - `description` is trimmed and may be up to 2000 characters. `null`
+          and a blank string are both stored as `null`.
         - `gameId` must name an existing game, otherwise
           `400 bad_request` ("Unknown game").
         - `mentionedUserIds` is deduplicated. The author's own id and ids of
-          users that do not exist are dropped silently. There is no count
-          limit beyond the 1 MiB request body limit.
+          users that do not exist are dropped silently. At most 50 entries.
         - `tags`: at most 10 entries of at most 51 characters each. Each
           entry is canonicalized: leading `#`s are stripped, characters
           other than letters, digits and `_` are removed, the result is
@@ -2883,6 +2940,8 @@ paths:
       security:
         - sessionCookie: []
         - bearerAuth: []
+      x-permissions:
+        anyOf: [clips:upload_draft]
       x-rate-limit: "120 per 10 minutes per user"
       x-error-codes:
         "403": [upload_scope_private_only]
@@ -2911,9 +2970,9 @@ paths:
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          $ref: "#/components/responses/BearerUnauthorized"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/BearerForbidden"
         "409":
           $ref: "#/components/responses/Conflict"
         "413":
@@ -2930,13 +2989,15 @@ paths:
       summary: Update metadata on multiple clips in one request
       description: |
         Applies the same partial metadata update (`privacy`, `gameId`, or
-        `tags`) to up to 100 clips. Each clip is checked with the same owner
-        or admin permission rules as `updateClip`. Clips that cannot be found
+        `tags`) to up to 100 clips. Each clip is checked with the same
+        author or moderator rule as `updateClip`. Clips that cannot be found
         or modified are reported in `failed` rather than aborting the whole
         batch.
       security:
         - sessionCookie: []
         - bearerAuth: []
+      x-permissions:
+        anyOf: [clips:write, clips:moderate]
       requestBody:
         required: true
         content:
@@ -2951,8 +3012,8 @@ paths:
               schema:
                 $ref: "#/components/schemas/BatchUpdateClipsResponse"
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "403": { $ref: "#/components/responses/BearerForbidden" }
         "500": { $ref: "#/components/responses/Internal" }
 
   /clips/batch-delete:
@@ -2961,12 +3022,14 @@ paths:
       tags: [clips]
       summary: Delete multiple clips in one request
       description: |
-        Deletes up to 100 clips by id, checking owner or admin permission on
-        each clip identically to `deleteClip`. Clips that cannot be deleted
+        Deletes up to 100 clips by id, checking each clip with the same author
+        or moderator rule as `deleteClip`. Clips that cannot be deleted
         are listed in `failed`.
       security:
         - sessionCookie: []
         - bearerAuth: []
+      x-permissions:
+        anyOf: [clips:delete, clips:moderate]
       requestBody:
         required: true
         content:
@@ -2981,8 +3044,8 @@ paths:
               schema:
                 $ref: "#/components/schemas/BatchDeleteClipsResponse"
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "403": { $ref: "#/components/responses/BearerForbidden" }
         "500": { $ref: "#/components/responses/Internal" }
 
   /clips/{clipId}:
@@ -2999,16 +3062,16 @@ paths:
         sign-in to browse" is on, so shared clip links keep working. It is
         never browse-gated. Access is decided per clip, and every denial is
         `404 not_found`, so a hidden clip looks exactly like a missing one.
-        "Owner" and "admin" below mean a signed-in viewer whose account is
-        active.
+        "Owner" below means the signed-in author, and "moderator" a signed-in
+        viewer with `clips:moderate`. Both need an active account.
 
         | Clip state | Who may read it |
         | --- | --- |
         | `privacy: public`, `status: ready` | anyone |
         | `privacy: unlisted`, `status: ready` | anyone with the id |
-        | `privacy: private` | owner or admin |
-        | `status` `pending`, `processing` or `failed` | owner or admin |
-        | author's account disabled | owner or admin |
+        | `privacy: private` | owner or moderator |
+        | `status` `pending`, `processing` or `failed` | owner or moderator |
+        | author's account disabled | owner or moderator |
 
         The rows combine: the viewer must pass every row that applies.
         A browser session without `clips:read` or `clips:moderate` reads as an
@@ -3037,9 +3100,9 @@ paths:
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          $ref: "#/components/responses/BearerUnauthorized"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/BearerForbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "500":
@@ -3050,11 +3113,12 @@ paths:
       summary: Update clip metadata
       description: |
         Partial update of a clip's metadata. Absent fields stay unchanged.
-        Allowed for the clip's author or an admin, in any status.
+        Allowed for the clip's author, in any status. Any other caller needs
+        `clips:moderate` (`403 forbidden` otherwise).
 
         - `title` is trimmed, then must be 1 to 100 characters.
         - `description` is trimmed and may be up to 2000 characters. Send
-          `""` to clear it (stored as `null`). JSON `null` is rejected.
+          `null` or a blank string to clear it. Both are stored as `null`.
         - `gameId: null` detaches the game. An id that matches no game fails
           with `400 bad_request` ("Unknown game").
         - `mentionedUserIds` and `tags` **replace** the whole list when
@@ -3079,6 +3143,9 @@ paths:
           if the clip is dismissed from the queue and idle.
       security:
         - sessionCookie: []
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [clips:write, clips:moderate]
       requestBody:
         required: true
         content:
@@ -3095,9 +3162,9 @@ paths:
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          $ref: "#/components/responses/BearerUnauthorized"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/BearerForbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "500":
@@ -3109,21 +3176,25 @@ paths:
       description: |
         Deletes the clip row, its renditions, mentions and tags, and any
         staged upload, in any status. Queues the clip's stored files for
-        deletion. Allowed for the author or an admin. Any upload or media
+        deletion. Allowed for the clip's author. Any other caller needs
+        `clips:moderate` (`403 forbidden` otherwise). Any upload or media
         processing in progress on the clip is stopped first. Sends a
         `remove` event to the author's queue stream. A second delete answers
         `404`.
       security:
         - sessionCookie: []
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [clips:delete, clips:moderate]
       responses:
         "204":
           description: Deleted.
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          $ref: "#/components/responses/BearerUnauthorized"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/BearerForbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "500":
@@ -3151,7 +3222,7 @@ paths:
         Stores one part of the source upload. See `createClip` for the whole
         protocol. Only the user who created the clip can send parts, because
         the ticket belongs to them. For anyone else the clip answers `404`,
-        exactly as if it did not exist; admins get no exception.
+        exactly as if it did not exist, `clips:moderate` or not.
 
         - The ticket must be unused and not past `expiresAt`, otherwise
           `410 gone`.
@@ -3173,6 +3244,8 @@ paths:
       security:
         - sessionCookie: []
         - bearerAuth: []
+      x-permissions:
+        anyOf: [clips:upload_draft]
       requestBody:
         required: true
         content:
@@ -3186,9 +3259,9 @@ paths:
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          $ref: "#/components/responses/BearerUnauthorized"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/BearerForbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "410":
@@ -3225,19 +3298,22 @@ paths:
           `400 bad_request` ("Upload could not be completed"). The parts
           stay, so the client can re-send the bad part and complete again
           while the ticket is open.
-        - A full disk fails with `507 insufficient_storage`.
+        - A full disk fails with `507 insufficient_storage`. The parts stay
+          here too, so the call can be repeated once there is room.
       security:
         - sessionCookie: []
         - bearerAuth: []
+      x-permissions:
+        anyOf: [clips:upload_draft]
       responses:
         "204":
           description: Upload joined (or was already joined).
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          $ref: "#/components/responses/BearerUnauthorized"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/BearerForbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "410":
@@ -3265,6 +3341,8 @@ paths:
       security:
         - sessionCookie: []
         - bearerAuth: []
+      x-permissions:
+        anyOf: [clips:upload_draft]
       responses:
         "200":
           description: Current staged upload status.
@@ -3273,8 +3351,8 @@ paths:
               schema:
                 $ref: "#/components/schemas/ClipUploadStatus"
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "403": { $ref: "#/components/responses/BearerForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "410": { $ref: "#/components/responses/Gone" }
         "500": { $ref: "#/components/responses/Internal" }
@@ -3290,22 +3368,25 @@ paths:
 
         The clip row is not touched. It stays `pending`, and its declared
         size still counts against the quota, until the client calls
-        `POST /clips/{clipId}/fail` or `DELETE /clips/{clipId}`, or the
-        upload deadline passes and the expiry worker deletes it. A later
+        `POST /clips/{clipId}/discard` or `POST /clips/{clipId}/fail`, or
+        the upload deadline passes and the expiry worker deletes it. A later
         finalize fails with `400` ("Upload ticket missing") and marks the
-        clip `failed`.
+        clip `failed`. To drop the ticket and the clip together, call only
+        `discardClipUpload`.
       security:
         - sessionCookie: []
         - bearerAuth: []
+      x-permissions:
+        anyOf: [clips:upload_draft]
       responses:
         "204":
           description: Upload cancelled.
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          $ref: "#/components/responses/BearerUnauthorized"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/BearerForbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "410":
@@ -3325,8 +3406,10 @@ paths:
         `pending` clip to `processing` and queues media processing. The web
         client calls it right after `completeClipUpload`.
 
-        Only the clip's author may call this; admins get `403`. A clip that
-        is not `pending` fails with `409 clip_state_conflict`.
+        Only the clip's author may call this. Anyone else gets `403`, with
+        `clips:moderate` too. A clip that is not `pending` fails with
+        `409 clip_state_conflict`, so repeating the call is safe: it does not
+        disturb the processing the first one started.
 
         Checks, in order. Each one marked † also sets the clip to `failed`
         with that `failureReason` and deletes the staged upload:
@@ -3355,6 +3438,8 @@ paths:
       security:
         - sessionCookie: []
         - bearerAuth: []
+      x-permissions:
+        anyOf: [clips:upload_draft]
       x-error-codes:
         "409": [clip_state_conflict, clip_busy]
         "413": [storage_quota_exceeded]
@@ -3368,9 +3453,9 @@ paths:
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          $ref: "#/components/responses/BearerUnauthorized"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/BearerForbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
@@ -3390,24 +3475,27 @@ paths:
       tags: [clips]
       summary: Mark the upload as failed
       description: |
-        Client-reported upload failure. The web client calls it when an
-        upload errors for a reason other than the user aborting it. On an
-        abort it deletes the clip instead.
+        Client-reported upload failure, for a client that gives up on an
+        upload but wants the failure to stay visible. To cancel an upload
+        without leaving a clip behind, call `discardClipUpload` instead.
 
-        Only the clip's author may call this; admins get `403`. The clip
-        must be `pending` or `processing`, otherwise
-        `409 clip_state_conflict`. Media work on the clip is stopped for the
-        request. The clip becomes `failed` with
-        `failureReason: "Upload failed"`, its encode state is cleared
-        (`encodeProgress` 0, `encodeStage` and tier fields `null`), and its
-        upload ticket and staged bytes are deleted, which releases the quota
-        reservation. Sends an `upsert` queue event.
+        Only the clip's author may call this. Anyone else gets `403`, with
+        `clips:moderate` too. The clip must be `pending` or `processing`,
+        otherwise `409 clip_state_conflict`. Media work on the clip is stopped
+        for the request; a refused call leaves it running. The clip becomes
+        `failed` with `failureReason: "Upload failed"`, its encode state is
+        cleared (`encodeProgress` 0, `encodeStage` and tier fields `null`),
+        and its upload ticket and staged bytes are deleted, which releases the
+        quota reservation. Sends an `upsert` queue event.
 
         This also fails a clip that is already `processing` (after
-        finalize).
+        finalize). If processing had already stored the clip's source, that
+        source stays for a re-encode and keeps counting.
       security:
         - sessionCookie: []
         - bearerAuth: []
+      x-permissions:
+        anyOf: [clips:upload_draft]
       x-error-codes:
         "409": [clip_state_conflict]
       responses:
@@ -3416,9 +3504,55 @@ paths:
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          $ref: "#/components/responses/BearerUnauthorized"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/BearerForbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /clips/{clipId}/discard:
+    parameters:
+      - $ref: "#/components/parameters/ClipId"
+    post:
+      operationId: discardClipUpload
+      tags: [clips]
+      summary: Cancel an upload and remove its clip
+      description: |
+        Deletes a clip whose upload has not been finalized, together with its
+        ticket and staged bytes, which releases the quota reservation. Sends
+        a `remove` event to the author's queue stream.
+
+        Only a `pending` clip can be discarded. For a clip that is
+        `processing`, `ready` or `failed`, the call changes nothing and fails
+        with `409 clip_state_conflict`. A discard and a finalize that arrive
+        together are ordered by the server, so exactly one of them succeeds.
+        Clients can therefore call this for any cancelled upload without
+        risking a saved clip. To remove a saved clip, call `deleteClip`.
+
+        Only the clip's author may call this. Anyone else gets `403`, with
+        `clips:moderate` too. A clip that is already gone answers `404`. The
+        call waits for parts still being received, so abort those requests
+        first.
+      security:
+        - sessionCookie: []
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [clips:upload_draft]
+      x-error-codes:
+        "409": [clip_state_conflict]
+      responses:
+        "204":
+          description: Upload cancelled and clip removed.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/BearerUnauthorized"
+        "403":
+          $ref: "#/components/responses/BearerForbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
@@ -3438,8 +3572,9 @@ paths:
         with an edited PNG, and regenerates its thumbnail and blurhash. The
         body is the raw PNG bytes.
 
-        - Only the clip's author may call this; admins get `403`. The clip
-          must be `ready`, otherwise `409 clip_state_conflict`.
+        - Only the clip's author may call this. Anyone else gets `403`, with
+          `clips:moderate` too. The clip must be `ready`, otherwise
+          `409 clip_state_conflict`.
         - The clip must be a screenshot with a stored source, otherwise
           `400 bad_request`.
         - `sourceVersion` must equal the clip's current `sourceVersion`, and
@@ -3456,6 +3591,11 @@ paths:
           `screenshotMaxPixels` pixels, and the result after EXIF rotation
           must still fit `screenshotMaxBytes`. Otherwise the call fails with
           `400 bad_request` ("Invalid screenshot").
+        - The stored result takes the place of the old source in the
+          author's storage usage. If it is larger and the difference does not
+          fit the quota, the call fails with `413 storage_quota_exceeded`
+          (details as for `createClip`) and the clip keeps its image. An edit
+          that is no larger always fits, even for an author over the quota.
 
         On success it updates `width`, `height`, `sourceSizeBytes`,
         `sourceContentType` (`image/png`), `sourceVersion` and
@@ -3463,6 +3603,9 @@ paths:
         queue event, and returns the clip.
       security:
         - sessionCookie: []
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [clips:write]
       parameters:
         - name: sourceVersion
           in: query
@@ -3474,6 +3617,7 @@ paths:
             maxLength: 128
       x-error-codes:
         "409": [clip_state_conflict, clip_source_changed]
+        "413": [storage_quota_exceeded]
       requestBody:
         required: true
         content:
@@ -3491,9 +3635,9 @@ paths:
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          $ref: "#/components/responses/BearerUnauthorized"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/BearerForbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
@@ -3514,34 +3658,42 @@ paths:
       tags: [clips]
       summary: Pick the clip's poster frame
       description: |
-        Extracts the frame at `timeMs` from the stored source and makes it
-        the clip's thumbnail. The pick is remembered, so later reprocessing
-        keeps it.
+        Makes the frame shown at `timeMs` the clip's thumbnail. The pick is
+        remembered, so later reprocessing keeps it while the clip still
+        contains the frame.
 
-        - Allowed for the author or an admin. The clip must be `ready`,
-          otherwise `409 clip_state_conflict`.
+        - The caller needs `clips:write`, and `clips:moderate` as well to set
+          the poster of someone else's clip (`403 forbidden` otherwise). The
+          clip must be `ready`, otherwise `409 clip_state_conflict`.
         - The call fails with `400 bad_request` when the clip is not a
           video, has no stored source, or has no known duration. The
           duration is the source duration if known, else `durationMs`.
-        - `timeMs` is in source time. It is clamped into
-          `[trimStartMs ?? 0, trimEndMs ?? duration]`, so the poster always
-          shows a frame the published clip contains.
+        - `timeMs` is in source time and names the last frame that starts at
+          or before it. The poster is always a frame the published clip
+          contains: a time before the kept range gives the clip's first
+          frame, a time at or after its end the last one. The kept range
+          includes `trimStartMs` and ends just before `trimEndMs`, so the
+          frame that starts at `trimEndMs` is not part of the clip.
         - The frame is extracted during the request. At most 2 extractions
           run at once server-wide, with up to 16 waiting. Identical requests
-          (same clip, source and clamped time) share one extraction. When
+          (same clip, media, trim and time) share one extraction. When
           the wait queue is full, the call fails with `429 rate_limited`
           and `Retry-After: 5`.
         - If no frame could be extracted, the call fails with
           `400 bad_request`.
         - The swap is guarded on the clip still being `ready` with the same
-          source and no active media run. If any of that changed, the call
-          fails with `409 clip_busy` and the new image is discarded.
+          source, cut and trim, and no active media run. If any of that
+          changed, the call fails with `409 clip_busy` and the new image is
+          discarded.
 
         On success it updates `thumbVersion` and `thumbBlurHash`, queues the
         previous thumbnail for deletion, sends an `upsert` queue event, and
         returns the clip.
       security:
         - sessionCookie: []
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [clips:write]
       x-rate-limit: "20 per minute per IP"
       x-error-codes:
         "409": [clip_state_conflict, clip_busy]
@@ -3561,9 +3713,9 @@ paths:
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          $ref: "#/components/responses/BearerUnauthorized"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/BearerForbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
@@ -3585,8 +3737,9 @@ paths:
         clip. The stored source is not modified; the media run derives a new
         cut from it.
 
-        - Only the clip's author may call this; admins get `403`. The clip
-          must be `ready`, otherwise `409 clip_state_conflict`.
+        - Only the clip's author may call this. Anyone else gets `403`, with
+          `clips:moderate` too. The clip must be `ready`, otherwise
+          `409 clip_state_conflict`.
         - The call fails with `400 bad_request` when the clip is not a
           video, has no stored source, or has no known duration. The
           duration is the source duration if known, else `durationMs`.
@@ -3611,6 +3764,9 @@ paths:
         event and returns the clip.
       security:
         - sessionCookie: []
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [clips:write]
       x-error-codes:
         "409": [clip_state_conflict, clip_busy]
       requestBody:
@@ -3629,9 +3785,9 @@ paths:
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          $ref: "#/components/responses/BearerUnauthorized"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/BearerForbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
@@ -3647,20 +3803,24 @@ paths:
       tags: [clips]
       summary: Re-run media processing
       description: |
-        Queues a forced media run. Allowed for the author or an admin on a
-        `ready` or `failed` clip; other statuses fail with
-        `409 clip_state_conflict`.
+        Queues a forced media run on a `ready` or `failed` clip; other statuses
+        fail with `409 clip_state_conflict`. Allowed for the clip's author. Any
+        other caller needs `clips:moderate` (`403 forbidden` otherwise).
 
-        - **Failed clip** (author or admin): the clip goes back to
+        - **Failed clip**: the clip goes back to
           `processing` with progress, stage, tier and `failureReason`
           cleared, and a run is queued. It needs media to encode from,
           either a committed source or the staged upload a failed run kept.
           Without it, the call fails with `409 clip_source_missing` ("The
           clip's upload is gone; upload it again"). A run already starting
-          fails with `409 clip_busy`.
+          fails with `409 clip_busy`. If the same recording was uploaded
+          again under the clip's `dedupKey` and that upload is not `failed`,
+          the call fails with `409 clip_superseded` ("A newer upload replaced
+          this clip; delete the failed one"). The newer clip keeps the key,
+          and the failed one stays as it is.
         - **Ready clip**: allowed for the author only when `failureReason`
           is set (recovering from a failed rendition ladder). A clean ready
-          clip can be re-encoded only by an admin; anyone else gets
+          clip can be re-encoded only with `clips:moderate`; anyone else gets
           `403 forbidden`. The clip stays `ready` and keeps serving its
           current renditions while `encodeActive` is `true`. Queued or
           running work fails with `409 clip_busy`.
@@ -3669,9 +3829,13 @@ paths:
         the clip. A clip deleted mid-request gives `404`.
       security:
         - sessionCookie: []
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [clips:write, clips:moderate]
       x-rate-limit: "10 per minute per IP"
       x-error-codes:
-        "409": [clip_state_conflict, clip_busy, clip_source_missing]
+        "409":
+          [clip_state_conflict, clip_busy, clip_source_missing, clip_superseded]
       responses:
         "200":
           description: The clip with its re-encode queued.
@@ -3682,9 +3846,9 @@ paths:
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          $ref: "#/components/responses/BearerUnauthorized"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/BearerForbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
@@ -3702,7 +3866,7 @@ paths:
       tags: [clips]
       summary: Announce a clip to webhooks again
       description: |
-        Admin only. Queues one new `clip.published` delivery per configured
+        Queues one new `clip.published` delivery per configured
         webhook, paused ones included, under a fresh dedup key, so it posts
         again even though the automatic announcement already went out.
 
@@ -3717,7 +3881,9 @@ paths:
         A clip id that does not exist also gets `409`, not `404`.
       security:
         - sessionCookie: []
-      x-required-role: admin
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [clips:moderate]
       x-rate-limit: "3 per minute per IP"
       responses:
         "204":
@@ -3725,9 +3891,9 @@ paths:
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          $ref: "#/components/responses/BearerUnauthorized"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/BearerForbidden"
         "409":
           $ref: "#/components/responses/Conflict"
         "429":
@@ -3767,6 +3933,7 @@ paths:
       security:
         - {}
         - sessionCookie: []
+        - bearerAuth: []
       x-rate-limit: "60 per 10 minutes per IP (anonymous viewers only)"
       responses:
         "204":
@@ -3778,6 +3945,8 @@ paths:
                 type: string
         "400":
           $ref: "#/components/responses/BadRequest"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "429":
@@ -3794,7 +3963,7 @@ paths:
       summary: Dismiss a clip from the upload queue
       description: |
         Hides a clip from the author's upload queue, from now on. Only the
-        author may call this; anyone else, admins included, gets `404`.
+        author may call this; anyone else gets `404`, with `clips:moderate` too.
         Works in any status. Repeating it changes nothing, because the first
         dismissal time is kept.
 
@@ -3804,15 +3973,18 @@ paths:
         stream when the clip is idle, or `upsert` while it is active.
       security:
         - sessionCookie: []
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [clips:write]
       responses:
         "204":
           description: Dismissed.
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          $ref: "#/components/responses/BearerUnauthorized"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/BearerForbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "500":
@@ -3830,6 +4002,8 @@ paths:
       security:
         - sessionCookie: []
         - bearerAuth: []
+      x-permissions:
+        anyOf: [clips:read, clips:upload_draft]
       responses:
         "200":
           description: Queue snapshot.
@@ -3837,8 +4011,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/QueueClipList"
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "403": { $ref: "#/components/responses/BearerForbidden" }
         "500": { $ref: "#/components/responses/Internal" }
 
   /me/clip-queue/events:
@@ -3853,9 +4027,9 @@ paths:
         ## Framing
 
         Every message has an `event:` line and a single `data:` line, and
-        ends with a blank line. No `id:` or `retry:` fields are sent, so
-        `Last-Event-ID` is not supported; a reconnect gets a fresh snapshot
-        instead.
+        ends with a blank line. A `retry: 3000` line comes before the first.
+        No `id:` fields are sent, so `Last-Event-ID` is not supported; a
+        reconnect gets a fresh snapshot instead.
 
         ```
         event: snapshot
@@ -3907,10 +4081,12 @@ paths:
 
         ## Closing
 
-        The session is checked only when the stream opens, and again about
-        every 25 seconds. The server ends the stream when the session has
-        expired or been revoked, the user is no longer active, or the check
-        itself fails. Reconnecting then gets `401`/`403`. It also ends the
+        The access rule of this operation is checked when the stream opens, and
+        again about every 25 seconds against the database. The server ends the
+        stream when the session or token has expired or been revoked, the
+        account is no longer active, the caller no longer has any of the
+        `x-permissions`, or the check itself fails. Reconnecting then gets
+        `401`/`403`. It also ends the
         stream on server shutdown and on errors (with no error event). The
         client should reconnect with backoff and treat the next `snapshot`
         as authoritative.
@@ -3918,9 +4094,12 @@ paths:
         Response headers: `Content-Type: text/event-stream`,
         `Cache-Control: no-cache, no-transform`, `X-Accel-Buffering: no`,
         `Content-Encoding: identity`. The stream must not be compressed or
-        buffered.
+        buffered. `HEAD` answers these headers without opening a stream.
       security:
         - sessionCookie: []
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [clips:read, clips:upload_draft]
       x-rate-limit: "16 open streams per user (429 with Retry-After: 30 over that)"
       responses:
         "200":
@@ -3957,9 +4136,9 @@ paths:
                   type: string
                   const: ""
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          $ref: "#/components/responses/BearerUnauthorized"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/BearerForbidden"
         "429":
           $ref: "#/components/responses/RateLimited"
         "500":
@@ -3985,13 +4164,16 @@ paths:
         rendition but its playback file is broadly decodable.
 
         Access (policy "stream"): the clip must exist and have status `ready`,
-        for every viewer, owner and admin included. `private` clips are only
-        visible to their owner or an admin, and so are clips whose author is
-        disabled. Unlisted and public clips are visible to anyone. A signed-in
-        viewer counts as owner or admin only while their account status is
-        `active`. Every denial is `404` (message `Clip not ready` when only the
-        status fails, otherwise `Not found`). `404` also when nothing playable
-        is committed or the bytes are missing from storage (logged as an error).
+        for every viewer, owner and moderator included. `private` clips are only
+        visible to their owner or a moderator, and so are clips whose author is
+        disabled. Unlisted and public clips are visible to anyone. A moderator
+        is a viewer with `clips:moderate`. A viewer counts as owner or moderator
+        only while their account status is `active` and the session or token has
+        `clips:read` or `clips:moderate`; without them it sees what an anonymous
+        visitor sees. Every denial is `404` (message `Clip not ready` when only
+        the status fails, otherwise `Not found`). `404` also when nothing
+        playable is committed or the bytes are missing from storage (logged as
+        an error).
 
         Reachable anonymously even while "require sign-in to browse" is on.
 
@@ -4003,7 +4185,7 @@ paths:
         response is fresh for an hour: `Cache-Control: public, max-age=3600,
         s-maxage=0, immutable` for `public` clips, `private, max-age=3600,
         immutable` for `unlisted` ones. Otherwise (no `v`, another `v`, a
-        `private` clip, or a disabled author's clip seen by an admin) it is
+        `private` clip, or a disabled author's clip seen by a moderator) it is
         `public, no-cache, must-revalidate` for `public` clips by an active
         author and `private, no-cache, must-revalidate` for the rest. `200`,
         `206`, `304`, `416` and `HEAD` carry the same value. Trade-off: a browser that already cached the bytes may reuse them for
@@ -4017,24 +4199,25 @@ paths:
 
         1. `If-None-Match` (weak comparison; `*` matches; comma-separated
            lists allowed): on a match, `304` with no body.
-        2. `Range`: only a single range `bytes=A-B`, `bytes=A-` or `bytes=-N`
-           is understood (the header is trimmed and matched exactly). Anything
-           else (several ranges, another unit, `bytes=-`) is ignored and the
-           full body is sent. When `If-Range` is also present, the range is
-           used only if the trimmed `If-Range` value is exactly the current
-           `ETag` string or exactly the current `Last-Modified` string;
-           otherwise the full body is sent.
+        2. `Range`, on `GET` only: a single range `bytes=A-B`, `bytes=A-` or
+           `bytes=-N` is understood. The header is trimmed and case does not
+           matter in the unit. Anything else (several ranges, another unit,
+           `bytes=-`) is ignored and the full body is sent. When `If-Range` is
+           also present, the range is used only if the trimmed `If-Range` value
+           is exactly the current `ETag` string or exactly the current
+           `Last-Modified` string; otherwise the full body is sent.
         3. A satisfiable range answers `206`, clamping `B` to `size-1`.
            `bytes=-N` serves the last `N` bytes, or the whole file when `N` is
            larger. It answers `416` with `Content-Range: bytes */<size>` when
            `A >= size`, when `B < A`, when `N` is `0`, or when the file is
            empty and a suffix range is asked.
 
-        `If-Modified-Since` is not evaluated. `HEAD` returns the same status
-        and headers without a body.
+        `If-Modified-Since` is not evaluated. `HEAD` ignores `Range`: it answers
+        `200` with the full `Content-Length` and no body, or `304`.
       security:
         - {}
         - sessionCookie: []
+        - bearerAuth: []
       parameters:
         - $ref: "#/components/parameters/ClipId"
         - $ref: "#/components/parameters/MediaVersion"
@@ -4070,13 +4253,14 @@ paths:
         and size can differ from the upload. Content type is the stored source
         content type (`video/mp4`, or an image type for screenshots).
 
-        Access (policy "ownerAsset"): only the clip's owner or an admin (both
-        with account status `active`). The clip may be in any status. Everyone
+        Access (policy "ownerAsset"): only the clip's owner or a moderator, as
+        `getClipSource` defines them. The clip may be in any status. Everyone
         else gets `404`, including anonymous callers and public clips (no
         `401` unless the browse gate applies).
 
         Browse-gated: while "require sign-in to browse" is on, a request without
-        an active session gets `401` before the clip is looked up.
+        an active session with `clips:read` gets `401` before the clip is looked
+        up.
 
         The web app omits the `v` cache parameter for this URL.
 
@@ -4087,6 +4271,7 @@ paths:
       security:
         - {}
         - sessionCookie: []
+        - bearerAuth: []
       parameters:
         - $ref: "#/components/parameters/ClipId"
         - $ref: "#/components/parameters/MediaRange"
@@ -4102,7 +4287,7 @@ paths:
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          $ref: "#/components/responses/BearerUnauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
         "416":
@@ -4110,6 +4295,8 @@ paths:
         "500":
           $ref: "#/components/responses/Internal"
       x-browse-gated: true
+      x-browse-permissions:
+        anyOf: [clips:read]
 
   /clips/{clipId}/media/waveform:
     get:
@@ -4121,12 +4308,12 @@ paths:
         trim editor fetches it with credentials and decodes it to draw the
         waveform. It stays private even when the clip is public.
 
-        Access: only the clip's owner or an admin (both with account status
-        `active`), in any status. Everyone else gets `404`. `404` also when the
-        clip has no waveform (Clip `waveformVersion` is null).
+        Access: only the clip's owner or a moderator, as `getClipSource` defines
+        them, in any status. Everyone else gets `404`. `404` also when the clip
+        has no waveform (Clip `waveformVersion` is null).
 
         Browse-gated: while "require sign-in to browse" is on, a request without
-        an active session gets `401`.
+        an active session with `clips:read` gets `401`.
 
         Versioning: clients append `?v=<Clip.waveformVersion>`. The server
         ignores `v`.
@@ -4137,6 +4324,7 @@ paths:
       security:
         - {}
         - sessionCookie: []
+        - bearerAuth: []
       parameters:
         - $ref: "#/components/parameters/ClipId"
         - $ref: "#/components/parameters/MediaVersion"
@@ -4153,7 +4341,7 @@ paths:
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          $ref: "#/components/responses/BearerUnauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
         "416":
@@ -4161,6 +4349,8 @@ paths:
         "500":
           $ref: "#/components/responses/Internal"
       x-browse-gated: true
+      x-browse-permissions:
+        anyOf: [clips:read]
 
   /clips/{clipId}/media/renditions/{name}:
     get:
@@ -4180,7 +4370,7 @@ paths:
         `og`.
 
         Access: same as `getClipSource` (status must be `ready` for everyone;
-        `private` and disabled-author clips only for the owner or an admin).
+        `private` and disabled-author clips only for the owner or a moderator).
         `404` also when the clip has no rendition with that name.
 
         Reachable anonymously even while "require sign-in to browse" is on.
@@ -4203,6 +4393,7 @@ paths:
       security:
         - {}
         - sessionCookie: []
+        - bearerAuth: []
       parameters:
         - $ref: "#/components/parameters/ClipId"
         - name: name
@@ -4247,7 +4438,7 @@ paths:
         written, the full JPEG is served in its place, under the JPEG's own
         ETag, so the variant replaces it once made.
 
-        For a pending clip with an upload preview, the owner and admins can
+        For a pending clip with an upload preview, the owner and moderators can
         retrieve that temporary JPEG at any requested width. The queue supplies
         its version independently of the permanent poster.
 
@@ -4257,9 +4448,9 @@ paths:
 
         Access (policy "ownerAsset"): unlisted and public clips in status
         `ready` are visible to anyone. Clips in any other status are visible
-        only to the owner or an admin. `private` clips and clips whose author
-        is disabled are visible only to the owner or an admin. Every denial is
-        `404`.
+        only to the owner or a moderator. `private` clips and clips whose author
+        is disabled are visible only to the owner or a moderator. The two are
+        defined on `getClipSource`. Every denial is `404`.
 
         Reachable anonymously even while "require sign-in to browse" is on.
         The login page backdrop loads these.
@@ -4292,6 +4483,7 @@ paths:
       security:
         - {}
         - sessionCookie: []
+        - bearerAuth: []
       parameters:
         - $ref: "#/components/parameters/ClipId"
         - name: w
@@ -4347,14 +4539,14 @@ paths:
         the stored source), sent as a resumable file download.
 
         Access (policy "ownerAsset"): anyone can download unlisted and public
-        clips in status `ready`. The owner or an admin can download in any
-        status, and they alone can download `private` clips and clips whose
-        author is disabled. Every denial is `404`. `404` also when nothing
-        playable is committed yet.
+        clips in status `ready`. The owner or a moderator, as `getClipSource`
+        defines them, can download in any status, and they alone can download
+        `private` clips and clips whose author is disabled. Every denial is
+        `404`. `404` also when nothing playable is committed yet.
 
         Browse-gated: while "require sign-in to browse" is on, a request without
-        an active session gets `401`. Download is not on the anonymous
-        allowlist for shared links.
+        an active session with `clips:read` gets `401`. Download is not on the
+        anonymous allowlist for shared links.
 
         Supports `Range`, `If-Range`, `If-None-Match` (`304 Not Modified`),
         `Accept-Ranges: bytes` and `Last-Modified` identically to
@@ -4365,6 +4557,8 @@ paths:
         - sessionCookie: []
         - bearerAuth: []
       x-browse-gated: true
+      x-browse-permissions:
+        anyOf: [clips:read]
       parameters:
         - $ref: "#/components/parameters/ClipId"
         - $ref: "#/components/parameters/MediaRange"
@@ -4403,7 +4597,7 @@ paths:
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
-          $ref: "#/components/responses/Unauthorized"
+          $ref: "#/components/responses/BearerUnauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
         "416":
@@ -4502,16 +4696,20 @@ paths:
 
         `url` is parsed relative to the instance's public URL
         (`PUBLIC_SERVER_URL`), so a bare path such as
-        `/games/x/clips/<id>` is accepted. It must have the same origin as the
-        public URL, and its path must match `^/games/[^/]+/clips/([^/]+)/?$`.
-        The game slug segment is not checked against the clip's game. Query and
-        fragment are ignored. Anything else is `400` (message
-        `Unsupported url`). `maxwidth` and `maxheight` are validated but
-        ignored. `format` may only be `json`.
+        `/games/x/clips/<id>` is accepted. A missing `url`, or one that does not
+        parse as a URL, is `400`. `maxwidth` and `maxheight` are validated but
+        ignored.
 
-        The clip must be visible to an anonymous visitor: status `ready`,
-        privacy `public` or `unlisted`, author not disabled. Anything else,
-        including an id segment that is not a UUID, is `404`.
+        A `url` this provider has nothing for is `404`: another origin than the
+        public URL, or a path that does not match
+        `^/games/[^/]+/clips/([^/]+)/?$`. The game slug segment is not checked
+        against the clip's game. Query and fragment are ignored. The clip must
+        be visible to an anonymous visitor: status `ready`, privacy `public` or
+        `unlisted`, author not disabled. Any other clip, and an id segment that
+        is not a UUID, is `404` too.
+
+        Only `format=json` is available, which is also the default. Another
+        format, such as `xml`, is `501`.
 
         Public and never browse-gated.
 
@@ -4528,9 +4726,10 @@ paths:
         - name: format
           in: query
           required: false
+          description: The response format. Only `json` is available; any other value is `501`.
           schema:
             type: string
-            enum: [json]
+            default: json
         - name: maxwidth
           in: query
           required: false
@@ -4563,6 +4762,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "500":
           $ref: "#/components/responses/Internal"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
 
   /feed:
     get:
@@ -4600,7 +4801,10 @@ paths:
       security:
         - {}
         - sessionCookie: []
+        - bearerAuth: []
       x-browse-gated: true
+      x-browse-permissions:
+        anyOf: [clips:read]
       parameters:
         - name: filter
           in: query
@@ -4641,7 +4845,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ClipPage" }
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
         "500": { $ref: "#/components/responses/Internal" }
 
   /feed/chips:
@@ -4662,7 +4866,10 @@ paths:
       security:
         - {}
         - sessionCookie: []
+        - bearerAuth: []
       x-browse-gated: true
+      x-browse-permissions:
+        anyOf: [clips:read]
       parameters:
         - name: media
           in: query
@@ -4678,7 +4885,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/FeedChipList" }
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
         "500": { $ref: "#/components/responses/Internal" }
 
   /search:
@@ -4691,21 +4898,26 @@ paths:
         substring (`ILIKE '%q%'` with `\`, `%` and `_` escaped). Each of the
         three groups returns at most `limit` rows; none of them pages.
 
-        - **clips**: publicly listed **video** clips (screenshots are not
-          searched) whose title, description, author username, game name or
-          stored game-name snapshot matches. Ordered by match rank (title 0,
+        `media` picks the clips that **clips** and **games** look at and
+        count: videos only by default, `image` for screenshots, `all` for both.
+        It does not affect **users**.
+
+        - **clips**: publicly listed clips of that kind whose title,
+          description, author username, game name or stored game-name snapshot
+          matches. Ordered by match rank (title 0,
           author username 1, game name 2, description 3), then `publishedAt`
           desc. No further tie-break.
-        - **games**: games with at least one publicly listed video clip.
-          First, SteamGridDB autocomplete for `q` is run and its results (in
-          SteamGridDB ranking order, see `searchGameCatalog`) are kept only
-          when the catalogue has a row with that SteamGridDB id and visible
-          clips. Then local games whose name, slug, or any clip's game-name
-          snapshot matches, ordered by visible clip count desc, then name
-          asc. The two lists are concatenated, de-duplicated by id and capped
-          at `limit`. A SteamGridDB failure is logged and silently yields only
-          local matches; it never fails the request. `clipCount` counts
-          publicly listed video clips.
+        - **games**: games with at least one publicly listed clip of that kind,
+          counted by `clipCount`. Local games match by name, slug, or any clip's
+          game-name snapshot, ordered by `clipCount` desc, then name asc. With
+          `media=video`, which includes leaving `media` out, SteamGridDB
+          autocomplete runs for `q` too. Its results, in SteamGridDB ranking
+          order (see `searchGameCatalog`), are kept only when the catalogue has
+          a row with that SteamGridDB id and visible clips, and go before the
+          local matches. The two lists are de-duplicated by id and capped at
+          `limit`. A SteamGridDB failure is logged and yields only local
+          matches; it never fails the request. `media=image` and `media=all`
+          never ask SteamGridDB.
         - **users**: enabled users whose username matches, ordered by their
           count of ready public clips (videos and screenshots) desc, then
           username asc. Users with no clips are included. Blocks are **not**
@@ -4715,7 +4927,10 @@ paths:
       security:
         - {}
         - sessionCookie: []
+        - bearerAuth: []
       x-browse-gated: true
+      x-browse-permissions:
+        anyOf: [clips:read]
       parameters:
         - name: q
           in: query
@@ -4741,7 +4956,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/SearchResults" }
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
         "500": { $ref: "#/components/responses/Internal" }
 
   /tags:
@@ -4756,13 +4971,16 @@ paths:
         characters). If nothing usable remains the answer is an empty list.
 
         Returns at most 8 tags that start with the canonical prefix (`_`
-        matched literally) and are used by at least one publicly listed
-        **video** clip, ordered by the number of such clips desc, then tag
-        asc. Never pages.
+        matched literally) and are used by at least one publicly listed clip of
+        the requested `media` kind, ordered by the number of such clips desc,
+        then tag asc. Never pages.
       security:
         - {}
         - sessionCookie: []
+        - bearerAuth: []
       x-browse-gated: true
+      x-browse-permissions:
+        anyOf: [clips:read]
       parameters:
         - name: q
           in: query
@@ -4780,7 +4998,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/TagSuggestionList" }
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
         "500": { $ref: "#/components/responses/Internal" }
 
   /tags/{tag}/clips:
@@ -4789,10 +5007,11 @@ paths:
       tags: [discovery]
       summary: List clips carrying a hashtag
       description: |
-        Publicly listed **video** clips carrying the hashtag. The path value
-        is canonicalised first (`#Ace`, `ace` and `ACE` are the same tag); a
-        value with nothing usable left answers `404 not_found`. An unknown but
-        valid tag is not an error: it answers an empty page.
+        Publicly listed clips of the requested `media` kind carrying the
+        hashtag. The path value is canonicalised first (`#Ace`, `ace` and `ACE`
+        are the same tag); a value with nothing usable left answers
+        `404 not_found`. An unknown but valid tag is not an error: it answers an
+        empty page.
 
         `gameId` narrows to one game by id. The uncategorised placeholder id
         is **not** special here and matches nothing.
@@ -4804,7 +5023,10 @@ paths:
       security:
         - {}
         - sessionCookie: []
+        - bearerAuth: []
       x-browse-gated: true
+      x-browse-permissions:
+        anyOf: [clips:read]
       parameters:
         - name: tag
           in: path
@@ -4834,7 +5056,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ClipPage" }
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         "500": { $ref: "#/components/responses/Internal" }
 
@@ -4845,15 +5067,18 @@ paths:
       summary: List the games a hashtag appears in
       description: |
         For the tag page's game filter. `clipCount` at the top level is the
-        number of publicly listed **video** clips carrying the tag, including
-        uncategorised ones. `items` are the games among those clips (no
-        uncategorised entry), each with its own count of such clips, ordered
-        by that count desc, then game `name` asc. Never pages. Tag
+        number of publicly listed clips of the requested `media` kind carrying
+        the tag, including uncategorised ones. `items` are the games among those
+        clips (no uncategorised entry), each with its own count of such clips,
+        ordered by that count desc, then game `name` asc. Never pages. Tag
         canonicalisation and the `404` rule are the same as `listTagClips`.
       security:
         - {}
         - sessionCookie: []
+        - bearerAuth: []
       x-browse-gated: true
+      x-browse-permissions:
+        anyOf: [clips:read]
       parameters:
         - name: tag
           in: path
@@ -4871,7 +5096,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/TagGames" }
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         "500": { $ref: "#/components/responses/Internal" }
 
@@ -4899,7 +5124,10 @@ paths:
       security:
         - {}
         - sessionCookie: []
+        - bearerAuth: []
       x-browse-gated: true
+      x-browse-permissions:
+        anyOf: [clips:read]
       parameters:
         - name: media
           in: query
@@ -4918,7 +5146,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/GameListPage" }
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
         "500": { $ref: "#/components/responses/Internal" }
 
   /games/catalog/search:
@@ -4956,7 +5184,11 @@ paths:
       security:
         - sessionCookie: []
         - bearerAuth: []
+      x-permissions:
+        anyOf: [clips:upload_draft, clips:write, games:manage]
       x-browse-gated: true
+      x-browse-permissions:
+        anyOf: [clips:upload_draft, clips:write, games:manage]
       x-rate-limit: "120 per minute per user"
       parameters:
         - name: q
@@ -4972,8 +5204,8 @@ paths:
               schema:
                 { $ref: "#/components/schemas/CatalogGameSearchResultList" }
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "403": { $ref: "#/components/responses/BearerForbidden" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/Internal" }
         "502": { $ref: "#/components/responses/BadGateway" }
@@ -4996,7 +5228,11 @@ paths:
       security:
         - sessionCookie: []
         - bearerAuth: []
+      x-permissions:
+        anyOf: [clips:read, clips:upload_draft, clips:write, games:manage]
       x-browse-gated: true
+      x-browse-permissions:
+        anyOf: [clips:read, clips:upload_draft, clips:write, games:manage]
       parameters:
         - name: q
           in: query
@@ -5010,8 +5246,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/GameRefList" }
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "403": { $ref: "#/components/responses/BearerForbidden" }
         "500": { $ref: "#/components/responses/Internal" }
 
   /games/resolve:
@@ -5038,7 +5274,11 @@ paths:
       security:
         - sessionCookie: []
         - bearerAuth: []
+      x-permissions:
+        anyOf: [clips:upload_draft, clips:write, games:manage]
       x-browse-gated: true
+      x-browse-permissions:
+        anyOf: [clips:upload_draft, clips:write, games:manage]
       x-rate-limit: "30 per minute per user (one bucket shared with lookupGames)"
       requestBody:
         required: true
@@ -5052,8 +5292,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/GameRef" }
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "403": { $ref: "#/components/responses/BearerForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/Internal" }
@@ -5080,7 +5320,8 @@ paths:
            `steamgriddb-exact-name` (or `indexed-*`);
         3. a confident local match on the normalised name (™®© removed before NFKC,
            runs of non-letters/digits collapsed to a space, lowercased) →
-           `indexed-normalized-name`;
+           `indexed-normalized-name`. A name without letters or digits only
+           matches exactly;
         4. a single SteamGridDB result with the same normalised name →
            `steamgriddb-normalized-name`;
         5. otherwise `ambiguous` when several candidates tied, else
@@ -5099,7 +5340,11 @@ paths:
       security:
         - sessionCookie: []
         - bearerAuth: []
+      x-permissions:
+        anyOf: [clips:upload_draft, clips:write, games:manage]
       x-browse-gated: true
+      x-browse-permissions:
+        anyOf: [clips:upload_draft, clips:write, games:manage]
       x-rate-limit: "30 per minute per user (one bucket shared with resolveGame)"
       requestBody:
         required: true
@@ -5113,8 +5358,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/LookupGamesResponse" }
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "403": { $ref: "#/components/responses/BearerForbidden" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/Internal" }
 
@@ -5166,7 +5411,12 @@ paths:
         unusable body.
       security:
         - sessionCookie: []
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [clips:upload_draft, clips:write, games:manage]
       x-browse-gated: true
+      x-browse-permissions:
+        anyOf: [clips:upload_draft, clips:write, games:manage]
       x-rate-limit: "20 per minute per user"
       requestBody:
         required: true
@@ -5182,8 +5432,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/IdentifyGameResponse" }
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "403": { $ref: "#/components/responses/BearerForbidden" }
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
         "415":
           $ref: "#/components/responses/UnsupportedMediaType"
@@ -5214,7 +5464,10 @@ paths:
       security:
         - {}
         - sessionCookie: []
+        - bearerAuth: []
       x-browse-gated: true
+      x-browse-permissions:
+        anyOf: [clips:read]
       parameters:
         - name: slug
           in: path
@@ -5243,7 +5496,7 @@ paths:
         "304":
           description: "`If-None-Match` matched. No body."
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         "500": { $ref: "#/components/responses/Internal" }
 
@@ -5260,7 +5513,10 @@ paths:
       security:
         - {}
         - sessionCookie: []
+        - bearerAuth: []
       x-browse-gated: true
+      x-browse-permissions:
+        anyOf: [clips:read]
       parameters:
         - name: slug
           in: path
@@ -5286,7 +5542,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/GameCreatorList" }
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         "500": { $ref: "#/components/responses/Internal" }
 
@@ -5307,7 +5563,10 @@ paths:
       security:
         - {}
         - sessionCookie: []
+        - bearerAuth: []
       x-browse-gated: true
+      x-browse-permissions:
+        anyOf: [clips:read]
       parameters:
         - name: q
           in: query
@@ -5324,7 +5583,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/UserSummaryList" }
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
         "500": { $ref: "#/components/responses/Internal" }
 
   /users/{username}:
@@ -5345,7 +5604,10 @@ paths:
       security:
         - {}
         - sessionCookie: []
+        - bearerAuth: []
       x-browse-gated: true
+      x-browse-permissions:
+        anyOf: [clips:read]
       parameters:
         - $ref: "#/components/parameters/Username"
         - $ref: "#/components/parameters/MediaIfNoneMatch"
@@ -5360,7 +5622,7 @@ paths:
               schema: { $ref: "#/components/schemas/UserProfile" }
         "304":
           description: "`If-None-Match` matched. No body."
-        "401": { $ref: "#/components/responses/Unauthorized" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         "500": { $ref: "#/components/responses/Internal" }
 
@@ -5379,13 +5641,16 @@ paths:
           and the block state in each direction (`isBlocked`: the viewer
           blocked them; `isBlockedBy`: they blocked the viewer). On the
           viewer's own profile both block flags are `false`.
-        - `counts` is non-null only for the profile owner or an admin, and
+        - `counts` is non-null only for the profile owner or a moderator, and
           then also counts ready **private and unlisted** clips (same
           fields as `UserProfile.counts`). Otherwise `null`.
       security:
         - {}
         - sessionCookie: []
+        - bearerAuth: []
       x-browse-gated: true
+      x-browse-permissions:
+        anyOf: [clips:read]
       parameters:
         - $ref: "#/components/parameters/Username"
       responses:
@@ -5394,7 +5659,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/UserRelationship" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         "500": { $ref: "#/components/responses/Internal" }
 
@@ -5406,16 +5671,16 @@ paths:
       description: |
         Profile media grid.
 
-        **Tabs and visibility** (viewer-dependent; "owner" and "admin" mean an
-        active session that holds `clips:read` or `clips:moderate`; any other
-        caller, a narrowly scoped token of the owner included, reads as an
-        anonymous visitor):
+        **Tabs and visibility** (viewer-dependent; "owner" means the user
+        themselves with `clips:read` or `clips:moderate`, and "moderator" anyone
+        with `clips:moderate`; any other caller, a narrowly scoped token of the
+        owner included, reads as an anonymous visitor):
         - `tab=all` (default): clips authored by the user. Everyone else sees
-          only ready public clips. The owner and admins also see private and
+          only ready public clips. The owner and moderators also see private and
           unlisted clips and clips in any status (`pending`, `processing`,
           `ready`, `failed`).
         - `tab=tagged`: ready clips that mention the user, by enabled
-          authors. Only public ones, except that admins also see private and
+          authors. Only public ones, except that moderators also see private and
           unlisted ones. The tagged user gets no extra visibility.
         Blocks are not applied.
 
@@ -5437,7 +5702,10 @@ paths:
       security:
         - {}
         - sessionCookie: []
+        - bearerAuth: []
       x-browse-gated: true
+      x-browse-permissions:
+        anyOf: [clips:read]
       parameters:
         - $ref: "#/components/parameters/Username"
         - name: tab
@@ -5468,7 +5736,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ClipPage" }
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         "500": { $ref: "#/components/responses/Internal" }
 
@@ -5480,7 +5748,7 @@ paths:
       description: |
         Games the user has authored ready clips in (videos and screenshots;
         no uncategorised entry). Everyone else counts only public clips; the
-        owner and admins also count private and unlisted ones, so
+        owner and moderators also count private and unlisted ones, so
         `clipCount`, `lastClippedAt` and which games appear are
         viewer-dependent.
 
@@ -5491,7 +5759,10 @@ paths:
       security:
         - {}
         - sessionCookie: []
+        - bearerAuth: []
       x-browse-gated: true
+      x-browse-permissions:
+        anyOf: [clips:read]
       parameters:
         - $ref: "#/components/parameters/Username"
         - name: limit
@@ -5507,7 +5778,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ProfileGamePage" }
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         "500": { $ref: "#/components/responses/Internal" }
 
@@ -5525,15 +5796,20 @@ paths:
         filter feeds, search, profiles or clip lists.
       security:
         - sessionCookie: []
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [profile:write]
       x-browse-gated: true
+      x-browse-permissions:
+        anyOf: [clips:read]
       parameters:
         - $ref: "#/components/parameters/Username"
       responses:
         "204":
           description: The user is blocked.
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "403": { $ref: "#/components/responses/BearerForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "500": { $ref: "#/components/responses/Internal" }
       x-error-codes:
@@ -5547,14 +5823,19 @@ paths:
         block exists (including on the viewer's own username).
       security:
         - sessionCookie: []
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [profile:write]
       x-browse-gated: true
+      x-browse-permissions:
+        anyOf: [clips:read]
       parameters:
         - $ref: "#/components/parameters/Username"
       responses:
         "204":
           description: No block remains.
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "403": { $ref: "#/components/responses/BearerForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "500": { $ref: "#/components/responses/Internal" }
 
@@ -5602,14 +5883,16 @@ paths:
       security:
         - sessionCookie: []
         - bearerAuth: []
+      x-permissions:
+        anyOf: [instance:manage, users:manage]
       responses:
         "200":
           description: Permission groups.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AdminPermissionGroupList" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "403": { $ref: "#/components/responses/BearerForbidden" }
         "500": { $ref: "#/components/responses/Internal" }
     post:
       operationId: createAdminGroup
@@ -5625,6 +5908,8 @@ paths:
       security:
         - sessionCookie: []
         - bearerAuth: []
+      x-permissions:
+        anyOf: [instance:manage]
       requestBody:
         required: true
         content:
@@ -5638,8 +5923,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AdminPermissionGroup" }
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "403": { $ref: "#/components/responses/BearerForbidden" }
         "409": { $ref: "#/components/responses/Conflict" }
         "500": { $ref: "#/components/responses/Internal" }
       x-error-codes:
@@ -5668,6 +5953,8 @@ paths:
       security:
         - sessionCookie: []
         - bearerAuth: []
+      x-permissions:
+        anyOf: [instance:manage]
       requestBody:
         required: true
         content:
@@ -5681,8 +5968,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AdminPermissionGroup" }
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "403": { $ref: "#/components/responses/BearerForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "500": { $ref: "#/components/responses/Internal" }
     delete:
@@ -5696,12 +5983,14 @@ paths:
       security:
         - sessionCookie: []
         - bearerAuth: []
+      x-permissions:
+        anyOf: [instance:manage]
       responses:
         "204":
           description: Permission group deleted.
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "403": { $ref: "#/components/responses/BearerForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "500": { $ref: "#/components/responses/Internal" }
 
@@ -5712,21 +6001,23 @@ paths:
       summary: List users with storage usage
       description: |
         Every account on the instance, newest first (ordered by `createdAt`
-        descending, then `id` descending), with role, status, quota, storage
-        used and clip count.
+        descending, then `id` descending), with permission groups, status,
+        quota, storage used and clip count.
 
         `search` is a case-insensitive substring match on the username
         (SQL `ILIKE '%search%'`; `%` and `_` in the input are not escaped and
         act as wildcards). `total` counts every user matching `search`
         across all pages, not just this page.
 
-        Access: an active admin session (see `x-required-role`). No session →
-        `401 unauthorized`; a session whose account is disabled, or whose
-        role is not `admin` → `403 forbidden`. Authentication is checked
-        before any parameter validation.
+        Requires `users:manage`. A request without a session answers
+        `401 unauthorized`. A disabled account, or a caller without the
+        permission, answers `403 forbidden`. Both are checked before any
+        parameter validation.
       security:
         - sessionCookie: []
-      x-required-role: admin
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [users:manage]
       parameters:
         - name: limit
           in: query
@@ -5750,8 +6041,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AdminUserPage" }
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "403": { $ref: "#/components/responses/BearerForbidden" }
         "500": { $ref: "#/components/responses/Internal" }
 
   /admin/users/{userId}:
@@ -5760,35 +6051,42 @@ paths:
     patch:
       operationId: updateAdminUser
       tags: [admin]
-      summary: Change a user's role, status or storage quota
+      summary: Change a user's permission groups, status or storage quota
       description: |
-        Partial update; at least one of `role`, `status`,
-        `storageQuotaBytes` must be present (`{}` is
+        Partial update; at least one of `groupIds`, `status`,
+        `storageQuotaOverride` must be present (`{}` is
         `400 validation_failed`, "No updates provided").
 
         Runs in one transaction with the account row locked, serialised with
-        every other change that can remove the last admin's access (role and
+        every other change that can remove the last admin's access (group and
         status changes, sign-in method removal, sign-in config saves).
 
         Rules and side effects:
-        - Demoting or disabling an active admin (including yourself) is
+        - The caller must hold every permission the user has now and every
+          permission `groupIds` would give them, otherwise `403 forbidden`.
+        - An admin here is an account with both `instance:manage` and
+          `users:manage`. Demoting or disabling an active one (including
+          yourself) is
           refused with `400 last_admin_sign_in` unless another active admin
           still has a usable sign-in method: a passkey while passkeys are
-          enabled, or a linked OIDC account while OIDC is enabled and has a
-          client secret.
+          enabled, or a linked OIDC account while OIDC is enabled, has a
+          client secret and signs in with the account's issuer.
         - `status: disabled` sets `disabledAt` to now and `adminSuspendedAt`
           to now (kept if already set), marking an admin suspension the user
-          cannot undo by signing in. After the commit every session of the
-          user is deleted.
+          cannot undo by signing in. Every session and API token of the
+          user is deleted in the same transaction.
         - `status: active` clears `disabledAt` and `adminSuspendedAt`. It is
           refused with `409 account_deletion_in_progress` while that
           account's deletion is running.
-        - `storageQuotaBytes: null` means unlimited.
-        - An admin who demotes or disables themselves gets `403` on their
-          next admin request.
+        - `storageQuotaOverride` with mode `inherit` hands the quota back to the
+          user's groups and the instance default.
+        - Permissions are read on every request, so a caller who drops their own
+          `users:manage` gets `403` on their next user request.
       security:
         - sessionCookie: []
-      x-required-role: admin
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [users:manage]
       requestBody:
         required: true
         content:
@@ -5801,8 +6099,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AdminUser" }
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "403": { $ref: "#/components/responses/BearerForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409":
           $ref: "#/components/responses/Conflict"
@@ -5816,7 +6114,8 @@ paths:
       tags: [admin]
       summary: Delete a user and all their content
       description: |
-        Permanently deletes the account. The request blocks until the
+        Permanently deletes the account. The caller must hold every permission
+        the user has, otherwise `403 forbidden`. The request blocks until the
         deletion finishes, which can take a while for an account with many
         clips:
 
@@ -5842,13 +6141,15 @@ paths:
         `404 not_found`.
       security:
         - sessionCookie: []
-      x-required-role: admin
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [users:manage]
       responses:
         "204":
           description: The user was deleted.
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "403": { $ref: "#/components/responses/BearerForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "500": { $ref: "#/components/responses/Internal" }
       x-error-codes:
@@ -5875,7 +6176,9 @@ paths:
         disabled. No request body.
       security:
         - sessionCookie: []
-      x-required-role: admin
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [users:manage]
       responses:
         "201":
           description: The invite link.
@@ -5883,8 +6186,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AdminPasskeyLink" }
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "403": { $ref: "#/components/responses/BearerForbidden" }
         "500": { $ref: "#/components/responses/Internal" }
       x-error-codes:
         "400": [passkeys_disabled]
@@ -5908,9 +6211,14 @@ paths:
 
         Refused with `400 passkeys_disabled` while passkey sign-in is
         disabled (checked before the user lookup). No request body.
+
+        The caller must hold every permission the user has, otherwise
+        `403 forbidden`.
       security:
         - sessionCookie: []
-      x-required-role: admin
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [users:manage]
       responses:
         "200":
           description: The recovery link.
@@ -5918,8 +6226,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AdminPasskeyLink" }
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "403": { $ref: "#/components/responses/BearerForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "500": { $ref: "#/components/responses/Internal" }
       x-error-codes:
@@ -5938,15 +6246,17 @@ paths:
         status, privacy or author state (unlike the public game lists).
       security:
         - sessionCookie: []
-      x-required-role: admin
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [games:manage]
       responses:
         "200":
           description: All games.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AdminGameList" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "403": { $ref: "#/components/responses/BearerForbidden" }
         "500": { $ref: "#/components/responses/Internal" }
     post:
       operationId: createAdminGame
@@ -5961,7 +6271,9 @@ paths:
         stripped, lowercased, runs of anything other than `a-z0-9` become
         `-`, trimmed of dashes, at most 48 characters, `game` when nothing is
         left. If taken, `-variant`, then `-variant-2`, `-variant-3`, … is
-        appended.
+        appended. The segments that routes use directly below `/games`
+        (`catalog`, `identify`, `lookup`, `resolve`, `search`) and the slug
+        and id of the Uncategorised group always count as taken.
 
         Every image is checked and processed before the row is created, in
         the order hero, grid, logo, icon; the first bad image fails the whole
@@ -5987,7 +6299,9 @@ paths:
         the public game-asset route.
       security:
         - sessionCookie: []
-      x-required-role: admin
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [games:manage]
       requestBody:
         required: true
         content:
@@ -6005,8 +6319,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AdminGame" }
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "403": { $ref: "#/components/responses/BearerForbidden" }
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "415":
@@ -6048,7 +6362,9 @@ paths:
         same game.
       security:
         - sessionCookie: []
-      x-required-role: admin
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [games:manage]
       requestBody:
         required: true
         content:
@@ -6061,8 +6377,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AdminGame" }
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "403": { $ref: "#/components/responses/BearerForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
         "429": { $ref: "#/components/responses/RateLimited" }
@@ -6081,13 +6397,15 @@ paths:
         Not idempotent: an unknown game is `404 not_found`.
       security:
         - sessionCookie: []
-      x-required-role: admin
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [games:manage]
       responses:
         "204":
           description: The game was deleted.
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "403": { $ref: "#/components/responses/BearerForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "500": { $ref: "#/components/responses/Internal" }
@@ -6125,7 +6443,9 @@ paths:
         404 yields an empty list.
       security:
         - sessionCookie: []
-      x-required-role: admin
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [games:manage]
       parameters:
         - name: role
           in: query
@@ -6139,8 +6459,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AdminGameArtworkList" }
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "403": { $ref: "#/components/responses/BearerForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "500": { $ref: "#/components/responses/Internal" }
         "502":
@@ -6181,7 +6501,9 @@ paths:
         of the same game.
       security:
         - sessionCookie: []
-      x-required-role: admin
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [games:manage]
       requestBody:
         required: true
         content:
@@ -6198,8 +6520,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AdminGame" }
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "403": { $ref: "#/components/responses/BearerForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
         "429": { $ref: "#/components/responses/RateLimited" }
@@ -6220,13 +6542,15 @@ paths:
         other artwork changes of the same game.
       security:
         - sessionCookie: []
-      x-required-role: admin
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [games:manage]
       responses:
         "204":
           description: The slot is empty.
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "403": { $ref: "#/components/responses/BearerForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "500": { $ref: "#/components/responses/Internal" }
 
@@ -6241,15 +6565,17 @@ paths:
         token segment of a Discord or Fluxer URL is replaced by `****`.
       security:
         - sessionCookie: []
-      x-required-role: admin
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [instance:manage]
       responses:
         "200":
           description: All webhooks.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AdminWebhookList" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "403": { $ref: "#/components/responses/BearerForbidden" }
         "500": { $ref: "#/components/responses/Internal" }
     post:
       operationId: createAdminWebhook
@@ -6274,7 +6600,9 @@ paths:
         A blank secret is stored as none. `enabled` defaults to `true`.
       security:
         - sessionCookie: []
-      x-required-role: admin
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [instance:manage]
       requestBody:
         required: true
         content:
@@ -6287,8 +6615,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AdminWebhook" }
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "403": { $ref: "#/components/responses/BearerForbidden" }
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
         "500": { $ref: "#/components/responses/Internal" }
       x-error-codes:
@@ -6315,9 +6643,14 @@ paths:
         meanwhile are still queued for it and held. Re-enabling it
         (`enabled: true` on a disabled webhook) starts delivering the held
         queue right away.
+
+        Changing `url` ends a wait that the previous endpoint asked for (see
+        `webhookClipPublished`), so the queue goes to the new one right away.
       security:
         - sessionCookie: []
-      x-required-role: admin
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [instance:manage]
       requestBody:
         required: true
         content:
@@ -6330,8 +6663,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AdminWebhook" }
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "403": { $ref: "#/components/responses/BearerForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
         "500": { $ref: "#/components/responses/Internal" }
@@ -6347,13 +6680,15 @@ paths:
         `404 not_found`.
       security:
         - sessionCookie: []
-      x-required-role: admin
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [instance:manage]
       responses:
         "204":
           description: The webhook was deleted.
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "403": { $ref: "#/components/responses/BearerForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "500": { $ref: "#/components/responses/Internal" }
 
@@ -6366,9 +6701,14 @@ paths:
       summary: Send a test message to a webhook
       description: |
         Sends one test message synchronously and reports the outcome. Sent
-        even when the webhook is disabled. A test is not recorded anywhere:
-        it does not touch the delivery queue and does not update
-        `lastDelivery*` or `consecutiveFailures`. It is not retried.
+        even when the webhook is disabled. A test is not recorded: it adds
+        nothing to the delivery queue and does not update `lastDelivery*` or
+        `consecutiveFailures`. It is not retried.
+
+        While the endpoint's rate limit lasts, nothing is sent and the
+        response is `ok: false` with the remaining seconds in `error`. A
+        test that the endpoint answers with a wait holds the queued
+        deliveries too, as described for `webhookClipPublished`.
 
         `discord`/`fluxer` receive a message with fixed text
         (`webhookTestMessage`); `generic` receives the `test` envelope
@@ -6379,7 +6719,9 @@ paths:
         always `200` with `ok: false` and the details.
       security:
         - sessionCookie: []
-      x-required-role: admin
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [instance:manage]
       responses:
         "200":
           description: The outcome of the test delivery.
@@ -6387,8 +6729,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AdminWebhookTestResult" }
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "403": { $ref: "#/components/responses/BearerForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "500": { $ref: "#/components/responses/Internal" }
 
@@ -6439,15 +6781,17 @@ paths:
         provides one (`environment` or `null`).
       security:
         - sessionCookie: []
-      x-required-role: admin
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [instance:manage]
       responses:
         "200":
           description: The runtime configuration.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AdminConfig" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "403": { $ref: "#/components/responses/BearerForbidden" }
         "500": { $ref: "#/components/responses/Internal" }
 
   /admin/config/upload-limits:
@@ -6467,7 +6811,9 @@ paths:
         (1,073,741,824) and `screenshotMaxPixels` at 256,000,000.
       security:
         - sessionCookie: []
-      x-required-role: admin
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [instance:manage]
       requestBody:
         required: true
         content:
@@ -6481,8 +6827,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AdminConfig" }
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "403": { $ref: "#/components/responses/BearerForbidden" }
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
         "500": { $ref: "#/components/responses/Internal" }
 
@@ -6495,13 +6841,20 @@ paths:
         Replaces the limits section. The body is laid over the defaults
         (`defaults.limits`): a field left out goes back to its default.
 
-        - `defaultStorageQuotaBytes`: storage quota given to accounts created
-          from now on (existing accounts keep theirs); `null` = unlimited.
+        - `defaultStorageQuotaBytes`: storage quota of every account that
+          inherits it, `null` = unlimited. An account inherits it when neither
+          its own override nor any of its groups sets a quota. The value is read
+          at each quota check, so a change applies at once to existing accounts
+          and to uploads already in progress: `finalizeClip` fails an upload
+          that no longer fits. Clips already stored are kept. An account over
+          the new quota cannot upload until it is below it.
         - `uploadTtlSec`: how long an upload ticket stays valid after it is
           issued, 60 to 86,400 seconds.
       security:
         - sessionCookie: []
-      x-required-role: admin
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [instance:manage]
       requestBody:
         required: true
         content:
@@ -6514,8 +6867,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AdminConfig" }
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "403": { $ref: "#/components/responses/BearerForbidden" }
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
         "500": { $ref: "#/components/responses/Internal" }
 
@@ -6537,14 +6890,18 @@ paths:
           (enabled and with a client secret) would remain;
         - `409 admin_sign_in_method_required` when no active admin would
           have a usable sign-in method (a passkey while passkeys are on, or
-          a linked OIDC account while OIDC is usable).
+          a linked OIDC account that the usable OIDC provider signs in). A
+          link whose issuer the settings alone cannot confirm is not enough
+          to turn off the passkeys admins have.
 
         Validation, the lockout check and the save run under the
         admin-access lock shared with user role/status changes, so they
         cannot interleave.
       security:
         - sessionCookie: []
-      x-required-role: admin
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [instance:manage]
       requestBody:
         required: true
         content:
@@ -6558,8 +6915,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AdminConfig" }
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "403": { $ref: "#/components/responses/BearerForbidden" }
         "409": { $ref: "#/components/responses/Conflict" }
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
         "500": { $ref: "#/components/responses/Internal" }
@@ -6594,19 +6951,25 @@ paths:
         must be non-empty, and either `issuerUrl` or both `authorizationUrl`
         and `tokenUrl` (plus `userInfoUrl` unless `fetchUserInfo` is false)
         must be set (`400 validation_failed`, issue paths `clientId` /
-        `issuerUrl`). A disabled provider may be half filled in.
+        `issuerUrl`). The URLs sign-in will use must be http or https (issue
+        path of the field), and `scopes` must include `openid` (issue path
+        `scopes`): sign-in needs an ID token, so a plain OAuth 2.0 provider
+        cannot work. A disabled provider may be half filled in.
 
         Lockout protection (`409`, same codes as `updateAdminAuthConfig`):
         the save is refused when, with the current `passkeyEnabled` and the
         new provider (usable = enabled and a client secret applies after this
         change), no sign-in method or no active admin sign-in method would
-        remain. Runs under the admin-access lock.
+        remain. Accounts linked at another issuer than the new provider's do
+        not count. Runs under the admin-access lock.
 
         Side effect: the cached OAuth client is discarded on every config
         change.
       security:
         - sessionCookie: []
-      x-required-role: admin
+        - bearerAuth: []
+      x-permissions:
+        allOf: [instance:manage, users:manage]
       requestBody:
         required: true
         content:
@@ -6620,8 +6983,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AdminConfig" }
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "403": { $ref: "#/components/responses/BearerForbidden" }
         "409": { $ref: "#/components/responses/Conflict" }
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
         "500": { $ref: "#/components/responses/Internal" }
@@ -6642,7 +7005,9 @@ paths:
         An empty body is accepted and changes nothing.
       security:
         - sessionCookie: []
-      x-required-role: admin
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [instance:manage]
       requestBody:
         required: true
         content:
@@ -6658,8 +7023,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AdminConfig" }
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "403": { $ref: "#/components/responses/BearerForbidden" }
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
         "500": { $ref: "#/components/responses/Internal" }
 
@@ -6682,15 +7047,18 @@ paths:
         `vaapiDevice` is trimmed; a blank value does not fail, it silently
         becomes `/dev/dri/renderD128`.
 
-        Side effect: when the encoding-relevant settings change (codec,
-        quality, audio bitrate, tiers, hardware acceleration, VAAPI device),
-        the media encode generation is bumped in the same transaction as the
-        save. New clips use the new settings, and the media worker
-        re-encodes existing clips to the new generation in the background,
-        retrying clips whose encode failed before.
+        Side effect: a change bumps the media encode generation in the same
+        transaction as the save. New clips use the new settings. The media
+        worker then checks every existing clip in the background and
+        re-encodes those whose own renditions would come out different: a
+        changed codec, audio bitrate or tier counts, but not a tier the clip
+        is too small for, nor the hardware acceleration or VAAPI device.
+        Clips whose encode failed before are tried again.
       security:
         - sessionCookie: []
-      x-required-role: admin
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [instance:manage]
       requestBody:
         required: true
         content:
@@ -6706,8 +7074,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AdminConfig" }
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "403": { $ref: "#/components/responses/BearerForbidden" }
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
         "500": { $ref: "#/components/responses/Internal" }
 
@@ -6740,7 +7108,9 @@ paths:
         makes the classifier fetch it.
       security:
         - sessionCookie: []
-      x-required-role: admin
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [instance:manage]
       requestBody:
         required: true
         content:
@@ -6756,8 +7126,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AdminConfig" }
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "403": { $ref: "#/components/responses/BearerForbidden" }
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
         "500": { $ref: "#/components/responses/Internal" }
 
@@ -6778,14 +7148,21 @@ paths:
         that is not on the classifier's disk starts its download in the
         background, so this operation is also what fetches a newly chosen
         model: clients poll it while the state is `downloading`.
-        - `ready`: the model's files are on the classifier's disk;
+        - `ready`: the classifier has loaded the model and can use it;
           `modelInfo` describes it.
+        - `cached`: the model's files are on the classifier's disk, but the
+          model is not in memory; `modelInfo` describes it. The classifier
+          loads it for the next identification and unloads an idle model, so
+          this is the usual state between uploads. It does not say that the
+          model works.
         - `downloading`: the classifier is fetching the model.
         - `failed`: the classifier cannot provide the model (the repository
           or one of the three files does not exist, the download failed, the
           classifier is offline, a hand-placed bundle is missing, or the
-          bundle does not load); `message` says which. The classifier
-          retries a failed download when asked again after a minute.
+          bundle did not load); `message` says which. The classifier
+          retries a failed download when asked again after a minute. It
+          reports a failed load until the bundle's files change or a later
+          load succeeds.
         - `unreachable`: the classifier did not answer within 5 s or
           answered with an error; `message` says which.
 
@@ -6793,15 +7170,17 @@ paths:
         states.
       security:
         - sessionCookie: []
-      x-required-role: admin
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [instance:manage]
       responses:
         "200":
           description: The classifier's state for the configured model.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/GameIdentificationStatus" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "403": { $ref: "#/components/responses/BearerForbidden" }
         "500": { $ref: "#/components/responses/Internal" }
 
   /admin/transcoding/capabilities:
@@ -6826,7 +7205,9 @@ paths:
         with `version: null` and every encoder `missing`.
       security:
         - sessionCookie: []
-      x-required-role: admin
+        - bearerAuth: []
+      x-permissions:
+        anyOf: [instance:manage]
       parameters:
         - name: refresh
           in: query
@@ -6839,8 +7220,8 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/TranscodingCapabilities" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "403": { $ref: "#/components/responses/BearerForbidden" }
         "500": { $ref: "#/components/responses/Internal" }
 
 webhooks:
@@ -6866,7 +7247,8 @@ webhooks:
         queues a new delivery with a new delivery id.
 
         **Delivery.** Queued deliveries are sent one at a time,
-        process-wide, ordered by next attempt time then creation time. The
+        process-wide, ordered by next attempt time then creation time. A
+        webhook whose endpoint asked for a wait does not hold up the others. The
         payload is rebuilt at send time; if the clip is no longer
         announceable (deleted, not public, not ready, author disabled, author
         opted out of announcements, missing `og` rendition), the delivery is dropped without sending.
@@ -6888,8 +7270,9 @@ webhooks:
         in total. The wait after attempt n is 30 s × n (30, 60, 90, 120 s),
         unless the response named one: a `Retry-After` header (seconds or an
         HTTP date) or a JSON body `retry_after` (seconds, may be fractional),
-        clamped to 1 s – 15 min; in that case every other queued delivery to
-        the same webhook is also held until at least then. After the fifth
+        clamped to 1 s – 15 min. A named wait, and any 429, applies to the
+        whole webhook: every delivery to it is held until then, those queued
+        meanwhile included. After the fifth
         failure the delivery is abandoned and the clip is never sent to that
         webhook. Every attempt updates the webhook's `lastDeliveryAt`,
         `lastDeliveryStatus`, `lastDeliveryError` and
@@ -7027,7 +7410,11 @@ components:
     bearerAuth:
       type: http
       scheme: bearer
-      description: "Session token passed in `Authorization: Bearer <token>` for native and CLI clients."
+      description: |
+        `Authorization: Bearer <token>` with a device session token or a
+        personal API token, for native and CLI clients. When a request carries
+        both a token and the session cookie, an operation that accepts both uses
+        the token, even when the token is not valid.
 
   parameters:
     UserThemeId:
@@ -7067,10 +7454,13 @@ components:
       name: Range
       in: header
       required: false
-      description: A single byte range, `bytes=A-B`, `bytes=A-` or `bytes=-N`. Any other form is ignored.
+      description: |
+        A single byte range, `bytes=A-B`, `bytes=A-` or `bytes=-N`. Case does
+        not matter in the unit. Any other form is ignored, and `HEAD` ignores
+        the header altogether.
       schema:
         type: string
-        pattern: '^bytes=\d*-\d*$'
+        pattern: '^[bB][yY][tT][eE][sS]=\d*-\d*$'
 
     MediaIfRange:
       name: If-Range
@@ -7179,6 +7569,28 @@ components:
       schema:
         type: string
 
+    BearerChallenge:
+      description: |
+        The RFC 6750 challenge, `Bearer realm="funkbild"`. When the request
+        carried a token that is unknown, expired or revoked it adds
+        `error="invalid_token"`. When the token is live but lacks a browse
+        permission it adds `error="insufficient_scope"` (see
+        `BearerScopeChallenge`).
+      required: true
+      schema:
+        type: string
+
+    BearerScopeChallenge:
+      description: |
+        Sent when a Bearer token lacks the permission the operation needs:
+        `Bearer realm="funkbild", error="insufficient_scope", scope="<permission>"`.
+        `scope` names a permission a new token could carry. It is absent when
+        the account does not hold a sufficient permission either. Every other
+        `403` has no challenge.
+      required: false
+      schema:
+        type: string
+
   responses:
     BadRequest:
       description: |
@@ -7190,7 +7602,20 @@ components:
             $ref: "#/components/schemas/Error"
 
     Unauthorized:
-      description: "`unauthorized`: the operation needs an active session and the request has none."
+      description: "`unauthorized`: the operation needs a browser session and the request has none. There is no `WWW-Authenticate`: a Bearer token would not help."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+
+    BearerUnauthorized:
+      description: |
+        `unauthorized`: the request has no live session or Bearer token. On a
+        browse-gated operation, while sign-in is required to browse, also a
+        session without one of the `x-browse-permissions`.
+      headers:
+        WWW-Authenticate:
+          $ref: "#/components/headers/BearerChallenge"
       content:
         application/json:
           schema:
@@ -7198,8 +7623,21 @@ components:
 
     Forbidden:
       description: |
-        `forbidden`: the session may not do this (inactive account, missing role,
-        failed same-origin check), or a specific code the operation lists.
+        `forbidden`: the session may not do this (inactive account, or a request
+        from another site), or a specific code the operation lists.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+
+    BearerForbidden:
+      description: |
+        `forbidden`: the caller may not do this (inactive account, a missing
+        permission, or a browser request from another site), or a specific code
+        the operation lists.
+      headers:
+        WWW-Authenticate:
+          $ref: "#/components/headers/BearerScopeChallenge"
       content:
         application/json:
           schema:
@@ -7269,6 +7707,13 @@ components:
           schema:
             type: integer
             minimum: 0
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+
+    NotImplemented:
+      description: "`not_implemented`: the server does not offer what the request asks for."
       content:
         application/json:
           schema:
@@ -7513,17 +7958,18 @@ components:
           type: boolean
           description: |
             True while the provider manages usernames and one of the user's
-            linked OIDC identities last sent a usable username claim.
+            OIDC identities linked at its issuer last sent a usable username
+            claim.
         groups:
           type: boolean
           description: |
             True while the provider manages permission groups and the user has
-            a linked OIDC identity.
+            an OIDC identity linked at its issuer.
         quota:
           type: boolean
           description: |
             True while the provider manages storage quotas and the user has
-            a linked OIDC identity.
+            an OIDC identity linked at its issuer.
 
     Permission:
       type: string
@@ -7906,7 +8352,9 @@ components:
             `startAuthentication()` output). The server rejects with
             `validation_failed` a body missing `id`, `rawId`, `type: public-key`,
             `clientExtensionResults`, `response.clientDataJSON`,
-            `response.authenticatorData` or `response.signature`.
+            `response.authenticatorData`, `response.signature` or
+            `response.userHandle`, which an authenticator always returns for a
+            sign-in without `allowCredentials`.
 
     StartPasskeySignUpRequest:
       type: object
@@ -8141,8 +8589,14 @@ components:
 
     DeviceCallback:
       type: string
-      description: The client's literal IPv4 (`127.0.0.1`) or IPv6 (`[::1]`) loopback callback with port 1024–65535 and no query, fragment or credentials.
-      pattern: "^http://(?:127[.]0[.]0[.]1|\\[::1\\]):[1-9][0-9]{3,4}/callback$"
+      description: |
+        The client's loopback callback, `http://127.0.0.1:<port>/callback` with
+        a port from 1024 to 65535 and no query, fragment or credentials. The
+        host must be the IPv4 address. `http://[::1]:<port>/callback` and
+        `localhost` answer `400 validation_failed`: the browser enforces the
+        consent page's Content-Security-Policy, which cannot name an IPv6
+        address.
+      pattern: "^http://127[.]0[.]0[.]1:[1-9][0-9]{3,4}/callback$"
 
     DeviceState:
       type: string
@@ -8491,18 +8945,24 @@ components:
     LinkedAccount:
       type: object
       description: An OIDC identity linked to the signed-in user.
-      required: [id, accountId, accountLabel, createdAt]
+      required: [id, accountId, accountLabel, usable, createdAt]
       properties:
         id:
           type: string
           format: uuid
-          description: The link's own id.
+          description: The link's own id. This is the id `unlinkMyAccount` takes.
         accountId:
           type: string
-          description: The identity's UID claim at the provider. This is the id `unlinkMyAccount` takes.
+          description: The identity's UID claim at its issuer.
         accountLabel:
           type: [string, "null"]
           description: The provider's username claim from the last sign-in or link, for display.
+        usable:
+          type: boolean
+          description: |
+            False when the identity cannot sign in: the OIDC provider is off, or
+            the link was made at another issuer. True also when the settings
+            alone cannot tell the provider's issuer.
         createdAt:
           type: string
           format: date-time
@@ -8579,7 +9039,7 @@ components:
       description: |
         `public`: listed in feeds, search and profiles, and readable by
         anyone. `unlisted`: never listed, but readable by anyone with the
-        id. `private`: only the author and admins.
+        id. `private`: only the author and viewers with `clips:moderate`.
 
     ClipStatus:
       type: string
@@ -8627,7 +9087,7 @@ components:
       description: |
         How to send a clip's source upload: `PUT` numbered parts of
         `chunkSizeBytes` to `/clips/{clipId}/upload/parts/{n}`, then `POST`
-        `/clips/{clipId}/upload/complete`. `DELETE /clips/{clipId}/upload`
+        `/clips/{clipId}/upload/complete`. `POST /clips/{clipId}/discard`
         cancels.
       required: [chunkSizeBytes, expiresAt, uploadedParts]
       properties:
@@ -8641,8 +9101,11 @@ components:
           format: date-time
           description: |
             When the ticket stops accepting parts and completion, as an RFC
-            3339 UTC timestamp with whole-second precision. It is the
-            creation time plus the admin setting `limits.uploadTtlSec`.
+            3339 UTC timestamp with whole-second precision. It starts at the
+            creation time plus the admin setting `limits.uploadTtlSec`, and
+            the server moves it forward while parts keep arriving. Read the
+            current value with `getClipUploadStatus`; don't derive request
+            timeouts from the first one.
         uploadedParts:
           type: array
           items:
@@ -8670,9 +9133,12 @@ components:
           format: uuid
           description: |
             Client-generated clip id, so the client can show a local queue
-            row before the server answers. Lowercased by the server. If a
-            clip with this id already exists (anyone's), the call fails with
-            `409 clip_id_conflict`. Omitted: the server generates the id.
+            row before the server answers. Lowercased by the server. An id
+            that already belongs to a clip (anyone's) fails with
+            `409 clip_id_conflict`, unless it is the caller's own open upload
+            of the same file, which is resumed. A failed clip keeps its id,
+            so start such an upload again with a new id and `dedupKey`.
+            Omitted: the server generates the id.
         deferRenditions:
           type: boolean
           description: |
@@ -8791,7 +9257,7 @@ components:
         description:
           type: [string, "null"]
           maxLength: 2000
-          description: Trimmed, at most 2000 characters. `null` or `""` clears it (stored as `null`).
+          description: Trimmed, at most 2000 characters. `null` or a blank string clears it (stored as `null`).
         gameId:
           type: [string, "null"]
           format: uuid
@@ -8832,7 +9298,7 @@ components:
         timeMs:
           type: integer
           minimum: 0
-          description: Frame time in source time. The server clamps it into the trim range.
+          description: A time in the source. The server picks the frame shown then, or the nearest one inside the trim range.
 
     StorageQuotaExceededDetails:
       type: object
@@ -8976,7 +9442,7 @@ components:
           description: Audio codec of the source as probed, e.g. `aac`.
         sourceCodecs:
           type: [string, "null"]
-          description: RFC 6381 codec string of the source.
+          description: RFC 6381 codec string of the source, read from its decoder configuration; `null` when the file carries none.
         sourceSizeBytes:
           type: [integer, "null"]
           minimum: 0
@@ -9006,8 +9472,10 @@ components:
           description: Playback duration (after trim). While processing, the client's hint. Always `null` for screenshots.
         width:
           type: [integer, "null"]
+          description: Width of the picture as shown, with the source's rotation applied.
         height:
           type: [integer, "null"]
+          description: Height of the picture as shown, with the source's rotation applied.
         thumbKey:
           type: [string, "null"]
           enum: [thumbnail, null]
@@ -9027,7 +9495,7 @@ components:
           description: Start of the kept range in source time; `null` when untrimmed.
         trimEndMs:
           type: [integer, "null"]
-          description: End of the kept range in source time; `null` when untrimmed.
+          description: End of the kept range in source time, exclusive; `null` when untrimmed.
         status:
           $ref: "#/components/schemas/ClipStatus"
         encodeActive:
@@ -9223,6 +9691,7 @@ components:
         - id
         - mediaKind
         - title
+        - privacy
         - status
         - encodeActive
         - encodeProgress
@@ -9248,6 +9717,8 @@ components:
           $ref: "#/components/schemas/MediaKind"
         title:
           type: string
+        privacy:
+          $ref: "#/components/schemas/ClipPrivacy"
         status:
           $ref: "#/components/schemas/ClipStatus"
         encodeActive:
@@ -9479,7 +9950,7 @@ components:
             - $ref: "#/components/schemas/ProfileViewer"
             - type: "null"
         counts:
-          description: Counts including private and unlisted ready clips; only for the owner or an admin, else `null`.
+          description: Counts including private and unlisted ready clips; only for the owner or a viewer with `clips:moderate`, else `null`.
           oneOf:
             - $ref: "#/components/schemas/ProfileCounts"
             - type: "null"
@@ -9672,7 +10143,7 @@ components:
         clipCount:
           type: integer
           minimum: 0
-          description: Publicly listed video clips carrying the tag, uncategorised included.
+          description: Publicly listed clips of the requested media kind carrying the tag, uncategorised included.
         items:
           type: array
           items: { $ref: "#/components/schemas/GameListItem" }
@@ -10082,13 +10553,13 @@ components:
           type: boolean
           description: |
             True while the OIDC provider manages permission groups and the
-            user has a linked OIDC identity: their next sign-in sets their
+            user has an identity linked at its issuer: their next sign-in sets their
             groups from the groups claim, replacing a change made here.
         quotaManaged:
           type: boolean
           description: |
             True while the OIDC provider manages storage quotas and the user
-            has a linked OIDC identity: their next sign-in syncs their
+            has an identity linked at its issuer: their next sign-in syncs their
             per-user quota override from the quota claim.
         status:
           $ref: "#/components/schemas/UserStatus"
@@ -10439,13 +10910,14 @@ components:
           description: Whether the endpoint answered 2xx.
         status:
           type: [integer, "null"]
-          description: The endpoint's HTTP status; null when no response arrived (network error, timeout, redirect).
+          description: The endpoint's HTTP status; null when no response arrived (network error, timeout, redirect) or nothing was sent (rate limit).
         error:
           type: [string, "null"]
           description: |
             Null when `ok`. Otherwise `"<status>: <first 200 characters of
             the response body>"`, `"Endpoint responded <status>"` when the
-            body was empty, or the network error message.
+            body was empty, the network error message, or how long the
+            endpoint's rate limit still lasts.
 
     WebhookClipPublishedPayload:
       type: object
@@ -10680,7 +11152,16 @@ components:
         state:
           type: string
           enum:
-            [disabled, unconfigured, unreachable, downloading, ready, failed]
+            [
+              disabled,
+              unconfigured,
+              unreachable,
+              downloading,
+              cached,
+              ready,
+              failed,
+            ]
+          description: Clients must tolerate values they do not know.
         model:
           type: string
           description: The configured model this status is about.
@@ -10691,7 +11172,7 @@ components:
           type: [string, "null"]
           description: Why, in the classifier's or the server's words, for `failed` and `unreachable`; null otherwise. English, for admins; not a stable code.
         modelInfo:
-          description: The model's own description; null unless `state` is `ready`.
+          description: The model's own description, if the classifier sent one; null unless `state` is `cached` or `ready`.
           oneOf:
             - { $ref: "#/components/schemas/GameIdentificationModelInfo" }
             - { type: "null" }
@@ -10764,7 +11245,7 @@ components:
         authorizationUrl:
           type: string
           format: uri
-          description: Optional. Explicit authorization endpoint, used without an issuer.
+          description: Optional. Explicit authorization endpoint, used without an issuer. Its origin is then the issuer that ID tokens must name.
         tokenUrl:
           type: string
           format: uri
@@ -10778,7 +11259,7 @@ components:
           minItems: 1
           maxItems: 32
           items: { type: string, minLength: 1 }
-          description: Requested scopes. Built-in default ["openid", "profile"].
+          description: Requested scopes. Must include "openid" to enable the provider. Built-in default ["openid", "profile"].
         allowSignUp:
           type: boolean
           description: Create an account on the first sign-in of an unlinked identity. Built-in default false.
@@ -10808,7 +11289,7 @@ components:
           type: string
           minLength: 1
           maxLength: 128
-          description: Claim holding the stable user id. Built-in default "sub".
+          description: Claim holding the stable user id, a string that is compared exactly. Built-in default "sub".
         usernameClaim:
           type: string
           minLength: 1
@@ -10845,7 +11326,11 @@ components:
           type: [integer, "null"]
           minimum: 1
           maximum: 9007199254740991
-          description: Fallback storage quota in bytes when neither a user override nor any of their groups sets a quota; null means unlimited. Built-in default null (`FUNKBILD_DEFAULT_STORAGE_QUOTA_BYTES`).
+          description: |
+            Storage quota in bytes of every account for which neither its own
+            override nor any of its groups sets one; null means unlimited. A
+            change applies at once to existing accounts and uploads in progress.
+            Built-in default null (`FUNKBILD_DEFAULT_STORAGE_QUOTA_BYTES`).
         uploadTtlSec:
           type: integer
           minimum: 60
@@ -10919,6 +11404,7 @@ components:
           type: integer
           minimum: 100
           maximum: 100000
+          description: Video bitrate in kbps that the tier's renditions aim for and stay under.
         codec:
           $ref: "#/components/schemas/VideoCodec"
           description: Optional; omitted when unset. Per-tier codec override; falls back to the global `videoCodec`.
@@ -10933,19 +11419,11 @@ components:
     TranscodingConfig:
       type: object
       description: |
-        How the media pipeline encodes clips. `quality` is a CRF-scale value
-        (lower is better) mapped to the matching rate-control setting of
-        hardware encoders. Audio is always stereo AAC; only its bitrate is
-        configurable.
+        How the media pipeline encodes clips. Each tier's bitrate sets the
+        size and quality of its renditions, with every encoder. Audio is
+        always stereo AAC; only its bitrate is configurable.
       required:
-        [
-          videoCodec,
-          hardwareAcceleration,
-          vaapiDevice,
-          quality,
-          audioBitrateKbps,
-          tiers,
-        ]
+        [videoCodec, hardwareAcceleration, vaapiDevice, audioBitrateKbps, tiers]
       properties:
         videoCodec:
           $ref: "#/components/schemas/VideoCodec"
@@ -10957,11 +11435,6 @@ components:
           type: string
           minLength: 1
           description: VAAPI render node. Built-in default /dev/dri/renderD128 (`FUNKBILD_TRANSCODE_VAAPI_DEVICE`).
-        quality:
-          type: integer
-          minimum: 10
-          maximum: 51
-          description: Built-in default 22 (`FUNKBILD_TRANSCODE_QUALITY`).
         audioBitrateKbps:
           type: integer
           minimum: 64
@@ -11038,7 +11511,7 @@ components:
           type: [integer, "null"]
           minimum: 1
           maximum: 9007199254740991
-          description: null means unlimited.
+          description: null means unlimited. Applies at once to every account that inherits it.
         uploadTtlSec:
           type: integer
           minimum: 60
@@ -11109,7 +11582,6 @@ components:
         vaapiDevice:
           type: string
           description: Trimmed; blank becomes /dev/dri/renderD128.
-        quality: { type: integer, minimum: 10, maximum: 51 }
         audioBitrateKbps: { type: integer, minimum: 64, maximum: 320 }
         tiers:
           type: array

@@ -94,6 +94,9 @@ export const ADMIN_MESSAGES = {
   "Ban user": "Nutzer sperren",
   "Ban {username}?": "{username} sperren?",
   Banned: "Gesperrt",
+  Bitrate: "Bitrate",
+  "Bitrate must be from 100 to 100000 kbps.":
+    "Die Bitrate muss zwischen 100 und 100000 kbps liegen.",
   Branding: "Branding",
   "Callback URL": "Callback-URL",
   "Check again": "Erneut prüfen",
@@ -171,6 +174,7 @@ export const ADMIN_MESSAGES = {
   "Manage roles, storage quotas, and account access.":
     "Verwalte Rollen, Speicherkontingente und Kontozugriff.",
   "Edit webhook": "Webhook bearbeiten",
+  "Enable {name}": "{name} aktivieren",
   Encoding: "Wird kodiert",
   "Encoding {tier} ({index}/{count})": "{tier} wird codiert ({index}/{count})",
   "Endpoint URL": "Endpunkt-URL",
@@ -238,13 +242,10 @@ export const ADMIN_MESSAGES = {
   "Login page preview": "Vorschau der Login-Seite",
   Logo: "Logo",
   "Manage usernames": "Nutzernamen verwalten",
-  "Manual endpoints (only without discovery) and OIDC claim mappings.":
-    "Manuelle Endpunkte (nur ohne Discovery) und OIDC-Claim-Zuordnungen.",
+  "Manual endpoints for OpenID Connect providers without discovery, and claim mappings.":
+    "Manuelle Endpunkte für OpenID-Connect-Anbieter ohne Discovery und Claim-Zuordnungen.",
   "Max FPS": "Max. FPS",
   "Max FPS must be from 1 to 240.": "Max. FPS muss zwischen 1 und 240 liegen.",
-  "Max bitrate": "Max. Bitrate",
-  "Max bitrate must be from 100 to 100000 kbps.":
-    "Die max. Bitrate muss zwischen 100 und 100000 kbps liegen.",
   "Maximum width × height, including rotated edits.":
     "Maximal Breite × Höhe, auch nach dem Drehen.",
   Model: "Modell",
@@ -258,6 +259,7 @@ export const ADMIN_MESSAGES = {
   "No webhooks yet": "Noch keine Webhooks",
   "No {label} artwork on SteamGridDB.":
     "Keine Bilder für {label} auf SteamGridDB.",
+  "Not loaded": "Nicht geladen",
   "Only games without clips can be deleted.":
     "Nur Spiele ohne Clips können gelöscht werden.",
   "Open registrations": "Offene Registrierungen",
@@ -273,8 +275,8 @@ export const ADMIN_MESSAGES = {
   Provider: "Anbieter",
   "Provider account ID. Changing this breaks existing links.":
     "Konto-ID beim Anbieter. Eine Änderung trennt bestehende Verknüpfungen.",
-  "Provider issuer or discovery document URL.":
-    "Aussteller- oder Discovery-Dokument-URL des Anbieters.",
+  "Provider issuer or discovery document URL. Changing the issuer breaks existing links.":
+    "Aussteller- oder Discovery-Dokument-URL des Anbieters. Ein anderer Aussteller trennt bestehende Verknüpfungen.",
   "Public clips are announced here as soon as they finish encoding.":
     "Öffentliche Clips werden hier angekündigt, sobald ihre Kodierung fertig ist.",
   Quality: "Qualität",
@@ -303,6 +305,8 @@ export const ADMIN_MESSAGES = {
   "Reserving slot…": "Slot wird reserviert…",
   Role: "Rolle",
   "Role claim": "Rollen-Claim",
+  "Saving applies the new default at once to every account without its own or a group quota. Accounts over it can't start uploads, and their uploads in progress can fail.":
+    "Beim Speichern gilt das neue Standardkontingent sofort für alle Konten ohne eigenes oder Gruppenkontingent. Wer darüber liegt, kann keine Uploads mehr starten, und laufende Uploads können fehlschlagen.",
   Scopes: "Scopes",
   "Screenshot resolution (megapixels)": "Screenshot-Auflösung (Megapixel)",
   "Screenshot size (MiB)": "Screenshot-Größe (MiB)",
@@ -312,7 +316,8 @@ export const ADMIN_MESSAGES = {
   "Send test": "Test senden",
   "Sends clip frames to funkbild-ml to suggest the game on upload.":
     "Schickt Clip-Frames an funkbild-ml, um beim Upload das Spiel vorzuschlagen.",
-  "Separate scopes with spaces.": "Trenne Scopes mit Leerzeichen.",
+  "Separate scopes with spaces. openid is required.":
+    "Trenne Scopes mit Leerzeichen. openid ist erforderlich.",
   "Set by FUNKBILD_OIDC_CLIENT_SECRET":
     "Durch FUNKBILD_OIDC_CLIENT_SECRET gesetzt",
   "Set by FUNKBILD_OIDC_ISSUER_URL. Unset it to use manual endpoints instead.":
@@ -451,6 +456,8 @@ export const ADMIN_MESSAGES = {
   kbps: "kbps",
   "{codec} isn't available with {backend} on this server.":
     "{codec} ist auf diesem Server nicht mit {backend} verfügbar.",
+  "{details}. On disk, not in memory. It loads when the next upload needs it.":
+    "{details}. Auf der Festplatte, nicht im Speicher. Es wird geladen, sobald der nächste Upload es braucht.",
   "{kbps} kbps": "{kbps} kbps",
   "{model} · {games}": "{model} · {games}",
   "{model} · {games} · trained {date}":

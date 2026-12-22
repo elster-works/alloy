@@ -36,22 +36,32 @@ func TestOEmbed(t *testing.T) {
 		header(t, res, "Cache-Control", "public, max-age=300")
 	}
 
+	// A URL that is not one of this instance's clip pages has no embed.
 	for _, value := range []string{
 		"https://evil.example/games/x/clips/" + c.ID,
 		"//evil.example/games/x/clips/" + c.ID,
 		"http://funkbild.example/games/x/clips/" + c.ID,
 		publicURL + "/clips/" + c.ID,
 		publicURL + "/games/x/clips/" + c.ID + "/more",
+		publicURL + "/u/ann",
+		"not a clip",
 	} {
-		res := expect(t, f.Client.Get(get(url.Values{"url": {value}})), 400, "getOEmbed")
-		if res.ErrorCode() != "bad_request" {
+		res := expect(t, f.Client.Get(get(url.Values{"url": {value}})), 404, "getOEmbed")
+		if res.ErrorCode() != "not_found" {
 			t.Errorf("%s: code %q", value, res.ErrorCode())
+		}
+	}
+	for _, format := range []string{"xml", "JSON"} {
+		res := expect(t, f.Client.Get(get(url.Values{"url": {permalink}, "format": {format}})), 501, "getOEmbed")
+		if res.ErrorCode() != "not_implemented" {
+			t.Errorf("format %s: code %q", format, res.ErrorCode())
 		}
 	}
 	for _, query := range []url.Values{
 		{},
 		{"url": {""}},
-		{"url": {permalink}, "format": {"xml"}},
+		{"url": {"https://funkbild.example/%zz"}},
+		{"format": {"xml"}}, // a missing url is reported first
 		{"url": {permalink}, "maxwidth": {"0"}},
 		{"url": {permalink}, "maxheight": {"tall"}},
 	} {

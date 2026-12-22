@@ -2,6 +2,7 @@ package spectest
 
 import (
 	"fmt"
+	"net/http"
 	"slices"
 	"sort"
 	"strconv"
@@ -87,13 +88,46 @@ func (s *Spec) responseProblems() []string {
 	return out
 }
 
-// securityProblems reports operations whose `security` is not one of the
-// three documented forms.
+// securityProblems reports operations whose access declarations are not in the
+// documented form or contradict each other or the declared responses.
 func (s *Spec) securityProblems() []string {
 	var out []string
+	add := func(op *Operation, format string, args ...any) {
+		out = append(out, op.ID+": "+fmt.Sprintf(format, args...))
+	}
 	for _, op := range s.ops {
+		access := op.Access
 		if op.Security == SecurityUnknown {
-			out = append(out, fmt.Sprintf("%s: security is missing or not one of the forms in api/README.md", op.ID))
+			add(op, "security is missing or not one of the forms in api/README.md")
+			continue
+		}
+		if len(access.Permissions) > 0 && !access.Required {
+			add(op, "x-permissions on an operation that does not require a session")
+		}
+		if op.BrowseGated != (len(access.BrowsePermissions) > 0) {
+			add(op, "x-browse-gated and x-browse-permissions must appear together")
+		}
+		if op.BrowseGated && !(access.Cookie && access.Bearer) {
+			add(op, "x-browse-gated, but security does not list both credentials")
+		}
+
+		key, declares401 := statusKey(op.Statuses, http.StatusUnauthorized)
+		switch {
+		case !declares401 && (access.Required || op.BrowseGated):
+			add(op, "can refuse a request without a session but declares no 401")
+		case declares401 && key == "401":
+			headers, err := s.responseHeaders(op, key)
+			if err != nil {
+				add(op, "%v", err)
+			} else if _, challenge := headers["Www-Authenticate"]; challenge != access.Bearer {
+				add(op, "401 must declare WWW-Authenticate exactly when bearerAuth is accepted")
+			}
+			if op.Security == SecurityPublic {
+				add(op, "declares 401 but ignores the session")
+			}
+		}
+		if _, ok := statusKey(op.Statuses, http.StatusForbidden); !ok && op.Method != http.MethodGet {
+			add(op, "declares no 403, which every write answers to a cross-site request")
 		}
 	}
 	return out

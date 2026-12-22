@@ -344,6 +344,33 @@ func TestRefreshPolicy(t *testing.T) {
 	}
 }
 
+// Names from SteamGridDB hold what Postgres text cannot, and a snapshot that
+// cannot be stored for another reason backs off like one that cannot be read.
+func TestUnstorableSnapshot(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := t.Context()
+	env.sgdbGame(300, "Celeste", nil)
+	env.fake.Data("/games/id/300", `{"id":300,"name":"Cel\u0000este\ud800","release_date":1600000000}`)
+	ref, err := env.svc.GetBySteamGridDBID(ctx, 300)
+	if err != nil || ref.Name != "Celeste\uFFFD" {
+		t.Fatalf("game with NUL in its name: %+v, %v", ref, err)
+	}
+
+	env.sgdbGame(300, "Celeste Deluxe", nil)
+	testutil.Exec(t, env.pool, `alter table game add constraint refuse check (name <> 'Celeste Deluxe')`)
+	env.clock.Advance(refreshInterval)
+	for range 3 {
+		if _, err := env.svc.GetByID(ctx, ref.ID); err != nil {
+			t.Fatal(err)
+		}
+		env.svc.refreshWG.Wait()
+	}
+	s := readRefreshState(t, env.pool, ref.ID)
+	if s.failures != 1 || !s.refreshAfter.Equal(env.clock.Now().Add(time.Hour)) {
+		t.Fatalf("after a snapshot that cannot be stored: %+v", s)
+	}
+}
+
 func TestRefreshBackoff(t *testing.T) {
 	tests := map[int32]time.Duration{
 		0: time.Hour, 1: time.Hour, 2: 2 * time.Hour, 3: 4 * time.Hour, 8: 128 * time.Hour,

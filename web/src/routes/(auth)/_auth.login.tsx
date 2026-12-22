@@ -8,9 +8,11 @@ import {
   OAuthLinkPage,
   type PendingLink,
 } from "@/components/routes/login/oauth-link-page"
+import { t } from "@/i18n"
 import { clientLogger } from "@/lib/client-log"
 import { OAUTH_LINK_QUERY_KEY } from "@/lib/contracts"
 import { sanitizeLoginRedirect } from "@/lib/login-redirect"
+import { usePageTitle } from "@/lib/page-title"
 import { publicConfig } from "@/lib/public-config"
 import { searchFlag, useRouteSearch } from "@/lib/route-search"
 import { currentSession } from "@/lib/session"
@@ -57,6 +59,7 @@ async function loadPendingLink(
  * on to the redirect target.
  */
 export default function LoginPage() {
+  usePageTitle(() => t("Sign in"))
   const search = useRouteSearch(parseLoginSearch)
   const navigate = useNavigate()
   const [checks, setChecks] = createSignal(0)

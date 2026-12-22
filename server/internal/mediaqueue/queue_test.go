@@ -3,6 +3,8 @@ package mediaqueue
 import (
 	"context"
 	"errors"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -109,6 +111,16 @@ func TestScreenshot(t *testing.T) {
 	if !f.exists(f.storage.Clips, deref(s.SourceKey)) || !f.exists(f.storage.Thumbnails, deref(s.ThumbKey)) {
 		t.Error("screenshot assets missing")
 	}
+
+	// Its author is over the quota now. Processing it again takes no more
+	// space than it has, so that must not fail.
+	testutil.Exec(t, f.pool, `update "user" set storage_quota_mode = 'limit', storage_quota_bytes = 1 where id = $1`, f.user.ID)
+	_, err := clips.RequestMedia(f.ctx, f.pool, id, clips.MediaOptions{Force: true})
+	testutil.NoError(t, err)
+	q.Wake()
+	if again := f.waitIdle(id); again.Status != "ready" || again.FailureReason != nil || deref(again.SourceKey) == deref(s.SourceKey) {
+		t.Errorf("processed again: %+v, reason %q", again, deref(again.FailureReason))
+	}
 }
 
 func TestTrim(t *testing.T) {
@@ -140,6 +152,44 @@ func TestTrim(t *testing.T) {
 	}
 }
 
+// A phone stores a portrait video as landscape frames and a rotation. Every
+// size on the way to the player is that of the picture as shown.
+func TestRotatedTrim(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	q := f.newQueue(1)
+	f.start(q)
+	src := filepath.Join(t.TempDir(), "rotated.mp4")
+	out, err := exec.CommandContext(f.ctx, f.tools.FFmpeg, "-loglevel", "error", "-display_rotation:v:0", "90",
+		"-i", filepath.Join(f.files, "video.mp4"), "-c", "copy", src).CombinedOutput()
+	if err != nil {
+		t.Fatalf("rotate: %v\n%s", err, out)
+	}
+	coded, err := f.tools.ProbeMedia(f.ctx, filepath.Join(f.files, "video.mp4"))
+	testutil.NoError(t, err)
+	width, height := coded.Height, coded.Width
+
+	start, end := int64(300), int64(1400)
+	id := f.insertClip(clipOptions{path: src, trimStart: &start, trimEnd: &end})
+	q.Wake()
+	s := f.waitIdle(id)
+	if s.Status != "ready" || deref(s.Width) != width || deref(s.Height) != height {
+		t.Fatalf("clip is %s, %dx%d, want %dx%d (%s)", s.Status, deref(s.Width), deref(s.Height), width, height, deref(s.FailureReason))
+	}
+	cut, err := f.tools.ProbeMedia(f.ctx, mustPath(t, f, deref(s.CutKey)))
+	testutil.NoError(t, err)
+	if cut.Width != width || cut.Height != height {
+		t.Errorf("cut is %dx%d, want %dx%d", cut.Width, cut.Height, width, height)
+	}
+	for _, key := range s.RenditionKeys {
+		rendition, err := f.tools.ProbeMedia(f.ctx, mustPath(t, f, key))
+		testutil.NoError(t, err)
+		if rendition.Width >= rendition.Height {
+			t.Errorf("rendition is %dx%d", rendition.Width, rendition.Height)
+		}
+	}
+}
+
 func mustPath(t *testing.T, f *fixture, key string) string {
 	t.Helper()
 	path, err := f.storage.Clips.LocalPath(key)
@@ -157,6 +207,29 @@ func TestProbeFailureFailsAfterAttemptCap(t *testing.T) {
 
 	if s := f.runToFailure(q, id); deref(s.FailureReason) != "No video track found" {
 		t.Fatalf("failure reason %q", deref(s.FailureReason))
+	}
+}
+
+// ffmpeg quotes metadata of the file, which is text of any encoding. A reason
+// that cannot be stored would leave the claim to expire and the run to repeat.
+func TestBinaryFailureReasonIsStored(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	q := f.newQueue(1)
+	testutil.NoError(t, q.prepare(f.ctx))
+	id := f.insertClip(clipOptions{})
+	claim := &Claim{ID: id}
+	testutil.NoError(t, f.pool.QueryRow(f.ctx, `update clip set encode_run_id = gen_random_uuid(), encode_locked_at = now(),
+  encode_claimed_request_id = encode_request_id, encode_attempt = $2 where id = $1
+  returning encode_run_id::text, encode_request_id::text`, id, MaxAttempts).Scan(&claim.RunID, &claim.RequestID))
+
+	outcome, err := q.failClipMedia(f.ctx, claim, "ffmpeg: \x00title \xe4\xf6"+strings.Repeat("ü", 600), nil, false)
+	if err != nil || outcome != failFailed {
+		t.Fatalf("outcome %v, %v", outcome, err)
+	}
+	want := "ffmpeg: title \uFFFD" + strings.Repeat("ü", failureReasonLimit-15)
+	if s := f.state(id); s.Status != "failed" || deref(s.FailureReason) != want {
+		t.Fatalf("clip %s: %q", s.Status, deref(s.FailureReason))
 	}
 }
 
@@ -236,6 +309,43 @@ func TestAbortDuringEncodeLeavesNoOrphans(t *testing.T) {
 		if !got[key] {
 			t.Errorf("%s missing", key)
 		}
+	}
+}
+
+// A client that missed the first answer sends finalize again.
+func TestRepeatedFinalizeLeavesTheEncodeRunning(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	q := f.newQueue(1)
+	service := uploads.New(uploads.Options{Pool: f.pool, Storage: f.storage, Config: f.config, Tools: f.tools, Hub: f.hub, Media: q, Logger: quietLog()})
+	var once sync.Once
+	answer := make(chan error, 1)
+	q.onStage = func(ctx context.Context, clipID, stage string, _ *stageTier) {
+		if stage != "encoding" {
+			return
+		}
+		once.Do(func() {
+			go func() {
+				_, err := service.Finalize(context.Background(), clipID, &f.user)
+				answer <- err
+			}()
+			select {
+			case err := <-answer:
+				if apiErr, ok := httpx.AsError(err); !ok || apiErr.Code != "clip_state_conflict" {
+					t.Errorf("repeated finalize = %v", err)
+				}
+			case <-ctx.Done():
+				t.Error("repeated finalize cancelled the encode")
+			case <-time.After(30 * time.Second):
+				t.Error("repeated finalize did not answer")
+			}
+		})
+	}
+	f.start(q)
+	id := f.insertClip(clipOptions{})
+	q.Wake()
+	if s := f.waitIdle(id); s.Status != "ready" {
+		t.Fatalf("status = %s, reason = %v", s.Status, deref(s.FailureReason))
 	}
 }
 

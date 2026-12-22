@@ -37,11 +37,13 @@ labels.json
 model.onnx.data      optional, external tensor data
 ```
 
-[SPEC.md](SPEC.md) describes their contents.
+[SPEC.md](SPEC.md) describes their contents. In a bundle it downloaded, `funkbild-ml` also writes `download.json` with the repository, the revision it was asked for and the commit the files are from. It is a note for you. `funkbild-ml` does not read it, and a bundle without one works.
 
 ## Downloads
 
 `POST /predict` and `POST /models/prepare` start a download when the model is a repository id and its directory is missing or lacks one of the three required files. No request waits for the download. It runs in the background, one at a time per model, and it continues when the client that started it disconnects.
+
+`funkbild-ml` first looks up which commit the branch or tag points at and then fetches every file at that commit. If the branch moves during the download, the bundle is still the one of the earlier commit. An interrupted download starts over with a new lookup, so its files never complete a bundle of another commit.
 
 `funkbild-ml` fetches `model_config.json` and `labels.json` first and checks that they parse. Then it fetches `model.onnx`, and `model.onnx.data` if the repository has one. The files go to a staging directory, `_hf/.download-<random>/`. When all of them are there, `funkbild-ml` renames the finished bundle to the model directory. A model directory therefore either does not exist or is complete. A directory that lacks a required file counts as missing, and the download replaces it.
 
@@ -144,7 +146,7 @@ Every error response is a JSON object with a `detail` field that gives the reaso
 | `404`  | The repository, the revision or a required file does not exist on Hugging Face, or a plain name has no bundle in the cache folder |
 | `413`  | An image is larger than 16 MiB                                                                                                    |
 | `422`  | `entries` is not valid                                                                                                            |
-| `500`  | The bundle on disk has a `model_config.json` or `labels.json` that cannot be used                                                 |
+| `500`  | The bundle on disk has a `model_config.json`, `labels.json` or `model.onnx` that cannot be used                                   |
 | `503`  | The model is downloading, its download failed, or it is missing and `HF_HUB_OFFLINE` is set                                       |
 
 ### `POST /models/prepare`
@@ -177,10 +179,12 @@ No body, `{}` and a `null` or empty `modelName` all mean the default model. The 
 | `state`       | Meaning                                            | `error`      | `config` |
 | ------------- | -------------------------------------------------- | ------------ | -------- |
 | `loaded`      | The model is in memory                             | `null`       | set      |
-| `cached`      | The bundle is complete on disk                     | `null`       | set      |
+| `cached`      | The bundle is complete on disk and not in memory   | `null`       | set      |
 | `downloading` | A download is running                              | `null`       | `null`   |
 | `failed`      | The model cannot be provided now. `error` says why | one sentence | `null`   |
 
-`failed` covers a repository, revision or file that does not exist, a download that failed, a missing model while `HF_HUB_OFFLINE` is set, a plain name without a bundle, and a bundle whose `model_config.json` or `labels.json` cannot be used. `error` names the repository or the directory. After a failed download the state stays `failed` for 60 seconds. The first call after that starts a new download and reports `downloading`.
+`failed` covers a repository, revision or file that does not exist, a download that failed, a missing model while `HF_HUB_OFFLINE` is set, a plain name without a bundle, a bundle whose `model_config.json` or `labels.json` cannot be used, and a bundle that did not load. `error` names the repository or the directory. After a failed download the state stays `failed` for 60 seconds. The first call after that starts a new download and reports `downloading`.
+
+`cached` does not say that the model works. Only loading it shows that, and `/models/prepare` never does. When `/predict` or the preload fails to load a bundle, the state is `failed` with that reason until one of the bundle's files changes or a later load succeeds. `funkbild-ml` keeps this in memory, so after a restart the state is `cached` again until something loads the model. With several Gunicorn workers the answer is that of the worker the request reached.
 
 An invalid model name is `400` with `detail`. A body that is not JSON, is not an object, has a `modelName` that is not a string, or has an unknown field is `422`.

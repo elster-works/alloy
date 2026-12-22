@@ -14,7 +14,7 @@ Postgres on top. Every variable is optional unless the table says otherwise.
 | `PUBLIC_SERVER_URL`                        | URL                                  | `http://localhost:2552` | No       | Public HTTP(S) origin. Required in production. No path, credentials, query or fragment.               |
 | `PORT`                                     | integer, 1 to 65535                  | `2552`                  | No       | Port the server listens on.                                                                           |
 | `WEB_DIST_DIR`                             | path                                 | empty                   | No       | Built web app to serve; empty serves the API only.                                                    |
-| `TRUSTED_ORIGINS`                          | comma-separated origins              | empty                   | No       | Extra origins allowed to send state-changing requests.                                                |
+| `TRUSTED_ORIGINS`                          | comma-separated origins              | empty                   | No       | Origins whose pages may call the API; writes need the [same site](deployment.md#trusted-origins).     |
 | `FUNKBILD_TRUSTED_PROXIES`                 | comma-separated IPs or CIDRs         | empty                   | No       | Peers allowed to report the client address through `X-Forwarded-For`; unset trusts nobody.            |
 | `FUNKBILD_OAUTH_AVATAR_ALLOW_PRIVATE_URLS` | boolean                              | `false`                 | No       | Disables the SSRF guard that refuses provider avatar URLs on private or loopback addresses.           |
 | `FUNKBILD_STORAGE_FS_CLIPS_PATH`           | path                                 | `storage/clips`         | No       | Filesystem root for clip sources and renditions.                                                      |
@@ -28,7 +28,7 @@ Postgres on top. Every variable is optional unless the table says otherwise.
 | `FUNKBILD_ML_TIMEOUT_MS`                   | integer, 1000 to 60000               | `10000`                 | No       | How long one classification request to `funkbild-ml` may take, in milliseconds; read at startup only. |
 | `FUNKBILD_SETUP_TOKEN`                     | string, at least 32 chars            | empty                   | No       | Fixed first-run setup token; empty generates one.                                                     |
 | `LOG_FORMAT`                               | string                               | empty                   | No       | `json` selects one JSON object per log line; any other value logs human-readable lines.               |
-| `FUNKBILD_DB_POOL_MAX`                     | integer, 1 to 1000                   | `10`                    | No       | Pool size. Allow one additional Postgres connection for the server lock.                              |
+| `FUNKBILD_DB_POOL_MAX`                     | integer, 1 to 1000                   | `25`                    | No       | Pool size. The server lock takes one connection more, so budget up to 26 per server by default.       |
 
 ## Admin settings
 
@@ -54,7 +54,7 @@ an admin resets it, which hands the setting back to the variable.
 | `FUNKBILD_OIDC_AUTHORIZATION_URL`  | URL                                           | empty                | No       | Authorization endpoint when no issuer is set.                                         |
 | `FUNKBILD_OIDC_TOKEN_URL`          | URL                                           | empty                | No       | Token endpoint when no issuer is set.                                                 |
 | `FUNKBILD_OIDC_USERINFO_URL`       | URL                                           | empty                | No       | Userinfo endpoint when no issuer is set and userinfo is fetched.                      |
-| `FUNKBILD_OIDC_SCOPES`             | comma- or space-separated list                | `openid profile`     | No       | Scopes requested at the authorization endpoint.                                       |
+| `FUNKBILD_OIDC_SCOPES`             | comma- or space-separated list                | `openid profile`     | No       | Scopes requested at the authorization endpoint; `openid` is required.                 |
 | `FUNKBILD_OIDC_ALLOW_SIGN_UP`      | boolean                                       | `false`              | No       | Creates an account on the first sign-in of an unlinked identity.                      |
 | `FUNKBILD_OIDC_MANAGE_USERNAMES`   | boolean                                       | `false`              | No       | Sets linked users' usernames from the username claim on every sign-in and locks them. |
 | `FUNKBILD_OIDC_MANAGE_GROUPS`      | boolean                                       | `false`              | No       | Sets linked users' permission groups from the groups claim on every sign-in.          |
@@ -86,13 +86,12 @@ an admin resets it, which hands the setting back to the variable.
 | `FUNKBILD_TRANSCODE_VIDEO_CODEC`           | `h264`, `hevc` or `av1`                           | `h264`                | No       | Default video codec of every rendition tier.                                       |
 | `FUNKBILD_TRANSCODE_HARDWARE_ACCELERATION` | `none`, `nvenc`, `qsv`, `vaapi` or `videotoolbox` | `none`                | No       | Hardware encoder used for renditions.                                              |
 | `FUNKBILD_TRANSCODE_VAAPI_DEVICE`          | path                                              | `/dev/dri/renderD128` | No       | VAAPI render device.                                                               |
-| `FUNKBILD_TRANSCODE_QUALITY`               | integer                                           | `22`                  | No       | CRF-scale quality, lower is better; the variable is its only source.               |
 | `FUNKBILD_TRANSCODE_AUDIO_BITRATE_KBPS`    | integer                                           | `128`                 | No       | Audio bitrate of every rendition.                                                  |
 | `FUNKBILD_TRANSCODE_TIERS`                 | JSON array of tiers                               | 1080p, 720p, 480p     | No       | Tiers specify `height`, `maxFps`, `maxrateKbps` and optional `codec`, `og`, `hdr`. |
 
 Every eligible tier produces SDR. Set `"hdr": true` on a tier to also encode a
 10-bit version for PQ and HLG sources. AV1 tiers use AV1 for HDR. H.264 and
-HEVC tiers use HEVC Main 10. Both versions use the tier's bitrate cap.
+HEVC tiers use HEVC Main 10. Both versions use the tier's bitrate.
 The extra rendition uses additional storage and encoding time. SDR conversion
 requires FFmpeg with `zscale` and `tonemap`. When HDR is first enabled, the
 queue probes older clips and rebuilds the ladder for HDR sources.
@@ -111,7 +110,7 @@ queue probes older clips and rebuilds the ladder for HDR sources.
 
 | Variable                               | Type                 | Default | Required | Purpose                                                                                              |
 | -------------------------------------- | -------------------- | ------- | -------- | ---------------------------------------------------------------------------------------------------- |
-| `FUNKBILD_DEFAULT_STORAGE_QUOTA_BYTES` | integer              | none    | No       | Fallback storage quota when neither a user override nor their groups set one; unset means unlimited. |
+| `FUNKBILD_DEFAULT_STORAGE_QUOTA_BYTES` | integer              | none    | No       | Quota of all accounts, old and new, without one of their own or from a group; unset means unlimited. |
 | `FUNKBILD_UPLOAD_TTL_SEC`              | integer, 60 to 86400 | `900`   | No       | How long an upload ticket stays valid after it is issued.                                            |
 
 ### Game identification
@@ -119,6 +118,11 @@ queue probes older clips and rebuilds the ladder for HDR sources.
 Upload-time game suggestions from a `funkbild-ml` classifier. They are on while
 the setting is enabled and a URL is set. Enabled has no variable: it is on
 until an admin turns it off. `FUNKBILD_ML_TIMEOUT_MS` is a deploy-time variable.
+
+Picking a file to upload sends up to four JPEG frames of the video, or a small
+copy of the screenshot, each at most 512 pixels on its longest side, to the
+server and on to this classifier before the upload is posted. Whoever runs the
+host in `FUNKBILD_ML_URL` receives these images.
 
 | Variable            | Type                        | Default                                    | Required | Purpose                                                                                                                                                                               |
 | ------------------- | --------------------------- | ------------------------------------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

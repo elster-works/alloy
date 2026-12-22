@@ -98,7 +98,8 @@ func TestQuota(t *testing.T) {
 	insertClip(t, pool, alice.ID, map[string]any{"source_size_bytes": int64(100), "status": "ready"})
 	insertClip(t, pool, alice.ID, map[string]any{"source_size_bytes": int64(40), "status": "pending"})
 	insertClip(t, pool, alice.ID, map[string]any{"source_size_bytes": int64(1000), "status": "failed"})
-	// A failed clip that still owns its upload keeps counting.
+	// A failed clip that kept its source or still owns its upload counts.
+	insertClip(t, pool, alice.ID, map[string]any{"source_size_bytes": int64(3), "status": "failed", "source_key": "aa/bb/source.mp4"})
 	failedWithUpload := insertClip(t, pool, alice.ID, map[string]any{"source_size_bytes": int64(7), "status": "failed"})
 	testutil.Exec(t, pool,
 		`insert into upload_ticket (owner_id, target_id, storage_key, content_type, expected_bytes, expires_at)
@@ -108,24 +109,24 @@ func TestQuota(t *testing.T) {
 	insertClip(t, pool, bob.ID, map[string]any{"status": "pending"})
 
 	used, err := SourceStorageUsedBytes(ctx, pool, alice.ID)
-	if err != nil || used != 147 {
+	if err != nil || used != 150 {
 		t.Fatalf("alice used = %d, %v", used, err)
 	}
 	usage, err := SourceStorageUsedBytesByUserIDs(ctx, pool, []string{alice.ID, bob.ID, carol.ID})
-	if err != nil || len(usage) != 2 || usage[alice.ID] != 147 || usage[bob.ID] != 5 {
+	if err != nil || len(usage) != 2 || usage[alice.ID] != 150 || usage[bob.ID] != 5 {
 		t.Fatalf("usage = %v, %v", usage, err)
 	}
 	if usage, err := SourceStorageUsedBytesByUserIDs(ctx, pool, nil); err != nil || len(usage) != 0 {
 		t.Fatalf("empty usage = %v, %v", usage, err)
 	}
 
-	testutil.Exec(t, pool, `update "user" set storage_quota_mode = 'limit', storage_quota_bytes = 150 where id = $1`, alice.ID)
+	testutil.Exec(t, pool, `update "user" set storage_quota_mode = 'limit', storage_quota_bytes = 153 where id = $1`, alice.ID)
 	err = db.Tx(ctx, pool, func(tx pgx.Tx) error {
 		state, err := LockedQuotaState(ctx, tx, alice.ID, nil)
 		if err != nil {
 			return err
 		}
-		if state.QuotaBytes == nil || *state.QuotaBytes != 150 || state.UsedBytes != 147 {
+		if state.QuotaBytes == nil || *state.QuotaBytes != 153 || state.UsedBytes != 150 {
 			t.Errorf("alice state = %+v", state)
 		}
 		// Replacing the pending source frees its 40 bytes.
@@ -156,6 +157,10 @@ func TestQuota(t *testing.T) {
 	})
 	testutil.NoError(t, err)
 
+	// Over the quota, a source may still give way to one that is no larger.
+	if ReplacementWouldExceedQuota(10, 20, 5, 5) || !ReplacementWouldExceedQuota(10, 20, 6, 5) || ReplacementWouldExceedQuota(10, 9, 6, 5) {
+		t.Error("wrong quota boundary for a replaced source")
+	}
 	if UploadWouldExceedQuota(0, 0, 0, 0) || !UploadWouldExceedQuota(0, 0, 1, 0) {
 		t.Error("zero quota should only allow zero bytes")
 	}

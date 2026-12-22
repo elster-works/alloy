@@ -131,7 +131,8 @@ func algChecker(stage Stage, meta *metadata, name, fallback string) func(any) er
 }
 
 // validateIDToken checks an ID token as oauth4webapi's
-// processAuthorizationCodeResponse did, then verifies its signature.
+// processAuthorizationCodeResponse did, then verifies its signature. The iss
+// and sub claims it returns are non-empty strings.
 func (c *Client) validateIDToken(ctx context.Context, meta *metadata, raw, nonce string) (map[string]any, error) {
 	const stage = StageIDToken
 	t, err := parseJWT(stage, raw, algChecker(stage, meta, "id_token_signing_alg_values_supported", "RS256"), c.now().Unix())
@@ -151,8 +152,8 @@ func (c *Client) validateIDToken(ctx context.Context, meta *metadata, raw, nonce
 	if err := c.checkAudience(stage, claims); err != nil {
 		return nil, err
 	}
-	if _, ok := claims["sub"].(string); !ok {
-		return nil, failf(stage, msgInvalid, `unexpected ID token "sub" claim type`)
+	if sub, ok := claims["sub"].(string); !ok || sub == "" {
+		return nil, failf(stage, msgInvalid, `ID token "sub" claim is not a non-empty string`)
 	}
 	// Several audiences are only acceptable when this client is the
 	// authorized party.

@@ -3,6 +3,7 @@ import { query } from "@solidjs/router"
 import { api } from "@/api/client"
 import type { ClipPage, TagClipSort, TagGames } from "@/api/schema.gen"
 
+import { clipEdits } from "./clip-edits"
 import { queryPrefix } from "./query-keys"
 
 export type TagClipsFilters = {
@@ -19,15 +20,17 @@ export const getTagClipsPage = query(
     filters: TagClipsFilters,
     cursor: string | null,
   ): Promise<ClipPage> =>
-    api.listTagClips({
-      path: { tag },
-      query: {
-        sort: filters.sort,
-        gameId: filters.gameId,
-        limit: TAG_PAGE_LIMIT,
-        cursor: cursor ?? undefined,
-      },
-    }),
+    clipEdits.read(() =>
+      api.listTagClips({
+        path: { tag },
+        query: {
+          sort: filters.sort,
+          gameId: filters.gameId,
+          limit: TAG_PAGE_LIMIT,
+          cursor: cursor ?? undefined,
+        },
+      }),
+    ),
   `${queryPrefix.tags}clips`,
 )
 

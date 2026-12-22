@@ -3,6 +3,8 @@
 
 import type { UserThemeColors } from "@/api/schema.gen"
 
+import { truncateCodePoints } from "./text-length"
+
 export type { MediaFilter } from "@/api/schema.gen"
 
 // --- JSON values -----------------------------------------------------------
@@ -59,7 +61,7 @@ export const MEDIA_FILTERS = ["all", "video", "image"] as const
 /** Longest a single hashtag may be, in characters (after sanitizing). */
 const CLIP_TAG_MAX_LENGTH = 50
 /** Most hashtags a single clip may carry. */
-const CLIP_TAGS_MAX = 10
+export const CLIP_TAGS_MAX = 10
 
 /**
  * Canonicalize a raw hashtag into its stored form: drop a leading `#`, strip
@@ -68,11 +70,11 @@ const CLIP_TAGS_MAX = 10
  * length, or an empty string if nothing usable remains.
  */
 export function sanitizeTag(value: string): string {
-  return value
+  const tag = value
     .replace(/^#+/, "")
     .replace(/[^\p{L}\p{N}_]/gu, "")
     .toLowerCase()
-    .slice(0, CLIP_TAG_MAX_LENGTH)
+  return truncateCodePoints(tag, CLIP_TAG_MAX_LENGTH)
 }
 
 /**

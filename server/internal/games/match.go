@@ -6,15 +6,20 @@ import (
 	"sync"
 )
 
-// matchMaxLookupNames bounds the names of one MatchNames call that are
-// looked up in the catalogue; each costs two patterns in the query.
-const matchMaxLookupNames = 25
+// matchMaxAliases bounds the aliases considered per query. The limit is not
+// shared between queries, or one game's aliases would cost another its match.
+const matchMaxAliases = 20
 
 // NameQuery is a game as an outside source names it: its title and the other
 // names it goes by.
 type NameQuery struct {
 	Name    string
 	Aliases []string
+}
+
+// names lists the names to match, in order of preference.
+func (q NameQuery) names() []string {
+	return append([]string{q.Name}, q.Aliases[:min(len(q.Aliases), matchMaxAliases)]...)
 }
 
 // NameMatch is the game a NameQuery was matched to: a catalogue row, else a
@@ -39,16 +44,12 @@ type NameMatch struct {
 func (s *Service) MatchNames(ctx context.Context, queries []NameQuery, viewerID string) ([]NameMatch, error) {
 	matches := make([]NameMatch, len(queries))
 
-	// Titles go before aliases so the cap never drops a title.
-	names := make([]string, 0, len(queries))
+	var names []string
 	for _, query := range queries {
-		names = append(names, query.Name)
-	}
-	for _, query := range queries {
-		names = append(names, query.Aliases...)
+		names = append(names, query.names()...)
 	}
 	var indexed map[string][]indexedCandidate
-	if lookup := uniqueLookupNames(names, matchMaxLookupNames); len(lookup) > 0 {
+	if lookup := uniqueLookupNames(names, len(names)); len(lookup) > 0 {
 		var err error
 		if indexed, err = s.lookupIndexed(ctx, lookup, viewerID); err != nil {
 			return nil, err
@@ -95,7 +96,7 @@ func (s *Service) MatchNames(ctx context.Context, queries []NameQuery, viewerID 
 // indexedMatch picks the catalogue row for a query from lookupIndexed's
 // candidates, which are ordered by score.
 func indexedMatch(query NameQuery, indexed map[string][]indexedCandidate) *Ref {
-	for _, name := range append([]string{query.Name}, query.Aliases...) {
+	for _, name := range query.names() {
 		candidates := indexed[exactNameKey(name)]
 		for _, matches := range []func(indexedCandidate) bool{
 			func(c indexedCandidate) bool { return c.exact },
@@ -120,7 +121,7 @@ func (s *Service) steamGridDBMatch(ctx context.Context, query NameQuery) *Search
 	if len(results) == 0 {
 		return nil
 	}
-	for _, name := range append([]string{query.Name}, query.Aliases...) {
+	for _, name := range query.names() {
 		for _, key := range []func(string) string{exactNameKey, normalizedNameKey} {
 			want := key(name)
 			if want == "" {

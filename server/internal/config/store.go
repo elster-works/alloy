@@ -65,7 +65,8 @@ type Storage struct {
 // values that now equal their default (the environment caught up with the
 // admin's choice), and logs each environment variable a saved value
 // overrides. Invalid FUNKBILD_* variables fail with an error naming them.
-// Saved values that no longer validate are ignored, not fatal.
+// Saved values that no longer validate are ignored, not fatal. An OIDC
+// provider that is enabled but cannot sign anyone in is only logged.
 func Load(ctx context.Context, pool *pgxpool.Pool, e *env.Env, log *slog.Logger) (*Store, error) {
 	defaults, err := parseEnv(e)
 	if err != nil {
@@ -128,6 +129,13 @@ func Load(ctx context.Context, pool *pgxpool.Pool, e *env.Env, log *slog.Logger)
 		if json.Unmarshal(raw, &setup) == nil {
 			s.setup.Store(setup.SetupComplete)
 		}
+	}
+
+	var problems issues
+	next.values.OIDC.checkCanSignIn(&problems)
+	for _, problem := range problems {
+		s.log.Error("Single sign-on is enabled, but its settings cannot sign anyone in.",
+			"setting", "oidc."+problem.Path, "problem", problem.Message)
 	}
 
 	s.snapshot.Store(next)

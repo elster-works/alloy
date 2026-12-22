@@ -16,6 +16,7 @@ import { invalidateStorageUsage } from "@/lib/user-queries"
 import { Callout } from "@/ui/components/callout"
 import { Input } from "@/ui/components/input"
 import { SettingRow, SettingRows } from "@/ui/components/setting-row"
+import { CircleAlertIcon } from "@/ui/icons"
 
 import { createAdminForm } from "./admin-config-context"
 import { SettingsSections, SettingsSubsection } from "./settings-panel"
@@ -172,13 +173,21 @@ function limitsFromStorageDraft(draft: StorageLimitsDraft): LimitsConfig {
   }
 }
 
-function validStorageLimits(limits: LimitsConfig): boolean {
-  const { defaultStorageQuotaBytes: quota, uploadTtlSec: ttl } = limits
+function validQuota(quota: number | null): boolean {
+  return quota === null || validField(quota, Number.MAX_SAFE_INTEGER)
+}
+
+function validTtl(ttl: number): boolean {
   return (
-    (quota === null || validField(quota, Number.MAX_SAFE_INTEGER)) &&
     Number.isSafeInteger(ttl) &&
     ttl >= UPLOAD_TTL_MIN_SEC &&
     ttl <= UPLOAD_TTL_MAX_SEC
+  )
+}
+
+function validStorageLimits(limits: LimitsConfig): boolean {
+  return (
+    validQuota(limits.defaultStorageQuotaBytes) && validTtl(limits.uploadTtlSec)
   )
 }
 
@@ -201,6 +210,9 @@ function StorageLimitsSettings(props: { config: AdminConfig }) {
       api.replaceAdminLimits({ body: limitsFromStorageDraft(value) }),
     afterSave: () => invalidateStorageUsage(),
   })
+  const next = () => limitsFromStorageDraft(values())
+  const quotaChanged = () =>
+    next().defaultStorageQuotaBytes !== saved().defaultStorageQuotaBytes
 
   return (
     <SettingsSubsection
@@ -225,6 +237,9 @@ function StorageLimitsSettings(props: { config: AdminConfig }) {
             value={values().quotaGib}
             placeholder={t("Unlimited")}
             disabled={saving()}
+            aria-invalid={
+              validQuota(next().defaultStorageQuotaBytes) ? undefined : "true"
+            }
             class="w-24 text-right tabular-nums sm:w-36"
             onInput={(event) => setValue("quotaGib", event.currentTarget.value)}
           />
@@ -243,7 +258,7 @@ function StorageLimitsSettings(props: { config: AdminConfig }) {
             step="any"
             value={values().uploadTtlMinutes}
             disabled={saving()}
-            aria-invalid={valid() ? undefined : "true"}
+            aria-invalid={validTtl(next().uploadTtlSec) ? undefined : "true"}
             class="w-24 text-right tabular-nums sm:w-36"
             onInput={(event) =>
               setValue("uploadTtlMinutes", event.currentTarget.value)
@@ -257,6 +272,16 @@ function StorageLimitsSettings(props: { config: AdminConfig }) {
             "Enter a positive quota, or leave it empty, and an upload link lifetime from {min} to {max} minutes.",
             { min: UPLOAD_TTL_MIN_SEC / 60, max: UPLOAD_TTL_MAX_SEC / 60 },
           )}
+        </Callout>
+      </Show>
+      <Show when={valid() && quotaChanged()}>
+        <Callout tone="warning" class="mt-3">
+          <CircleAlertIcon />
+          <span>
+            {t(
+              "Saving applies the new default at once to every account without its own or a group quota. Accounts over it can't start uploads, and their uploads in progress can fail.",
+            )}
+          </span>
         </Callout>
       </Show>
     </SettingsSubsection>

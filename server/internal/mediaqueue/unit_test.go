@@ -48,6 +48,12 @@ func TestChooseAction(t *testing.T) {
 		{"not ready", func(in *scenario) { in.Status = "processing" }, actionFull},
 		{"no facts", func(in *scenario) { in.Facts = nil }, actionFull},
 		{"stale fingerprint", func(in *scenario) { in.EncodeFingerprint = new("x") }, actionFull},
+		{"other tier bitrate", func(in *scenario) {
+			in.settings.Tiers = slices.Clone(in.settings.Tiers)
+			in.settings.Tiers[1].MaxrateKbps++
+		}, actionFull},
+		// Only what the ladder asks for counts, not what encodes it.
+		{"other encoder", func(in *scenario) { in.settings.HardwareAcceleration = media.AccelQSV }, actionSkip},
 		{"no fingerprint", func(in *scenario) { in.EncodeFingerprint = nil }, actionFull},
 		{"failed this generation", func(in *scenario) {
 			in.EncodeFingerprint = new("x")

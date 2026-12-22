@@ -99,6 +99,55 @@ test("device consent survives login and Cancel only sends the denial and state",
   )
 })
 
+test("the consent page's policy lets the browser reach an IPv4 callback", async ({
+  page,
+  loopback,
+}) => {
+  const violations: string[] = []
+  page.on("console", (message) => {
+    if (message.text().includes("Content Security Policy"))
+      violations.push(message.text())
+  })
+  const { path, redirectUri, state } = handoff(loopback, ["clips:read"])
+  await signIn(page)
+  const consent = await page.goto(path)
+  const policy = consent?.headers()["content-security-policy"] ?? ""
+  expect(policy).toContain("form-action 'self' http://127.0.0.1:*/callback")
+  expect(policy).not.toContain("[::1]")
+  await page.getByRole("button", { name: "Allow access" }).click()
+  await page.waitForURL(redirectUri + "?**")
+  expect(new URL(page.url()).searchParams.get("state")).toBe(state)
+  await expect(page.getByText("Return to your device")).toBeVisible()
+  expect(violations).toEqual([])
+})
+
+test("an IPv6 callback is refused before the user is asked", async ({
+  page,
+  request,
+}) => {
+  const { path } = handoff("http://[::1]:49153", ["clips:read"])
+  const refused = await request.get(path, { maxRedirects: 0 })
+  expect(refused.status()).toBe(400)
+  const { error } = await refused.json()
+  expect(error.code).toBe("validation_failed")
+  expect(error.details.issues).toEqual([
+    {
+      path: "redirect_uri",
+      message: expect.stringContaining("http://127.0.0.1:<port>/callback"),
+    },
+  ])
+
+  // The page checks the request itself when it is opened directly.
+  await signIn(page)
+  await page.goto(path.replace("/api/v1/auth", ""))
+  await expect(
+    page.getByText("This sign-in link is invalid. Start again from the app."),
+  ).toBeVisible()
+  await expect(page.getByRole("button", { name: "Allow access" })).toHaveCount(
+    0,
+  )
+})
+
 test("a device token honors toggled permissions until the user revokes it", async ({
   page,
   request,

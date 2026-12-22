@@ -76,6 +76,8 @@ func TestClipSourceRanges(t *testing.T) {
 		{"bytes=0-9", 0, 9},
 		{"bytes=999-", 999, 999},
 		{" bytes=10-19 ", 10, 19},
+		{"Bytes=1-2", 1, 2},
+		{"BYTES=-5", 995, 999},
 		{"bytes=990-", 990, 999},
 		{"bytes=500-5000", 500, 999},
 		{"bytes=-5", 995, 999},
@@ -95,9 +97,13 @@ func TestClipSourceRanges(t *testing.T) {
 		header(t, res, "ETag", etag)
 		header(t, res, "Accept-Ranges", "bytes")
 	}
-	headRange := expect(t, f.Client.Do("HEAD", path, nil, "Range", "bytes=0-9"), 206, "getClipSource")
-	header(t, headRange, "Content-Length", "10")
-	header(t, headRange, "Content-Range", "bytes 0-9/1000")
+	// Range has no meaning for HEAD, not even one GET would answer with 416.
+	for _, value := range []string{"bytes=0-9", "bytes=1000-"} {
+		head := expect(t, f.Client.Do("HEAD", path, nil, "Range", value), 200, "getClipSource")
+		header(t, head, "Content-Length", "1000")
+		header(t, head, "Content-Range", "")
+		header(t, head, "Accept-Ranges", "bytes")
+	}
 
 	for _, unsatisfiable := range []string{"bytes=1000-", "bytes=5000-6000", "bytes=20-10", "bytes=-0", "bytes=99999999999999999999-"} {
 		res := expect(t, f.Client.Get(path, "Range", unsatisfiable), 416, "getClipSource")
@@ -112,7 +118,7 @@ func TestClipSourceRanges(t *testing.T) {
 	}
 
 	// Forms outside the one understood range are ignored.
-	for _, ignored := range []string{"bytes=0-1,5-6", "items=0-1", "bytes=-", "bytes=a-b", "bytes 0-1", "Bytes=1-2", "bytes=1--2", "bytes=+1-2"} {
+	for _, ignored := range []string{"bytes=0-1,5-6", "items=0-1", "bytes=-", "bytes=a-b", "bytes 0-1", "bytes =1-2", "bytes=1--2", "bytes=+1-2"} {
 		res := expect(t, f.Client.Get(path, "Range", ignored), 200, "getClipSource")
 		if len(res.Body) != 1000 {
 			t.Errorf("%q: %d bytes", ignored, len(res.Body))
@@ -427,7 +433,7 @@ func TestDownloadClip(t *testing.T) {
 	header(t, res, "Content-Type", "video/mp4")
 	header(t, res, "Content-Length", "7")
 	header(t, res, "Content-Disposition",
-		`attachment; filename="My_clip-_n_code_1_.mp4"; filename*=UTF-8''My%20clip-%20%C3%BCn%C3%AFcode%20(1).mp4`)
+		`attachment; filename="My_clip-_n_code_1_.mp4"; filename*=UTF-8''My%20clip-%20%C3%BCn%C3%AFcode%20%281%29.mp4`)
 	header(t, res, "Cache-Control", "public, no-cache, must-revalidate")
 	header(t, res, "ETag", etag)
 	header(t, res, "Accept-Ranges", "bytes")

@@ -13,6 +13,25 @@ import (
 	"github.com/elster-works/funkbild/server/internal/db"
 )
 
+// reservedSlugs are path segments right below /games that mean something other
+// than a game, in the API or the web app, and the Uncategorised group's slug
+// and id. No game gets one as its slug: the route would hide the game's page.
+//
+// TestGameRoutesAreReserved compares the list with both route tables. When a
+// segment joins it, rows that already have that slug need a migration.
+var reservedSlugs = map[string]bool{
+	"catalog":         true,
+	"identify":        true,
+	"lookup":          true,
+	"resolve":         true,
+	"search":          true,
+	UncategorisedSlug: true,
+	UncategorisedID:   true,
+}
+
+// IsReservedSlug reports whether no game may take slug.
+func IsReservedSlug(slug string) bool { return reservedSlugs[slug] }
+
 const (
 	slugMaxLen = 48
 	// Two writers can compute the same free slug; the loser retries with a
@@ -59,34 +78,34 @@ type SlugExclude struct {
 
 // AvailableSlug returns the slug for name, or the first free variant of it:
 // base, base-variant, base-variant-2, ... and a random suffix after 9999
-// taken variants.
+// taken variants. Reserved slugs are never free, except to the excluded row
+// that already has one: a refresh must not change the address of a game that
+// was reachable before its slug was reserved.
 func AvailableSlug(ctx context.Context, q db.Querier, name string, exclude SlugExclude) (string, error) {
 	base := Slug(name)
 	// base holds only [a-z0-9-], none of which LIKE treats specially.
-	reserved := make(map[string]struct{})
+	taken := make(map[string]bool)
+	own := make(map[string]bool)
 	var id, slug string
 	var steamgriddbID *int32
 	err := db.ForEach(ctx, q, []any{&id, &steamgriddbID, &slug}, func() {
-		if id == exclude.GameID {
+		if id == exclude.GameID ||
+			exclude.SteamGridDBID != nil && steamgriddbID != nil && *steamgriddbID == *exclude.SteamGridDBID {
+			own[slug] = true
 			return
 		}
-		if exclude.SteamGridDBID != nil && steamgriddbID != nil && *steamgriddbID == *exclude.SteamGridDBID {
-			return
-		}
-		reserved[slug] = struct{}{}
+		taken[slug] = true
 	},
 		`select id::text, steamgriddb_id, slug from game where slug = $1 or slug like $1 || '-%'`, base)
 	if err != nil {
 		return "", fmt.Errorf("load taken slugs: %w", err)
 	}
-	return pickSlug(base, reserved), nil
+	return pickSlug(base, func(slug string) bool {
+		return !taken[slug] && (own[slug] || !IsReservedSlug(slug))
+	}), nil
 }
 
-func pickSlug(base string, reserved map[string]struct{}) string {
-	free := func(candidate string) bool {
-		_, taken := reserved[candidate]
-		return !taken
-	}
+func pickSlug(base string, free func(slug string) bool) string {
 	if free(base) {
 		return base
 	}

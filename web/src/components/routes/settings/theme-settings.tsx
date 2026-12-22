@@ -17,6 +17,7 @@ import { t, tp } from "@/i18n"
 import { deleteAccountTheme } from "@/lib/account-themes"
 import { startBrowserDownload } from "@/lib/browser-download"
 import { THEME_MODES, THEME_VARIANT_NAME_MAX_LENGTH } from "@/lib/contracts"
+import { truncateCodePoints } from "@/lib/text-length"
 import { useThemeState } from "@/lib/theme-state"
 import { Button } from "@/ui/components/button"
 import { ConfirmDeleteDialog } from "@/ui/components/confirm-delete-dialog"
@@ -658,7 +659,7 @@ function copiedVariantName(
   const name = variantShortName(family, variant)
   return name === family.label || /^(light|dark)$/i.test(name)
     ? null
-    : name.slice(0, THEME_VARIANT_NAME_MAX_LENGTH)
+    : truncateCodePoints(name, THEME_VARIANT_NAME_MAX_LENGTH)
 }
 
 /** A new theme starts from whatever is on screen in each appearance. */

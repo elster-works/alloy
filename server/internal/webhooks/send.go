@@ -18,6 +18,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/elster-works/funkbild/server/internal/db"
 )
 
 const (
@@ -87,6 +89,20 @@ func (r Result) StatusPtr() *int {
 	}
 	status := r.Status
 	return &status
+}
+
+// hold is how long this answer closes its endpoint to every delivery: the wait
+// it named, or backoff for a 429 that named none. Zero closes nothing.
+func (r Result) hold(backoff time.Duration) time.Duration {
+	switch {
+	case r.OK:
+		return 0
+	case r.HasRetryAfter:
+		return min(maxRetryAfter, max(minRetryAfter, r.RetryAfter))
+	case r.Status == http.StatusTooManyRequests:
+		return backoff
+	}
+	return 0
 }
 
 // Sender delivers webhook requests. It is safe for concurrent use.
@@ -235,7 +251,7 @@ func (s *Sender) Send(ctx context.Context, target Target, msg Message) Result {
 	detail := string(data)
 	result := Result{Status: res.StatusCode}
 	if detail != "" {
-		result.Error = strconv.Itoa(res.StatusCode) + ": " + truncateChars(detail, errorBodyMaxChars)
+		result.Error = strconv.Itoa(res.StatusCode) + ": " + db.CleanText(detail, errorBodyMaxChars)
 	} else {
 		result.Error = "Endpoint responded " + strconv.Itoa(res.StatusCode)
 	}
@@ -325,16 +341,4 @@ func secondsDuration(seconds float64) time.Duration {
 		return ceiling
 	}
 	return time.Duration(seconds * float64(time.Second))
-}
-
-// truncateChars keeps the first n characters of s.
-func truncateChars(s string, n int) string {
-	count := 0
-	for i := range s {
-		if count == n {
-			return s[:i]
-		}
-		count++
-	}
-	return s
 }

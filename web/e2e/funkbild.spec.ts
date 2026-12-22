@@ -72,6 +72,7 @@ test("follow encoding progress while browsing and keep Upload available", async 
   const clip = {
     id: "encoding-clip",
     title: "Final round",
+    privacy: "public",
     status: "processing",
     encodeActive: true,
     encodeStage: "encoding",
@@ -532,8 +533,8 @@ test("cancel an upload while the server is reserving its clip id", async ({
     }
     await route.continue()
   })
-  const removed = page.waitForResponse(
-    (response) => response.request().method() === "DELETE",
+  const removed = page.waitForResponse((response) =>
+    response.url().endsWith("/discard"),
   )
   await page.getByRole("button", { name: "Post", exact: true }).click()
   await page.getByRole("button", { name: /^Upload center/ }).click()

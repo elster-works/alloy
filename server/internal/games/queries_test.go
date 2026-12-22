@@ -487,12 +487,193 @@ func TestListAdmin(t *testing.T) {
 	}
 }
 
+// A name finds its game whatever else is in the request: alone, among names that
+// match nothing, and with the stored keys missing.
+func TestLookupIsIndependentOfTheBatch(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := t.Context()
+	author := testutil.CreateUser(t, env.pool, testutil.UserOptions{})
+	halfLife := insertGame(t, env.pool, "Half-Life", "half-life", nil)
+	spoken := insertGame(t, env.pool, "Tom Clancy's Rainbow Six® Siege", "siege", nil)
+	pokemon := insertGame(t, env.pool, "POKÉMON: Legends™ – Arceus", "pokemon", nil)
+	wide := insertGame(t, env.pool, "ＦＩＮＡＬ　ＦＡＮＴＡＳＹ Ⅶ", "final-fantasy-vii", nil)
+	witcher := insertGame(t, env.pool, "Ведьмак 3: Дикая Охота", "game", nil)
+	genshin := insertGame(t, env.pool, "《原神》", "game-variant", nil)
+	renamed := insertGame(t, env.pool, "Counter-Strike 2", "counter-strike-2", nil)
+	insertClip(t, env.pool, clipSpec{author: author.ID, game: renamed, snapshot: "Counter-Strike: Global Offensive", privacy: "private"})
+	shout := insertGame(t, env.pool, "!!!", "game-variant-2", nil)
+	insertGame(t, env.pool, "???", "game-variant-3", nil)
+
+	wants := []struct{ query, gameID, reason string }{
+		{"Half Life", halfLife, ReasonIndexedNormalized},
+		{"HALF_LIFE", halfLife, ReasonIndexedNormalized},
+		{"half-life", halfLife, ReasonIndexedExact},
+		{"tom clancy s rainbow six siege", spoken, ReasonIndexedNormalized},
+		{"pokémon legends arceus", pokemon, ReasonIndexedNormalized},
+		{"Pokemon Legends Arceus", "", ReasonNoMatch}, // another letter, not another spelling
+		{"Final Fantasy VII", wide, ReasonIndexedNormalized},
+		{"ВЕДЬМАК 3 — дикая охота", witcher, ReasonIndexedNormalized},
+		{"原神", genshin, ReasonIndexedNormalized},
+		{"counter strike global offensive", renamed, ReasonIndexedNormalized},
+		{"!!!", shout, ReasonIndexedExact},
+		{"...", "", ReasonNoMatch},
+		{"Half", "", ReasonNoMatch},
+	}
+	check := func(when string) {
+		t.Helper()
+		all := make([]string, len(wants))
+		for i, want := range wants {
+			all[i] = want.query
+		}
+		batch, err := env.svc.LookupByName(ctx, all, "")
+		testutil.NoError(t, err)
+		for i, want := range wants {
+			alone, err := env.svc.LookupByName(ctx, []string{want.query}, "")
+			testutil.NoError(t, err)
+			suggested, err := env.svc.MatchNames(ctx, []NameQuery{{Name: "Unknown", Aliases: []string{want.query}}}, "")
+			testutil.NoError(t, err)
+			for from, got := range map[string]*Ref{"alone": alone[0].Game, "batch": batch[i].Game, "suggestion": suggested[0].Game} {
+				if id := refID(got); id != want.gameID {
+					t.Errorf("%s, %s: %q found %q, want %q", when, from, want.query, id, want.gameID)
+				}
+			}
+			if alone[0].Reason != want.reason || batch[i].Reason != want.reason {
+				t.Errorf("%s: %q reasons %s and %s, want %s", when, want.query, alone[0].Reason, batch[i].Reason, want.reason)
+			}
+		}
+	}
+	check("before the keys are stored")
+	testutil.NoError(t, env.svc.fillNameKeys(ctx))
+	if gameCount(t, env.pool, `name_key is null`) != 0 || testutil.Value[int](t, env.pool, `select count(*) from clip where game_key is null`) != 0 {
+		t.Fatal("keys are still missing")
+	}
+	check("with stored keys")
+}
+
+// An index entry holds no more than about 2700 bytes, and compatibility forms can
+// grow: U+FDFA alone becomes 18 characters.
+func TestLookupOfLongNames(t *testing.T) {
+	env := newTestEnv(t)
+	long := func(end string) string {
+		var name strings.Builder
+		for i := range 200 {
+			fmt.Fprintf(&name, "\uFDFA%c", 0x4E00+i*7)
+		}
+		return name.String() + end
+	}
+	first := insertGame(t, env.pool, long("one"), "first", nil)
+	second := insertGame(t, env.pool, long("Two!"), "second", nil)
+	testutil.NoError(t, env.svc.fillNameKeys(t.Context()))
+	got, err := env.svc.LookupByName(t.Context(), []string{long("ONE"), long("two"), long("three")}, "")
+	testutil.NoError(t, err)
+	if refID(got[0].Game) != first || refID(got[1].Game) != second || got[2].Game != nil {
+		t.Fatalf("long names found %v, %v, %v", got[0].Game, got[1].Game, got[2].Game)
+	}
+}
+
+// The aliases of one suggestion must not cost another one its match.
+func TestMatchNamesLimitsAliasesPerName(t *testing.T) {
+	env := newTestEnv(t)
+	target := insertGame(t, env.pool, "Half-Life", "half-life", nil)
+	queries := make([]NameQuery, 5)
+	for i := range queries {
+		queries[i].Name = fmt.Sprintf("Unknown %d", i)
+		for j := range matchMaxAliases - 1 {
+			queries[i].Aliases = append(queries[i].Aliases, fmt.Sprintf("Unknown %d alias %d", i, j))
+		}
+	}
+	queries[4].Aliases = append(queries[4].Aliases, "Half Life")
+	queries[3].Aliases = append(queries[3].Aliases, "Another", "Half Life") // one too many
+	got, err := env.svc.MatchNames(t.Context(), queries, "")
+	testutil.NoError(t, err)
+	for i, want := range []string{"", "", "", "", target} {
+		if refID(got[i].Game) != want {
+			t.Errorf("suggestion %d matched %+v, want %q", i, got[i].Game, want)
+		}
+	}
+}
+
+func refID(ref *Ref) string {
+	if ref == nil {
+		return ""
+	}
+	return ref.ID
+}
+
+// Every write of a game name stores the key that lookups select by.
+func TestNameKeysFollowNames(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := t.Context()
+	_, st, _ := mediatest.Setup(t, env.pool, nil)
+	env.svc.storage = st
+	checkKeys := func(want string) {
+		t.Helper()
+		var name string
+		var key *string
+		testutil.NoError(t, env.pool.QueryRow(ctx, `select name, name_key from game order by created_at desc limit 1`).Scan(&name, &key))
+		if key == nil || *key != want || *key != normalizedNameKey(name) {
+			t.Fatalf("%q has key %q, want %q", name, deref(key), want)
+		}
+	}
+	custom, err := env.svc.CreateCustom(ctx, CustomGame{Name: "Ōkami: Remastered"})
+	testutil.NoError(t, err)
+	checkKeys("ōkami remastered")
+	_, err = env.svc.Update(ctx, custom.ID, UpdateInput{Name: new("Ōkami (HD)")})
+	testutil.NoError(t, err)
+	checkKeys("ōkami hd")
+
+	env.sgdbGame(100, "NieR:Automata™", nil)
+	_, err = env.svc.GetBySteamGridDBID(ctx, 100)
+	testutil.NoError(t, err)
+	checkKeys("nier automata")
+	env.sgdbGame(100, "NieR\u00a0Replicant", nil)
+	env.clock.Advance(refreshInterval + time.Minute)
+	_, err = env.svc.GetBySteamGridDBID(ctx, 100)
+	testutil.NoError(t, err)
+	env.svc.refreshWG.Wait()
+	checkKeys("nier replicant")
+
+	found, err := env.svc.LookupByName(ctx, []string{"okami hd", "ōkami/hd", "nier: replicant"}, "")
+	testutil.NoError(t, err)
+	if found[0].Game != nil || refID(found[1].Game) != custom.ID || found[2].Game == nil {
+		t.Fatalf("lookups after the renames: %+v", found)
+	}
+}
+
+// More rows than one batch, and a row renamed by a writer that stored its key.
+func TestFillNameKeys(t *testing.T) {
+	env := newTestEnv(t)
+	author := testutil.CreateUser(t, env.pool, testutil.UserOptions{})
+	testutil.Exec(t, env.pool, `insert into game (source, name, slug)
+		select 'custom', 'Game #' || i, 'game-' || i from generate_series(1, 1200) i`)
+	testutil.Exec(t, env.pool, `insert into clip (author_id, title, game_id, game)
+		select $1, 'clip', id, name || '!' from game`, author.ID)
+	testutil.Exec(t, env.pool, `insert into clip (author_id, title, game) values ($1, 'no game row', 'Typed')`, author.ID)
+	testutil.Exec(t, env.pool, `update game set name_key = 'kept' where name = 'Game #7'`)
+	before := testutil.Value[string](t, env.pool, `select max(updated_at)::text from clip`)
+
+	env.svc.Start()
+	env.svc.refreshWG.Wait()
+	wrong := testutil.Value[int](t, env.pool, `select count(*) from game
+		where name_key is distinct from case name when 'Game #7' then 'kept' else 'game ' || substr(name, 7) end`)
+	wrongClips := testutil.Value[int](t, env.pool, `select count(*) from clip where game_id is not null
+		and game_key is distinct from 'game ' || substr(game, 7, length(game) - 7)`)
+	if wrong != 0 || wrongClips != 0 {
+		t.Fatalf("%d games and %d clips have a wrong key", wrong, wrongClips)
+	}
+	if after := testutil.Value[string](t, env.pool, `select max(updated_at)::text from clip`); after != before {
+		t.Fatalf("filling keys changed updated_at from %s to %s", before, after)
+	}
+}
+
 func TestAvailableSlug(t *testing.T) {
 	pool := testutil.DB(t)
 	ctx := context.Background()
 	hades := insertGame(t, pool, "Hades", "hades", new(int32(77)))
 	insertGame(t, pool, "Hades Variant", "hades-variant", nil)
 	insertGame(t, pool, "Hadeser", "hadeser", nil) // a prefix that is not "hades-"
+	// Added before the lookup route's segment was reserved.
+	lookup := insertGame(t, pool, "Lookup", "lookup", new(int32(79)))
 
 	tests := []struct {
 		name    string
@@ -505,6 +686,14 @@ func TestAvailableSlug(t *testing.T) {
 		{"Hades", SlugExclude{SteamGridDBID: new(int32(78))}, "hades-variant-2"},
 		{"Hadeser", SlugExclude{}, "hadeser-variant"},
 		{"Celeste", SlugExclude{}, "celeste"},
+		{"Search", SlugExclude{}, "search-variant"},
+		{" SEARCH! ", SlugExclude{GameID: hades}, "search-variant"},
+		{"Search Party", SlugExclude{}, "search-party"},
+		{"Uncategorised", SlugExclude{}, "uncategorised-variant"},
+		{UncategorisedID, SlugExclude{}, UncategorisedID + "-variant"},
+		{"Lookup", SlugExclude{}, "lookup-variant"},
+		{"Lookup", SlugExclude{GameID: lookup}, "lookup"},
+		{"Lookup", SlugExclude{SteamGridDBID: new(int32(79))}, "lookup"},
 	}
 	for _, tt := range tests {
 		got, err := AvailableSlug(ctx, pool, tt.name, tt.exclude)

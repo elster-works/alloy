@@ -14,6 +14,7 @@ import {
 } from "@/components/video/video-media-engine"
 import { VideoPlayer } from "@/components/video/video-player"
 import { t } from "@/i18n"
+import { clipFailureText } from "@/lib/clip-failure"
 import {
   CLIP_GRID_THUMBNAIL_SIZES,
   clipSourceFileUrl,
@@ -398,7 +399,8 @@ function ClipPlayback(
                 }
               >
                 <span class="text-sm text-white/85">
-                  {media.failureReason ?? t("Playback unavailable.")}
+                  {clipFailureText(media.failureReason) ??
+                    t("Playback unavailable.")}
                 </span>
                 <Show when={props.retry?.canRetry()}>
                   <Button

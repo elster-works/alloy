@@ -80,7 +80,8 @@ type Service struct {
 	assetLocks keyedMutex
 }
 
-// New builds the catalogue. Nothing runs until a read finds a stale row.
+// New builds the catalogue. Nothing runs until Start or a read that finds a
+// stale row.
 func New(opts Options) *Service {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
@@ -104,6 +105,30 @@ func New(opts Options) *Service {
 		s.wakeDeletions = opts.Storage.Deletions.Wake
 	}
 	return s
+}
+
+// Start computes the missing name keys in the background. Lookups are correct
+// before it finishes, only slower.
+func (s *Service) Start() {
+	s.refreshMu.Lock()
+	defer s.refreshMu.Unlock()
+	if s.background.Err() != nil {
+		return
+	}
+	s.refreshWG.Go(func() {
+		for {
+			err := s.fillNameKeys(s.background)
+			if err == nil || s.background.Err() != nil {
+				return
+			}
+			s.log.Error("could not store missing game name keys; retrying", "err", err)
+			select {
+			case <-s.background.Done():
+				return
+			case <-time.After(time.Minute):
+			}
+		}
+	})
 }
 
 // Close stops starting refreshes, cancels the running ones and waits for
@@ -213,8 +238,8 @@ func (s *Service) insertFromSteamGridDB(ctx context.Context, steamgriddbID int32
 		err := s.pool.QueryRow(ctx,
 			`insert into game as g (steamgriddb_id, source, name, slug, release_date,
 				hero_url, hero_blur_hash, grid_url, grid_blur_hash, logo_url, icon_url,
-				updated_at, refresh_after, refresh_failures)
-			 values ($1, 'steamgriddb', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+				updated_at, refresh_after, refresh_failures, name_key)
+			 values ($1, 'steamgriddb', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 			 on conflict (steamgriddb_id) do nothing
 			 returning `+RefColumns,
 			s.snapshotArgs(snap, slug, nil)...,
@@ -354,7 +379,7 @@ func (s *Service) snapshotArgs(snap *snapshot, slug string, previous *cachedRow)
 	return []any{
 		snap.detail.ID, snap.detail.Name, slug, releaseDate,
 		heroURL, heroHash, gridURL, gridHash, snap.logo.orPrevious(prev.LogoURL), snap.icon.orPrevious(prev.IconURL),
-		now, now.Add(next), failures,
+		now, now.Add(next), failures, NameKey(&snap.detail.Name),
 	}
 }
 
@@ -412,19 +437,25 @@ func (s *Service) refresh(ctx context.Context, gameID string, steamgriddbID int3
 	if snap == nil {
 		return s.recordRefreshFailure(ctx, gameID, previous.refreshFailures, "SteamGridDB no longer lists this game")
 	}
-	return WithAvailableSlug(ctx, s.pool, snap.detail.Name,
+	err = WithAvailableSlug(ctx, s.pool, snap.detail.Name,
 		SlugExclude{GameID: gameID, SteamGridDBID: &snap.detail.ID},
 		func(slug string) error {
 			_, err := s.pool.Exec(ctx,
 				`update game set steamgriddb_id = $1, source = 'steamgriddb', name = $2, slug = $3,
 					release_date = $4, hero_url = $5, hero_blur_hash = $6, grid_url = $7,
 					grid_blur_hash = $8, logo_url = $9, icon_url = $10, updated_at = $11,
-					refresh_after = $12, refresh_failures = $13
-				 where id = $14 and source = 'steamgriddb'`,
+					refresh_after = $12, refresh_failures = $13, name_key = $14
+				 where id = $15 and source = 'steamgriddb'`,
 				append(s.snapshotArgs(snap, slug, previous), gameID)...,
 			)
 			return err
 		})
+	if err != nil && ctx.Err() == nil {
+		// Without a backoff the row stays due, and every read would fetch the
+		// snapshot that could not be stored again.
+		return s.recordRefreshFailure(ctx, gameID, previous.refreshFailures, err.Error())
+	}
+	return err
 }
 
 func (s *Service) recordRefreshFailure(ctx context.Context, gameID string, previousFailures int32, cause string) error {

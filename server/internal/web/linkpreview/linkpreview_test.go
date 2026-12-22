@@ -102,6 +102,10 @@ func TestBroadlyDecodable(t *testing.T) {
 	for codecs, want := range map[string]bool{
 		"":                                false,
 		"avc1.64002a":                     true,
+		"avc1.42C01E":                     true,
+		"avc1.4d4028":                     true,
+		"avc1.6e0028":                     false, // High 10
+		"avc1.f4001f":                     false, // High 4:4:4
 		"AVC1.64002A, mp4a.40.2":          true,
 		"avc1.64002a,mp4a.40.2,mp4a.40.5": true,
 		"hvc1.1.6.L93.B0":                 false,
@@ -177,7 +181,7 @@ func TestHead(t *testing.T) {
 	// An image without a thumbnail, no game, plain http: website, summary,
 	// no media tags, uncategorised permalink, free-text game accent.
 	img := &Clip{ID: "c2", Title: "shot", AuthorUsername: "a b", GameText: "Elden Ring", MediaKind: "image",
-		PlaybackVersion: "s", PlaybackContentType: "video/mp4", PlaybackCodecs: "avc1.1"}
+		PlaybackVersion: "s", PlaybackContentType: "video/mp4", PlaybackCodecs: "avc1.42c01e"}
 	want = strings.Join([]string{
 		`<title>shot | Funkbild</title>`,
 		`<link rel="alternate" type="application/json+oembed" href="http://h/api/v1/oembed?url=http%3A%2F%2Fh%2Fgames%2Funcategorised%2Fclips%2Fc2" />`,

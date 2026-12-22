@@ -81,25 +81,41 @@ func TestDatabaseSession(t *testing.T) {
 	}
 }
 
-func TestRenameGameClassifierReposMigration(t *testing.T) {
-	const migration = "0003_rename_game_classifier_repos.sql"
-	ctx := t.Context()
-	conn := emptyDatabase(t)
-
-	pre := fstest.MapFS{}
+// databaseBefore returns a database with every migration before the one with
+// this name (without its number), and a function that applies that one.
+func databaseBefore(t *testing.T, name string) (*pgx.Conn, func()) {
+	t.Helper()
 	names, err := fs.Glob(migrations.FS, "*.sql")
 	testutil.NoError(t, err)
-	for _, name := range names {
-		if name >= migration {
-			continue
-		}
-		data, err := fs.ReadFile(migrations.FS, name)
+	last := slices.IndexFunc(names, func(file string) bool { return strings.HasSuffix(file, "_"+name+".sql") })
+	if last < 0 {
+		t.Fatalf("no migration named %s", name)
+	}
+	files := fstest.MapFS{}
+	add := func(file string) {
+		data, err := fs.ReadFile(migrations.FS, file)
 		testutil.NoError(t, err)
-		pre[name] = &fstest.MapFile{Data: data}
+		files[file] = &fstest.MapFile{Data: data}
 	}
-	if _, err := db.Migrate(ctx, conn, pre); err != nil {
-		t.Fatalf("apply baseline migrations: %v", err)
+	for _, file := range names[:last] {
+		add(file)
 	}
+	conn := emptyDatabase(t)
+	_, err = db.Migrate(t.Context(), conn, files)
+	testutil.NoError(t, err)
+	return conn, func() {
+		t.Helper()
+		add(names[last])
+		applied, err := db.Migrate(t.Context(), conn, files)
+		if err != nil || !slices.Equal(applied, names[last:last+1]) {
+			t.Fatalf("applied %v: %v", applied, err)
+		}
+	}
+}
+
+func TestRenameGameClassifierReposMigration(t *testing.T) {
+	ctx := t.Context()
+	conn, migrate := databaseBefore(t, "rename_game_classifier_repos")
 
 	oldTime := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	if _, err := conn.Exec(ctx,
@@ -110,10 +126,7 @@ func TestRenameGameClassifierReposMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	applied, err := db.Migrate(ctx, conn, migrations.FS)
-	if err != nil || !slices.Equal(applied, []string{migration}) {
-		t.Fatalf("applied %v, want [%s]: %v", applied, migration, err)
-	}
+	migrate()
 	var gotJSON string
 	var gotTime time.Time
 	if err := conn.QueryRow(ctx, `select value::text, updated_at from instance_setting where key = 'gameIdentification'`).Scan(&gotJSON, &gotTime); err != nil {
@@ -132,7 +145,7 @@ func TestRenameGameClassifierReposMigration(t *testing.T) {
 		t.Fatalf("unrelated key changed: value=%s updated_at=%v", gotJSON, gotTime)
 	}
 
-	sqlBytes, err := fs.ReadFile(migrations.FS, migration)
+	sqlBytes, err := fs.ReadFile(migrations.FS, "0003_rename_game_classifier_repos.sql")
 	testutil.NoError(t, err)
 	cases := []struct {
 		name    string
@@ -175,5 +188,96 @@ func TestRenameGameClassifierReposMigration(t *testing.T) {
 				t.Fatalf("updated_at = %v (changed=%v), want changed=%v", at, at.After(oldTime), tc.changed)
 			}
 		})
+	}
+}
+
+func TestReservedGameSlugsMigration(t *testing.T) {
+	ctx := t.Context()
+	conn, migrate := databaseBefore(t, "reserved_game_slugs")
+	const group = "00000000-0000-4000-8000-000000000000"
+	slugs := map[string]string{
+		"search":                 "search-variant-3",
+		"search-variant":         "search-variant",
+		"search-variant-2":       "search-variant-2",
+		"search-variant-4":       "search-variant-4",
+		"uncategorised":          "uncategorised-variant",
+		group:                    group + "-variant",
+		"search-party":           "search-party",
+		"lookup":                 "lookup", // GET /games/lookup always was a game page
+		"uncategorised-and-more": "uncategorised-and-more",
+	}
+	for slug := range slugs {
+		_, err := conn.Exec(ctx, `insert into game (source, name, slug) values ('custom', $1, $1)`, slug)
+		testutil.NoError(t, err)
+	}
+	migrate()
+	var name, slug string
+	testutil.NoError(t, db.ForEach(ctx, conn, []any{&name, &slug}, func() {
+		if slug != slugs[name] {
+			t.Errorf("%s moved to %s, want %s", name, slug, slugs[name])
+		}
+		delete(slugs, name)
+	}, `select name, slug from game`))
+	if len(slugs) != 0 {
+		t.Errorf("missing rows: %v", slugs)
+	}
+}
+
+func TestDropTranscodingQualityMigration(t *testing.T) {
+	ctx := t.Context()
+	conn, migrate := databaseBefore(t, "drop_transcoding_quality")
+	const ladder = `"a":128,"cut":[100,900],"steps":[{"n":"480p","h":480,"fps":30,"cap":false,"mr":2500,"c":"h264","og":true}]}`
+	_, err := conn.Exec(ctx, `insert into "user" (username) values ('alice')`)
+	testutil.NoError(t, err)
+	clips := map[string]struct{ encoded, failed, wantEncoded, wantFailed any }{
+		"plain":      {`{"q":22,` + ladder, nil, `{` + ladder, nil},
+		"hdr":        {`{"hdr":true,"q":9,` + ladder, `{"hdr":true,"q":30,` + ladder, `{"hdr":true,` + ladder, `{"hdr":true,` + ladder},
+		"failed":     {nil, `{"q":22,` + ladder, nil, `{` + ladder},
+		"screenshot": {"screenshot:1", nil, "screenshot:1", nil},
+		"draft":      {"source-only", nil, "source-only", nil},
+	}
+	for title, clip := range clips {
+		_, err := conn.Exec(ctx, `insert into clip (author_id, title, encode_fingerprint, encode_failed_fingerprint)
+			select id, $1, $2, $3 from "user"`, title, clip.encoded, clip.failed)
+		testutil.NoError(t, err)
+	}
+	_, err = conn.Exec(ctx, `insert into instance_setting (key, value) values
+		('transcoding', '{"quality":18,"videoCodec":"hevc"}'), ('appearance', '{"quality":18}'),
+		('mediaEncodeGeneration', '{"generation":7,"signature":"old","retryFailuresGeneration":5}')`)
+	testutil.NoError(t, err)
+	// Failures from before the last retry were due for another one anyway.
+	for failed := 4; failed <= 7; failed++ {
+		_, err := conn.Exec(ctx, `insert into clip (author_id, title, encode_failed_generation)
+			select id, 'generation', $1 from "user"`, failed)
+		testutil.NoError(t, err)
+	}
+
+	migrate()
+
+	var generations string
+	testutil.NoError(t, conn.QueryRow(ctx, `select string_agg(encode_failed_generation::text, ' ' order by encode_failed_generation)
+		from clip where title = 'generation'`).Scan(&generations))
+	if generations != "4 2147483647 2147483647 2147483647" {
+		t.Errorf("failed generations %s", generations)
+	}
+
+	var title string
+	var encoded, failed *string
+	testutil.NoError(t, db.ForEach(ctx, conn, []any{&title, &encoded, &failed}, func() {
+		text := func(v *string) any {
+			if v == nil {
+				return nil
+			}
+			return *v
+		}
+		if want := clips[title]; text(encoded) != want.wantEncoded || text(failed) != want.wantFailed {
+			t.Errorf("%s: encoded %v, failed %v", title, text(encoded), text(failed))
+		}
+	}, `select title, encode_fingerprint, encode_failed_fingerprint from clip where title <> 'generation'`))
+	var settings string
+	testutil.NoError(t, conn.QueryRow(ctx, `select string_agg(key || value::text, ' ' order by key) from instance_setting
+		where key <> 'mediaEncodeGeneration'`).Scan(&settings))
+	if want := `appearance{"quality": 18} transcoding{"videoCodec": "hevc"}`; settings != want {
+		t.Errorf("settings %s, want %s", settings, want)
 	}
 }

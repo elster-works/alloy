@@ -15,7 +15,12 @@ type HandlerFunc func(w http.ResponseWriter, r *http.Request) error
 
 // Middleware wraps a handler. Route middleware runs in the order given:
 // the first one listed is outermost.
-type Middleware func(next HandlerFunc) HandlerFunc
+type Middleware struct {
+	Wrap func(next HandlerFunc) HandlerFunc
+	// Access is the rule Wrap applies to the caller, or nil when it applies
+	// none (a rate limit).
+	Access *Access
+}
 
 // Route is one registered operation.
 type Route struct {
@@ -27,10 +32,12 @@ type Route struct {
 	Path string
 	// Pattern is the full ServeMux pattern.
 	Pattern string
+	// Access combines the rules of the route's middleware.
+	Access Access
 }
 
 // Router is the API route table: an http.ServeMux plus the registry of
-// operation ids, which tests compare against the OpenAPI document so the
+// operations, which tests compare against the OpenAPI document so the
 // spec and the server cannot drift apart.
 type Router struct {
 	mux    *http.ServeMux
@@ -103,15 +110,17 @@ func (rt *Router) Handle(operationID, method, path string, handler HandlerFunc, 
 
 	chain := handler
 	for i := len(config.middleware) - 1; i >= 0; i-- {
-		chain = config.middleware[i](chain)
+		chain = config.middleware[i].Wrap(chain)
 	}
 
+	access := combinedAccess(config.middleware)
 	pattern := method + " " + rt.prefix + path
 	*rt.routes = append(*rt.routes, Route{
 		OperationID: operationID,
 		Method:      method,
 		Path:        path,
 		Pattern:     pattern,
+		Access:      access,
 	})
 
 	maxBody := config.maxBody
@@ -119,11 +128,13 @@ func (rt *Router) Handle(operationID, method, path string, handler HandlerFunc, 
 	// gets the progress rule instead of the fixed deadline (see Timeouts).
 	streaming := maxBody <= 0 || maxBody > DefaultMaxBody
 	rt.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+		req := requestFrom(r.Context())
+		if req != nil {
+			req.access = &access
+		}
 		if r.Body != nil && r.Body != http.NoBody {
-			if streaming {
-				if req := requestFrom(r.Context()); req != nil {
-					req.body.startStream()
-				}
+			if streaming && req != nil {
+				req.body.startStream()
 			}
 			if maxBody > 0 {
 				r.Body = http.MaxBytesReader(w, r.Body, maxBody)

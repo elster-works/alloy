@@ -2,17 +2,23 @@ name: checks
 
 on:
   pull_request:
-    paths-ignore:
-      - "**.md"
-      - "LICENSE"
-      - ".github/ISSUE_TEMPLATE/**"
+    paths:
+      - "**"
+      - "!**.md"
+      - "!LICENSE"
+      - "!.github/ISSUE_TEMPLATE/**"
+      # The server tests compare it with the parser.
+      - "docs/environment.md"
   push:
     branches:
       - main
-    paths-ignore:
-      - "**.md"
-      - "LICENSE"
-      - ".github/ISSUE_TEMPLATE/**"
+    paths:
+      - "**"
+      - "!**.md"
+      - "!LICENSE"
+      - "!.github/ISSUE_TEMPLATE/**"
+      # The server tests compare it with the parser.
+      - "docs/environment.md"
   workflow_dispatch:
 
 permissions:
@@ -82,6 +88,9 @@ jobs:
 
       - name: run typecheck
         run: corepack pnpm typecheck
+
+      - name: run unit tests
+        run: corepack pnpm test:unit
 
       - name: check generated API client
         run: |

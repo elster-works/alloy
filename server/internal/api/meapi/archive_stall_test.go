@@ -11,8 +11,10 @@ import (
 	"time"
 
 	"github.com/elster-works/funkbild/server/internal/api/meapi"
+	"github.com/elster-works/funkbild/server/internal/auth"
 	"github.com/elster-works/funkbild/server/internal/httpx"
 	"github.com/elster-works/funkbild/server/internal/httpx/httpxtest"
+	"github.com/elster-works/funkbild/server/internal/logx"
 	"github.com/elster-works/funkbild/server/internal/storage"
 	"github.com/elster-works/funkbild/server/internal/testutil"
 )
@@ -87,4 +89,38 @@ func TestArchiveConcurrencyCap(t *testing.T) {
 		res.Body.Close()
 		return res.StatusCode == http.StatusOK, res.Status
 	})
+}
+
+// HEAD describes the archive without building it: it holds no slot, so it
+// answers beside a full set of downloads, and it asks for no clip.
+func TestArchiveHead(t *testing.T) {
+	timeouts := httpxtest.Fast()
+	timeouts.WriteStall = time.Hour // the open downloads hold their slots
+	addr, cookie := archiveServer(t, timeouts)
+	for range meapi.MaxArchiveDownloadsPerUser {
+		httpxtest.Request(t, httpxtest.Dial(t, addr), archivePath, http.StatusOK, cookie)
+	}
+	for range meapi.MaxArchiveDownloadsPerUser + 1 {
+		req, _ := http.NewRequest("HEAD", "http://"+addr+archivePath, nil)
+		req.Header.Set("Cookie", strings.TrimPrefix(cookie, "Cookie: "))
+		res, err := http.DefaultClient.Do(req)
+		testutil.NoError(t, err)
+		res.Body.Close()
+		if res.StatusCode != http.StatusOK || res.Header.Get("Content-Type") != "application/zip" ||
+			!strings.HasPrefix(res.Header.Get("Content-Disposition"), `attachment; filename="funkbild-clips-`) ||
+			res.Header.Get("Cache-Control") != "no-store" {
+			t.Fatalf("HEAD: %s %v", res.Status, res.Header)
+		}
+	}
+}
+
+// Reading any clip goes through Accounts, which is missing here.
+func TestArchiveHeadReadsNothing(t *testing.T) {
+	pool := testutil.DB(t)
+	sessions := testutil.Sessions(pool)
+	router := httpx.NewRouter("/api/v1")
+	meapi.API{Sessions: sessions, RateLimits: auth.NewRateLimits(sessions), Log: logx.Discard()}.Register(router)
+	site := testutil.ServeSite(t, pool, sessions.Attach(router))
+	_, client := site.NewUser(testutil.UserOptions{})
+	client.Do("HEAD", archivePath, nil).Expect(t, http.StatusOK)
 }

@@ -4,9 +4,13 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
+	"image/jpeg"
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -64,6 +68,7 @@ func TestSetClipPoster(t *testing.T) {
 	check(poster(c, id, map[string]any{"timeMs": -1}), http.StatusBadRequest, "validation_failed")
 	check(poster(c, id, map[string]any{}), http.StatusBadRequest, "validation_failed")
 
+	// The last frame of the kept range, which ends before 1500 ms.
 	res := check(poster(c, id, map[string]any{"timeMs": 99999}), http.StatusOK, "")
 	clip := testutil.ReadJSON[clipJSON](t, res)
 	if clip.ThumbVersion == nil || clip.ThumbBlurHash == nil {
@@ -72,8 +77,7 @@ func TestSetClipPoster(t *testing.T) {
 	var thumbKey string
 	var thumbTime int
 	testutil.NoError(t, f.Pool.QueryRow(ctx, `select thumb_key, thumb_time_ms from clip where id = $1`, id).Scan(&thumbKey, &thumbTime))
-	// Clamped into the trim range.
-	if thumbTime != 1500 || thumbKey == oldThumb || storage.ClipKeyNamespace(thumbKey) != storage.NamespaceThumbnails {
+	if thumbTime != 1480 || thumbKey == oldThumb || storage.ClipKeyNamespace(thumbKey) != storage.NamespaceThumbnails {
 		t.Fatalf("thumb %s at %d", thumbKey, thumbTime)
 	}
 	if ok, _ := f.storage.Thumbnails.Exists(thumbKey); !ok {
@@ -92,8 +96,23 @@ func TestSetClipPoster(t *testing.T) {
 		t.Fatal("new poster deleted")
 	}
 
-	// Admins may pick too.
-	check(poster(admin, id, map[string]any{"timeMs": 600}), http.StatusOK, "")
+	// Admins may pick too. Once the cut is committed, its own file supplies
+	// the frame; this one is two seconds of black, unlike the source.
+	cutKey := f.storeSource(id, "cut-abc.mp4", bytes.NewReader(blackMP4(t)))
+	f.Exec(`update clip set cut_key = $2 where id = $1`, id, cutKey)
+	res = check(poster(admin, id, map[string]any{"timeMs": 612}), http.StatusOK, "")
+	testutil.NoError(t, f.Pool.QueryRow(ctx, `select thumb_key, thumb_time_ms from clip where id = $1`, id).Scan(&thumbKey, &thumbTime))
+	path, err := f.storage.Thumbnails.LocalPath(thumbKey)
+	testutil.NoError(t, err)
+	if r, g, b := centerColor(t, path); r > 8 || g > 8 || b > 8 || thumbTime != 600 {
+		t.Fatalf("poster of the cut shows #%02x%02x%02x at %d ms", r, g, b, thumbTime)
+	}
+
+	// A cut missing from the storage is the server's fault.
+	f.Exec(`update clip set cut_key = $2 where id = $1`, id, storage.ClipAssetDir(id)+"/cut-missing.mp4")
+	if res := poster(c, id, map[string]any{"timeMs": 612}); res.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("poster of a missing cut: %d %s", res.StatusCode, res.Body)
+	}
 
 	image := f.readyClip(alice.ID, "image", "img", "image/png", nil)
 	check(poster(c, image, map[string]any{"timeMs": 0}), http.StatusBadRequest, "bad_request")
@@ -101,6 +120,31 @@ func TestSetClipPoster(t *testing.T) {
 	check(poster(c, noDuration, map[string]any{"timeMs": 0}), http.StatusBadRequest, "bad_request")
 	f.Exec(`update clip set status = 'processing' where id = $1`, noDuration)
 	check(poster(c, noDuration, map[string]any{"timeMs": 0}), http.StatusConflict, "clip_state_conflict")
+}
+
+// blackMP4 is two seconds of black.
+func blackMP4(t *testing.T) []byte {
+	t.Helper()
+	out := filepath.Join(t.TempDir(), "black.mp4")
+	cmd := exec.Command("ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "color=black:size=320x240:rate=25:duration=2",
+		"-c:v", "libx264", "-pix_fmt", "yuv420p", out)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("ffmpeg: %v\n%s", err, output)
+	}
+	data, err := os.ReadFile(out)
+	testutil.NoError(t, err)
+	return data
+}
+
+func centerColor(t *testing.T, path string) (r, g, b uint32) {
+	t.Helper()
+	file, err := os.Open(path)
+	testutil.NoError(t, err)
+	defer file.Close()
+	img, err := jpeg.Decode(file)
+	testutil.NoError(t, err)
+	r, g, b, _ = img.At(img.Bounds().Dx()/2, img.Bounds().Dy()/2).RGBA()
+	return r >> 8, g >> 8, b >> 8
 }
 
 func TestSetClipPosterRateLimit(t *testing.T) {
@@ -217,6 +261,76 @@ func TestReplaceClipImage(t *testing.T) {
 	check(replace(c, video, clips.AssetVersion("v"), edited, "image/png"), http.StatusBadRequest, "bad_request")
 	f.Exec(`update clip set status = 'processing' where id = $1`, video)
 	check(replace(c, video, clips.AssetVersion("v"), edited, "image/png"), http.StatusConflict, "clip_state_conflict")
+}
+
+func TestReplaceClipImageQuota(t *testing.T) {
+	t.Parallel()
+	testutil.FFmpegTools(t)
+	f := setup(t)
+	alice, c := f.NewUser(testutil.UserOptions{})
+	check := checkOperation(t, "replaceClipImage")
+	replace := func(id string, png []byte) *testutil.Response {
+		version := clips.AssetVersion(testutil.Value[string](t, f.Pool, `select source_key from clip where id = $1`, id))
+		return c.Do("PUT", "/api/v1/clips/"+id+"/image?sourceVersion="+version, png, "Content-Type", "image/png")
+	}
+	size := func(id string) int64 {
+		return testutil.Value[int64](t, f.Pool, `select source_size_bytes from clip where id = $1`, id)
+	}
+	newShot := func() string {
+		id := f.readyClip(alice.ID, "image", "placeholder", "image/png", nil)
+		f.Exec(`update clip set source_key = $2 where id = $1`, id, f.storeSource(id, "source-old", strings.NewReader("old")))
+		return id
+	}
+	small, large := mediatest.PNG(t, 16, 16), mediatest.PNG(t, 640, 480)
+
+	id, other := newShot(), newShot()
+	check(replace(id, large), http.StatusOK, "")
+	largeSize := size(id)
+	check(replace(id, small), http.StatusOK, "")
+	smallSize := size(id)
+	if smallSize >= largeSize {
+		t.Fatalf("sizes %d and %d", smallSize, largeSize)
+	}
+
+	// One byte short of the larger image, next to the other clip's 100.
+	f.setQuota(alice.ID, 100+largeSize-1)
+	before := testutil.Value[string](t, f.Pool, `select source_key || thumb_key from clip where id = $1`, id)
+	res := check(replace(id, large), http.StatusRequestEntityTooLarge, "storage_quota_exceeded")
+	var body struct {
+		Error struct {
+			Details struct{ UsedBytes, QuotaBytes int64 } `json:"details"`
+		} `json:"error"`
+	}
+	testutil.NoError(t, json.Unmarshal(res.Body, &body))
+	if d := body.Error.Details; d.UsedBytes != 100+smallSize || d.QuotaBytes != 100+largeSize-1 {
+		t.Fatalf("details = %+v", d)
+	}
+	if after := testutil.Value[string](t, f.Pool, `select source_key || thumb_key from clip where id = $1`, id); after != before || size(id) != smallSize {
+		t.Fatal("refused edit changed the clip")
+	}
+	f.waitDeletions()
+	if files := testutil.FilesUnder(t, f.storage.Clips.Root(), storage.ClipAssetDir(id)); len(files) != 1 {
+		t.Fatalf("files after a refused edit: %v", files)
+	}
+	f.setQuota(alice.ID, 100+largeSize)
+	check(replace(id, large), http.StatusOK, "")
+
+	// Over the quota, an edit that takes no more space still works.
+	f.setQuota(alice.ID, 1)
+	check(replace(id, large), http.StatusOK, "")
+	check(replace(id, small), http.StatusOK, "")
+	check(replace(id, large), http.StatusRequestEntityTooLarge, "storage_quota_exceeded")
+
+	// Two edits that fit alone but not together: only one may win.
+	f.setQuota(alice.ID, smallSize+largeSize)
+	check(replace(other, small), http.StatusOK, "")
+	statuses := make(chan int, 2)
+	for _, id := range []string{id, other} {
+		go func() { statuses <- replace(id, large).StatusCode }()
+	}
+	if a, b := <-statuses, <-statuses; min(a, b) != http.StatusOK || max(a, b) != http.StatusRequestEntityTooLarge {
+		t.Fatalf("concurrent edits answered %d and %d", a, b)
+	}
 }
 
 // TestMultipartUploadEndToEnd sends a real MP4 larger than one part through

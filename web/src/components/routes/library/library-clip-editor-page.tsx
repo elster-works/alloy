@@ -1,19 +1,5 @@
-import {
-  createDeferred,
-  createMemo,
-  createSignal,
-  Errored,
-  Loading,
-  Show,
-} from "solid-js"
+import { createDeferred, createMemo, Errored, Loading, Show } from "solid-js"
 
-import {
-  MIN_TRIM_MS,
-  sameTrimRange,
-  toPersistedTrimRange,
-  type TrimRange,
-  useTrimPlayback,
-} from "@/components/clip-editor/use-trim-playback"
 import { DeleteClipDialog, useClipDelete } from "@/components/clip/clip-delete"
 import {
   ClipPlayback,
@@ -22,14 +8,10 @@ import {
 import { useClipAccess } from "@/components/clip/use-clip-access"
 import { EmptyState } from "@/components/feedback/empty-state"
 import { t } from "@/i18n"
-import {
-  type ClipRow,
-  getClip,
-  trimClip,
-  useClipEncodePolling,
-} from "@/lib/clip-queries"
+import { type ClipRow, getClip, useClipEncodePolling } from "@/lib/clip-queries"
 import { clipThumbnailUrl } from "@/lib/clip-urls"
-import { errorMessage } from "@/lib/error-message"
+import { isHttpNotFound } from "@/lib/http-not-found"
+import { usePageTitle } from "@/lib/page-title"
 import { AppMain } from "@/ui/components/app-shell"
 import { Card } from "@/ui/components/card"
 import { LoadingState } from "@/ui/components/loading-state"
@@ -46,6 +28,7 @@ import {
   useClipEditorMedia,
 } from "./library-clip-editor-media"
 import { MobileClipEditor } from "./library-clip-editor-mobile"
+import { useClipTrim } from "./library-clip-trim"
 import {
   BackToLibraryButton,
   LibraryEditorLeaveGuard,
@@ -67,22 +50,7 @@ import {
  */
 export function LibraryClipEditorPage(props: { clipId: string }) {
   return (
-    <Errored
-      fallback={
-        <AppMain>
-          <EmptyState
-            icon={VideoOffIcon}
-            size="lg"
-            fill
-            title={t("Clip not found")}
-            hint={t(
-              "It may have been deleted, or you may not have access to it.",
-            )}
-            action={<BackToLibraryButton />}
-          />
-        </AppMain>
-      }
-    >
+    <Errored fallback={<ClipNotFound />}>
       <Loading
         on={props.clipId}
         fallback={
@@ -97,35 +65,47 @@ export function LibraryClipEditorPage(props: { clipId: string }) {
   )
 }
 
+function ClipNotFound() {
+  usePageTitle(() => t("Clip not found"))
+
+  return (
+    <AppMain>
+      <EmptyState
+        icon={VideoOffIcon}
+        size="lg"
+        fill
+        title={t("Clip not found")}
+        hint={t("It may have been deleted, or you may not have access to it.")}
+        action={<BackToLibraryButton />}
+      />
+    </AppMain>
+  )
+}
+
 function LibraryClipEditorContent(props: { clipId: string }) {
   // Deferred: a poll's refetch keeps the clip on screen (and readable from
-  // handlers and microtasks) until the fresh row lands.
-  const clip = createDeferred(() => getClip(props.clipId))
+  // handlers and microtasks) until the fresh row lands. If that refetch
+  // fails, the clip and its unsaved edits stay; only a clip that is gone
+  // closes the editor.
+  const clip = createDeferred<ClipRow>((shown) => {
+    const { clipId } = props
+    return getClip(clipId).catch((cause: unknown) => {
+      if (shown?.id === clipId && !isHttpNotFound(cause)) return shown
+      throw cause
+    })
+  })
   // Follows a trim or re-encode until the new media is published.
   useClipEncodePolling(clip)
-  // Outside the keyed body, so a processing flip doesn't rebuild the list.
+  usePageTitle(() => clip().title)
   const navigation = useLibraryEntryNavigation(() => props.clipId)
-  const mediaPending = () => clip().status !== "ready"
-  const processing = () => mediaPending() || clip().encodeActive
-  // Keyed by clip id: edits reset when navigating between clips, but survive
-  // background detail refetches. The processing key also resets playback
-  // when a newly published server preview takes over or a background
-  // re-encode commits replacement media.
-  const bodyKey = createMemo(
-    () => `${clip().id}:${processing() ? "processing" : "ready"}`,
-  )
+  const clipId = createMemo(() => clip().id)
 
   return (
     <AppMain class="p-4 md:p-6">
-      <Show when={bodyKey()} keyed>
-        {(_key) => (
-          <ClipEditorBody
-            row={clip()}
-            processing={processing()}
-            mediaPending={mediaPending()}
-            navigation={navigation}
-          />
-        )}
+      {/* One editor per clip. Its unsaved edits outlive processing, new media
+          and background refetches. */}
+      <Show when={clipId()} keyed>
+        {(_clipId) => <ClipEditorBody row={clip()} navigation={navigation} />}
       </Show>
     </AppMain>
   )
@@ -133,57 +113,39 @@ function LibraryClipEditorContent(props: { clipId: string }) {
 
 function ClipEditorBody(props: {
   row: ClipRow
-  processing: boolean
-  mediaPending: boolean
   navigation: LibraryNavigation
 }) {
   const row = () => props.row
   const isImage = () => props.row.mediaKind === "image"
+  const mediaPending = () => props.row.status !== "ready"
+  const processing = () => mediaPending() || props.row.encodeActive
   // Matches the app shell's mobile breakpoint (the bottom nav takes over
   // below md), so the touch editor and the mobile chrome appear together.
   const desktopLayout = useMediaQuery("(min-width: 768px)")
   const access = useClipAccess(() => props.row.authorId)
-  const canTrim = () => access.isOwner() && !props.processing && !isImage()
+  const canReplaceMedia = () => access.isOwner() && access.canEdit()
+  const canTrim = () => canReplaceMedia() && !processing() && !isImage()
   const screenshot = useLibraryScreenshotEdit({
     row,
-    disabled: () => !access.isOwner() || props.processing || !isImage(),
+    disabled: () => !canReplaceMedia() || processing() || !isImage(),
   })
-  // Persisted trim bounds are in the ready server source's timeline.
-  const initialTrim = createMemo<TrimRange | undefined>(() =>
-    !props.mediaPending &&
-    props.row.trimStartMs !== null &&
-    props.row.trimEndMs !== null
-      ? { startMs: props.row.trimStartMs, endMs: props.row.trimEndMs }
-      : undefined,
+  // A trim or re-encode, here or elsewhere, replaces the media under the
+  // player. Only the playback and trim state belong to it and start over.
+  const mediaKey = createMemo(() =>
+    JSON.stringify([
+      processing(),
+      props.row.sourceVersion,
+      props.row.trimStartMs,
+      props.row.trimEndMs,
+    ]),
   )
-  const playback = useTrimPlayback({
-    // The editor timeline is the uncut source's. durationMs (the cut's
-    // length) understates it, so when the source duration is missing the
-    // seeded trim must still fit — clamping bounds into the cut's shorter
-    // timeline would corrupt them.
-    initialDurationMs: () =>
-      Math.max(
-        props.row.sourceDurationMs ?? props.row.durationMs ?? 0,
-        initialTrim()?.endMs ?? 0,
-      ),
-    initialTrim,
-    canTrim,
+  const trim = createMemo(() => {
+    mediaKey()
+    return useClipTrim({ row, mediaPending, canTrim })
   })
-  const [trimPending, setTrimPending] = createSignal(false)
-  const [trimFailure, setTrimFailure] = createSignal<unknown>(null)
-  const trimChanged = () =>
-    !sameTrimRange(
-      toPersistedTrimRange(playback.trim(), playback.trimmed()),
-      initialTrim() ?? null,
-    )
-  const canSaveTrim = () =>
-    canTrim() &&
-    trimChanged() &&
-    playback.rangeMs() >= MIN_TRIM_MS &&
-    !trimPending()
   // A ready clip keeps its committed server media during a background
   // re-encode.
-  const media = useClipEditorMedia(row, () => props.mediaPending)
+  const media = useClipEditorMedia(row, mediaPending)
   const deleteFlow = useClipDelete({
     row,
     neighbor: () => props.navigation.next() ?? props.navigation.prev(),
@@ -191,8 +153,7 @@ function ClipEditorBody(props: {
   })
 
   const metadata = useClipRowMetadataDraft(row)
-  const mediaDirty = () =>
-    isImage() ? screenshot.changed() : canTrim() && trimChanged()
+  const mediaDirty = () => (isImage() ? screenshot.changed() : trim().changed())
   const hasUnsavedEdits = () => metadata.dirty() || mediaDirty()
 
   useLibraryEditorShortcuts({
@@ -201,32 +162,8 @@ function ClipEditorBody(props: {
     onDelete: () => {
       if (access.canDelete()) deleteFlow.openDialog()
     },
-    togglePlayback: playback.togglePlayback,
+    togglePlayback: () => trim().playback.togglePlayback(),
   })
-
-  // Resolves true only when the trim was persisted, so callers that leave a
-  // trim UI on save (the mobile trim view) can stay put on failure.
-  const handleSaveTrim = async (): Promise<boolean> => {
-    if (!canSaveTrim()) return false
-    playback.player()?.pause()
-    const { startMs, endMs } = playback.trim()
-    setTrimPending(true)
-    setTrimFailure(null)
-    try {
-      await trimClip(props.row.id, {
-        startMs: Math.round(startMs),
-        endMs: Math.round(endMs),
-      })
-      playback.setTrim({ startMs: 0, endMs: 0 })
-      playback.setCurrentMs(0)
-      return true
-    } catch (cause) {
-      setTrimFailure(() => cause)
-      return false
-    } finally {
-      setTrimPending(false)
-    }
-  }
 
   const details: ClipDetailsProps = {
     navigation: props.navigation,
@@ -244,17 +181,15 @@ function ClipEditorBody(props: {
       return deleteFlow.pending()
     },
     get canSaveMedia() {
-      return isImage() ? screenshot.changed() : canSaveTrim()
+      return isImage() ? screenshot.changed() : trim().canSave()
     },
     get mediaPending() {
-      return isImage() ? screenshot.saving() : trimPending()
+      return isImage() ? screenshot.saving() : trim().pending()
     },
     get mediaError() {
-      if (isImage()) return screenshot.error()
-      const cause = trimFailure()
-      return cause ? errorMessage(cause, t("Couldn't trim the clip")) : null
+      return isImage() ? screenshot.error() : trim().error()
     },
-    onSaveMedia: () => (isImage() ? screenshot.save() : handleSaveTrim()),
+    onSaveMedia: () => (isImage() ? screenshot.save() : trim().save()),
     metadata,
   }
 
@@ -265,10 +200,10 @@ function ClipEditorBody(props: {
         fallback={
           <MobileClipEditor
             media={media}
-            playback={playback}
-            processing={props.processing}
+            playback={trim().playback}
+            processing={processing()}
             canTrim={canTrim()}
-            initialTrim={initialTrim()}
+            initialTrim={trim().initialTrim()}
             details={details}
           />
         }
@@ -277,14 +212,18 @@ function ClipEditorBody(props: {
           <Show
             when={isImage()}
             fallback={
-              <ClipEditorStage
-                row={props.row}
-                media={media}
-                playback={playback}
-                processing={props.processing}
-                canManage={access.canEdit()}
-                navigation={props.navigation}
-              />
+              <Show when={trim().playback} keyed>
+                {(playback) => (
+                  <ClipEditorStage
+                    row={props.row}
+                    media={media}
+                    playback={playback}
+                    processing={processing()}
+                    canManage={access.canEdit()}
+                    navigation={props.navigation}
+                  />
+                )}
+              </Show>
             }
           >
             <Show
@@ -308,7 +247,7 @@ function ClipEditorBody(props: {
                   <LibraryScreenshotEditor
                     navigation={props.navigation}
                     state={screenshot}
-                    disabled={!access.isOwner() || props.processing}
+                    disabled={!canReplaceMedia() || processing()}
                   />
                 )}
               </Show>

@@ -28,6 +28,8 @@ import (
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"go.yaml.in/yaml/v3"
+
+	"github.com/elster-works/funkbild/server/internal/httpx"
 )
 
 // SpecFile is the spec's path relative to the repository root.
@@ -40,7 +42,7 @@ const docURL = "file:///openapi.yaml"
 var methods = []string{"get", "put", "post", "delete", "options", "head", "patch", "trace"}
 
 // Security is the session requirement of an operation, in one of the three
-// forms api/README.md allows.
+// forms api/README.md allows. Each credential is sessionCookie or bearerAuth.
 type Security int
 
 const (
@@ -49,9 +51,9 @@ const (
 	SecurityUnknown Security = iota
 	// SecurityPublic is `security: []`: the session is never looked at.
 	SecurityPublic
-	// SecurityOptional is `security: [{}, {sessionCookie: []}]`.
+	// SecurityOptional is an empty object beside at least one credential.
 	SecurityOptional
-	// SecurityRequired is `security: [{sessionCookie: []}]`.
+	// SecurityRequired is at least one credential and no empty object.
 	SecurityRequired
 )
 
@@ -79,11 +81,13 @@ type Operation struct {
 	Tags     []string
 	// Statuses are the declared response keys, sorted ("200", "4XX",
 	// "default").
-	Statuses     []string
-	Security     Security
-	RequiredRole string // x-required-role
-	BrowseGated  bool   // x-browse-gated
-	RateLimit    string // x-rate-limit
+	Statuses []string
+	Security Security
+	// Access is what the operation asks of its caller, in the form routes
+	// register it: security, x-permissions and x-browse-permissions.
+	Access      httpx.Access
+	BrowseGated bool   // x-browse-gated
+	RateLimit   string // x-rate-limit
 	// ErrorCodes is x-error-codes: status → operation-specific codes.
 	ErrorCodes map[string][]string
 
@@ -227,12 +231,21 @@ func (s *Spec) index() error {
 			responses, _ := raw["responses"].(map[string]any)
 			op.Statuses = sortedKeys(responses)
 			if security, ok := raw["security"]; ok {
-				op.Security = parseSecurity(security)
+				op.Security, op.Access = parseSecurity(security)
 			} else if hasRootSecurity {
-				op.Security = parseSecurity(rootSecurity)
+				op.Security, op.Access = parseSecurity(rootSecurity)
 			}
-			op.RequiredRole, _ = raw["x-required-role"].(string)
 			op.BrowseGated, _ = raw["x-browse-gated"].(bool)
+			for key, target := range map[string]*[][]string{
+				"x-permissions":        &op.Access.Permissions,
+				"x-browse-permissions": &op.Access.BrowsePermissions,
+			} {
+				if value, ok := raw[key]; ok {
+					if *target = parsePermissions(value); *target == nil {
+						return fmt.Errorf("%s %s: %s is not anyOf and allOf lists of permissions", op.Method, op.Path, key)
+					}
+				}
+			}
 			op.RateLimit, _ = raw["x-rate-limit"].(string)
 			if codes, ok := raw["x-error-codes"].(map[string]any); ok {
 				op.ErrorCodes = map[string][]string{}
@@ -265,33 +278,70 @@ func (s *Spec) index() error {
 	return nil
 }
 
-func parseSecurity(v any) Security {
+// parseSecurity reads a security requirement list of single credentials.
+func parseSecurity(v any) (Security, httpx.Access) {
+	var access httpx.Access
 	list, ok := v.([]any)
 	if !ok {
-		return SecurityUnknown
+		return SecurityUnknown, access
 	}
 	if len(list) == 0 {
-		return SecurityPublic
+		return SecurityPublic, access
 	}
-	empty, named := 0, 0
+	empty := 0
 	for _, item := range list {
-		req, ok := item.(map[string]any)
-		if !ok {
-			return SecurityUnknown
-		}
-		if len(req) == 0 {
+		req, _ := item.(map[string]any)
+		_, cookie := req["sessionCookie"]
+		_, bearer := req["bearerAuth"]
+		switch {
+		case req != nil && len(req) == 0:
 			empty++
-		} else {
-			named++
+		case len(req) == 1 && cookie:
+			access.Cookie = true
+		case len(req) == 1 && bearer:
+			access.Bearer = true
+		default:
+			return SecurityUnknown, httpx.Access{}
 		}
 	}
-	switch {
-	case empty == 0 && named > 0:
-		return SecurityRequired
-	case empty == 1 && named > 0:
-		return SecurityOptional
+	if empty > 1 || !access.Cookie && !access.Bearer {
+		return SecurityUnknown, httpx.Access{}
 	}
-	return SecurityUnknown
+	access.Required = empty == 0
+	if access.Required {
+		return SecurityRequired, access
+	}
+	return SecurityOptional, access
+}
+
+// parsePermissions reads {anyOf: [...], allOf: [...]} into groups of which the
+// caller needs one permission each, or nil when it has another shape.
+func parsePermissions(v any) [][]string {
+	rule, _ := v.(map[string]any)
+	var groups [][]string
+	for key, list := range rule {
+		var names []string
+		for _, item := range asSlice(list) {
+			name, ok := item.(string)
+			if !ok {
+				return nil
+			}
+			names = append(names, name)
+		}
+		switch {
+		case len(names) == 0:
+			return nil
+		case key == "anyOf":
+			groups = append(groups, names)
+		case key == "allOf":
+			for _, name := range names {
+				groups = append(groups, []string{name})
+			}
+		default:
+			return nil
+		}
+	}
+	return groups
 }
 
 // deref follows local `$ref`s starting at v (found at JSON pointer ptr) and

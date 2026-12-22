@@ -230,6 +230,10 @@ func (s *Service) UpdateGroup(ctx context.Context, groupID string, patch UpdateG
 		if patch.StorageQuota != nil {
 			quota = patch.StorageQuota.Normalized()
 		}
+		before, err := adminSignInWays(ctx, tx, s.currentSignInMethods(), "")
+		if err != nil {
+			return err
+		}
 		now := s.now()
 		if _, err := tx.Exec(ctx,
 			`update permission_group
@@ -241,12 +245,8 @@ func (s *Service) UpdateGroup(ctx context.Context, groupID string, patch UpdateG
 			return err
 		}
 		if patch.Permissions != nil {
-			ok, err := hasAdminSignInMethod(ctx, tx, s.currentSignInMethods(), "")
-			if err != nil {
+			if err := s.assertAdminSignInKept(ctx, tx, before, ""); err != nil {
 				return err
-			}
-			if !ok {
-				return LastAdminSignIn()
 			}
 		}
 		var out PermissionGroup
@@ -292,15 +292,15 @@ func (s *Service) DeleteGroup(ctx context.Context, actorPerms auth.PermSet, grou
 		if isSystem {
 			return httpx.BadRequest("System permission groups cannot be deleted.")
 		}
-		if _, err := tx.Exec(ctx, `delete from permission_group where id = $1`, groupID); err != nil {
-			return err
-		}
-		ok, err := hasAdminSignInMethod(ctx, tx, s.currentSignInMethods(), "")
+		before, err := adminSignInWays(ctx, tx, s.currentSignInMethods(), "")
 		if err != nil {
 			return err
 		}
-		if !ok {
-			return LastAdminSignIn()
+		if _, err := tx.Exec(ctx, `delete from permission_group where id = $1`, groupID); err != nil {
+			return err
+		}
+		if err := s.assertAdminSignInKept(ctx, tx, before, ""); err != nil {
+			return err
 		}
 		deleted = true
 		return nil

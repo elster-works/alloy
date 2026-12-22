@@ -396,11 +396,13 @@ func (r predictResponse) classification() (*Classification, error) {
 const (
 	// ModelLoaded: in memory, ready to classify.
 	ModelLoaded = "loaded"
-	// ModelCached: on the service's disk, loaded on first use.
+	// ModelCached: on the service's disk but not in memory. It loads on the
+	// next Predict, which may still fail.
 	ModelCached = "cached"
 	// ModelDownloading: being fetched in the background.
 	ModelDownloading = "downloading"
-	// ModelFailed: the service cannot provide the model.
+	// ModelFailed: the service cannot provide the model, or could not load it
+	// the last time it tried.
 	ModelFailed = "failed"
 )
 

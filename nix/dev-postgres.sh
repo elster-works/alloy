@@ -49,7 +49,9 @@ start() {
   fi
 
   if [ ! -s "$data/PG_VERSION" ]; then
-    initdb -D "$data" -U "$user" --auth=trust --no-locale >/dev/null 9>&-
+    # Without a locale, initdb would fall back to SQL_ASCII, which counts and
+    # compares bytes where a UTF-8 deployment sees characters.
+    initdb -D "$data" -U "$user" --auth=trust --no-locale --encoding=UTF8 >/dev/null 9>&-
   fi
 
   # No TCP listener. direnv captures hook output on extra file descriptors:

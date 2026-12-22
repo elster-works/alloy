@@ -3,6 +3,7 @@ package spectest
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -77,12 +78,65 @@ func (s *Spec) Uncovered(routes []httpx.Route) []string {
 	return out
 }
 
+// AccessProblems lists the routes whose middleware admits other callers than the
+// spec says, one line per route, sorted. Routes missing from the spec are
+// RoutesNotInSpec's to report.
+func (s *Spec) AccessProblems(routes []httpx.Route) []string {
+	var out []string
+	for _, r := range routes {
+		op, ok := s.byID[r.OperationID]
+		if !ok {
+			continue
+		}
+		if got, want := describeAccess(r.Access), describeAccess(op.Access); got != want {
+			out = append(out, fmt.Sprintf("%s: registered with %s, spec has %s", r.OperationID, got, want))
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// describeAccess renders an access rule the same way whatever order its
+// permissions were written in.
+func describeAccess(a httpx.Access) string {
+	var credentials []string
+	if a.Cookie {
+		credentials = append(credentials, "cookie")
+	}
+	if a.Bearer {
+		credentials = append(credentials, "bearer")
+	}
+	if len(credentials) == 0 {
+		return "no session"
+	}
+	out := strings.Join(credentials, " or ")
+	if !a.Required {
+		out = "optional " + out
+	}
+	for _, rule := range []struct {
+		label  string
+		groups [][]string
+	}{{"permissions", a.Permissions}, {"browse permissions", a.BrowsePermissions}} {
+		if len(rule.groups) == 0 {
+			continue
+		}
+		parts := make([]string, len(rule.groups))
+		for i, group := range rule.groups {
+			parts[i] = strings.Join(slices.Sorted(slices.Values(group)), " or ")
+		}
+		slices.Sort(parts)
+		out += ", " + rule.label + " (" + strings.Join(parts, ") and (") + ")"
+	}
+	return out
+}
+
 // AssertRoutesInSpec fails the test when a registered route with an
-// operation id is missing from the spec or registered under a different
-// method or path.
+// operation id is missing from the spec, registered under a different method or
+// path, or open to other credentials or permissions than the spec declares.
 func AssertRoutesInSpec(t testing.TB, routes []httpx.Route) {
 	t.Helper()
-	if problems := Load(t).RoutesNotInSpec(routes); len(problems) > 0 {
+	spec := Load(t)
+	if problems := append(spec.RoutesNotInSpec(routes), spec.AccessProblems(routes)...); len(problems) > 0 {
 		t.Errorf("%d registered route(s) disagree with api/openapi.yaml:\n  %s",
 			len(problems), strings.Join(problems, "\n  "))
 	}

@@ -49,7 +49,8 @@ export function GlobalUploadControl(props: {
         disabled={
           !webUploadAction.available ||
           pending() ||
-          webUploadAction.selected !== null
+          webUploadAction.selected !== null ||
+          webUploadAction.blocked !== null
         }
         state={pending() ? "pending" : webUploadAction.error ? "error" : "idle"}
         errorLabel={

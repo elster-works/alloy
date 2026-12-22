@@ -181,15 +181,16 @@ type webhookState struct {
 	LastDeliveryStatus  *int
 	LastDeliveryError   *string
 	ConsecutiveFailures int
+	DeliverAfter        *time.Time
 }
 
 func stateOf(t *testing.T, pool *pgxpool.Pool, webhookID string) webhookState {
 	t.Helper()
 	var s webhookState
 	testutil.NoError(t, pool.QueryRow(context.Background(), `
-		select last_delivery_at, last_delivery_status, last_delivery_error, consecutive_failures
+		select last_delivery_at, last_delivery_status, last_delivery_error, consecutive_failures, deliver_after
 		from webhook where id = $1`, webhookID).Scan(
-		&s.LastDeliveryAt, &s.LastDeliveryStatus, &s.LastDeliveryError, &s.ConsecutiveFailures))
+		&s.LastDeliveryAt, &s.LastDeliveryStatus, &s.LastDeliveryError, &s.ConsecutiveFailures, &s.DeliverAfter))
 	return s
 }
 

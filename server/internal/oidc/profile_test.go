@@ -7,20 +7,21 @@ import (
 
 func TestProfileFromClaims(t *testing.T) {
 	s := Settings{UIDClaim: "sub", UsernameClaim: "preferred_username", AvatarClaim: "picture", QuotaClaim: "funkbild_quota", GroupsClaim: "funkbild_groups"}
-	p, err := ProfileFromClaims(map[string]any{"sub": "  ", "id": " 7 ", "preferred_username": "\u00a0bob\u0085", "picture": "ftp://x/y.png"}, s)
+	p, err := ProfileFromClaims(map[string]any{"sub": " 7 ", "preferred_username": "\u00a0bob\u0085", "picture": "ftp://x/y.png"}, s)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.ProviderAccountID != "7" || p.UsernameHint != "bob" || p.AvatarURL != "" {
+	if p.ProviderAccountID != " 7 " || p.UsernameHint != "bob" || p.AvatarURL != "" {
 		t.Fatalf("profile = %+v", p)
 	}
-	if _, err := ProfileFromClaims(map[string]any{"id": 7.0}, s); PublicMessage(err) != msgMissingSubject {
-		t.Fatalf("numeric id accepted: %v", err)
+	for _, claims := range []map[string]any{{"sub": 7.0}, {"sub": "  "}, {"id": "7"}} {
+		if _, err := ProfileFromClaims(claims, s); PublicMessage(err) != msgMissingSubject {
+			t.Fatalf("claims %v accepted: %v", claims, err)
+		}
 	}
-	// The id fallback only applies to the sub UID claim.
 	s.UIDClaim = "oid"
-	if _, err := ProfileFromClaims(map[string]any{"id": "7"}, s); PublicMessage(err) != msgMissingSubject {
-		t.Fatalf("id fallback with a custom UID claim: %v", err)
+	if p, err := ProfileFromClaims(map[string]any{"sub": "7", "oid": "8"}, s); err != nil || p.ProviderAccountID != "8" {
+		t.Fatalf("custom UID claim: %+v, %v", p, err)
 	}
 }
 

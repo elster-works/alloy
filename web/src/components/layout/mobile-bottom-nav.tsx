@@ -3,6 +3,7 @@ import { lazy, Loading, Show } from "solid-js"
 
 import { t } from "@/i18n"
 import { hasPermission } from "@/lib/auth-access"
+import { ownClipCapabilities } from "@/lib/clip-capabilities"
 import {
   ClapperboardIcon,
   GamepadIcon,
@@ -28,7 +29,7 @@ export function MobileBottomNav(props: { session: boolean }) {
   const flags = useNavFlags()
   // Signed-out visitors keep the Library tab, which leads to sign-in. An
   // account that can't read or upload has no use for either entry.
-  const uploads = () => props.session && hasPermission("clips:upload_draft")
+  const uploads = () => props.session && ownClipCapabilities().upload
   const library = () => !props.session || hasPermission("clips:read")
 
   return (

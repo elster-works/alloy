@@ -31,7 +31,8 @@ Domain packages:
   deletion, views, re-announcements and queue dismissal.
 - `internal/clipops/clipopstest` — stand-ins for clipops collaborators in tests.
 - `internal/config` — admin-editable settings: built-in value, then the
-  `FUNKBILD_*` default, then the value saved in Postgres.
+  `FUNKBILD_*` default, then the value saved in Postgres. The OIDC auth params
+  come from the environment alone.
 - `internal/cursor` — opaque list cursor codec.
 - `internal/games` — game catalogue resolved from SteamGridDB or authored by
   admins, including artwork storage and name lookup.
@@ -85,7 +86,7 @@ HTTP handler packages (`internal/api/*`):
 - `internal/api/securityapi` — the signed-in user's sessions, passkeys,
   recovery key and linked OIDC accounts.
 - `internal/api/uploadsapi` — the clip upload lifecycle: create, parts,
-  complete, cancel, finalize and fail.
+  complete, cancel, discard, finalize and fail.
 - `internal/api/webhooksapi` — the admin webhook operations.
 
 Composition root:
@@ -109,8 +110,21 @@ r.Handle("getGame", "GET", "/games/{slug}", a.getGame, public)
 ```
 
 A test compares the registered operations with `api/openapi.yaml`, so the
-two cannot drift. Auth is per route: `sessions.Require()`, `RequireAny()`,
-`RequireAdmin()`, and `BrowseGate` for operations marked `x-browse-gated`.
+two cannot drift. Auth is per route, through middleware of `auth.Sessions`:
+
+- `RequireActive()` admits any session or Bearer token of an active account.
+  `RequirePerm(p)` and `RequireAnyPerm(p, q)` also ask for a permission.
+- `RequireWeb()` admits only a browser session and `RequireBearer()` only a
+  token. `RequireWebAny()` admits a disabled account's browser session too.
+- `BrowseGate(...)` is for operations marked `x-browse-gated`.
+- `Optional()` and `OptionalWeb()` mark a route that answers without a session
+  but reads one with `Get`, `GetBearer` or `ReadViewer` (`GetWeb` only for
+  `OptionalWeb()`). Reading a credential the route does not declare panics.
+
+Each of them sets `httpx.Middleware.Access`, the rule it enforces. The router
+combines them into `Route.Access`, and the test compares that with `security`,
+`x-permissions` and `x-browse-permissions` in the spec.
+
 Body size defaults to 1 MiB; uploads pass `httpx.MaxBody`.
 
 **Handlers** return an error instead of writing one. Return
@@ -176,7 +190,10 @@ nix develop -c bash -c 'cd server && env CGO_ENABLED=1 go test -race ./...'
 needs cgo, so pass `CGO_ENABLED=1`; the dev shell sets `CGO_ENABLED=0` for
 normal builds. Tests that need a database call `testutil.DB(t)`, which clones
 a migrated template database per test and drops it afterwards; without a
-database URL the test is skipped. Handler tests build a router with only their
+database URL the test is skipped. Test databases are UTF-8 like a deployment's,
+whatever the cluster's own encoding is (see
+[`nix/README.md`](../nix/README.md#development-database-encoding) for old dev
+clusters). Handler tests build a router with only their
 own package's routes and drive it over HTTP with `testutil.ServeSite`.
 
 ## Migrations

@@ -633,6 +633,25 @@ html[data-theme-inspecting] *:not([data-theme-editor], [data-theme-editor] *) {
   }
 }
 
+/* On a phone the queue button sits above the bottom bar, and only while there
+   is something to follow. The library's selection bar takes the same place. */
+@media (width < 48rem) {
+  [data-slot="app-shell"]:has([data-slot="upload-center"]) {
+    --app-scroll-bottom: 5.5rem;
+  }
+
+  body:has([data-slot="upload-center"]) .funkbild-toaster {
+    bottom: calc(
+      var(--bottomnav-h) + 5rem + var(--keyboard-inset, 0px) +
+        env(safe-area-inset-bottom, 0px)
+    );
+  }
+
+  body:has([data-slot="selection-bar"]) [data-slot="upload-center"] {
+    display: none;
+  }
+}
+
 .funkbild-toaster[data-expanded] {
   height: calc(
     var(--toast-stack-height, 0px) + (var(--toast-count, 1) - 1) *
@@ -778,6 +797,8 @@ html[data-theme-inspecting] *:not([data-theme-editor], [data-theme-editor] *) {
   grid-area: desc;
   min-width: 0;
   margin-top: 2px;
+  /* A link has no spaces to break at. */
+  overflow-wrap: anywhere;
 }
 
 .funkbild-toast[data-type="success"] .funkbild-toast-icon {

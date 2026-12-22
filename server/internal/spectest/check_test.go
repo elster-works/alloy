@@ -19,14 +19,17 @@ paths:
     get:
       operationId: getThing
       tags: [things]
-      security: [{}, {sessionCookie: []}]
+      security: [{}, {sessionCookie: []}, {bearerAuth: []}]
       x-browse-gated: true
+      x-browse-permissions: {anyOf: ['things:read']}
       responses:
         '200':
           description: ok
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Thing'}
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
         4XX:
@@ -35,12 +38,16 @@ paths:
       operationId: deleteThing
       tags: [things]
       security: [{sessionCookie: []}]
-      x-required-role: admin
+      x-permissions: {anyOf: ['things:write', 'things:manage'], allOf: ['account:verified']}
       x-rate-limit: 10 per minute per IP
       x-error-codes:
         '409': [thing_busy]
       responses:
         '204': {description: deleted}
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
         '409':
           $ref: '#/components/responses/Error'
   /things:
@@ -85,6 +92,15 @@ components:
       content:
         application/json:
           schema: {$ref: '#/components/schemas/Error'}
+    BearerUnauthorized:
+      description: unauthorized
+      headers:
+        WWW-Authenticate:
+          required: true
+          schema: {type: string}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
     Error:
       description: error
       content:
@@ -126,7 +142,13 @@ func miniSpec(t *testing.T) *Spec {
 	return s
 }
 
-var jsonHeader = http.Header{"Content-Type": []string{"application/json; charset=utf-8"}}
+var (
+	jsonHeader      = http.Header{"Content-Type": []string{"application/json; charset=utf-8"}}
+	challengeHeader = http.Header{
+		"Content-Type":     jsonHeader["Content-Type"],
+		"Www-Authenticate": []string{`Bearer realm="funkbild"`},
+	}
+)
 
 const goodThing = `{"id":"0b8e5a3e-9f6b-4c43-9a43-7f4a1f0f6b10","createdAt":"2026-01-31T12:00:00.000Z",` +
 	`"link":"/api/v1/things/x","owner":{"name":"a","extra":1}}`
@@ -153,6 +175,9 @@ func TestReplyProblems(t *testing.T) {
 		{"generic error code", "getThing", Reply{Status: 404, Header: jsonHeader, Body: []byte(`{"error":{"code":"not_found","message":"x"}}`)}, ""},
 		{"wrong generic code", "getThing", Reply{Status: 404, Header: jsonHeader, Body: []byte(`{"error":{"code":"forbidden","message":"x"}}`)}, `error code "forbidden" not allowed`},
 		{"range status", "getThing", Reply{Status: 403, Header: jsonHeader, Body: []byte(`{"error":{"code":"forbidden","message":"x"}}`)}, ""},
+		{"required header", "getThing", Reply{Status: 401, Header: challengeHeader, Body: []byte(`{"error":{"code":"unauthorized","message":"x"}}`)}, ""},
+		{"missing required header", "getThing", Reply{Status: 401, Header: jsonHeader, Body: []byte(`{"error":{"code":"unauthorized","message":"x"}}`)}, "no Www-Authenticate header"},
+		{"undeclared challenge", "deleteThing", Reply{Status: 401, Header: challengeHeader, Body: []byte(`{"error":{"code":"unauthorized","message":"x"}}`)}, "is not declared"},
 		{"listed error code", "deleteThing", Reply{Status: 409, Header: jsonHeader, Body: []byte(`{"error":{"code":"thing_busy","message":"x"}}`)}, ""},
 		{"generic beside listed", "deleteThing", Reply{Status: 409, Header: jsonHeader, Body: []byte(`{"error":{"code":"conflict","message":"x"}}`)}, ""},
 		{"undeclared error code", "deleteThing", Reply{Status: 409, Header: jsonHeader, Body: []byte(`{"error":{"code":"username_taken","message":"x"}}`)}, `error code "username_taken" not allowed`},
@@ -218,11 +243,11 @@ func TestOperationIndex(t *testing.T) {
 	}
 	get, _ := s.Operation("getThing")
 	if get.Method != "GET" || get.FullPath != "/api/v1/things/{thingId}" || get.Security != SecurityOptional ||
-		!get.BrowseGated || !slices.Equal(get.Statuses, []string{"200", "404", "4XX"}) {
+		!get.BrowseGated || !slices.Equal(get.Statuses, []string{"200", "401", "404", "4XX"}) {
 		t.Errorf("getThing = %+v", get)
 	}
 	del, _ := s.Operation("deleteThing")
-	if del.Security != SecurityRequired || del.RequiredRole != "admin" || del.RateLimit != "10 per minute per IP" ||
+	if del.Security != SecurityRequired || del.RateLimit != "10 per minute per IP" ||
 		!slices.Equal(del.ErrorCodes["409"], []string{"thing_busy"}) {
 		t.Errorf("deleteThing = %+v", del)
 	}
@@ -263,6 +288,77 @@ func TestRouteCoverage(t *testing.T) {
 	}
 	if !slices.Equal(p, want) {
 		t.Errorf("RoutesNotInSpec:\n got %q\nwant %q", p, want)
+	}
+}
+
+func TestAccessMatrix(t *testing.T) {
+	s := miniSpec(t)
+	browse := [][]string{{"things:read"}}
+	get := httpx.Access{Cookie: true, Bearer: true, BrowsePermissions: browse}
+	// The order in which permissions were written does not matter.
+	del := httpx.Access{Cookie: true, Required: true, Permissions: [][]string{{"account:verified"}, {"things:manage", "things:write"}}}
+	if p := s.AccessProblems([]httpx.Route{
+		{OperationID: "getThing", Access: get},
+		{OperationID: "deleteThing", Access: del},
+		{OperationID: "createThing"},
+	}); len(p) > 0 {
+		t.Errorf("matching routes: %v", p)
+	}
+
+	for name, tc := range map[string]struct {
+		route httpx.Route
+		want  string
+	}{
+		"other credentials": {
+			httpx.Route{OperationID: "getThing", Access: httpx.Access{Cookie: true, BrowsePermissions: browse}},
+			"registered with optional cookie, browse permissions (things:read), spec has optional cookie or bearer, browse permissions (things:read)",
+		},
+		"required session": {
+			httpx.Route{OperationID: "getThing", Access: httpx.Access{Cookie: true, Bearer: true, Required: true, BrowsePermissions: browse}},
+			"registered with cookie or bearer, browse",
+		},
+		"missing gate": {
+			httpx.Route{OperationID: "getThing", Access: httpx.Access{Cookie: true, Bearer: true}},
+			"registered with optional cookie or bearer, spec has",
+		},
+		"narrower permissions": {
+			httpx.Route{OperationID: "deleteThing", Access: httpx.Access{Cookie: true, Required: true, Permissions: [][]string{{"things:write"}}}},
+			"registered with cookie, permissions (things:write), spec has cookie, permissions (account:verified) and (things:manage or things:write)",
+		},
+		"public in the spec only": {
+			httpx.Route{OperationID: "createThing", Access: httpx.Access{Cookie: true}},
+			"registered with optional cookie, spec has no session",
+		},
+	} {
+		if p := s.AccessProblems([]httpx.Route{tc.route}); len(p) != 1 || !strings.Contains(p[0], tc.want) {
+			t.Errorf("%s: %q, want %q", name, p, tc.want)
+		}
+	}
+}
+
+func TestSecurityLint(t *testing.T) {
+	for name, tc := range map[string]struct{ old, new, want string }{
+		"unknown scheme":     {"[{sessionCookie: []}]", "[{apiKey: []}]", "deleteThing: security is missing"},
+		"no 401":             {"        '401':\n          $ref: '#/components/responses/Error'\n", "", "deleteThing: can refuse"},
+		"no 403":             {"        '403':\n          $ref: '#/components/responses/Error'\n", "", "deleteThing: declares no 403"},
+		"no challenge":       {"responses/BearerUnauthorized", "responses/Error", "getThing: 401 must declare"},
+		"gate without rule":  {"      x-browse-permissions: {anyOf: ['things:read']}\n", "", "getThing: x-browse-gated"},
+		"permissions public": {"[{sessionCookie: []}]", "[{}, {sessionCookie: []}]", "deleteThing: x-permissions"},
+	} {
+		edited := strings.Replace(mini, tc.old, tc.new, 1)
+		if edited == mini {
+			t.Fatalf("%s: the edit changed nothing", name)
+		}
+		s, err := Parse([]byte(edited))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if p := s.securityProblems(); len(p) != 1 || !strings.Contains(p[0], tc.want) {
+			t.Errorf("%s: %q, want %q", name, p, tc.want)
+		}
+	}
+	if _, err := Parse([]byte(strings.Replace(mini, "x-browse-permissions: {anyOf: ['things:read']}", "x-browse-permissions: ['things:read']", 1))); err == nil {
+		t.Error("a permission rule without anyOf or allOf parsed")
 	}
 }
 

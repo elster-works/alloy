@@ -11,6 +11,7 @@ import (
 
 	"github.com/elster-works/funkbild/server/internal/auth"
 	"github.com/elster-works/funkbild/server/internal/identity"
+	"github.com/elster-works/funkbild/server/internal/identity/identitytest"
 	"github.com/elster-works/funkbild/server/internal/spectest"
 	"github.com/elster-works/funkbild/server/internal/testutil"
 )
@@ -86,6 +87,15 @@ func TestUpdateMe(t *testing.T) {
 		t.Fatal("updatedAt not bumped")
 	}
 
+	// Name limits count code points.
+	res = spectest.Check(t, client.Do("PATCH", "/api/v1/me", map[string]any{
+		"username": strings.Repeat("😀", 24), "displayName": strings.Repeat("😀", 48),
+	}).Expect(t, 200), "updateMe")
+	res.JSON(t, &got)
+	if got.Username != strings.Repeat("😀", 24) || *got.DisplayName != strings.Repeat("😀", 48) {
+		t.Fatalf("emoji names: %+v", got)
+	}
+
 	// An empty display name clears it.
 	res = spectest.Check(t, client.Do("PATCH", "/api/v1/me", map[string]any{"displayName": "   "}).Expect(t, 200), "updateMe")
 	res.JSON(t, &got)
@@ -128,15 +138,14 @@ func TestUpdateMeUsernameManaged(t *testing.T) {
 		"FUNKBILD_OIDC_ENABLED":          "true",
 		"FUNKBILD_OIDC_CLIENT_ID":        "funkbild",
 		"FUNKBILD_OIDC_CLIENT_SECRET":    "secret",
-		"FUNKBILD_OIDC_ISSUER_URL":       "https://idp.example.com",
+		"FUNKBILD_OIDC_ISSUER_URL":       identitytest.Issuer,
 		"FUNKBILD_OIDC_MANAGE_USERNAMES": "true",
 	})
 	if !f.config.OIDCUsable() {
 		t.Fatal("OIDC not usable in this fixture")
 	}
 	user, client := f.NewUser(testutil.UserOptions{Username: "managed"})
-	f.Exec(`insert into auth_account (user_id, provider_id, provider_account_id, account_label)
-		values ($1, 'oidc', 'sub-1', 'managed')`, user.ID)
+	identitytest.Link(t, f.Pool, user.ID, "managed")
 
 	res := spectest.Check(t, client.Do("PATCH", "/api/v1/me", map[string]any{"username": "other"}).Expect(t, 400), "updateMe")
 	if res.ErrorCode() != "username_managed" {
@@ -339,12 +348,16 @@ func TestGetMyStorage(t *testing.T) {
 	failed := f.insertClip(user.ID, "c", "k/c.mp4", "video/mp4", 5000, now)
 	f.Exec(`update clip set status = 'failed' where id = $1`, failed)
 
-	res := spectest.Check(t, client.Get("/api/v1/me/storage").Expect(t, 200), "getMyStorage")
-	if got := strings.TrimSpace(string(res.Body)); got != `{"usedBytes":1234,"quotaBytes":1000000}` {
-		t.Fatalf("storage: %s", got)
+	// The failed clip still has its source, until it is deleted.
+	for _, want := range []string{`{"usedBytes":6234,"quotaBytes":1000000}`, `{"usedBytes":1234,"quotaBytes":1000000}`} {
+		res := spectest.Check(t, client.Get("/api/v1/me/storage").Expect(t, 200), "getMyStorage")
+		if got := strings.TrimSpace(string(res.Body)); got != want {
+			t.Fatalf("storage: %s, want %s", got, want)
+		}
+		f.Exec(`delete from clip where id = $1`, failed)
 	}
 	_, unlimited := f.NewUser(testutil.UserOptions{})
-	res = spectest.Check(t, unlimited.Get("/api/v1/me/storage").Expect(t, 200), "getMyStorage")
+	res := spectest.Check(t, unlimited.Get("/api/v1/me/storage").Expect(t, 200), "getMyStorage")
 	if got := strings.TrimSpace(string(res.Body)); got != `{"usedBytes":0,"quotaBytes":null}` {
 		t.Fatalf("storage: %s", got)
 	}
@@ -418,7 +431,7 @@ func TestDeleteMyClipsPermissions(t *testing.T) {
 	f.insertClip(member.ID, "member", "", "", 0, time.Now())
 	sessions := testutil.Sessions(f.Pool)
 	perms, _ := auth.ParsePermSet([]string{auth.PermClipsDelete})
-	pat, _, err := sessions.CreateAPIToken(t.Context(), member.ID, "script", perms, nil)
+	pat, _, err := sessions.CreateAPIToken(t.Context(), member.ID, testutil.WebSession(t, f.Pool, member.ID), "script", perms, nil)
 	testutil.NoError(t, err)
 	req := httptest.NewRequest("GET", "/", nil)
 	_, web, err := sessions.Create(t.Context(), req, member.ID)

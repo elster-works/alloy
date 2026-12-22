@@ -66,8 +66,9 @@ func scanAPIToken(t *APIToken) []any {
 }
 
 // CreateAPIToken mints a personal API token scoped to perms (which must be a
-// non-empty subset of the user's current group permissions).
-func (s *Sessions) CreateAPIToken(ctx context.Context, userID, name string, perms PermSet, expiresAt *time.Time) (string, APIToken, error) {
+// non-empty subset of the user's current group permissions). sessionID is the
+// browser session that asks for it.
+func (s *Sessions) CreateAPIToken(ctx context.Context, userID, sessionID, name string, perms PermSet, expiresAt *time.Time) (string, APIToken, error) {
 	if perms == 0 {
 		return "", APIToken{}, ErrPermissionNotHeld
 	}
@@ -83,6 +84,9 @@ func (s *Sessions) CreateAPIToken(ctx context.Context, userID, name string, perm
 			return ErrInactiveAccount
 		}
 		if err != nil {
+			return err
+		}
+		if err := HoldWebSession(ctx, tx, userID, sessionID); err != nil {
 			return err
 		}
 		var userPermCSV string
@@ -137,9 +141,7 @@ func (s *Sessions) ListAPITokensForUser(ctx context.Context, userID string) ([]A
 // DeleteAPITokenForUser deletes one personal API token belonging to userID.
 func (s *Sessions) DeleteAPITokenForUser(ctx context.Context, userID, tokenID string) (bool, error) {
 	tag, err := s.pool.Exec(ctx, `delete from api_token where id = $1 and user_id = $2`, tokenID, userID)
-	if err == nil && tag.RowsAffected() > 0 {
-		s.InvalidateSession(tokenID)
-	}
+	s.InvalidateSession(tokenID)
 	return tag.RowsAffected() > 0, err
 }
 
@@ -150,12 +152,13 @@ func (s *Sessions) resolveAPIToken(r *http.Request, token string) (*SessionData,
 	ctx := r.Context()
 	now := s.now()
 	hash := HashToken(token)
-	if cached, ok := s.cacheGet(hash, now); ok {
-		if err := s.touchAPIToken(ctx, &cached.Session, now); err != nil {
+	cached, epoch := s.cacheGet(hash, now)
+	if cached != nil {
+		if live, err := s.touchAPIToken(ctx, &cached.Session, now); err != nil || !live {
 			return nil, err
 		}
 		if cached.Session.UpdatedAt.Equal(now) {
-			s.cachePut(hash, cached, now)
+			s.cachePut(hash, cached, now, epoch)
 		}
 		return cached, nil
 	}
@@ -205,22 +208,24 @@ func (s *Sessions) resolveAPIToken(r *http.Request, token string) (*SessionData,
 	}
 	data.Session.UpdatedAt = data.Session.CreatedAt
 	data.User.Perms = ParsePermCSV(userPermCS)
-	if err := s.touchAPIToken(ctx, &data.Session, now); err != nil {
+	if live, err := s.touchAPIToken(ctx, &data.Session, now); err != nil || !live {
 		return nil, err
 	}
-	s.cachePut(hash, &data, now)
+	s.cachePut(hash, &data, now, epoch)
 	return &data, nil
 }
 
-// touchAPIToken records last_used_at at most hourly without moving expires_at.
-func (s *Sessions) touchAPIToken(ctx context.Context, session *Session, now time.Time) error {
+// touchAPIToken records last_used_at at most hourly without moving
+// expires_at. It reports false when the token was revoked since it was read.
+func (s *Sessions) touchAPIToken(ctx context.Context, session *Session, now time.Time) (live bool, err error) {
 	if !session.LastSeenAt.IsZero() && !session.LastSeenAt.Add(sessionTouchInterval).Before(now) {
-		return nil
+		return true, nil
 	}
-	if _, err := s.pool.Exec(ctx, `update api_token set last_used_at = $2 where id = $1`, session.ID, now); err != nil {
-		return err
+	tag, err := s.pool.Exec(ctx, `update api_token set last_used_at = $2 where id = $1`, session.ID, now)
+	if err != nil || tag.RowsAffected() == 0 {
+		return false, err
 	}
 	session.LastSeenAt = now
 	session.UpdatedAt = now
-	return nil
+	return true, nil
 }

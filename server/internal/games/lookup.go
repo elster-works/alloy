@@ -222,6 +222,9 @@ func filterResults(results []SearchResult, name string, key func(string) string)
 		return nil
 	}
 	want := key(name)
+	if want == "" {
+		return nil
+	}
 	var out []SearchResult
 	for _, result := range results {
 		if key(result.Name) == want {
@@ -235,20 +238,20 @@ func filterResults(results []SearchResult, name string, key func(string) string)
 // their clips, matches a query exactly or after normalization, keyed by the
 // query's exact key. queries must be trimmed and de-duplicated.
 //
+// The stored name keys select the candidates and the same normalization scores
+// them, so a query finds the same games whatever else is in the request.
+//
 // A candidate's personal score is 100 per own clip of the game plus 10 per
 // clip of it the viewer has viewed; its score adds the game's clip count.
 func (s *Service) lookupIndexed(ctx context.Context, queries []string, viewerID string) (map[string][]indexedCandidate, error) {
 	matches := make(map[string][]indexedCandidate, len(queries))
 	exactKeys := make([]string, len(queries))
-	normalizedQueries := make([]string, len(queries))
-	patterns := make([]string, len(queries))
+	nameKeys := make([]string, len(queries))
+	storedKeys := make([]string, len(queries))
 	for i, name := range queries {
 		exactKeys[i] = exactNameKey(name)
-		normalizedQueries[i] = normalizedNameKey(name)
-		// Left unescaped: the pattern only prefilters rows for the exact and
-		// normalized comparisons below, and a `_` wildcard is what lets
-		// "Half_Life" reach "Half-Life".
-		patterns[i] = "%" + name + "%"
+		nameKeys[i] = normalizedNameKey(name)
+		storedKeys[i] = storedNameKey(name)
 		matches[exactKeys[i]] = nil
 	}
 	var viewer *string
@@ -262,20 +265,17 @@ func (s *Service) lookupIndexed(ctx context.Context, queries []string, viewerID 
 	targets := append(ref.ScanTargets(), &clipNames, &clipCount, &viewerClips, &viewerViews)
 	err := db.ForEach(ctx, s.pool, targets, func() {
 		game := *ref.Ref()
-		exactNames := make([]string, 1, 1+len(clipNames))
-		normalizedNames := make([]string, 1, 1+len(clipNames))
-		exactNames[0] = exactNameKey(game.Name)
-		normalizedNames[0] = normalizedNameKey(game.Name)
+		exactNames := []string{exactNameKey(game.Name)}
+		normalizedNames := []string{normalizedNameKey(game.Name)}
 		for _, name := range clipNames {
-			if name != "" {
-				exactNames = append(exactNames, exactNameKey(name))
-				normalizedNames = append(normalizedNames, normalizedNameKey(name))
-			}
+			exactNames = append(exactNames, exactNameKey(name))
+			normalizedNames = append(normalizedNames, normalizedNameKey(name))
 		}
 		personal := viewerClips*100 + viewerViews*10
 		for i := range queries {
 			exact := slices.Contains(exactNames, exactKeys[i])
-			normalized := slices.Contains(normalizedNames, normalizedQueries[i])
+			// Names of punctuation alone share the empty key without being alike.
+			normalized := nameKeys[i] != "" && slices.Contains(normalizedNames, nameKeys[i])
 			if !exact && !normalized {
 				continue
 			}
@@ -288,24 +288,26 @@ func (s *Service) lookupIndexed(ctx context.Context, queries []string, viewerID 
 			})
 		}
 	},
+		// A row whose key is still missing (see fillNameKeys) may match anything.
 		`with matched_games as (
 			select g.id from game g
-			where lower(g.name) = any($1) or g.name ilike any($2)
+			where g.name_key = any($1) or g.name_key is null
 			union
-			select distinct c.game_id from clip c
-			where c.game_id is not null and (lower(c.game) = any($1) or c.game ilike any($2))
+			select c.game_id from clip c
+			where c.game_id is not null and c.game is not null
+				and (c.game_key = any($1) or c.game_key is null)
 		 )
 		 select `+RefColumns+`,
 			coalesce(array_remove(array_agg(distinct c.game), null), array[]::text[]),
 			count(distinct c.id)::int,
-			count(distinct case when c.author_id = $3::uuid then c.id end)::int,
+			count(distinct case when c.author_id = $2::uuid then c.id end)::int,
 			count(distinct cv.clip_id)::int
 		 from matched_games mg
 		 join game g on g.id = mg.id
 		 left join clip c on c.game_id = g.id
-		 left join clip_view cv on cv.clip_id = c.id and cv.user_id = $3::uuid
+		 left join clip_view cv on cv.clip_id = c.id and cv.user_id = $2::uuid
 		 group by g.id`,
-		exactKeys, patterns, viewer)
+		storedKeys, viewer)
 	if err != nil {
 		return nil, fmt.Errorf("look up indexed games: %w", err)
 	}
@@ -322,4 +324,42 @@ func (s *Service) lookupIndexed(ctx context.Context, queries []string, viewerID 
 		})
 	}
 	return matches, nil
+}
+
+// fillNameKeys computes the name keys of rows that have none: everything
+// written before the columns existed.
+func (s *Service) fillNameKeys(ctx context.Context) error {
+	const batch = 500
+	for _, table := range []struct{ missing, store string }{
+		{
+			`select id, name from game where name_key is null limit $1`,
+			`update game g set name_key = k.key
+			 from unnest($1::uuid[], $2::text[], $3::text[]) k(id, name, key)
+			 where g.id = k.id and g.name = k.name`,
+		},
+		{
+			`select id, game from clip
+			 where game_id is not null and game is not null and game_key is null limit $1`,
+			`update clip c set game_key = k.key
+			 from unnest($1::uuid[], $2::text[], $3::text[]) k(id, name, key)
+			 where c.id = k.id and c.game = k.name`,
+		},
+	} {
+		for more := true; more; {
+			var ids, names, keys []string
+			var id, name string
+			if err := db.ForEach(ctx, s.pool, []any{&id, &name}, func() {
+				ids, names, keys = append(ids, id), append(names, name), append(keys, storedNameKey(name))
+			}, table.missing, batch); err != nil {
+				return fmt.Errorf("list missing name keys: %w", err)
+			}
+			more = len(ids) == batch
+			// Comparing the name again leaves a row alone that got a new name
+			// meanwhile; its writer stored the key with it.
+			if _, err := s.pool.Exec(ctx, table.store, ids, names, keys); err != nil {
+				return fmt.Errorf("store name keys: %w", err)
+			}
+		}
+	}
+	return nil
 }

@@ -13,7 +13,6 @@ import { applyPlayerVolume, usePlayerVolume } from "@/lib/player-volume"
 import { useMediaQuery } from "@/ui/hooks/use-media-query"
 
 import { useMediaEngine } from "./video-media-engine"
-import { useActiveVideoPlayer } from "./video-player-active"
 import { useVideoPlayerControls } from "./video-player-controls"
 import {
   type PlaybackFlags,
@@ -294,13 +293,19 @@ export function VideoPlayer(input: VideoPlayerProps) {
     },
   )
 
-  const { activatePlayer, focusPlayerContainer } = useActiveVideoPlayer({
-    autoPlay: () => props.autoPlay,
-    controls: () => props.controls,
-    container: getContainer,
-    enableHorizontalSeekShortcuts: () => props.enableHorizontalSeekShortcuts,
-    keyCommand,
-  })
+  // The video itself takes no focus, so clicking it focuses the player, whose
+  // shortcuts then work.
+  const focusPlayer = () => container?.focus({ preventScroll: true })
+
+  // Without the chrome, a click on the video is the host's own play control:
+  // the trimmer's keeps playback inside the cut. Space and K use it too.
+  const bareKeyCommand = {
+    ...keyCommand,
+    togglePlay: () => {
+      if (props.onVideoClick) video?.click()
+      else togglePlay()
+    },
+  }
 
   const {
     handleLoadedMetadata,
@@ -363,7 +368,7 @@ export function VideoPlayer(input: VideoPlayerProps) {
       posterVisible={
         Boolean(props.poster) && (state.posterHeld || !state.hasRenderedFrame)
       }
-      onPointerDown={focusPlayerContainer}
+      onPointerDown={focusPlayer}
       onClick={onClick}
       onLoadedMetadata={handleLoadedMetadata}
       onLoadedData={markFrameRendered}
@@ -417,8 +422,8 @@ export function VideoPlayer(input: VideoPlayerProps) {
           loadingLabel={loadingLabel()}
           aspectRatio={props.aspectRatio}
           maxDisplayHeight={props.maxDisplayHeight}
-          onPointerDown={activatePlayer}
-          onFocus={activatePlayer}
+          onKeyCommand={bareKeyCommand}
+          enableHorizontalSeekShortcuts={props.enableHorizontalSeekShortcuts}
         >
           {renderVideo((event) => props.onVideoClick?.(event))}
         </BareShell>
@@ -431,10 +436,8 @@ export function VideoPlayer(input: VideoPlayerProps) {
           aspectRatio={props.aspectRatio}
           maxDisplayHeight={props.maxDisplayHeight}
           playing={state.playing}
-          onPointerDown={activatePlayer}
           onPointerMove={chrome.handlePointerMove}
           onPointerLeave={chrome.handlePointerLeave}
-          onFocus={activatePlayer}
           isFullscreen={fullscreenContainer() !== null}
           onKeyCommand={keyCommand}
           enableHorizontalSeekShortcuts={props.enableHorizontalSeekShortcuts}

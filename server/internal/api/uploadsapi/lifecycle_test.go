@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/elster-works/funkbild/server/internal/config"
+	"github.com/elster-works/funkbild/server/internal/httpx"
 	"github.com/elster-works/funkbild/server/internal/spectest"
 	"github.com/elster-works/funkbild/server/internal/testutil"
 )
@@ -125,6 +127,16 @@ func TestFinalizeClip(t *testing.T) {
 	check(finalize(c, over), http.StatusRequestEntityTooLarge, "storage_quota_exceeded", "")
 	failedWith(over, "Storage quota exceeded")
 	f.Exec(`update "user" set storage_quota_mode = 'inherit', storage_quota_bytes = null where id = $1`, alice.ID)
+	// So does the instance default, for an account that inherits it.
+	inherited := uploadSmall(t, c, []byte("abcdef"))
+	_, err := f.cfg.ReplaceLimits(context.Background(), config.LimitsRequest{
+		DefaultStorageQuotaBytes: httpx.Optional[int64]{Set: true, Value: 3},
+	})
+	testutil.NoError(t, err)
+	check(finalize(c, inherited), http.StatusRequestEntityTooLarge, "storage_quota_exceeded", "")
+	failedWith(inherited, "Storage quota exceeded")
+	_, err = f.cfg.ReplaceLimits(context.Background(), config.LimitsRequest{})
+	testutil.NoError(t, err)
 
 	// After recovery, the staged object must also match the clip.
 	resized := stage("abc")
@@ -137,6 +149,11 @@ func TestFinalizeClip(t *testing.T) {
 	f.Exec(`update clip set source_content_type = 'image/png' where id = $1`, retyped)
 	check(finalize(c, retyped), http.StatusBadRequest, "bad_request", "")
 	failedWith(retyped, "Upload content type did not match declared type")
+
+	// None of it, the repeat included, may cancel an encode.
+	if _, stopped := f.media.Snapshot(); len(stopped) != 0 {
+		t.Fatalf("finalize stopped media work on %v", stopped)
+	}
 }
 
 func check2(t *testing.T, res *testutil.Response, status int) *testutil.Response {
@@ -161,6 +178,9 @@ func TestFailClipUpload(t *testing.T) {
 	spectest.Check(t, fail(bob, id).Expect(t, http.StatusForbidden), "failClipUpload")
 	spectest.Check(t, fail(admin, id).Expect(t, http.StatusForbidden), "failClipUpload")
 	spectest.Check(t, fail(c, "00000000-0000-4000-8000-000000000000").Expect(t, http.StatusNotFound), "failClipUpload")
+	if _, stopped := f.media.Snapshot(); len(stopped) != 0 {
+		t.Fatalf("refused requests stopped media work on %v", stopped)
+	}
 	spectest.Check(t, fail(c, id).Expect(t, http.StatusNoContent), "failClipUpload")
 	var status, reason string
 	var progress int
@@ -189,6 +209,17 @@ func TestFailClipUpload(t *testing.T) {
 	spectest.Check(t, fail(c, processing).Expect(t, http.StatusNoContent), "failClipUpload")
 	if f.clipStatus(processing) != "failed" {
 		t.Fatal("processing clip not failed")
+	}
+
+	// A ready clip may still be encoding its ladder; refusing the call must
+	// leave that alone.
+	_, before := f.media.Snapshot()
+	ready := f.readyClip(alice.ID, "video", "v", "video/mp4", new(int32(1000)))
+	if res := fail(c, ready); res.ErrorCode() != "clip_state_conflict" {
+		t.Fatalf("failing a ready clip: %d %s", res.StatusCode, res.Body)
+	}
+	if _, stopped := f.media.Snapshot(); len(stopped) != len(before) {
+		t.Fatalf("refused request stopped media work on %v", stopped)
 	}
 }
 

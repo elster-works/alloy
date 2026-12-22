@@ -73,13 +73,13 @@ func (s *Service) Trim(ctx context.Context, viewer *auth.User, clipID string, re
 	}
 	// A full-range request clears an existing trim; without one to clear
 	// there is nothing to do.
-	if resolved.Kind == clips.TrimFull && row.TrimStartMs == nil && row.TrimEndMs == nil && !row.HasCut {
+	if resolved.Kind == clips.TrimFull && row.TrimStartMs == nil && row.TrimEndMs == nil && row.CutKey == nil {
 		return nil, httpx.BadRequest("The trim covers the whole clip")
 	}
 	partial := resolved.Kind == clips.TrimPartial
 	// A stale client must not turn an unchanged edit point into a full
 	// re-encode; re-encoding is its own explicit action.
-	if partial && row.HasCut && row.TrimStartMs != nil && row.TrimEndMs != nil &&
+	if partial && row.CutKey != nil && row.TrimStartMs != nil && row.TrimEndMs != nil &&
 		*row.TrimStartMs == resolved.StartMs && *row.TrimEndMs == resolved.EndMs {
 		return nil, httpx.BadRequest("The trim is unchanged")
 	}

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/elster-works/funkbild/server/internal/auth"
 	"github.com/elster-works/funkbild/server/internal/clips"
 	"github.com/elster-works/funkbild/server/internal/spectest"
 	"github.com/elster-works/funkbild/server/internal/testutil"
@@ -119,6 +120,58 @@ func TestStreamClipQueueEventsEnds(t *testing.T) {
 	s.Next(t, 2*time.Second)
 	close(f.shutdown)
 	s.ExpectEnd(t, 2*time.Second)
+}
+
+// A stream ends once its caller could no longer read the snapshot, not only when
+// the session is gone. Members keep their session when a group changes.
+func TestStreamEndsWithPermission(t *testing.T) {
+	const heartbeat = 100 * time.Millisecond
+	f := newFixtureWith(t, heartbeat)
+	f.Exec(`insert into permission_group (slug, name, permissions) values
+		('reader', 'reader', array['clips:read']), ('uploader', 'uploader', array['clips:upload_draft']), ('profile', 'profile', array['profile:write'])`)
+	leave := func(userID, slug string) {
+		f.Exec(`delete from user_group where user_id = $1 and group_id = (select id from permission_group where slug = $2)`, userID, slug)
+	}
+	perms := []string{auth.PermClipsRead, auth.PermClipsUploadDraft}
+	for name, signIn := range map[string]func(userID string) *testutil.Client{
+		"browser": f.SignedIn,
+		"device token": func(id string) *testutil.Client {
+			return f.Client.Native(testutil.DeviceToken(t, f.Pool, id, perms...))
+		},
+		"API token": func(id string) *testutil.Client { return f.Client.Native(testutil.APIToken(t, f.Pool, id, perms...)) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			user := testutil.CreateUser(t, f.Pool, testutil.UserOptions{Groups: []string{"reader", "uploader", "profile"}})
+			client := signIn(user.ID)
+			s := client.OpenStream(t, eventsPath)
+			s.Next(t, 2*time.Second)
+
+			// Either permission opens the stream, so either keeps it open.
+			leave(user.ID, "reader")
+			for range 3 {
+				if e := s.Next(t, 2*time.Second); e.Name != "heartbeat" {
+					t.Fatalf("event %+v", e)
+				}
+			}
+			leave(user.ID, "uploader")
+			s.ExpectEnd(t, 2*time.Second)
+			spectest.CheckError(t, client.Get(eventsPath), "streamClipQueueEvents", 403, "forbidden")
+		})
+	}
+}
+
+// HEAD answers what GET would send first, without an open stream behind it.
+func TestStreamHead(t *testing.T) {
+	f := newFixtureOpts(t, fixtureOptions{heartbeat: time.Hour, maxStreams: 1})
+	_, client := f.NewUser(testutil.UserOptions{})
+	s := client.OpenStream(t, eventsPath)
+	s.Next(t, 2*time.Second)
+	res := spectest.Check(t, client.Do("HEAD", eventsPath, nil).Expect(t, 200), "streamClipQueueEvents")
+	for _, name := range []string{"Content-Type", "Cache-Control", "X-Accel-Buffering", "Content-Encoding"} {
+		if got, want := res.Header.Get(name), s.Response.Header.Get(name); got != want {
+			t.Errorf("%s = %q, GET sends %q", name, got, want)
+		}
+	}
 }
 
 // TestIdleStreamMemory measures what one idle stream costs the process:

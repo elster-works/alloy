@@ -26,6 +26,9 @@ var ErrKeyEscapesRoot = errors.New("storage key escapes storage root")
 // "/"-separated paths relative to the root.
 type Store struct {
 	root string // absolute, cleaned, no trailing slash
+	// openJoin opens an upload's first part to append the others; tests
+	// replace it to fail partway.
+	openJoin func(path string) (joinFile, error)
 }
 
 // NewStore binds a store to root, which is made absolute.
@@ -34,7 +37,7 @@ func NewStore(root string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolve storage root %q: %w", root, err)
 	}
-	return &Store{root: filepath.ToSlash(abs)}, nil
+	return &Store{root: filepath.ToSlash(abs), openJoin: openJoinFile}, nil
 }
 
 // Root returns the absolute root directory.

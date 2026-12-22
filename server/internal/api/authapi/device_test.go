@@ -143,10 +143,52 @@ func TestDeviceSignIn(t *testing.T) {
 	f.call(device, "revokeCurrentToken", "DELETE", tokenStatusPath, nil).Expect(t, 204)
 	f.call(device, "getCurrentToken", "GET", tokenStatusPath, nil).Expect(t, 401)
 
-	// IPv6 loopback callbacks are accepted alongside 127.0.0.1.
-	ipv6Params := deviceRequest(auth.RandomToken(32))
-	ipv6Params.Set("redirect_uri", "http://[::1]:49153/callback")
-	f.call(browser, "startDeviceSignIn", "GET", deviceAuthorize+"?"+ipv6Params.Encode(), nil).Expect(t, 302)
+}
+
+// Browsers enforce the consent page's form-action on the redirect to the
+// callback, and a CSP cannot name [::1]. Refusing it up front beats a consent
+// the browser then blocks.
+func TestDeviceCallbackAddress(t *testing.T) {
+	f := newFixture(t)
+	user := f.user(testutil.UserOptions{})
+	browser := f.SignedIn(user.ID)
+	refused := func(res *testutil.Response, path string) {
+		t.Helper()
+		var body struct {
+			Error struct {
+				Details struct{ Issues []httpx.Issue }
+			}
+		}
+		res.Expect(t, 400).JSON(t, &body)
+		issues := body.Error.Details.Issues
+		if len(issues) != 1 || issues[0].Path != path || !strings.Contains(issues[0].Message, "http://127.0.0.1:<port>/callback") {
+			t.Errorf("issues = %+v", issues)
+		}
+	}
+	for _, callback := range []string{
+		"http://[::1]:49153/callback",
+		"http://localhost:49153/callback",
+		"http://127.0.0.1:80/callback",
+		"http://127.0.0.1:049153/callback",
+		"http://127.0.0.1:65536/callback",
+		"https://127.0.0.1:49153/callback",
+	} {
+		params := deviceRequest(auth.RandomToken(32))
+		params.Set("redirect_uri", callback)
+		refused(browser.Get(deviceAuthorize+"?"+params.Encode()), "redirect_uri")
+
+		params.Set("userId", user.ID)
+		params.Set("decision", "approve")
+		params["permission"] = []string{auth.PermClipsRead}
+		refused(browser.Do("POST", deviceAuthorize, strings.NewReader(params.Encode()), "Content-Type", deviceForm), "redirect_uri")
+
+		refused(nativeClient(f).Do("POST", deviceToken, map[string]string{
+			"code": auth.RandomToken(32), "codeVerifier": auth.RandomToken(32), "redirectUri": callback,
+		}), "redirectUri")
+	}
+	if n := f.Count(`select count(*) from auth_challenge`); n != 0 {
+		t.Errorf("a refused callback stored %d codes", n)
+	}
 }
 
 func TestDevicePermissionEnforcement(t *testing.T) {

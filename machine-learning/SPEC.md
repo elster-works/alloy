@@ -176,7 +176,7 @@ Every error response is a JSON object with a `detail` field that gives the reaso
 | `404`  | The repository, the revision or a required file does not exist on Hugging Face, or a plain name has no bundle in the cache folder |
 | `413`  | An image is larger than 16 MiB                                                                                                    |
 | `422`  | `entries` is not valid                                                                                                            |
-| `500`  | The bundle on disk has a `model_config.json` or `labels.json` that cannot be used                                                 |
+| `500`  | The bundle on disk has a `model_config.json`, `labels.json` or `model.onnx` that cannot be used                                   |
 | `503`  | The model is downloading, its download failed, or it is missing and `HF_HUB_OFFLINE` is set                                       |
 
 ### `POST /models/prepare`
@@ -211,9 +211,9 @@ Response `200 OK` JSON:
 - `version` is the `funkbild-ml` version. `modelName` is the name the request asked for.
 - `state` is one of:
   - `loaded`: the model is in memory.
-  - `cached`: the bundle is complete on disk.
+  - `cached`: the bundle is complete on disk and not in memory. This does not say that the model loads.
   - `downloading`: a download is running.
-  - `failed`: the model cannot be provided now. The repository, the revision or a required file does not exist, the download failed, the model is missing while `HF_HUB_OFFLINE` is set, a plain name has no bundle, or `model_config.json` or `labels.json` cannot be used.
+  - `failed`: the model cannot be provided now. The repository, the revision or a required file does not exist, the download failed, the model is missing while `HF_HUB_OFFLINE` is set, a plain name has no bundle, `model_config.json` or `labels.json` cannot be used, or the last attempt to load the bundle failed. A failed load is reported until a file of the bundle changes or a load succeeds.
 - `error` is one sentence that names the repository or the directory when `state` is `failed`, and `null` otherwise.
 - `config` is set when `state` is `loaded` or `cached`, and `null` otherwise. It holds `model_name`, `num_classes`, `trained_at` and `architecture` from the bundle's `model_config.json`. `trainedAt` is `null` when the bundle has no `trained_at`.
 
@@ -222,6 +222,7 @@ An invalid model name is `400` with `detail`. A malformed body is `422`.
 ### Downloads
 
 - A download belongs to the service, not to the request that started it. `funkbild-ml` runs one at a time per model, and a client that disconnects does not stop it.
+- `funkbild-ml` resolves the revision to a commit once per download and fetches every file at that commit. It records the repository, the requested revision and the commit in `download.json` next to the files.
 - `funkbild-ml` fetches the files into a staging directory and renames the finished bundle to its model directory. A model directory either does not exist or is complete.
 - After a failed download, `funkbild-ml` answers with that failure for 60 seconds and starts no new download for the model. The first `/predict` or `/models/prepare` after that tries again.
 - Shutdown cancels running downloads and deletes their staging directories.
@@ -243,7 +244,7 @@ Game identification is on while `enabled` is true and `url` is set. A saved valu
 
 `FUNKBILD_ML_TIMEOUT_MS` (integer, default `10000`, range `1000..60000`) is read at startup only.
 
-`getAdminGameIdentificationStatus` calls `funkbild-ml`'s `POST /models/prepare` for the configured model and reports `disabled`, `unconfigured`, `unreachable`, `downloading`, `ready` or `failed`. The settings page polls it while a model downloads.
+`getAdminGameIdentificationStatus` calls `funkbild-ml`'s `POST /models/prepare` for the configured model and reports `disabled`, `unconfigured`, `unreachable`, `downloading`, `cached`, `ready` or `failed`. `ready` means `loaded`; `cached` is a model that is on disk and not in memory. The settings page polls it while a model downloads.
 
 The API contract is `api/openapi.yaml`; the operations below are named by their `operationId`.
 

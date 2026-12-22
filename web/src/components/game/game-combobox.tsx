@@ -67,8 +67,9 @@ export function GameCombobox(props: {
     keepPrevious: true,
   })
 
-  // Clearing edits the query without detaching the saved game. A remote
-  // choice stands in for the saved game while the server resolves it.
+  // Clearing only empties the query: the saved game stays until another is
+  // picked or the owner of this control removes it. A remote choice stands in
+  // for the saved game while the server resolves it.
   const [override, setOverride] = createSignal<
     | { kind: "pending"; item: CatalogGameSearchResult }
     | { kind: "cleared"; from: GameRef | null }
@@ -100,10 +101,12 @@ export function GameCombobox(props: {
       return
     }
     setOverride({ kind: "pending", item: picked })
+    const replaced = props.value
     resolveGame(picked.id).then(
       (row) => {
         setOverride(null)
-        props.onChange(row)
+        // A game removed or chosen elsewhere in the meantime stands.
+        if (props.value === replaced) props.onChange(row)
       },
       (cause: unknown) => {
         setOverride(null)

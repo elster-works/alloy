@@ -18,7 +18,7 @@ func TestAccountRecovery(t *testing.T) {
 	f := newFixture(t)
 	old := newAuthenticator(t)
 	userID := f.signUpWithSettings(old, "Recoverer")
-	key, err := f.identity.RotateRecoveryKey(f.ctx, userID)
+	key, err := f.identity.RotateRecoveryKey(f.ctx, userID, testutil.WebSession(t, f.Pool, userID))
 	testutil.NoError(t, err)
 	stolen := f.SignedIn(userID)
 	c := f.NewBrowser()
@@ -84,7 +84,7 @@ func TestAccountRecoveryAccountStates(t *testing.T) {
 	userID := f.signUpWithSettings(newAuthenticator(t), "stateful")
 	start := func() testutil.Ceremony {
 		t.Helper()
-		key, err := f.identity.RotateRecoveryKey(f.ctx, userID)
+		key, err := f.identity.RotateRecoveryKey(f.ctx, userID, testutil.WebSession(t, f.Pool, userID))
 		testutil.NoError(t, err)
 		return testutil.ReadCeremony(t, f.call(f.Client, "startAccountRecovery", "POST", recoveryOptions,
 			map[string]any{"username": "stateful", "recoveryKey": key.RecoveryKey}).Expect(t, 200))
@@ -105,7 +105,7 @@ func TestAccountRecoveryAccountStates(t *testing.T) {
 	f.call(f.Client, "finishAccountRecovery", "POST", recoveryVerify, newAuthenticator(t).Register(opts)).ExpectError(t, 403, "account_banned")
 
 	// Suspended: refused at start once the key matches.
-	key, err := f.identity.RotateRecoveryKey(f.ctx, userID)
+	key, err := f.identity.RotateRecoveryKey(f.ctx, userID, testutil.WebSession(t, f.Pool, userID))
 	testutil.NoError(t, err)
 	f.call(f.Client, "startAccountRecovery", "POST", recoveryOptions,
 		map[string]any{"username": "stateful", "recoveryKey": key.RecoveryKey}).ExpectError(t, 403, "account_banned")

@@ -39,8 +39,9 @@ const DefaultVAAPIDevice = "/dev/dri/renderD128"
 
 // Tier is one rung of the configured rendition ladder.
 type Tier struct {
-	Height      int
-	MaxFPS      int
+	Height int
+	MaxFPS int
+	// MaxrateKbps is the bitrate the tier's renditions aim for and stay under.
 	MaxrateKbps int
 	// Codec overrides Settings.VideoCodec for this tier when set.
 	Codec Codec
@@ -56,11 +57,8 @@ type Settings struct {
 	VideoCodec           Codec
 	HardwareAcceleration Acceleration
 	VAAPIDevice          string
-	// Quality is a CRF-scale value (lower is better), mapped to the
-	// equivalent rate-control knob of hardware encoders.
-	Quality          int
-	AudioBitrateKbps int
-	Tiers            []Tier
+	AudioBitrateKbps     int
+	Tiers                []Tier
 }
 
 // DefaultSettings mirrors the built-in transcoding defaults, for tests and
@@ -70,7 +68,6 @@ func DefaultSettings() Settings {
 		VideoCodec:           CodecH264,
 		HardwareAcceleration: AccelNone,
 		VAAPIDevice:          DefaultVAAPIDevice,
-		Quality:              22,
 		AudioBitrateKbps:     128,
 		Tiers: []Tier{
 			{Height: 1080, MaxFPS: 60, MaxrateKbps: 8000, OG: true},
@@ -124,8 +121,9 @@ func videoFilterChain(s Settings, filters []string, hdr bool) string {
 }
 
 // encoderVideoArgs is the video encoder and rate control for one encode.
-// codec overrides the settings' default; maxrateKbps <= 0 means uncapped.
-func encoderVideoArgs(s Settings, codec Codec, maxrateKbps int, hdr bool) ([]string, error) {
+// codec overrides the settings' default. The bitrate is the only rate setting,
+// so a tier gives files of the same size with every encoder.
+func encoderVideoArgs(s Settings, codec Codec, rateKbps int, hdr bool) ([]string, error) {
 	if codec == "" {
 		codec = s.VideoCodec
 	}
@@ -136,59 +134,72 @@ func encoderVideoArgs(s Settings, codec Codec, maxrateKbps int, hdr bool) ([]str
 	if hdr && codec == CodecH264 {
 		return nil, fmt.Errorf("HDR requires HEVC or AV1")
 	}
-	args := encoderQualityArgs(s, codec, name, hdr)
-	if hdr && codec == CodecHEVC {
-		args = append(args, "-profile:v", "main10")
+	args := append([]string{"-c:v", name}, encoderModeArgs(s.HardwareAcceleration, codec)...)
+	if format := encoderPixelFormat(s.HardwareAcceleration, hdr); format != "" {
+		args = append(args, "-pix_fmt", format)
 	}
-	if maxrateKbps <= 0 {
-		return args, nil
+	if codec == CodecHEVC {
+		args = append(args, "-tag:v", "hvc1")
+		if hdr {
+			args = append(args, "-profile:v", "main10")
+		}
 	}
-	rate := strconv.Itoa(maxrateKbps) + "k"
-	bufsize := strconv.Itoa(int(math.Round(float64(maxrateKbps)*1.5))) + "k"
-	if s.HardwareAcceleration == AccelVAAPI {
-		args = append(args, "-b:v", rate)
-	}
-	return append(args, "-maxrate", rate, "-bufsize", bufsize), nil
+	return append(args, encoderRateArgs(s.HardwareAcceleration, codec, rateKbps)...), nil
 }
 
-func encoderQualityArgs(s Settings, codec Codec, name string, hdr bool) []string {
-	format := "yuv420p"
-	if s.HardwareAcceleration == AccelQSV {
-		format = "nv12"
-	}
-	if hdr {
-		format = "p010le"
-		if s.HardwareAcceleration == AccelNone {
-			format = "yuv420p10le"
-		}
-	}
-	q := strconv.Itoa(s.Quality)
-	hvc1 := func(args []string) []string {
-		if codec == CodecHEVC {
-			return append(args, "-tag:v", "hvc1")
-		}
-		return args
-	}
-	switch s.HardwareAcceleration {
+// encoderModeArgs picks the preset and rate-control mode, and keeps software
+// encoders from adding keyframes of their own at scene changes.
+func encoderModeArgs(accel Acceleration, codec Codec) []string {
+	switch accel {
 	case AccelNone:
 		switch codec {
 		case CodecH264:
-			return []string{"-c:v", name, "-preset", "veryfast", "-crf", q, "-pix_fmt", format, "-sc_threshold", "0"}
+			return []string{"-preset", "veryfast", "-sc_threshold", "0"}
 		case CodecHEVC:
-			return []string{"-c:v", name, "-preset", "veryfast", "-crf", q, "-pix_fmt", format, "-x265-params", "scenecut=0", "-tag:v", "hvc1"}
+			return []string{"-preset", "veryfast", "-x265-params", "scenecut=0"}
 		default:
-			return []string{"-c:v", name, "-preset", "8", "-crf", q, "-pix_fmt", format, "-svtav1-params", "scd=0"}
+			return []string{"-preset", "8", "-svtav1-params", "scd=0"}
 		}
 	case AccelNVENC:
-		return hvc1([]string{"-c:v", name, "-preset", "p5", "-rc", "vbr", "-cq", q, "-b:v", "0", "-pix_fmt", format})
+		return []string{"-preset", "p5", "-rc", "vbr"}
 	case AccelQSV:
-		return hvc1([]string{"-c:v", name, "-preset", "veryfast", "-global_quality", q, "-pix_fmt", format})
+		return []string{"-preset", "veryfast"}
 	case AccelVAAPI:
-		return hvc1([]string{"-c:v", name, "-rc_mode", "VBR"})
+		return []string{"-rc_mode", "VBR"}
 	default:
-		// VideoToolbox takes a 1-100 quality where higher is better.
-		vt := int(math.Round(float64((51-s.Quality)*100) / 51))
-		vt = max(1, min(100, vt))
-		return hvc1([]string{"-c:v", name, "-q:v", strconv.Itoa(vt), "-pix_fmt", format})
+		return nil
 	}
+}
+
+// encoderPixelFormat is empty for VA-API, whose filter chain already uploads
+// frames in the right format.
+func encoderPixelFormat(accel Acceleration, hdr bool) string {
+	switch {
+	case accel == AccelVAAPI:
+		return ""
+	case hdr && accel == AccelNone:
+		return "yuv420p10le"
+	case hdr:
+		return "p010le"
+	case accel == AccelQSV:
+		return "nv12"
+	default:
+		return "yuv420p"
+	}
+}
+
+func encoderRateArgs(accel Acceleration, codec Codec, rateKbps int) []string {
+	kbps := func(rate int) string { return strconv.Itoa(rate) + "k" }
+	target := rateKbps
+	switch {
+	case accel == AccelNone && codec == CodecAV1:
+		// SVT-AV1 refuses a limit next to a target.
+		return []string{"-b:v", kbps(rateKbps)}
+	case accel == AccelQSV:
+		// Quick Sync ignores the limit without a target, and reads a target
+		// equal to the limit as constant bitrate, which pads calm scenes.
+		target -= max(1, rateKbps/100)
+	}
+	bufsize := int(math.Round(float64(rateKbps) * 1.5))
+	return []string{"-b:v", kbps(target), "-maxrate", kbps(rateKbps), "-bufsize", kbps(bufsize)}
 }

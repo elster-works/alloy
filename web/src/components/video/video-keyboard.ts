@@ -12,57 +12,100 @@ export type VideoKeyCommand = {
   toggleFullscreen: () => void
 }
 
-/** Text fields, sliders and comboboxes handle their own keys, arrows included. */
+/**
+ * Widgets that move with the arrow keys, type ahead with letters and digits,
+ * or pick with Space.
+ */
+const KEYBOARD_WIDGET_SELECTOR = [
+  "input",
+  "select",
+  "textarea",
+  ...[
+    "combobox",
+    "grid",
+    "listbox",
+    "menu",
+    "menubar",
+    "radiogroup",
+    "searchbox",
+    "slider",
+    "spinbutton",
+    "tablist",
+    "textbox",
+    "tree",
+  ].map((role) => `[role='${role}']`),
+].join(",")
+
+/** Text fields, sliders, menus and the like handle their own keys. */
 export function ownsKeyboardInput(target: HTMLElement): boolean {
-  if (target.closest("[data-video-shortcut-scope='ignore']")) return true
-  if (target.isContentEditable) return true
-
-  const tag = target.tagName
-  if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return true
-
-  const role = target.getAttribute("role")
-  return role === "slider" || role === "combobox"
-}
-
-export function shouldHandleVideoShortcut(
-  target: EventTarget,
-  currentTarget: HTMLDivElement,
-): boolean {
-  if (target === currentTarget) return true
-  if (!(target instanceof HTMLElement)) return false
-  if (ownsKeyboardInput(target)) return false
-  return target.tagName !== "BUTTON" && target.getAttribute("role") !== "button"
+  return (
+    target.isContentEditable ||
+    target.closest(KEYBOARD_WIDGET_SELECTOR) !== null
+  )
 }
 
 function isSpaceKey(e: KeyboardEvent): boolean {
   return e.key === " " || e.code === "Space"
 }
 
-export function shouldHandleGlobalVideoShortcut(
-  e: KeyboardEvent,
-  playerRoot: HTMLElement | null,
-) {
-  const target = e.target
-  if (!(target instanceof HTMLElement)) return true
-  if (ownsKeyboardInput(target) || target.tagName === "A") return false
-
-  const isPlayerControl = Boolean(
-    playerRoot?.contains(target) ||
-    target.closest("[data-video-player-control]"),
-  )
-
-  if (target.tagName !== "BUTTON" && target.getAttribute("role") !== "button")
-    return true
-
-  // Space activates a button reached with the keyboard, the player's own Mute
-  // or Fullscreen included. A button that only holds focus from a mouse click
-  // shows no focus ring, so Space still toggles playback there, and letter
-  // shortcuts such as K reach the player either way.
-  if (isSpaceKey(e) && target.matches(":focus-visible")) return false
-  return isPlayerControl
+/**
+ * Whether the shortcuts of a player may take a key pressed while focus is
+ * inside it, or the focused control needs the key itself.
+ */
+function playerMayTakeKey(event: KeyboardEvent, player: HTMLElement): boolean {
+  const { target } = event
+  if (target === player) return true
+  if (!(target instanceof HTMLElement) || ownsKeyboardInput(target)) {
+    return false
+  }
+  if (!target.closest("button, a[href], [role='button']")) return true
+  if (event.key === "Enter") return false
+  // Letter shortcuts such as K reach the player from its buttons too. Space
+  // activates the focused button, Mute or Fullscreen included, unless the
+  // browser shows no focus ring because the mouse put the focus there.
+  // Chromium shows one from the first key press on.
+  return !isSpaceKey(event) || !target.matches(":focus-visible")
 }
 
-export function handleVideoKeyCommand(
+/**
+ * The player's `keydown` handler. It listens on the player itself, so letter
+ * and digit shortcuts work only while focus is inside that player (WCAG 2.2,
+ * 2.1.4 Character Key Shortcuts) and never act on, or move focus to, a player
+ * somebody isn't using.
+ */
+export function handlePlayerKeyDown(
+  event: KeyboardEvent,
+  player: HTMLElement,
+  command: VideoKeyCommand,
+  options: { enableHorizontalSeek?: boolean } = {},
+): void {
+  if (!playerMayTakeKey(event, player)) return
+  if (!handleVideoKeyCommand(event, command, options)) return
+  // Some browsers still press a focused button when Space is released, so
+  // focus moves off the button to the player around it.
+  if (isSpaceKey(event) && event.target !== player) {
+    player.focus({ preventScroll: true })
+  }
+}
+
+/**
+ * Whether a key was pressed on the page itself: no control or dialog has
+ * focus that could want it.
+ */
+export function isPageKeyPress(event: KeyboardEvent): boolean {
+  if (event.defaultPrevented) return false
+  if (event.altKey || event.ctrlKey || event.metaKey) return false
+  const { target } = event
+  return !(
+    target instanceof HTMLElement &&
+    (ownsKeyboardInput(target) ||
+      target.closest(
+        "button, summary, a[href], [role='dialog'], [role='alertdialog'], [tabindex]:not([tabindex='-1'])",
+      ))
+  )
+}
+
+function handleVideoKeyCommand(
   e: KeyboardEvent,
   command: VideoKeyCommand,
   options: { enableHorizontalSeek?: boolean } = {},

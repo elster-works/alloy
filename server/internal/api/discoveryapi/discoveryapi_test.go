@@ -163,6 +163,8 @@ func TestSearch(t *testing.T) {
 	spectest.CheckError(t, f.Client.Get("/api/v1/search"), "search", 400, "validation_failed")
 	spectest.CheckError(t, f.Client.Get("/api/v1/search?q=%20%20"), "search", 400, "validation_failed")
 	spectest.CheckError(t, f.Client.Get("/api/v1/search?q="+strings.Repeat("x", 121)), "search", 400, "validation_failed")
+	// The limit counts code points.
+	spectest.Check(t, f.Client.Get("/api/v1/search?q="+url.QueryEscape(strings.Repeat("😀", 120))).Expect(t, 200), "search")
 	spectest.CheckError(t, f.Client.Get("/api/v1/search?q=a&limit=21"), "search", 400, "validation_failed")
 }
 
@@ -193,6 +195,7 @@ func TestListTagSuggestions(t *testing.T) {
 	}
 	spectest.CheckError(t, f.Client.Get("/api/v1/tags"), "listTagSuggestions", 400, "validation_failed")
 	spectest.CheckError(t, f.Client.Get("/api/v1/tags?q="+strings.Repeat("a", 65)), "listTagSuggestions", 400, "validation_failed")
+	suggest(strings.Repeat("😀", 64))
 }
 
 func TestListTagClips(t *testing.T) {

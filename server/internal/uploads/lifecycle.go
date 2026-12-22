@@ -15,9 +15,10 @@ import (
 )
 
 // Finalize moves a pending clip whose bytes are complete to processing and
-// queues its media work.
+// queues its media work. It takes only the activity gate: a client that
+// repeats the call must not cancel the encode the first one started.
 func (s *Service) Finalize(ctx context.Context, clipID string, viewer *auth.User) (*clips.Clip, error) {
-	err := s.withClipLocks(ctx, clipID, func() error {
+	err := s.deps.Activity.Exclusive(clipID, func() error {
 		row, err := clips.LoadMutable(ctx, s.deps.Pool, clipID, viewer, clips.MutationRule{Statuses: []string{clips.StatusPending}})
 		if err != nil {
 			return err
@@ -131,11 +132,37 @@ func (s *Service) finalize(ctx context.Context, row *clips.Mutable) error {
 	return nil
 }
 
+// Discard cancels the viewer's upload: it deletes the clip and its staged
+// bytes, but only while the clip is still pending. A clip in any other state
+// is a state conflict and stays as it is.
+//
+// It holds the upload gate alone. Every way out of pending runs under that
+// gate, so a finalize either committed before this read or finds the clip
+// gone, and a pending clip has no media run to stop. Taking the media gate
+// here would interrupt the encode of a clip this call then refuses to touch.
+func (s *Service) Discard(ctx context.Context, clipID string, viewer *auth.User) error {
+	return s.deps.Activity.Exclusive(clipID, func() error {
+		pending := clips.MutationRule{Statuses: []string{clips.StatusPending}}
+		if _, err := clips.LoadMutable(ctx, s.deps.Pool, clipID, viewer, pending); err != nil {
+			return err
+		}
+		deleted, err := s.deleteClipRowWhere(ctx, clipID, `status = 'pending'`)
+		if err != nil || deleted {
+			return err
+		}
+		return httpx.Conflict("Clip is no longer pending").WithCode("clip_state_conflict")
+	})
+}
+
 // Fail marks the viewer's pending or processing clip failed, as the client
 // reports an upload failure.
 func (s *Service) Fail(ctx context.Context, clipID string, viewer *auth.User) error {
+	rule := clips.MutationRule{Statuses: []string{clips.StatusPending, clips.StatusProcessing}}
+	if _, err := clips.LoadMutable(ctx, s.deps.Pool, clipID, viewer, rule); err != nil {
+		return err
+	}
 	return s.withClipLocks(ctx, clipID, func() error {
-		row, err := clips.LoadMutable(ctx, s.deps.Pool, clipID, viewer, clips.MutationRule{Statuses: []string{clips.StatusPending, clips.StatusProcessing}})
+		row, err := clips.LoadMutable(ctx, s.deps.Pool, clipID, viewer, rule)
 		if err != nil {
 			return err
 		}

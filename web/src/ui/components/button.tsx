@@ -72,6 +72,8 @@ function useSubmitButtonValidity(
       childList: true,
       subtree: true,
       attributeFilter: [
+        // Set along with a custom validity, which has no attribute itself.
+        "aria-invalid",
         "disabled",
         "max",
         "maxlength",

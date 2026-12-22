@@ -25,6 +25,29 @@ func decodeError(t *testing.T, rec *httptest.ResponseRecorder) errorPayload {
 	return body.Error
 }
 
+func TestDecodeJSONRefusesNull(t *testing.T) {
+	type body struct {
+		Name  *string           `json:"name"`
+		Limit Optional[int]     `json:"limit"`
+		Tags  map[string]string `json:"tags"`
+	}
+	decode := func(raw string, dst any) error {
+		return DecodeJSON(httptest.NewRequest("PUT", "/", strings.NewReader(raw)), dst)
+	}
+	for _, raw := range []string{"null", " \n\tnull\r\n"} {
+		for _, dst := range []any{&body{}, &[]string{}, &map[string]string{}, new(*body)} {
+			if apiErr, ok := AsError(decode(raw, dst)); !ok || apiErr.Status != 400 || apiErr.Code != "validation_failed" {
+				t.Errorf("body %q into %T: %v", raw, dst, apiErr)
+			}
+		}
+	}
+	// A null field is the operation's business.
+	var got body
+	if err := decode(`{"name":null,"limit":null,"tags":null}`, &got); err != nil || !got.Limit.Set || !got.Limit.Null {
+		t.Errorf("null fields: %+v, %v", got, err)
+	}
+}
+
 func TestRouterDispatchAndErrors(t *testing.T) {
 	r := NewRouter("/api/v1")
 	r.Handle("getThing", "GET", "/things/{id}", func(w http.ResponseWriter, req *http.Request) error {
@@ -101,12 +124,12 @@ func TestResultErrorsLeaveResponseUntouched(t *testing.T) {
 func TestRouterMiddlewareOrder(t *testing.T) {
 	var order []string
 	mw := func(name string) Middleware {
-		return func(next HandlerFunc) HandlerFunc {
+		return Middleware{Wrap: func(next HandlerFunc) HandlerFunc {
 			return func(w http.ResponseWriter, r *http.Request) error {
 				order = append(order, name)
 				return next(w, r)
 			}
-		}
+		}}
 	}
 	r := NewRouter("")
 	r.Handle("op", "GET", "/x", func(w http.ResponseWriter, _ *http.Request) error {
@@ -148,6 +171,79 @@ func TestCSRF(t *testing.T) {
 		handler.ServeHTTP(rec, req)
 		if rec.Code != tc.status {
 			t.Errorf("%+v: status %d", tc, rec.Code)
+		}
+	}
+
+	// A refusal says whether trusting the origin would help.
+	for site, want := range map[string]string{
+		"cross-site": "same site as this server, even from an origin in TRUSTED_ORIGINS",
+		"same-site":  "Add it to TRUSTED_ORIGINS if it is on the same site",
+	} {
+		req := httptest.NewRequest("POST", "/", nil)
+		req.Header.Set("Sec-Fetch-Site", site)
+		req.Header.Set("Origin", "https://evil.example")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if got := decodeError(t, rec); got.Code != "forbidden" || !strings.Contains(got.Message, want) {
+			t.Errorf("%s: %+v", site, got)
+		}
+	}
+}
+
+// A preflight answers what the write itself would: a trusted origin on another
+// site may read but not write.
+func TestPreflightMatchesCSRF(t *testing.T) {
+	const trusted, stranger = "https://app.example", "https://evil.example"
+	reached := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	handler := CORS([]string{trusted}, CSRF([]string{trusted}, reached))
+	send := func(method, site, origin, requestedMethod string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, "/api/v1/me", nil)
+		req.Header.Set("Origin", origin)
+		if site != "" {
+			req.Header.Set("Sec-Fetch-Site", site)
+		}
+		if requestedMethod != "" {
+			req.Header.Set("Access-Control-Request-Method", requestedMethod)
+			req.Header.Set("Access-Control-Request-Headers", "content-type")
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+	const all = "GET,HEAD,PUT,POST,DELETE,PATCH"
+	for _, tc := range []struct {
+		site, origin, method string
+		allowed              string // Access-Control-Allow-Methods; "" when the browser must not send the request
+	}{
+		{"same-site", trusted, "PATCH", all},
+		{"same-site", trusted, "GET", all},
+		{"cross-site", trusted, "GET", "GET,HEAD"},
+		{"cross-site", trusted, "POST", ""},
+		{"cross-site", trusted, "PATCH", ""},
+		{"cross-site", trusted, "DELETE", ""},
+		{"", trusted, "PATCH", all}, // browsers before Fetch Metadata
+		{"same-site", stranger, "PATCH", ""},
+	} {
+		preflight := send(http.MethodOptions, tc.site, tc.origin, tc.method)
+		if got := preflight.Header().Get("Access-Control-Allow-Methods"); got != tc.allowed {
+			t.Errorf("%+v: preflight allows %q", tc, got)
+		}
+		if tc.method == "GET" {
+			continue
+		}
+		write := send(tc.method, tc.site, tc.origin, "")
+		if allowed := write.Code == http.StatusNoContent; allowed != (tc.allowed != "") {
+			t.Errorf("%+v: the write answers %d", tc, write.Code)
+		}
+		if tc.origin != trusted || tc.allowed != "" {
+			continue
+		}
+		// The page may read why, and the preflight and the write say the same.
+		if preflight.Code != http.StatusForbidden || preflight.Body.String() != write.Body.String() {
+			t.Errorf("%+v: preflight %d %s, write %s", tc, preflight.Code, preflight.Body, write.Body)
+		}
+		if write.Header().Get("Access-Control-Allow-Origin") != trusted {
+			t.Errorf("%+v: the refusal hides its reason from the page", tc)
 		}
 	}
 }

@@ -40,15 +40,7 @@ type AuthUser struct {
 // the account's permissions for a browser session, capped by the token for a
 // Bearer one.
 func (s *Service) AuthUser(ctx context.Context, u *auth.User, perms auth.PermSet) (AuthUser, error) {
-	managedUsername, err := s.oidcManagesUsername(ctx, u.ID)
-	if err != nil {
-		return AuthUser{}, err
-	}
-	managedGroups, err := s.oidcManagesUserGroups(ctx, u.ID)
-	if err != nil {
-		return AuthUser{}, err
-	}
-	managedQuota, err := s.oidcManagesUserQuota(ctx, u.ID)
+	managed, err := s.OIDCManaged(ctx, u.ID)
 	if err != nil {
 		return AuthUser{}, err
 	}
@@ -77,7 +69,7 @@ func (s *Service) AuthUser(ctx context.Context, u *auth.User, perms auth.PermSet
 		StorageQuotaBytes:        quota,
 		ClipAnnouncementsEnabled: u.ClipAnnouncementsEnabled,
 		ThemePreferences:         prefs,
-		OIDCManaged:              OIDCManagedProfile{Username: managedUsername, Groups: managedGroups, Quota: managedQuota},
+		OIDCManaged:              managed[u.ID],
 		CreatedAt:                httpx.Time(u.CreatedAt),
 		UpdatedAt:                httpx.Time(u.UpdatedAt),
 	}, nil

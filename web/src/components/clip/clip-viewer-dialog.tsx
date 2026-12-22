@@ -25,6 +25,7 @@ import {
   clipThumbnailSrcSet,
 } from "@/lib/clip-urls"
 import { errorMessage } from "@/lib/error-message"
+import { usePageTitle } from "@/lib/page-title"
 import { Button } from "@/ui/components/button"
 import {
   Dialog,
@@ -49,6 +50,7 @@ import {
 import { ClipPlayer, clipPageAspectRatio } from "./clip-player"
 import { MobileClipViewerBody } from "./clip-viewer-mobile"
 import { useClipRetry } from "./use-clip-retry"
+import { useViewerFocus } from "./use-viewer-focus"
 
 /**
  * The clip and the list on screen. They outlive `clipId` so the viewer keeps
@@ -141,7 +143,8 @@ export function ClipViewerDialog(props: ClipViewerDialogProps) {
       navigateTo(following)
     }
   }
-  useEventListener(window, "keydown", onKey, true, open)
+  // Listens as the event bubbles, after the focused control had its turn.
+  useEventListener(window, "keydown", onKey, false, open)
 
   // Neighbours' list rows stand in for their details, so stepping to one
   // renders at once; its detail is fetched when it is shown. Compared by
@@ -258,6 +261,7 @@ function ClipViewerContent(
     props.open || previous === undefined ? getClip(props.clipId) : previous,
   )
   useClipEncodePolling(clip)
+  usePageTitle(() => (props.open ? clip().title : null), "clip")
   // Keyed on the clip read, so it runs once a clip is on screen and a
   // stand-in (the card's list row) stays there while the full detail, with
   // `mentions`, is fetched.
@@ -278,7 +282,11 @@ function ClipViewerContent(
 }
 
 function ClipViewerDialogBody(props: ClipViewerBodyProps & { row: ClipRow }) {
-  let initialFocus: HTMLDivElement | undefined
+  let media: HTMLDivElement | undefined
+  const initialFocus = useViewerFocus(
+    () => props.row.id,
+    () => media,
+  )
   const deleteFlow = useClipDelete({
     row: () => props.row,
     onDeleted: () => props.onDeleted(),
@@ -330,7 +338,7 @@ function ClipViewerDialogBody(props: ClipViewerBodyProps & { row: ClipRow }) {
 
   return (
     <DialogViewportContent
-      initialFocus={() => initialFocus ?? null}
+      initialFocus={initialFocus}
       style={cssVariables({
         "--clip-modal-margin-x": "24px",
         "--clip-modal-margin-y": "40px",
@@ -382,7 +390,7 @@ function ClipViewerDialogBody(props: ClipViewerBodyProps & { row: ClipRow }) {
                   )}
                 </Show>
                 <div
-                  ref={(element) => (initialFocus = element)}
+                  ref={(element) => (media = element)}
                   tabindex={-1}
                   class={cn(
                     "relative w-full overflow-hidden outline-none",

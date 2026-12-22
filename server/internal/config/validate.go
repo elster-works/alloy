@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -92,6 +93,40 @@ func (o *OIDC) normalizeAndValidate(is *issues) {
 		"Provide an issuer URL, or an authorization URL and token URL plus a user info URL unless fetching user info is off.")
 }
 
+// checkCanSignIn appends what keeps an enabled provider from ever completing
+// a sign-in. Only a save is refused for it: an instance already running with
+// such settings must still start, so Load just reports the problems.
+func (o *OIDC) checkCanSignIn(is *issues) {
+	if !o.Enabled {
+		return
+	}
+	is.check(o.requestsOpenID(), "scopes",
+		`Include the "openid" scope. Without it a provider sends no ID token, which sign-in needs.`)
+	checkEndpoint := func(path, value string) {
+		// normalizeAndValidate reports missing and malformed URLs.
+		if value != "" && isURI(value) {
+			is.check(isHTTPURL(value), path, "Expected an http or https URL")
+		}
+	}
+	// With an issuer the endpoints come from its discovery document.
+	if o.IssuerURL != "" {
+		checkEndpoint("issuerUrl", o.IssuerURL)
+		return
+	}
+	checkEndpoint("authorizationUrl", o.AuthorizationURL)
+	checkEndpoint("tokenUrl", o.TokenURL)
+	if o.FetchUserInfo {
+		checkEndpoint("userInfoUrl", o.UserInfoURL)
+	}
+}
+
+func (o *OIDC) requestsOpenID() bool {
+	return slices.ContainsFunc(o.Scopes, func(scope string) bool {
+		// One entry may hold several scopes: they are joined with spaces.
+		return slices.Contains(strings.Fields(scope), "openid")
+	})
+}
+
 func (a *Appearance) normalizeAndValidate(is *issues) {
 	s := a.LoginSplash
 	is.check(s.BlurPx >= 0 && s.BlurPx <= 48, "loginSplash.blurPx", "Must be between 0 and 48")
@@ -117,7 +152,6 @@ func (t *Transcoding) normalizeAndValidate(is *issues) {
 	is.check(isCodec(t.VideoCodec), "videoCodec", "Expected one of: h264, hevc, av1")
 	is.check(isHWAccel(t.HardwareAcceleration), "hardwareAcceleration",
 		"Expected one of: none, nvenc, qsv, vaapi, videotoolbox")
-	checkRange(is, "quality", int64(t.Quality), 10, 51)
 	checkRange(is, "audioBitrateKbps", int64(t.AudioBitrateKbps), 64, 320)
 	if len(t.Tiers) < 1 || len(t.Tiers) > 6 {
 		is.add("tiers", "Expected 1 to 6 tiers")
@@ -206,7 +240,12 @@ func isServiceURL(raw string) bool {
 		return false
 	}
 	u, err := url.Parse(raw)
-	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != "" && u.User == nil
+	return err == nil && u.User == nil && isHTTPURL(raw)
+}
+
+func isHTTPURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != ""
 }
 
 func checkRange(is *issues, path string, value, low, high int64) {

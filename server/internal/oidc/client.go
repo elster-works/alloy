@@ -15,30 +15,26 @@ import (
 // concurrent use.
 type Client struct {
 	s      Settings
-	follow *http.Client // follows redirects: the plain userinfo request only
-	manual *http.Client // every other provider request
+	manual *http.Client // returns redirects instead of following them
 	p      *providerState
 
-	timeout         time.Duration
-	userInfoTimeout time.Duration
-	now             func() time.Time
+	timeout time.Duration
+	now     func() time.Time
 }
 
 // newClient builds a Client over the discovery state p. hc nil means a plain
-// http.Client; its CheckRedirect is overridden for the requests that must not
+// http.Client; its CheckRedirect is overridden, since no provider request may
 // follow redirects.
 func newClient(s Settings, hc *http.Client, p *providerState) *Client {
 	if hc == nil {
 		hc = &http.Client{}
 	}
 	return &Client{
-		s:               s,
-		follow:          hc,
-		manual:          noRedirects(hc),
-		p:               p,
-		timeout:         requestTimeout,
-		userInfoTimeout: plainUserInfoTimeout,
-		now:             time.Now,
+		s:       s,
+		manual:  noRedirects(hc),
+		p:       p,
+		timeout: requestTimeout,
+		now:     time.Now,
 	}
 }
 
@@ -99,7 +95,7 @@ type metadata struct {
 	// insecure allows plain-http endpoints: the issuer (or, without one, any
 	// configured endpoint) is http.
 	insecure bool
-	// entraTemplate: the issuer is Microsoft Entra ID's multi-tenant
+	// entraTemplate: the issuer can be Microsoft Entra ID's multi-tenant
 	// template, and an ID token's expected issuer substitutes its tid.
 	entraTemplate bool
 }
@@ -198,6 +194,9 @@ func (c *Client) loadMetadata(ctx context.Context) (*metadata, error) {
 	return &metadata{raw: raw, issuer: origin(authURL), insecure: insecure}, nil
 }
 
+// wellKnownSegment marks an issuer URL that is the discovery document itself.
+const wellKnownSegment = "/.well-known/"
+
 // discover fetches the provider's discovery document. An issuer URL that
 // already points into /.well-known/ is fetched as is and its issuer is not
 // compared; otherwise /.well-known/openid-configuration is appended and the
@@ -214,7 +213,7 @@ func (c *Client) discover(ctx context.Context) (*metadata, error) {
 		return nil, err
 	}
 	serverHref := server.String()
-	resolve := !strings.Contains(serverHref, "/.well-known/")
+	resolve := !strings.Contains(serverHref, wellKnownSegment)
 	target := *server
 	if resolve {
 		path := strings.Replace(server.EscapedPath()+"/.well-known/openid-configuration", "//", "/", 1)
@@ -244,7 +243,7 @@ func (c *Client) discover(ctx context.Context) (*metadata, error) {
 	if !ok || issuer == "" {
 		return nil, failf(StageDiscovery, msgInvalid, "discovery document has no issuer")
 	}
-	meta := &metadata{raw: raw, issuer: issuer, insecure: insecure}
+	meta := &metadata{raw: raw, issuer: issuer, insecure: insecure, entraTemplate: origin(server) == entraOrigin}
 	if resolve {
 		issuerURL, err := parseURL(issuer)
 		if err != nil {
@@ -252,9 +251,7 @@ func (c *Client) discover(ctx context.Context) (*metadata, error) {
 		}
 		if issuerURL.String() != serverHref {
 			switch {
-			case origin(server) == "https://login.microsoftonline.com":
-				meta.entraTemplate = true
-			case strings.HasSuffix(server.Hostname(), ".b2clogin.com"):
+			case meta.entraTemplate, strings.HasSuffix(server.Hostname(), b2cHostSuffix):
 			default:
 				return nil, failf(StageDiscovery, msgIssuerMismatch, "expected issuer %q, discovered %q", serverHref, issuer)
 			}

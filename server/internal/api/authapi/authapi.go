@@ -92,14 +92,15 @@ func (a API) Register(r *httpx.Router) {
 	standard := a.RateLimits.Standard
 	strict := a.RateLimits.Strict
 	byIP := a.Sessions.ClientIP
+	optional := httpx.Use(a.Sessions.OptionalWeb())
 
-	r.Handle("getSession", "GET", "/auth/session", a.getSession)
-	r.Handle("signOut", "DELETE", "/auth/session", a.signOut, httpx.Use(standard))
+	r.Handle("getSession", "GET", "/auth/session", a.getSession, optional)
+	r.Handle("signOut", "DELETE", "/auth/session", a.signOut, httpx.Use(standard), optional)
 	r.Handle("reactivateAccount", "POST", "/auth/reactivate", a.reactivateAccount, httpx.Use(standard))
 
 	r.Handle("startDeviceSignIn", "GET", "/auth/device/authorize", a.startDeviceSignIn)
 	r.Handle("authorizeDevice", "POST", "/auth/device/authorize", a.authorizeDevice,
-		httpx.Use(strict), httpx.MaxBody(4096))
+		httpx.Use(strict), optional, httpx.MaxBody(4096))
 	r.Handle("exchangeDeviceCode", "POST", "/auth/device/token", a.exchangeDeviceCode,
 		httpx.Use(standard), httpx.MaxBody(4096))
 	r.Handle("getCurrentToken", "GET", "/auth/token", a.getCurrentToken,
@@ -120,12 +121,12 @@ func (a API) Register(r *httpx.Router) {
 	r.Handle("finishAccountRecovery", "POST", "/auth/recovery/verify", a.finishAccountRecovery, httpx.Use(standard))
 
 	r.Handle("startOAuthSignIn", "POST", "/auth/oauth/sign-in", a.startOAuthSignIn, httpx.Use(strict))
-	r.Handle("handleOAuthCallback", "GET", "/auth/oauth/callback/{provider}", a.handleOAuthCallback)
+	r.Handle("handleOAuthCallback", "GET", "/auth/oauth/callback/{provider}", a.handleOAuthCallback, optional)
 	r.Handle("getPendingOAuthLink", "GET", "/auth/oauth/pending", a.getPendingOAuthLink)
 	r.Handle("discardPendingOAuthLink", "DELETE", "/auth/oauth/pending", a.discardPendingOAuthLink, httpx.Use(standard))
 	r.Handle("linkPendingOAuth", "POST", "/auth/oauth/pending/link", a.linkPendingOAuth,
 		httpx.Use(standard, a.Sessions.RequireWeb()))
-	r.Handle("signUpPendingOAuth", "POST", "/auth/oauth/pending/sign-up", a.signUpPendingOAuth, httpx.Use(strict))
+	r.Handle("signUpPendingOAuth", "POST", "/auth/oauth/pending/sign-up", a.signUpPendingOAuth, httpx.Use(strict), optional)
 	r.Handle("linkMyAccount", "POST", "/me/accounts/link", a.linkMyAccount, httpx.Use(strict, a.Sessions.RequireWeb()))
 
 	r.Handle("getSetupStatus", "GET", "/setup", a.getSetupStatus)

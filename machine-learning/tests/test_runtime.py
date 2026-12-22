@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import threading
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -121,6 +123,13 @@ def test_predict_ood_detection(tmp_path: Path) -> None:
         assert result["oodScore"] > -3.0
 
 
+def status(client: TestClient) -> dict[str, Any]:
+    """What `POST /models/prepare` says about the default model."""
+    response = client.post("/models/prepare")
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
 def test_failed_preload_keeps_service_available(tmp_path: Path) -> None:
     model = write_test_model_bundle(tmp_path)
     (model / "model.onnx").write_bytes(b"corrupt")
@@ -128,9 +137,90 @@ def test_failed_preload_keeps_service_available(tmp_path: Path) -> None:
     with TestClient(create_app(settings)) as client:
         assert client.get("/ping").text == "pong"
         assert client.get("/info").json()["loadedModels"] == []
+        # Nothing asked for the model yet, but the preload has shown its fault.
+        assert status(client)["state"] == "failed"
         assert predict(client).status_code == 500
         write_test_model_bundle(tmp_path)
         assert predict(client).status_code == 200
+
+
+def test_load_failure_is_reported_until_the_bundle_changes(tmp_path: Path) -> None:
+    model = write_test_model_bundle(tmp_path)
+    (model / "model.onnx").write_bytes(b"corrupt")
+    with TestClient(create_app(make_settings(tmp_path))) as client:
+        # Its description is fine, and nothing has loaded it yet.
+        before = status(client)
+        assert before["state"] == "cached"
+        assert before["config"]["numClasses"] == 3
+
+        result = predict(client)
+        assert result.status_code == 500
+        failed = status(client)
+        assert failed["state"] == "failed"
+        assert failed["config"] is None
+        assert failed["error"] == result.json()["detail"]
+        assert failed["error"].startswith(f"The bundle in {model} cannot be used: ")
+        # Asking again, or failing again, does not turn it back.
+        assert status(client) == failed
+        assert predict(client).status_code == 500
+        assert status(client) == failed
+
+        # Another broken file is a bundle nobody has tried.
+        (model / "model.onnx").write_bytes(b"still corrupt")
+        assert status(client)["state"] == "cached"
+        assert predict(client).status_code == 500
+        assert status(client)["state"] == "failed"
+
+        write_test_model_bundle(tmp_path)
+        assert status(client)["state"] == "cached"
+        assert predict(client).status_code == 200
+        assert status(client)["state"] == "loaded"
+
+
+def test_load_failure_is_cleared_by_a_load_that_succeeds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_test_model_bundle(tmp_path)
+    settings = make_settings(
+        tmp_path,
+        machine_learning_model_ttl=0.1,
+        machine_learning_model_ttl_poll_s=0.02,
+    )
+
+    def out_of_memory(*_args: Any, **_kwargs: Any) -> None:
+        raise MemoryError("out of memory")
+
+    with TestClient(create_app(settings), raise_server_exceptions=False) as client:
+        with monkeypatch.context() as patched:
+            patched.setattr("funkbild_ml.cache.GameClassifier", out_of_memory)
+            assert predict(client).status_code == 500
+        failed = status(client)
+        assert failed["state"] == "failed"
+        assert failed["error"] == (
+            f"Model '{PLAIN_MODEL}' could not be loaded: out of memory."
+        )
+
+        # The files never changed, and this time they load.
+        assert predict(client).status_code == 200
+        wait_until(lambda: client.get("/info").json()["loadedModels"] == [], timeout=2)
+        assert status(client)["state"] == "cached"
+
+
+def test_model_with_another_number_of_classes_does_not_load(tmp_path: Path) -> None:
+    model = write_test_model_bundle(tmp_path)
+    config = json.loads((model / "model_config.json").read_text())
+    labels = json.loads((model / "labels.json").read_text())
+    config["num_classes"] = 2
+    labels["labels"].pop()
+    (model / "model_config.json").write_text(json.dumps(config))
+    (model / "labels.json").write_text(json.dumps(labels))
+
+    with TestClient(create_app(make_settings(tmp_path))) as client:
+        assert status(client)["state"] == "cached"
+        assert predict(client).status_code == 500
+        failed = status(client)
+        assert failed["state"] == "failed"
+        assert "ONNX model tells 3 classes apart" in failed["error"]
 
 
 def test_predict_rejects_invalid_inputs(
@@ -240,3 +330,16 @@ def test_gunicorn_config_disables_control_socket(
     assert app.cfg.worker_class_str == "uvicorn_worker.UvicornWorker"
     if "control_socket_disable" in app.cfg.settings:
         assert app.cfg.control_socket_disable is True
+
+
+def test_model_with_another_input_size_does_not_load(tmp_path: Path) -> None:
+    model = write_test_model_bundle(tmp_path)
+    config = json.loads((model / "model_config.json").read_text())
+    config["input_size"] = [16, 32]
+    (model / "model_config.json").write_text(json.dumps(config))
+
+    with TestClient(create_app(make_settings(tmp_path))) as client:
+        assert predict(client).status_code == 500
+        failed = status(client)
+        assert failed["state"] == "failed"
+        assert "ONNX model takes images of [16, 16]" in failed["error"]

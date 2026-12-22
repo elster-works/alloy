@@ -1,9 +1,12 @@
 package media
 
 import (
+	"encoding/json"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/elster-works/funkbild/server/internal/testutil"
 )
@@ -14,32 +17,32 @@ func settingsWith(codec Codec, accel Acceleration) Settings {
 	return s
 }
 
-// The expectations are the argument lists for quality 22.
-func TestEncoderVideoArgsMatchLegacy(t *testing.T) {
+func TestEncoderVideoArgs(t *testing.T) {
 	cases := []struct {
-		codec   Codec
-		accel   Acceleration
-		maxrate int
-		want    string
+		codec Codec
+		accel Acceleration
+		rate  int
+		hdr   bool
+		want  string
 	}{
-		{CodecH264, AccelNone, 0, "-c:v libx264 -preset veryfast -crf 22 -pix_fmt yuv420p -sc_threshold 0"},
-		{CodecHEVC, AccelNone, 0, "-c:v libx265 -preset veryfast -crf 22 -pix_fmt yuv420p -x265-params scenecut=0 -tag:v hvc1"},
-		{CodecAV1, AccelNone, 0, "-c:v libsvtav1 -preset 8 -crf 22 -pix_fmt yuv420p -svtav1-params scd=0"},
-		{CodecH264, AccelNone, 8000, "-c:v libx264 -preset veryfast -crf 22 -pix_fmt yuv420p -sc_threshold 0 -maxrate 8000k -bufsize 12000k"},
-		{CodecH264, AccelNVENC, 0, "-c:v h264_nvenc -preset p5 -rc vbr -cq 22 -b:v 0 -pix_fmt yuv420p"},
-		{CodecHEVC, AccelNVENC, 5000, "-c:v hevc_nvenc -preset p5 -rc vbr -cq 22 -b:v 0 -pix_fmt yuv420p -tag:v hvc1 -maxrate 5000k -bufsize 7500k"},
-		{CodecAV1, AccelNVENC, 0, "-c:v av1_nvenc -preset p5 -rc vbr -cq 22 -b:v 0 -pix_fmt yuv420p"},
-		{CodecH264, AccelQSV, 0, "-c:v h264_qsv -preset veryfast -global_quality 22 -pix_fmt nv12"},
-		{CodecHEVC, AccelQSV, 0, "-c:v hevc_qsv -preset veryfast -global_quality 22 -pix_fmt nv12 -tag:v hvc1"},
-		{CodecAV1, AccelQSV, 2500, "-c:v av1_qsv -preset veryfast -global_quality 22 -pix_fmt nv12 -maxrate 2500k -bufsize 3750k"},
-		{CodecH264, AccelVAAPI, 0, "-c:v h264_vaapi -rc_mode VBR"},
-		{CodecHEVC, AccelVAAPI, 1000, "-c:v hevc_vaapi -rc_mode VBR -tag:v hvc1 -b:v 1000k -maxrate 1000k -bufsize 1500k"},
-		{CodecAV1, AccelVAAPI, 333, "-c:v av1_vaapi -rc_mode VBR -b:v 333k -maxrate 333k -bufsize 500k"},
-		{CodecH264, AccelVideoToolbox, 0, "-c:v h264_videotoolbox -q:v 57 -pix_fmt yuv420p"},
-		{CodecHEVC, AccelVideoToolbox, 0, "-c:v hevc_videotoolbox -q:v 57 -pix_fmt yuv420p -tag:v hvc1"},
+		{CodecH264, AccelNone, 8000, false, "-c:v libx264 -preset veryfast -sc_threshold 0 -pix_fmt yuv420p -b:v 8000k -maxrate 8000k -bufsize 12000k"},
+		{CodecHEVC, AccelNone, 5000, false, "-c:v libx265 -preset veryfast -x265-params scenecut=0 -pix_fmt yuv420p -tag:v hvc1 -b:v 5000k -maxrate 5000k -bufsize 7500k"},
+		{CodecHEVC, AccelNone, 5000, true, "-c:v libx265 -preset veryfast -x265-params scenecut=0 -pix_fmt yuv420p10le -tag:v hvc1 -profile:v main10 -b:v 5000k -maxrate 5000k -bufsize 7500k"},
+		{CodecAV1, AccelNone, 2500, false, "-c:v libsvtav1 -preset 8 -svtav1-params scd=0 -pix_fmt yuv420p -b:v 2500k"},
+		{CodecH264, AccelNVENC, 8000, false, "-c:v h264_nvenc -preset p5 -rc vbr -pix_fmt yuv420p -b:v 8000k -maxrate 8000k -bufsize 12000k"},
+		{CodecHEVC, AccelNVENC, 5000, true, "-c:v hevc_nvenc -preset p5 -rc vbr -pix_fmt p010le -tag:v hvc1 -profile:v main10 -b:v 5000k -maxrate 5000k -bufsize 7500k"},
+		{CodecAV1, AccelNVENC, 333, false, "-c:v av1_nvenc -preset p5 -rc vbr -pix_fmt yuv420p -b:v 333k -maxrate 333k -bufsize 500k"},
+		{CodecH264, AccelQSV, 8000, false, "-c:v h264_qsv -preset veryfast -pix_fmt nv12 -b:v 7920k -maxrate 8000k -bufsize 12000k"},
+		{CodecHEVC, AccelQSV, 100, true, "-c:v hevc_qsv -preset veryfast -pix_fmt p010le -tag:v hvc1 -profile:v main10 -b:v 99k -maxrate 100k -bufsize 150k"},
+		{CodecAV1, AccelQSV, 2500, false, "-c:v av1_qsv -preset veryfast -pix_fmt nv12 -b:v 2475k -maxrate 2500k -bufsize 3750k"},
+		{CodecH264, AccelVAAPI, 1000, false, "-c:v h264_vaapi -rc_mode VBR -b:v 1000k -maxrate 1000k -bufsize 1500k"},
+		{CodecHEVC, AccelVAAPI, 1000, true, "-c:v hevc_vaapi -rc_mode VBR -tag:v hvc1 -profile:v main10 -b:v 1000k -maxrate 1000k -bufsize 1500k"},
+		{CodecAV1, AccelVAAPI, 333, false, "-c:v av1_vaapi -rc_mode VBR -b:v 333k -maxrate 333k -bufsize 500k"},
+		{CodecH264, AccelVideoToolbox, 8000, false, "-c:v h264_videotoolbox -pix_fmt yuv420p -b:v 8000k -maxrate 8000k -bufsize 12000k"},
+		{CodecHEVC, AccelVideoToolbox, 8000, false, "-c:v hevc_videotoolbox -pix_fmt yuv420p -tag:v hvc1 -b:v 8000k -maxrate 8000k -bufsize 12000k"},
 	}
 	for _, tc := range cases {
-		got, err := encoderVideoArgs(settingsWith(tc.codec, tc.accel), "", tc.maxrate, false)
+		got, err := encoderVideoArgs(settingsWith(tc.codec, tc.accel), "", tc.rate, tc.hdr)
 		if err != nil {
 			t.Errorf("%s/%s: %v", tc.codec, tc.accel, err)
 			continue
@@ -48,25 +51,42 @@ func TestEncoderVideoArgsMatchLegacy(t *testing.T) {
 			t.Errorf("reported encoder %q disagrees with arguments %v", name, got)
 		}
 		if strings.Join(got, " ") != tc.want {
-			t.Errorf("%s/%s/%d:\n got %s\nwant %s", tc.codec, tc.accel, tc.maxrate, strings.Join(got, " "), tc.want)
+			t.Errorf("%s/%s/%d:\n got %s\nwant %s", tc.codec, tc.accel, tc.rate, strings.Join(got, " "), tc.want)
 		}
 	}
-	if _, err := encoderVideoArgs(settingsWith(CodecAV1, AccelVideoToolbox), "", 0, false); err == nil {
+	if _, err := encoderVideoArgs(settingsWith(CodecAV1, AccelVideoToolbox), "", 1000, false); err == nil {
 		t.Error("av1 on videotoolbox should have no encoder")
 	}
 	// A tier codec overrides the default.
-	got, _ := encoderVideoArgs(settingsWith(CodecH264, AccelNone), CodecAV1, 0, false)
+	got, _ := encoderVideoArgs(settingsWith(CodecH264, AccelNone), CodecAV1, 1000, false)
 	if got[1] != "libsvtav1" {
 		t.Errorf("override ignored: %v", got)
 	}
-	// VideoToolbox quality is clamped to 1..100.
-	s := settingsWith(CodecH264, AccelVideoToolbox)
-	for q, want := range map[int]string{51: "1", 10: "80", 0: "100"} {
-		s.Quality = q
-		got, _ := encoderVideoArgs(s, "", 0, false)
-		if got[3] != want {
-			t.Errorf("videotoolbox quality %d -> %s, want %s", q, got[3], want)
-		}
+}
+
+// Every software encoder accepts its arguments and lands near the tier's
+// bitrate, on a picture that would need far less at a fixed quality.
+func TestEncodersFollowTheBitrate(t *testing.T) {
+	tools := testTools(t)
+	src := filepath.Join(t.TempDir(), "calm.mp4")
+	testutil.NoError(t, tools.RunFFmpeg(t.Context(), FFmpegRun{Timeout: time.Minute, Args: []string{
+		"-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=6", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "10", "-pix_fmt", "yuv420p", src,
+	}}))
+	for _, codec := range Codecs {
+		t.Run(string(codec), func(t *testing.T) {
+			t.Parallel()
+			const rate = 1500
+			s := settingsWith(codec, AccelNone)
+			s.Tiers = []Tier{{Height: 360, MaxFPS: 30, MaxrateKbps: rate}}
+			fps := 30.0
+			out, err := tools.EncodeRendition(t.Context(), EncodeOptions{
+				SrcPath: src, OutDir: t.TempDir(), Settings: s, Step: EffectiveLadder(s, 360, &fps)[0], DurationMs: 6000,
+			})
+			testutil.NoError(t, err)
+			if kbps := out.SizeBytes * 8 / out.DurationMs; kbps < rate*7/10 || kbps > rate*13/10 {
+				t.Errorf("%d kbps, want about %d", kbps, rate)
+			}
+		})
 	}
 }
 
@@ -77,7 +97,7 @@ func TestRenditionArgs(t *testing.T) {
 	got, err := renditionArgs(s, 4, "/src/in.mp4", step, &Trim{StartMs: 1500, EndMs: 4250})
 	testutil.NoError(t, err)
 	want := "-ss 1.5 -f mov -format_whitelist mov -protocol_whitelist file -enable_drefs 0 -i file:/src/in.mp4 -t 2.75 -map 0:v:0 -map 0:a:0? " +
-		"-c:v libx264 -preset veryfast -crf 22 -pix_fmt yuv420p -sc_threshold 0 -maxrate 5000k -bufsize 7500k " +
+		"-c:v libx264 -preset veryfast -sc_threshold 0 -pix_fmt yuv420p -b:v 5000k -maxrate 5000k -bufsize 7500k " +
 		"-vf scale=-2:720:flags=lanczos -g 120 -keyint_min 120 -force_key_frames expr:gte(t,n_forced*2) " +
 		"-c:a aac -b:a 128k -ac 2 -threads 4 -movflags +faststart media.mp4"
 	if strings.Join(got, " ") != want {
@@ -163,22 +183,30 @@ func TestEffectiveLadder(t *testing.T) {
 }
 
 func TestEncodeFingerprint(t *testing.T) {
+	facts := FingerprintFacts{Height: 480, SourceFPS: 30}
 	s := DefaultSettings()
-	facts := FingerprintFacts{Height: 720, SourceFPS: 30}
+	// Clips store this text: a change here encodes all of them again.
 	original := EncodeFingerprint(s, facts)
+	if want := `{"a":128,"cut":null,"steps":[{"n":"480p","h":480,"fps":30,"cap":false,"mr":2500,"c":"h264","og":true}]}`; original != want {
+		t.Errorf("fingerprint %s, want %s", original, want)
+	}
 	start, end := int64(1000), int64(5000)
-	facts.TrimStartMs, facts.TrimEndMs = &start, &end
-	if original == EncodeFingerprint(s, facts) {
+	if EncodeFingerprint(s, FingerprintFacts{Height: 480, SourceFPS: 30, TrimStartMs: &start, TrimEndMs: &end}) == original {
 		t.Error("trim missed")
 	}
-	facts = FingerprintFacts{Height: 720, SourceFPS: 30}
-	s.Quality++
-	if original == EncodeFingerprint(s, facts) {
-		t.Error("quality change missed")
-	}
-	s.Quality--
-	if original == EncodeFingerprint(s, FingerprintFacts{Height: 240}) {
+	if EncodeFingerprint(s, FingerprintFacts{Height: 240}) == original {
 		t.Error("ladder change missed")
+	}
+	bitrate := DefaultSettings()
+	bitrate.Tiers[2].MaxrateKbps++
+	if EncodeFingerprint(bitrate, facts) == original {
+		t.Error("bitrate change missed")
+	}
+	// Neither the encoder nor a tier this clip doesn't get makes it outdated.
+	other := settingsWith(CodecH264, AccelQSV)
+	other.Tiers[0].MaxrateKbps++
+	if got := EncodeFingerprint(other, facts); got != original {
+		t.Errorf("fingerprint %s changed with unrelated settings", got)
 	}
 }
 
@@ -194,7 +222,7 @@ func TestPersistedSourceFPS(t *testing.T) {
 
 func TestExactCutStep(t *testing.T) {
 	fps := 59.94
-	step := exactCutStep(1921, 1081, &fps)
+	step := exactCutStep(1921, 1081, &fps, 0)
 	if step.Height != 1080 || step.FPS != 60 || step.Codec != CodecH264 || step.Name != "cut" || step.CapFPS || step.OG {
 		t.Fatalf("step %+v", step)
 	}
@@ -202,11 +230,29 @@ func TestExactCutStep(t *testing.T) {
 	if step.Tier.MaxrateKbps != 18689 {
 		t.Fatalf("maxrate %d", step.Tier.MaxrateKbps)
 	}
-	if small := exactCutStep(320, 240, nil); small.FPS != 30 || small.Tier.MaxrateKbps != cutMinMaxrateKbps {
+	if small := exactCutStep(320, 240, nil, 0); small.FPS != 30 || small.Tier.MaxrateKbps != cutMinRateKbps {
 		t.Fatalf("small %+v", small)
 	}
-	if huge := exactCutStep(7680, 4320, &fps); huge.Tier.MaxrateKbps != cutMaxMaxrateKbps {
+	if huge := exactCutStep(7680, 4320, &fps, 0); huge.Tier.MaxrateKbps != cutMaxRateKbps {
 		t.Fatalf("huge %+v", huge)
+	}
+	// The cut of a small file stays small; a large one changes nothing.
+	thirty := 30.0
+	for _, tc := range []struct {
+		width, height, sourceKbps, want int
+	}{
+		{640, 360, 700, 1400},
+		// A mostly still recording keeps enough for its busy seconds.
+		{1920, 1080, 1500, 4665},
+		{1920, 1080, 3000, 6000},
+		{3840, 2160, 1500, 18662},
+	} {
+		if got := exactCutStep(tc.width, tc.height, &thirty, tc.sourceKbps).Tier.MaxrateKbps; got != tc.want {
+			t.Errorf("%dx%d from %d kbps: %d kbps, want %d", tc.width, tc.height, tc.sourceKbps, got, tc.want)
+		}
+	}
+	if high := exactCutStep(1921, 1081, &fps, 50_000); high.Tier.MaxrateKbps != 18689 {
+		t.Fatalf("high %+v", high)
 	}
 }
 
@@ -221,7 +267,8 @@ func TestTranscodeTimeout(t *testing.T) {
 
 func TestProbeParsingAndCodecStrings(t *testing.T) {
 	out, ok := parseProbeJSON([]byte(`{"format":{"duration":"12.3456","start_time":5},"streams":[
-		{"index":0,"codec_type":"video","codec_name":"h264","profile":"High","level":42,"width":1920,"height":1080,"avg_frame_rate":"60000/1001","pix_fmt":"yuv420p"},
+		{"index":0,"codec_type":"video","codec_name":"h264","codec_tag_string":"avc1","width":1920,"height":1080,"avg_frame_rate":"60000/1001","pix_fmt":"yuv420p",
+			"extradata":"\n00000000: 0164 002a ffe1 0018 6764 002a acd9 4426  .d.*....gd.*..D&\n00000010: 4142                                     AB\n"},
 		{"index":"x","codec_type":"audio","codec_name":"aac","profile":"HE-AAC"},
 		{"index":2,"codec_type":"audio","codec_name":"ac3"},
 		"garbage"]}`))
@@ -241,15 +288,21 @@ func TestProbeParsingAndCodecStrings(t *testing.T) {
 		t.Errorf("fps %v", probe.FPS)
 	}
 
-	level := 120
 	cases := []struct {
 		s    ProbeStream
 		want string
 	}{
-		{ProbeStream{CodecName: "hevc", CodecTagString: "hev1", Level: &level}, "hev1.1.6.L120.B0"},
-		{ProbeStream{CodecName: "hevc", CodecTagString: "hvc1", Level: &level}, "hvc1.1.6.L120.B0"},
-		{ProbeStream{CodecName: "av1", PixFmt: "yuv420p10le", Level: new(8)}, "av01.0.08M.10"},
-		{ProbeStream{CodecName: "h264", Profile: "Unknown", Level: &level}, ""},
+		{ProbeStream{CodecName: "h264", CodecTagString: "avc1", Extradata: []byte{1, 0x42, 0xc0, 0x1e}}, "avc1.42C01E"},
+		{ProbeStream{CodecName: "h264", CodecTagString: "avc3", Extradata: []byte{1, 0x4d, 0x40, 0x28}}, "avc3.4D4028"},
+		{ProbeStream{CodecName: "h264", CodecTagString: "avc1"}, ""},
+		{ProbeStream{CodecName: "h264", CodecTagString: "avc1", Extradata: []byte{0, 0, 0, 1, 0x67}}, ""},
+		{ProbeStream{CodecName: "hevc", CodecTagString: "hev1", Extradata: []byte{1, 0x01, 0x60, 0, 0, 0, 0xb0, 0, 0, 0, 0, 0, 120}}, "hev1.1.6.L120.B0"},
+		{ProbeStream{CodecName: "hevc", CodecTagString: "hvc1", Extradata: []byte{1, 0x22, 0x20, 0, 0, 0, 0x90, 0x11, 0, 0, 0, 0, 153}}, "hvc1.2.4.H153.90.11"},
+		{ProbeStream{CodecName: "hevc", CodecTagString: "dvh1", Extradata: []byte{1, 0x42, 0x20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 93}}, "hvc1.A2.4.L93.0"},
+		{ProbeStream{CodecName: "hevc", CodecTagString: "hvc1", Extradata: []byte{1, 0x01, 0x60}}, ""},
+		{ProbeStream{CodecName: "av1", Extradata: []byte{0x81, 0x08, 0x4c, 0}}, "av01.0.08M.10"},
+		{ProbeStream{CodecName: "av1", Extradata: []byte{0x81, 0x4d, 0xec, 0}}, "av01.2.13H.12"},
+		{ProbeStream{CodecName: "av1", Extradata: []byte{0x0a, 0x0a, 0, 0}}, ""},
 		{ProbeStream{CodecName: "vp9"}, ""},
 	}
 	for _, tc := range cases {
@@ -268,6 +321,21 @@ func TestProbeParsingAndCodecStrings(t *testing.T) {
 	}
 	if _, err := mediaProbeFrom(&ProbeOutput{Streams: []ProbeStream{{CodecType: "video", CodecName: "h264", Width: 2, Height: 2}}, FormatDuration: "N/A"}); err == nil {
 		t.Error("unknown duration accepted")
+	}
+}
+
+// The web app reads the same files in mp4-fragment.test.ts: a preview stream
+// and the source it stands for must report the same codec.
+func TestCodecStringsOfRealFiles(t *testing.T) {
+	tools := testTools(t)
+	var expected map[string]string
+	testutil.NoError(t, json.Unmarshal(readFile(t, "testdata/codecs/expected.json"), &expected))
+	for name, want := range expected {
+		probe, err := tools.ProbeMedia(t.Context(), filepath.Join("testdata/codecs", name))
+		testutil.NoError(t, err)
+		if probe.VideoCodecString != want {
+			t.Errorf("%s: %q, want %q", name, probe.VideoCodecString, want)
+		}
 	}
 }
 

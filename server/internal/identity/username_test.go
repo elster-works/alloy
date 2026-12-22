@@ -17,9 +17,9 @@ func TestNormalizeUsername(t *testing.T) {
 		{"a", "a", ""},
 		{strings.Repeat("x", 24), strings.Repeat("x", 24), ""},
 		{strings.Repeat("x", 25), "", "invalid_username"},
-		// 24 UTF-16 code units: 12 astral characters are 24 units, 13 are 26.
-		{strings.Repeat("😀", 12), strings.Repeat("😀", 12), ""},
-		{strings.Repeat("😀", 13), "", "invalid_username"},
+		// Code points count, not UTF-16 code units or bytes.
+		{strings.Repeat("😀", 24), strings.Repeat("😀", 24), ""},
+		{strings.Repeat("😀", 25), "", "invalid_username"},
 		{strings.Repeat("é", 24), strings.Repeat("é", 24), ""},
 		{"", "", "invalid_username"},
 		{"   ", "", "invalid_username"},
@@ -60,6 +60,8 @@ func TestNormalizeDisplayName(t *testing.T) {
 		{"   ", nil, ""},
 		{strings.Repeat("x", 48), new(strings.Repeat("x", 48)), ""},
 		{strings.Repeat("x", 49), nil, "invalid_display_name"},
+		{strings.Repeat("😀", 48), new(strings.Repeat("😀", 48)), ""},
+		{strings.Repeat("😀", 49), nil, "invalid_display_name"},
 		{"a\nb", nil, "invalid_display_name"},
 		{"a/b", new("a/b"), ""},
 	}

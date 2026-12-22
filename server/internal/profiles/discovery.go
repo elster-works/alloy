@@ -459,12 +459,15 @@ func (s *Service) searchUsers(ctx context.Context, pattern string, limit int) ([
 	return out, nil
 }
 
+// searchLocalGames matches a game by its name, its slug or the name stored on
+// any of its listed clips, and counts all its listed clips of the media kind,
+// as the game page does: after a rename the old name still finds the game, and
+// clips carrying either name count. The distinct stored names come from
+// stepping through clip_listed_game_idx one name at a time, not from reading
+// every clip.
 func (s *Service) searchLocalGames(ctx context.Context, pattern, media string, limit int) ([]games.ListItem, error) {
-	listedClips := games.CountedClipConditions(media)
 	items, err := db.Collect(ctx, s.pool, games.ScanListItem,
-		`with recursive matched as materialized (
-			select g.id from game g where g.name ilike $1 or g.slug ilike $1
-		 ), pairs(game_id, game) as (
+		`with recursive pairs(game_id, game) as (
 			(select c.game_id, c.game from clip c
 			 where c.status = 'ready' and c.privacy = 'public' and c.game_id is not null
 			 order by c.game_id, c.game limit 1)
@@ -477,17 +480,17 @@ func (s *Service) searchLocalGames(ctx context.Context, pattern, media string, l
 				  and (c.game_id, c.game) > (p.game_id, p.game)
 				order by c.game_id, c.game limit 1
 			) n
-		 ), counts(game_id, clip_count) as (
-			select c.game_id, count(*)::int
+		 ), matched as materialized (
+			select g.id from game g where g.name ilike $1 or g.slug ilike $1
+			union
+			select p.game_id from pairs p
+			where p.game ilike $1 and exists (
+				select 1 from clip c
+				where c.game_id = p.game_id and c.game = p.game and `+games.CountedClipConditions(clips.MediaAll)+`)
+		 ), counts as (
+			select c.game_id, count(*)::int as clip_count
 			from clip c
-			where c.game_id in (select id from matched) and `+listedClips+`
-			group by c.game_id
-			union all
-			select c.game_id, count(*)::int
-			from pairs p
-			join clip c on c.game_id = p.game_id and c.game = p.game
-			where p.game ilike $1 and p.game_id not in (select id from matched)
-			  and `+listedClips+`
+			where c.game_id in (select id from matched) and `+games.CountedClipConditions(media)+`
 			group by c.game_id
 		 )
 		 select `+games.RefColumns+`, k.clip_count

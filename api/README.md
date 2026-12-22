@@ -39,7 +39,9 @@ nothing to return answers `204`.
 (`2026-01-31T12:00:00.000Z`), never Unix numbers. Durations carry their unit
 in the name (`durationMs`, `ttlSec`). IDs are opaque strings. Absent optional
 values are `null` in responses rather than omitted, unless the field is
-documented as optional.
+documented as optional. A request body that is `null` itself answers
+`400 validation_failed`; whether a field in it may be `null` is up to the
+operation. `maxLength` counts Unicode code points, as JSON Schema defines it.
 
 **Errors.** Every non-2xx response has this body, with
 `Content-Type: application/json`:
@@ -68,6 +70,7 @@ code-specific. Generic codes, one per status:
 | 416    | `range_not_satisfiable` (with `Content-Range: bytes */<size>`)            |
 | 429    | `rate_limited` (with `Retry-After`)                                       |
 | 500    | `internal` (message carries the request id)                               |
+| 501    | `not_implemented` (the server does not offer what the request asks for)   |
 | 502    | `upstream_error` (an upstream service such as SteamGridDB answered badly) |
 | 503    | `upstream_unavailable` (an upstream service is unreachable or refusing)   |
 | 507    | `insufficient_storage`                                                    |
@@ -113,18 +116,51 @@ files with metadata.
 
 **Auth.** Session cookie (`sessionCookie`) or `Authorization: Bearer <token>`
 (`bearerAuth`, for native and CLI clients). State-changing browser
-requests must be same-origin or come from a trusted origin (`Sec-Fetch-Site`
-/ `Origin` check); there is no CSRF token. Each operation lists the
-credentials it accepts in `security`. An empty list means the operation
-ignores the session. An empty object alongside the credential schemes
-allows anonymous access. Otherwise a session is required.
+requests must be same-origin, or same-site from a trusted origin
+(`Sec-Fetch-Site` / `Origin` check); there is no CSRF token. A write from a page
+on another site is `403 forbidden` even from a trusted origin, and so is its
+preflight. Each operation lists the credentials it accepts in `security`:
+
+| `security`                                | Who may call                                                  |
+| ----------------------------------------- | ------------------------------------------------------------- |
+| `[]`                                      | Anyone. The operation ignores the session.                    |
+| `[{sessionCookie: []}]`                   | A browser session. A Bearer token gets `401`.                 |
+| `[{bearerAuth: []}]`                      | A device or personal API token. A browser session gets `401`. |
+| `[{sessionCookie: []}, {bearerAuth: []}]` | Either. A request that carries both is judged by its token.   |
+
+An empty object (`{}`) as the first entry also allows anonymous access.
+Otherwise the account must be active, unless the operation says that it accepts
+a disabled account.
 
 Extensions on operations:
 
-- `x-required-role: admin` — admin session required.
-- `x-browse-gated: true` — public by default, but requires an active
-  session while the instance setting "require sign-in to browse" is on.
-- `x-rate-limit: "<n> per <window> per <key>"` — documented limits.
+- `x-permissions` lists the permissions the caller needs. `anyOf` means one of
+  them suffices, `allOf` means all are needed. Without it, `security` alone
+  decides. A Bearer token holds a permission only when both the
+  token and its account do. The description says so when the rule depends on
+  the target, for example on who owns a clip.
+- `x-browse-gated: true` marks an operation that is public by default but needs
+  an active session while the instance setting "require sign-in to browse" is
+  on. `x-browse-permissions` lists what that session needs, in the form of
+  `x-permissions`; without it the answer is `401`.
+- `x-rate-limit: "<n> per <window> per <key>"` documents a limit.
+
+A test compares `security`, `x-permissions` and `x-browse-permissions` of every
+operation with the route the server registers.
+
+**Bearer challenges.** Every `401` of an operation that accepts `bearerAuth`
+carries `WWW-Authenticate` (RFC 6750). A client decides by its `error`:
+
+| `WWW-Authenticate`                                                        | Meaning                                                                         |
+| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `Bearer realm="funkbild"`                                                 | The request carried no token. Sign in.                                          |
+| `Bearer realm="funkbild", error="invalid_token", ...`                     | The token is unknown, expired or revoked. Drop it and sign in again.            |
+| `Bearer realm="funkbild", error="insufficient_scope", scope="clips:read"` | The token is live but lacks a permission. Ask for a token that has `scope` too. |
+
+`insufficient_scope` also comes with the `403` of an operation whose
+`x-permissions` the token does not meet. `scope` is absent when the account does
+not hold a sufficient permission either, so a new token would not help. An
+operation that accepts only the session cookie sends no challenge.
 
 **Cookies.** All are `HttpOnly` unless noted and `SameSite=Lax`, with
 `Secure` when the server runs in production or `PUBLIC_SERVER_URL` is
@@ -138,7 +174,7 @@ and `Max-Age=0`.
 | `funkbild_account_reactivation` | `/api/v1/auth/reactivate`          | 600              | reactivation token                         |
 | `funkbild_oauth_state_oidc`     | `/api/v1/auth/oauth/callback/oidc` | 600              | browser nonce of the OIDC state            |
 | `funkbild_oauth_pending_link`   | `/api/v1/auth/oauth/pending`       | 600              | pending-link token                         |
-| `funkbild_setup_access`         | `/api`                             | 3600             | the setup token                            |
+| `funkbild_setup_access`         | `/api`                             | 3600             | SHA-256 digest of the setup token, hex     |
 | `funkbild_viewer`               | `/`                                | 31536000 (1 y)   | anonymous viewer id (UUID)                 |
 
 "Set session cookies" means setting
@@ -168,10 +204,10 @@ A native client starts with `GET /.well-known/funkbild` to confirm
 `endpoints.web` URLs, then checks `GET /api/v1/instance/auth` for
 `setupRequired`. The client and server can have different release versions.
 
-1. Bind an ephemeral port on IPv4 or IPv6 loopback. Open
+1. Bind an ephemeral port on IPv4 loopback (`127.0.0.1`). Open
    `GET /api/v1/auth/device/authorize` in the system browser with a random
-   `state`, `redirect_uri=http://127.0.0.1:<port>/callback` (or
-   `http://[::1]:<port>/callback`), a fresh PKCE `code_challenge`,
+   `state`, `redirect_uri=http://127.0.0.1:<port>/callback`, a fresh PKCE
+   `code_challenge`,
    `code_challenge_method=S256`, a space-separated `scope` of requested
    permissions (e.g. `clips:upload_draft clips:read`), and optionally
    `device_name`. Keep the verifier in the native process.
@@ -191,3 +227,9 @@ A native client starts with `GET /.well-known/funkbild` to confirm
    Keep the token out of browser JavaScript. Both device tokens and personal
    API tokens (`funkbild_pat_...`, created via `POST /api/v1/me/tokens`) can
    inspect and revoke themselves through `GET` / `DELETE /api/v1/auth/token`.
+   `GET /api/v1/auth/session` is for the browser: it reads only the cookie and
+   answers `null` to a token.
+
+`http://[::1]:<port>/callback` is refused with `400`. The consent page's
+Content-Security-Policy has to name the callback, and a policy cannot name an
+IPv6 address, so the browser would block the redirect after the user approves.

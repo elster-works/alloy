@@ -331,6 +331,10 @@ func (q *Queue) encodeAndPublishCut(ctx context.Context, claim *Claim, w *runWor
 	if cutRange == nil {
 		return &cutResult{posterMediaPath: sourcePath}, nil
 	}
+	info, err := os.Stat(sourcePath)
+	if err != nil {
+		return nil, fmt.Errorf("source size: %w", err)
+	}
 	cut, err := q.tools.EncodeExactCut(ctx, media.CutOptions{
 		SourcePath:       sourcePath,
 		OutDir:           filepath.Join(w.workDir, "cut"),
@@ -338,6 +342,7 @@ func (q *Queue) encodeAndPublishCut(ctx context.Context, claim *Claim, w *runWor
 		SourceWidth:      probe.Width,
 		SourceHeight:     probe.Height,
 		SourceFPS:        probe.FPS,
+		SourceKbps:       int(info.Size() * 8 / max(1, probe.DurationMs)),
 		SourceHDR:        probe.HDR,
 		StartMs:          cutRange.startMs,
 		EndMs:            cutRange.endMs,

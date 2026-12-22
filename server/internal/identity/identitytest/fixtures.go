@@ -32,13 +32,20 @@ type Values struct {
 	DefaultQuota  *int64
 }
 
+// Issuer is the provider's issuer in NewSettings, and of the identities Link
+// stores.
+const Issuer = "https://idp.example.com"
+
 // NewSettings starts with setup complete, passkeys enabled and OIDC off.
 func NewSettings(pool *pgxpool.Pool) *Settings {
 	return &Settings{pool: pool, values: Values{
 		Auth:          config.Auth{PasskeyEnabled: true, RequireAuthToBrowse: true},
 		SetupComplete: true,
-		OIDC:          config.OIDC{DisplayName: "SSO", UIDClaim: "sub", UsernameClaim: "preferred_username"},
-		Secret:        "test-secret",
+		OIDC: config.OIDC{
+			DisplayName: "SSO", IssuerURL: Issuer, Scopes: []string{"openid"},
+			UIDClaim: "sub", UsernameClaim: "preferred_username",
+		},
+		Secret: "test-secret",
 	}}
 }
 
@@ -90,10 +97,19 @@ func Credential(t testing.TB) webauthn.Registration {
 	}
 }
 
-func Link(t testing.TB, pool *pgxpool.Pool, userID, accountID string) {
+// Link links an identity of Issuer to the user and returns the link's id.
+func Link(t testing.TB, pool *pgxpool.Pool, userID, accountID string) string {
 	t.Helper()
-	testutil.Exec(t, pool, `insert into auth_account (user_id, provider_id, provider_account_id, account_label)
-		values ($1, 'oidc', $2, $2)`, userID, accountID)
+	return LinkFrom(t, pool, userID, Issuer, accountID)
+}
+
+// LinkFrom links an identity of any issuer. With "" the link has none, as one
+// made before issuers were stored.
+func LinkFrom(t testing.TB, pool *pgxpool.Pool, userID, issuer, accountID string) string {
+	t.Helper()
+	return testutil.Value[string](t, pool, `
+		insert into auth_account (user_id, provider_id, issuer, provider_account_id, account_label)
+		values ($1, 'oidc', nullif($2, ''), $3, $3) returning id`, userID, issuer, accountID)
 }
 
 // Session contains the fields checked by session and passkey tests.

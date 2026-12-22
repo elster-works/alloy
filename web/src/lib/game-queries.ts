@@ -1,4 +1,4 @@
-import { query, revalidate } from "@solidjs/router"
+import { query } from "@solidjs/router"
 
 import { api } from "@/api/client"
 import type {
@@ -9,6 +9,7 @@ import type {
   MediaFilter,
 } from "@/api/schema.gen"
 
+import { noteGameSlug } from "./game-slugs"
 import { queryPrefix } from "./query-keys"
 
 /**
@@ -42,8 +43,10 @@ export const searchLocalGames = query(async (q: string): Promise<GameRef[]> => {
 }, `${queryPrefix.games}local-search`)
 
 /** Gets or creates the catalogue row for a SteamGridDB game. */
-export function resolveGame(steamgriddbId: number): Promise<GameRef> {
-  return api.resolveGame({ body: { steamgriddbId } })
+export async function resolveGame(steamgriddbId: number): Promise<GameRef> {
+  const game = await api.resolveGame({ body: { steamgriddbId } })
+  noteGameSlug(game.slug)
+  return game
 }
 
 /**
@@ -62,11 +65,6 @@ export const getGamesList = query(async (): Promise<GameListItem[]> => {
   } while (cursor)
   return games
 }, `${queryPrefix.games}list`)
-
-/** Refetches every game read (after an upload or a clip's game changed). */
-export function invalidateGameQueries(): void {
-  revalidate(queryPrefix.games)
-}
 
 /** One game with its clip count across all media. 404 rejects. */
 export const getGame = query(

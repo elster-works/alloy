@@ -4,8 +4,8 @@
  * rejected so the value can never send the user to another origin.
  */
 export function sanitizeLoginRedirect(cause: unknown): string | null {
-  if (typeof cause !== "string" || cause.length === 0) return null
-  if (!cause.startsWith("/")) return null
-  if (cause.startsWith("//") || cause.startsWith("/\\")) return null
+  if (typeof cause !== "string" || !cause.startsWith("/")) return null
+  // URL parsing drops tabs and line breaks, so "/\t/host" also means "//host".
+  if (/^\/[\t\n\r]*[/\\]/.test(cause)) return null
   return cause
 }

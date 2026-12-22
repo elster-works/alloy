@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"time"
-	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -96,17 +95,9 @@ const (
 	failLost
 )
 
-// failureReasonLimit bounds a stored failure reason.
+// failureReasonLimit bounds a stored failure reason, which can quote ffmpeg's
+// output.
 const failureReasonLimit = 500
-
-// truncateReason cuts a reason to failureReasonLimit characters.
-func truncateReason(reason string) string {
-	if utf8.RuneCountInString(reason) <= failureReasonLimit {
-		return reason
-	}
-	runes := []rune(reason)
-	return string(runes[:failureReasonLimit])
-}
 
 // failClipMedia records a failed run: a superseded request is released, an
 // attempt below the cap is retried after its backoff, and the last attempt
@@ -132,7 +123,7 @@ func (qu *Queue) failClipMedia(ctx context.Context, claim *Claim, reason string,
 
 			var u update
 			u.raw(releasedLeaseSQL)
-			failure := new(truncateReason(reason))
+			failure := new(db.CleanText(reason, failureReasonLimit))
 			var what string
 			switch {
 			case requestID == nil || *requestID != claim.RequestID:

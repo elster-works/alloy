@@ -125,13 +125,11 @@ func (a *API) startPasskeySignUp(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	payload := webauthn.RegistrationPayload{Username: &plan.Username, FirstAdmin: &plan.FirstAdmin}
+	payload := webauthn.RegistrationPayload{AccountID: &plan.UserID, Username: &plan.Username, FirstAdmin: &plan.FirstAdmin}
 	if plan.InviteID != "" {
 		payload.LinkID = &plan.InviteID
 	}
-	// The account does not exist yet; its WebAuthn user handle is a fresh
-	// random id.
-	user := webauthn.User{ID: httpx.NewUUID(), Username: plan.Username}
+	user := webauthn.User{ID: plan.UserID, Username: plan.Username}
 	return a.beginRegistration(w, r, user, payload)
 }
 
@@ -141,9 +139,9 @@ func (a *API) finishPasskeySignUp(w http.ResponseWriter, r *http.Request) error 
 	if err != nil {
 		return err
 	}
-	// Only a sign-up challenge carries a username; enroll, recovery and
-	// adding a passkey carry a user id.
-	if !present(payload.Username) || payload.FirstAdmin == nil || payload.UserID != nil || payload.RecoveryHash != nil {
+	// Only a sign-up challenge carries a username and a new account's id;
+	// enroll, recovery and adding a passkey carry a user id.
+	if !present(payload.Username) || !httpx.IsUUID(value(payload.AccountID)) || payload.FirstAdmin == nil || payload.UserID != nil || payload.RecoveryHash != nil {
 		return httpx.BadRequest(msgInvalidSignUp).WithCode(codeInvalidRegistration)
 	}
 	firstAdmin := *payload.FirstAdmin
@@ -151,6 +149,7 @@ func (a *API) finishPasskeySignUp(w http.ResponseWriter, r *http.Request) error 
 		return httpx.NewError(http.StatusForbidden, "forbidden", identity.SetupAccessRequired)
 	}
 	user, err := a.Identity.CreatePasskeyAccount(ctx, identity.SignUpPlan{
+		UserID:     *payload.AccountID,
 		Username:   *payload.Username,
 		FirstAdmin: firstAdmin,
 		InviteID:   value(payload.LinkID),
@@ -226,7 +225,7 @@ func (a *API) finishPasskeySignIn(w http.ResponseWriter, r *http.Request) error 
 	// The assertion names its credential by `id`, which the verifier
 	// requires to equal rawId; registration stored the same base64url of the
 	// authenticator's credential id.
-	stored, err := a.Identity.FindPasskeyByCredentialID(ctx, body.Response.ID)
+	stored, err := a.Identity.FindPasskey(ctx, body.Response.ID, body.Response.UserHandle)
 	if err != nil {
 		return err
 	}
@@ -237,8 +236,12 @@ func (a *API) finishPasskeySignIn(w http.ResponseWriter, r *http.Request) error 
 	if err != nil {
 		return passkeys.VerificationFailed(err)
 	}
-	if err := a.Identity.RecordPasskeyUse(ctx, stored.ID, int64(verified.NewCounter)); err != nil {
+	recorded, err := a.Identity.RecordPasskeyUse(ctx, stored.ID, body.Response.UserHandle, int64(verified.NewCounter))
+	if err != nil {
 		return err
+	}
+	if !recorded {
+		return httpx.BadRequest(msgPasskeyNotRegistered)
 	}
 	signIn, err := a.Identity.CompleteSignIn(ctx, r, stored.UserID)
 	if err != nil {

@@ -32,8 +32,8 @@ var (
 //
 // The stream holds no database connection while it waits: the snapshot and
 // each session check borrow one from the pool briefly. It ends on client
-// disconnect, server shutdown, a session that is no longer active, a failed
-// session check, a write error, or a subscription the hub dropped for
+// disconnect, server shutdown, a caller the route would no longer admit, a
+// failed session check, a write error, or a subscription the hub dropped for
 // falling behind. Every case leaves the client to reconnect and take the
 // next snapshot as authoritative.
 //
@@ -43,8 +43,11 @@ var (
 // end a write already blocked, instead of waiting for that deadline.
 func (a *API) streamClipQueueEvents(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
-	viewer := auth.Viewer(r)
-	userID, sessionID := viewer.User.ID, viewer.Session.ID
+	if r.Method == http.MethodHead {
+		startEventStream(w)
+		return nil
+	}
+	userID := auth.ViewerID(r)
 
 	// Subscribe before reading the snapshot, so events that happen while it
 	// is read are held and sent after it rather than lost.
@@ -55,15 +58,7 @@ func (a *API) streamClipQueueEvents(w http.ResponseWriter, r *http.Request) erro
 		return err
 	}
 
-	header := w.Header()
-	header.Set("Content-Type", "text/event-stream")
-	header.Set("Cache-Control", "no-cache, no-transform")
-	header.Set("X-Accel-Buffering", "no")
-	header.Set("Content-Encoding", "identity")
-	w.WriteHeader(http.StatusOK)
-	if r.Method == http.MethodHead {
-		return nil
-	}
+	startEventStream(w)
 	stream := sseWriter{httpx.NewStream(w, r)}
 	// The loop below notices these signals only between writes.
 	stopWatching := make(chan struct{})
@@ -96,9 +91,10 @@ func (a *API) streamClipQueueEvents(w http.ResponseWriter, r *http.Request) erro
 
 	timer := time.NewTimer(a.Heartbeat)
 	defer timer.Stop()
-	// The stream authenticates only when it opens. Look the session up again
-	// once per interval, busy or idle, so a revoked or expired session stops
-	// receiving events; the reconnect then gets a 401.
+	// The stream authenticates only when it opens. Apply the route's rule
+	// again once per interval, busy or idle, so a caller who could no longer
+	// read the snapshot stops receiving events; the reconnect then gets a 401
+	// or 403.
 	checkedAt := time.Now()
 	for {
 		select {
@@ -124,7 +120,7 @@ func (a *API) streamClipQueueEvents(w http.ResponseWriter, r *http.Request) erro
 			continue
 		}
 		checkedAt = time.Now()
-		active, err := a.Sessions.IsActive(ctx, sessionID)
+		allowed, err := a.Sessions.StillAllowed(r)
 		if err != nil {
 			// Ending is safe: the reconnect authenticates from scratch.
 			if ctx.Err() == nil {
@@ -132,10 +128,19 @@ func (a *API) streamClipQueueEvents(w http.ResponseWriter, r *http.Request) erro
 			}
 			return nil
 		}
-		if !active {
+		if !allowed {
 			return nil
 		}
 	}
+}
+
+func startEventStream(w http.ResponseWriter) {
+	header := w.Header()
+	header.Set("Content-Type", "text/event-stream")
+	header.Set("Cache-Control", "no-cache, no-transform")
+	header.Set("X-Accel-Buffering", "no")
+	header.Set("Content-Encoding", "identity")
+	w.WriteHeader(http.StatusOK)
 }
 
 // sseWriter frames and flushes events. Each message is one event line and

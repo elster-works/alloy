@@ -95,13 +95,16 @@ func (a *API) createToken(w http.ResponseWriter, r *http.Request) error {
 	if err := v.Err(); err != nil {
 		return err
 	}
-	plaintext, created, err := a.Sessions.CreateAPIToken(r.Context(), viewer.User.ID, name, perms, expiresAt)
+	plaintext, created, err := a.Sessions.CreateAPIToken(r.Context(), viewer.User.ID, viewer.Session.ID, name, perms, expiresAt)
 	if errors.Is(err, auth.ErrPermissionNotHeld) {
 		return httpx.Forbidden()
 	}
 	if errors.Is(err, auth.ErrTokenLimitReached) {
 		return httpx.Conflict(fmt.Sprintf("You have reached the limit of %d API tokens. Revoke a token before creating another.", auth.MaxAPITokensPerUser)).
 			WithCode("api_token_limit_reached")
+	}
+	if errors.Is(err, auth.ErrSessionEnded) {
+		return httpx.Unauthorized()
 	}
 	if errors.Is(err, auth.ErrInactiveAccount) {
 		return httpx.Forbidden()

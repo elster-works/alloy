@@ -105,8 +105,9 @@ func (s *Store) WriteUploadPart(key string, partNumber, partSize, maxBytes int64
 
 // CompleteUpload joins the staged parts of an upload of maxBytes into the
 // object under key. Every part must be present with its exact expected size
-// and the joined file must be exactly maxBytes. It fails with
-// ErrUploadAlreadyCompleted when the key already holds an object; callers
+// and the joined file must be exactly maxBytes. Any failure before the object
+// is in place leaves every part staged, so the call can be repeated. It fails
+// with ErrUploadAlreadyCompleted when the key already holds an object; callers
 // check that object against the ticket to answer a repeated completion.
 func (s *Store) CompleteUpload(key string, maxBytes, partSize int64) error {
 	dst, err := s.Path(key)
@@ -134,7 +135,7 @@ func (s *Store) CompleteUpload(key string, maxBytes, partSize int64) error {
 			return fmt.Errorf("upload part %d: %w", n, err)
 		}
 		expected, _ := PartExpectedBytes(n, partSize, maxBytes)
-		if !st.Mode().IsRegular() || st.Size() != expected {
+		if !st.Mode().IsRegular() || !partStaged(n, st.Size(), expected, maxBytes) {
 			return fmt.Errorf("upload part %d: %w", n, ErrPartSizeMismatch)
 		}
 	}
@@ -146,64 +147,102 @@ func (s *Store) CompleteUpload(key string, maxBytes, partSize int64) error {
 		}
 		return os.RemoveAll(dir)
 	}
-	// The joined file is written among the parts, so deleting or aborting
-	// the key removes it even when the process dies before the rename.
-	tmp := dir + "/" + randomName() + ".tmp"
-	if err := joinParts(dir, tmp, partCount, maxBytes, partSize); err != nil {
-		os.Remove(tmp) //nolint:errcheck
+	if err := s.joinParts(dir, partCount, maxBytes, partSize); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, dst); err != nil {
-		os.Remove(tmp) //nolint:errcheck
-		return err
+	if err := os.Rename(partPath(dir, 1), dst); err != nil {
+		return errors.Join(err, trimPartOne(dir, maxBytes, partSize))
 	}
 	return os.RemoveAll(dir)
 }
 
-func joinParts(dir, tmp string, partCount, maxBytes, partSize int64) error {
-	// Move part 1 into tmp and append parts 2..N so the first 32 MiB skips
-	// copying. On failure, move tmp back to 1.part if possible so retries stay
-	// resumable.
-	part1 := partPath(dir, 1)
-	if err := os.Rename(part1, tmp); err != nil {
-		return err
-	}
-	out, err := os.OpenFile(tmp, os.O_WRONLY|os.O_APPEND, 0o644)
+// joinParts appends parts 2..N to part 1, which saves the disk space and
+// time of a second copy of it. Part 1 keeps its name until the caller
+// renames the whole file, and its own bytes are never touched. A failure
+// cuts the appended bytes off again. If the process dies first they stay,
+// and the next completion overwrites them. So every part survives a join
+// that did not finish.
+func (s *Store) joinParts(dir string, partCount, maxBytes, partSize int64) error {
+	out, err := s.openJoin(partPath(dir, 1))
 	if err != nil {
-		_ = os.Rename(tmp, part1)
 		return err
 	}
-	total, _ := PartExpectedBytes(1, partSize, maxBytes)
-	for n := int64(2); n <= partCount && err == nil; n++ {
-		var in *os.File
-		in, err = os.Open(partPath(dir, n))
-		if err != nil {
-			break
-		}
-		// File to file, io.Copy uses copy_file_range: no bytes pass through
-		// user space.
-		var copied int64
-		copied, err = io.Copy(out, in)
-		total += copied
-		in.Close()
-		if err == nil {
-			expected, _ := PartExpectedBytes(n, partSize, maxBytes)
-			if copied != expected {
-				err = fmt.Errorf("upload part %d: %w", n, ErrPartSizeMismatch)
-			}
-		}
+	err = appendParts(out, dir, partCount, maxBytes, partSize)
+	if err == nil {
+		// The other parts are deleted next. A disk that only fails when it
+		// writes its cache back must do so before that.
+		err = out.Sync()
 	}
 	if closeErr := out.Close(); err == nil {
 		err = closeErr
 	}
-	if err == nil && total != maxBytes {
-		err = ErrUploadSizeMismatch
+	if err != nil {
+		return errors.Join(err, trimPartOne(dir, maxBytes, partSize))
 	}
-	return err
+	return nil
+}
+
+func appendParts(out joinFile, dir string, partCount, maxBytes, partSize int64) error {
+	// Start from part 1's own length, also after an interrupted join.
+	if err := out.Truncate(partSize); err != nil {
+		return err
+	}
+	if _, err := out.Seek(partSize, io.SeekStart); err != nil {
+		return err
+	}
+	for n := int64(2); n <= partCount; n++ {
+		expected, err := PartExpectedBytes(n, partSize, maxBytes)
+		if err != nil {
+			return err
+		}
+		in, err := os.Open(partPath(dir, n))
+		if err != nil {
+			return err
+		}
+		// File to file, io.Copy uses copy_file_range: no bytes pass through
+		// user space.
+		copied, err := io.Copy(out, in)
+		in.Close()
+		if err != nil {
+			return err
+		}
+		if copied != expected {
+			return fmt.Errorf("upload part %d: %w", n, ErrPartSizeMismatch)
+		}
+	}
+	return nil
+}
+
+// joinFile is part 1 while the other parts are appended to it.
+type joinFile interface {
+	io.WriteSeeker
+	Truncate(size int64) error
+	Sync() error
+	Close() error
+}
+
+func openJoinFile(path string) (joinFile, error) {
+	return os.OpenFile(path, os.O_WRONLY, 0)
+}
+
+// trimPartOne cuts part 1 back to its own bytes. Should that fail, the part
+// still counts as staged; it only takes more space until the next attempt.
+func trimPartOne(dir string, maxBytes, partSize int64) error {
+	expected, err := PartExpectedBytes(1, partSize, maxBytes)
+	if err != nil {
+		return err
+	}
+	return os.Truncate(partPath(dir, 1), expected)
+}
+
+// partStaged reports whether size is that of a whole part n. A join appends
+// the other parts to part 1, so an unfinished one leaves it longer.
+func partStaged(n, size, expected, maxBytes int64) bool {
+	return size == expected || n == 1 && size > expected && size <= maxBytes
 }
 
 // ListUploadedParts returns the sorted 1-based part numbers currently staged
-// on disk for key with their exact expected byte length.
+// on disk for key with all of their expected bytes.
 func (s *Store) ListUploadedParts(key string, partSize, maxBytes int64) ([]int64, error) {
 	dir, err := s.partDir(key)
 	if err != nil {
@@ -232,7 +271,7 @@ func (s *Store) ListUploadedParts(key string, partSize, maxBytes int64) ([]int64
 			continue
 		}
 		info, err := entry.Info()
-		if err != nil || !info.Mode().IsRegular() || info.Size() != expected {
+		if err != nil || !info.Mode().IsRegular() || !partStaged(n, info.Size(), expected, maxBytes) {
 			continue
 		}
 		parts = append(parts, n)

@@ -18,8 +18,15 @@ import { isAbortError } from "@/lib/error-message"
  * client throws.
  */
 
-const UPLOAD_TIMEOUT_GRACE_MS = 30_000
-const MIN_UPLOAD_TIMEOUT_MS = 30_000
+/**
+ * How long a part may go without moving a byte, or without its answer once
+ * every byte is sent. A deadline for the whole part would cut off a slow but
+ * working connection. The ticket's expiry is no such deadline either: the
+ * server moves it forward while parts arrive, and answers 410 once it passed.
+ * Twice the server's own limit, so a connection it still accepts isn't given
+ * up here first.
+ */
+const PART_STALL_TIMEOUT_MS = 120_000
 // Each part and the completion request get this many tries on one ticket
 // before the upload fails; transient errors back off 1s, then 2s.
 const UPLOAD_REQUEST_ATTEMPTS = 3
@@ -44,8 +51,8 @@ function abortError(): DOMException {
  * Sends any missing parts of `body` for `clipId` using `ticket`, then
  * completes the upload. Parts already listed in `ticket.uploadedParts` are
  * skipped and counted toward initial progress so retries resume in place.
- * Staged parts are only cancelled on an explicit user abort; transient
- * failures leave the ticket open so a retry can resume.
+ * Staged parts and the ticket are left alone when this fails or is aborted:
+ * a retry resumes them, and cancelling is up to the caller.
  */
 export async function uploadClipSource(
   clipId: string,
@@ -56,7 +63,6 @@ export async function uploadClipSource(
 ): Promise<void> {
   const chunkSize = ticket.chunkSizeBytes
   const partCount = Math.max(1, Math.ceil(body.size / chunkSize))
-  const expiresAtMs = Date.parse(ticket.expiresAt)
   const uploaded = new Set(ticket.uploadedParts)
   const missing: number[] = []
   let loaded = 0
@@ -76,7 +82,6 @@ export async function uploadClipSource(
   const stopParts = () => parts.abort()
   signal.addEventListener("abort", stopParts, { once: true })
 
-  let completed = false
   try {
     if (signal.aborted) throw abortError()
     let cursor = 0
@@ -100,7 +105,7 @@ export async function uploadClipSource(
         }
         await withTransientRetry(() => {
           report(0)
-          return uploadPart(url, chunk, expiresAtMs, report, parts.signal)
+          return uploadPart(url, chunk, report, parts.signal)
         }, parts.signal)
         report(chunk.size)
       }
@@ -129,13 +134,7 @@ export async function uploadClipSource(
       () => api.completeClipUpload({ path: { clipId }, signal }),
       signal,
     )
-    completed = true
     onProgress(body.size, body.size)
-  } catch (cause) {
-    // Only discard staged parts when the user explicitly aborted; on failure,
-    // keep the open ticket so Retry can resume missing parts via dedupKey.
-    if (!completed && signal.aborted) void cancelUploadTicket(clipId)
-    throw cause
   } finally {
     signal.removeEventListener("abort", stopParts)
   }
@@ -144,7 +143,6 @@ export async function uploadClipSource(
 async function uploadPart(
   url: string,
   body: Blob,
-  expiresAtMs: number,
   onProgress: (loaded: number) => void,
   signal: AbortSignal,
 ): Promise<void> {
@@ -160,27 +158,43 @@ async function uploadPart(
     throw toError(cause, "Could not prepare upload request")
   }
   signal.addEventListener("abort", abort, { once: true })
+  let stallTimer: ReturnType<typeof setTimeout> | undefined
   try {
     await new Promise<void>((resolve, reject) => {
+      const moved = () => {
+        clearTimeout(stallTimer)
+        stallTimer = setTimeout(() => {
+          // Reject first: abort() below reports an ordinary abort.
+          reject(new UploadTransportError("Upload timed out"))
+          xhr.abort()
+        }, PART_STALL_TIMEOUT_MS)
+      }
+      let sent = 0
       xhr.upload.onprogress = (event) => {
+        if (event.loaded > sent) {
+          sent = event.loaded
+          moved()
+        }
         if (event.lengthComputable) onProgress(event.loaded)
       }
+      // The answer gets the same time, counted from the last byte.
+      xhr.upload.onload = moved
       xhr.onload = () => {
         if (xhr.status >= 200 && xhr.status < 300) resolve()
         else reject(apiErrorFromResponse(xhr, xhr.responseText))
       }
       xhr.onerror = () =>
         reject(new UploadTransportError("Network error during upload"))
-      xhr.ontimeout = () => reject(new UploadTransportError("Upload timed out"))
       xhr.onabort = () => reject(abortError())
       try {
-        xhr.timeout = ticketTimeoutMs(expiresAtMs)
         xhr.send(body)
+        moved()
       } catch (cause) {
         reject(toError(cause, "Could not start upload"))
       }
     })
   } finally {
+    clearTimeout(stallTimer)
     signal.removeEventListener("abort", abort)
   }
 }
@@ -230,24 +244,6 @@ function waitBeforeRetry(delayMs: number, signal: AbortSignal): Promise<void> {
     }, delayMs)
     signal.addEventListener("abort", onAbort, { once: true })
   })
-}
-
-/** Until the ticket expires, plus a grace period. */
-function ticketTimeoutMs(expiresAtMs: number): number {
-  if (!Number.isFinite(expiresAtMs)) return 0
-  return Math.max(
-    MIN_UPLOAD_TIMEOUT_MS,
-    expiresAtMs - Date.now() + UPLOAD_TIMEOUT_GRACE_MS,
-  )
-}
-
-async function cancelUploadTicket(clipId: string): Promise<void> {
-  try {
-    await api.cancelClipUpload({ path: { clipId } })
-  } catch {
-    // Best effort: the caller fails or deletes the clip next, and the
-    // server's expiry worker removes abandoned tickets anyway.
-  }
 }
 
 function toError(cause: unknown, fallback: string): Error {

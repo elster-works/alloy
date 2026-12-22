@@ -815,7 +815,7 @@ func TestQueueSnapshot(t *testing.T) {
 	first := toJSONMap(t, snapshot[0])
 	if first["gameSlug"] != "g-slug" || first["hasThumb"] != true || first["thumbVersion"] != AssetVersion("thumb") ||
 		first["thumbBlurHash"] != nil || first["status"] != "pending" || first["mediaKind"] != "video" ||
-		first["renditionCount"] != float64(0) || len(first) != 20 {
+		first["renditionCount"] != float64(0) || first["privacy"] != "public" || len(first) != 21 {
 		t.Errorf("queue clip JSON = %v", first)
 	}
 

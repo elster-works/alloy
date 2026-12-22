@@ -33,7 +33,7 @@ type Mutable struct {
 	DurationMs        int64
 	TrimStartMs       *int64
 	TrimEndMs         *int64
-	HasCut            bool
+	CutKey            *string
 	HasFailure        bool
 	Encoding          bool
 	UploadCleanupAt   *time.Time
@@ -46,11 +46,11 @@ func LoadMutable(ctx context.Context, q db.Querier, clipID string, viewer *auth.
 	err := q.QueryRow(ctx, `
 		select id, author_id, status, privacy, media_kind, source_key, source_content_type,
 			source_size_bytes, coalesce(source_duration_ms, duration_ms, 0), trim_start_ms,
-			trim_end_ms, cut_key is not null, failure_reason is not null,
+			trim_end_ms, cut_key, failure_reason is not null,
 			encode_run_id is not null, upload_cleanup_at
 		from clip where id = $1`, clipID,
 	).Scan(&c.ID, &c.AuthorID, &c.Status, &c.Privacy, &c.MediaKind, &c.SourceKey, &c.SourceContentType,
-		&c.SourceSizeBytes, &c.DurationMs, &c.TrimStartMs, &c.TrimEndMs, &c.HasCut, &c.HasFailure,
+		&c.SourceSizeBytes, &c.DurationMs, &c.TrimStartMs, &c.TrimEndMs, &c.CutKey, &c.HasFailure,
 		&c.Encoding, &c.UploadCleanupAt)
 	if db.IsNoRows(err) {
 		return nil, httpx.NotFound()

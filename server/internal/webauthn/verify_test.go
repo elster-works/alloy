@@ -10,6 +10,7 @@ import (
 	"errors"
 	"maps"
 	"math/big"
+	"slices"
 	"strings"
 	"testing"
 
@@ -533,6 +534,18 @@ func TestResponseValidation(t *testing.T) {
 	testutil.NoError(t, json.Unmarshal([]byte(`{}`), &missing))
 	if issues := missing.Response.checked(); len(issues) != 1 || issues[0].message != "Required" {
 		t.Fatalf("missing response: %v", issues)
+	}
+	// The handle comes back in the form UserHandle writes, whatever padding
+	// the client added.
+	for handle, want := range map[any]string{
+		"YQ": "YQ", "YQ==": "YQ", encodeBase64URL(make([]byte, 64)): encodeBase64URL(make([]byte, 64)),
+		nil: "", "": "", 7: "", "!": "", encodeBase64URL(make([]byte, 65)): "",
+	} {
+		resp := decodeAuthentication(t, map[string]any{"response": map[string]any{"userHandle": handle}})
+		refused := slices.ContainsFunc(resp.checked(), func(issue fieldIssue) bool { return issue.path == "response.userHandle" })
+		if resp.UserHandle != want || refused != (want == "") {
+			t.Errorf("user handle %v: read %q, refused %t", handle, resp.UserHandle, refused)
+		}
 	}
 	// Keys match exactly: "ID" is not "id".
 	resp := decodeAuthentication(t, map[string]any{"ID": "a"})

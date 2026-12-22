@@ -207,7 +207,7 @@ func templateName(t testing.TB) string {
 		hash.Write([]byte(name))
 		hash.Write(content)
 	}
-	return "funkbild_test_tpl_" + hex.EncodeToString(hash.Sum(nil))[:12]
+	return "funkbild_test_tpl_utf8_" + hex.EncodeToString(hash.Sum(nil))[:12]
 }
 
 func randomName(prefix string) string {
@@ -242,6 +242,14 @@ func retryTransient(ctx context.Context, fn func() error) error {
 	}
 }
 
+// createEmptyDatabase creates name as UTF-8, the encoding deployments use,
+// whatever the cluster's default is. template0 is the only template that may
+// be cloned into another encoding.
+func createEmptyDatabase(ctx context.Context, admin *pgx.Conn, name string) error {
+	_, err := admin.Exec(ctx, `create database `+pgx.Identifier{name}.Sanitize()+` template template0 encoding 'UTF8'`)
+	return err
+}
+
 func migratedTemplate(t testing.TB, ctx context.Context, admin *pgx.Conn, base string) string {
 	t.Helper()
 	template := templateName(t)
@@ -259,7 +267,7 @@ func migratedTemplate(t testing.TB, ctx context.Context, admin *pgx.Conn, base s
 	if !exists {
 		building := template + "_building"
 		admin.Exec(ctx, `drop database if exists `+pgx.Identifier{building}.Sanitize()) //nolint:errcheck
-		if _, err := admin.Exec(ctx, `create database `+pgx.Identifier{building}.Sanitize()); err != nil {
+		if err := createEmptyDatabase(ctx, admin, building); err != nil {
 			t.Fatalf("create template: %v", err)
 		}
 		conn, err := pgx.Connect(ctx, withDatabase(t, base, building))
@@ -310,17 +318,17 @@ func databaseURL(t testing.TB, migrated bool) string {
 	}
 	defer admin.Close(context.Background())
 
-	template := "template0"
-	if migrated {
-		template = migratedTemplate(t, ctx, admin, base)
-	}
-
 	name := randomName("funkbild_test_")
-	if err := retryTransient(ctx, func() error {
-		_, err := admin.Exec(ctx, `create database `+pgx.Identifier{name}.Sanitize()+
-			` template `+pgx.Identifier{template}.Sanitize())
-		return err
-	}); err != nil {
+	create := func() error { return createEmptyDatabase(ctx, admin, name) }
+	if migrated {
+		template := migratedTemplate(t, ctx, admin, base)
+		create = func() error {
+			_, err := admin.Exec(ctx, `create database `+pgx.Identifier{name}.Sanitize()+
+				` template `+pgx.Identifier{template}.Sanitize())
+			return err
+		}
+	}
+	if err := retryTransient(ctx, create); err != nil {
 		t.Fatalf("create test database: %v", err)
 	}
 	t.Cleanup(func() {

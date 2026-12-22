@@ -143,16 +143,20 @@ func (s *Service) RecoveryKeyStatus(ctx context.Context, userID string) (Recover
 
 // RotateRecoveryKey makes the user a key in place of the one they had
 // (rotateMyRecoveryKey). Refused while passkeys are off: a key only works
-// through a passkey registration.
-func (s *Service) RotateRecoveryKey(ctx context.Context, userID string) (NewRecoveryKey, error) {
+// through a passkey registration, and with 401 when the browser session
+// sessionID has ended.
+func (s *Service) RotateRecoveryKey(ctx context.Context, userID, sessionID string) (NewRecoveryKey, error) {
 	if !s.settings.PasskeyEnabled() {
 		return NewRecoveryKey{}, PasskeysDisabled(PasskeySignInDisabled)
 	}
 	hash, key := s.generateRecoveryKey()
-	_, err := s.pool.Exec(ctx,
-		`insert into user_recovery_key (user_id, secret_hash, created_at) values ($1, $2, $3)
-		 on conflict (user_id) do update set secret_hash = excluded.secret_hash, created_at = excluded.created_at`,
-		userID, hash, time.Time(key.CreatedAt))
+	err := s.credentialTx(ctx, userID, sessionID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx,
+			`insert into user_recovery_key (user_id, secret_hash, created_at) values ($1, $2, $3)
+			 on conflict (user_id) do update set secret_hash = excluded.secret_hash, created_at = excluded.created_at`,
+			userID, hash, time.Time(key.CreatedAt))
+		return err
+	})
 	if err != nil {
 		return NewRecoveryKey{}, err
 	}
@@ -212,6 +216,9 @@ func (s *Service) StartRecovery(ctx context.Context, username, recoveryKey strin
 func (s *Service) recoverAccount(ctx context.Context, userID, recoveryHash string, credential webauthn.Registration) (NewRecoveryKey, error) {
 	hash, key := s.generateRecoveryKey()
 	err := db.Tx(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := lockUserSignInMethods(ctx, tx, userID); err != nil {
+			return err
+		}
 		tag, err := tx.Exec(ctx,
 			`update user_recovery_key set secret_hash = $3, created_at = $4
 			 where user_id = $1 and secret_hash = $2`,
@@ -227,9 +234,8 @@ func (s *Service) recoverAccount(ctx context.Context, userID, recoveryHash strin
 		}
 		return auth.DeleteAllForUser(ctx, tx, userID)
 	})
-	if err == nil {
-		s.InvalidateUserSessions(userID)
-	}
+	// The commit may have gone through although its answer was lost.
+	s.InvalidateUserSessions(userID)
 	return key, err
 }
 

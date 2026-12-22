@@ -15,6 +15,7 @@ const (
 	identificationUnconfigured = "unconfigured"
 	identificationUnreachable  = "unreachable"
 	identificationDownloading  = "downloading"
+	identificationCached       = "cached"
 	identificationReady        = "ready"
 	identificationFailed       = "failed"
 )
@@ -63,7 +64,12 @@ func (a *API) getGameIdentificationStatus(w http.ResponseWriter, r *http.Request
 		}
 		switch model.State {
 		case ml.ModelLoaded, ml.ModelCached:
+			// Files on disk do not prove that the model works. Only a loaded
+			// one is ready.
 			out.State = identificationReady
+			if model.State == ml.ModelCached {
+				out.State = identificationCached
+			}
 			if info := model.Info; info != nil {
 				out.ModelInfo = &gameIdentificationModelInfo{
 					Name:      info.Name,

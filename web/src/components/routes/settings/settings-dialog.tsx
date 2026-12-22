@@ -32,6 +32,7 @@ import { SettingsSectionsProvider } from "@/components/routes/settings/settings-
 import { t } from "@/i18n"
 import { useSignOut } from "@/lib/auth-flow"
 import { errorMessage } from "@/lib/error-message"
+import { usePageTitle } from "@/lib/page-title"
 import { currentUser } from "@/lib/session"
 import { userChipData } from "@/lib/user-display"
 import { PersonAvatar } from "@/ui/components/avatar"
@@ -115,9 +116,35 @@ function usePreloadSettingsPanels(categories: Accessor<SettingsCategory[]>) {
   })
 }
 
+/**
+ * The category a section id opens, if any. A phone has room for the menu or a
+ * section, never both, so without a section it shows the menu (null). Wider
+ * layouts always pair the sidebar with one.
+ */
+function findCategory(
+  categories: SettingsCategory[],
+  section: string | null,
+  isMobile: boolean,
+): SettingsCategory | null {
+  // Keep old General bookmarks pointing at the preferences now in Account.
+  const id = section === "general" ? "account" : section
+  return (
+    categories.find((category) => category.id === id) ??
+    (isMobile ? null : (categories[0] ?? null))
+  )
+}
+
 function SettingsDialogRoot(props: SettingsDialogProps) {
   const categories = useSettingsCategories()
+  const isMobile = useIsMobile()
   const open = () => props.section !== null && categories().length > 0
+  usePageTitle(() => {
+    if (!open()) return null
+    const category = findCategory(categories(), props.section, isMobile())
+    return category
+      ? `${category.title ?? category.label} · ${t("Settings")}`
+      : t("Settings")
+  }, "settings")
   // Holds the last section while the dialog animates closed.
   const visibleSection = createMemo<string | null>(
     (held) => props.section ?? held ?? null,
@@ -191,15 +218,8 @@ function SettingsDialogContent(
   },
 ) {
   const isMobile = useIsMobile()
-  // A phone has room for the menu or a section, never both, so without a
-  // section it shows the menu. Wider layouts always pair the sidebar with one.
-  // Keep old General bookmarks pointing at the preferences now in Account.
-  const requested = () =>
-    props.section === "general" ? "account" : props.section
-  const active = createMemo(
-    () =>
-      props.categories.find((category) => category.id === requested()) ??
-      (isMobile() ? null : (props.categories[0] ?? null)),
+  const active = createMemo(() =>
+    findCategory(props.categories, props.section, isMobile()),
   )
 
   return (

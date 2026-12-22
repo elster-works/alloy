@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -131,4 +132,136 @@ func TestAbortUpload(t *testing.T) {
 	if err := store.CompleteUpload(key, 8, 4); err == nil {
 		t.Fatal("completed an aborted upload")
 	}
+}
+
+// failingJoin is part 1 of an upload whose join fails at one step.
+type failingJoin struct {
+	*os.File
+	step   string
+	writes int
+}
+
+var errDisk = errors.New("disk failure")
+
+func (f *failingJoin) Write(p []byte) (int, error) {
+	f.writes++
+	if f.step == "append" && f.writes == 2 {
+		// Part of the third part still made it to the disk.
+		n, _ := f.File.Write(p[:len(p)/2])
+		return n, errDisk
+	}
+	return f.File.Write(p)
+}
+
+// ReadFrom hides the file's own, which would copy around Write.
+func (f *failingJoin) ReadFrom(r io.Reader) (int64, error) {
+	return io.Copy(struct{ io.Writer }{f}, r)
+}
+
+func (f *failingJoin) Sync() error {
+	if f.step == "sync" {
+		return errDisk
+	}
+	return f.File.Sync()
+}
+
+func (f *failingJoin) Close() error {
+	if err := f.File.Close(); err != nil || f.step != "close" {
+		return err
+	}
+	return errDisk
+}
+
+func TestFailedJoinKeepsEveryPart(t *testing.T) {
+	const partSize, total = 4, 10
+	key := "uploads/r/a/source.mp4"
+	staged := func(t *testing.T) (*Store, string) {
+		store := newTestStore(t)
+		for i, body := range []string{"aaaa", "bbbb", "cc"} {
+			_, err := store.WriteUploadPart(key, int64(i+1), partSize, total, strings.NewReader(body))
+			testutil.NoError(t, err)
+		}
+		full, err := store.Path(key)
+		testutil.NoError(t, err)
+		return store, full
+	}
+	// resume repeats the completion that failed, without sending any part.
+	resume := func(t *testing.T, store *Store, full string) {
+		t.Helper()
+		parts, err := store.ListUploadedParts(key, partSize, total)
+		if err != nil || !slices.Equal(parts, []int64{1, 2, 3}) {
+			t.Fatalf("staged parts = %v, %v", parts, err)
+		}
+		if err := store.CompleteUpload(key, total, partSize); err != nil {
+			t.Fatalf("repeated completion: %v", err)
+		}
+		if got := readObject(t, store, key); got != "aaaabbbbcc" {
+			t.Fatalf("joined object = %q", got)
+		}
+		if _, err := os.Stat(full + ".parts"); !os.IsNotExist(err) {
+			t.Fatalf("parts not removed after completion: %v", err)
+		}
+	}
+	// restored checks that the failed join left nothing but the parts.
+	restored := func(t *testing.T, full string) {
+		t.Helper()
+		entries, err := os.ReadDir(full + ".parts")
+		testutil.NoError(t, err)
+		for i, want := range []string{"aaaa", "bbbb", "cc"} {
+			data, err := os.ReadFile(partPath(full+".parts", int64(i+1)))
+			if err != nil || string(data) != want || len(entries) != 3 {
+				t.Fatalf("part %d = %q, %v; files %v", i+1, data, err, entries)
+			}
+		}
+	}
+
+	for _, step := range []string{"append", "sync", "close"} {
+		t.Run(step, func(t *testing.T) {
+			store, full := staged(t)
+			store.openJoin = func(path string) (joinFile, error) {
+				file, err := os.OpenFile(path, os.O_WRONLY, 0)
+				return &failingJoin{File: file, step: step}, err
+			}
+			if err := store.CompleteUpload(key, total, partSize); !errors.Is(err, errDisk) {
+				t.Fatalf("complete = %v", err)
+			}
+			if ok, _ := store.Exists(key); ok {
+				t.Fatal("object published")
+			}
+			restored(t, full)
+			store.openJoin = openJoinFile
+			resume(t, store, full)
+		})
+	}
+
+	t.Run("rename", func(t *testing.T) {
+		store, full := staged(t)
+		// A directory in the way fails the rename and nothing before it.
+		testutil.NoError(t, os.Mkdir(full, 0o755))
+		if err := store.CompleteUpload(key, total, partSize); err == nil {
+			t.Fatal("completed over a directory")
+		}
+		restored(t, full)
+		testutil.NoError(t, os.Remove(full))
+		resume(t, store, full)
+	})
+
+	// The process dies partway, or right before the rename.
+	for name, body := range map[string]string{"crash while appending": "aaaabb", "crash after appending": "aaaabbbbcc"} {
+		t.Run(name, func(t *testing.T) {
+			store, full := staged(t)
+			testutil.NoError(t, os.WriteFile(partPath(full+".parts", 1), []byte(body), 0o644))
+			resume(t, store, full)
+		})
+	}
+
+	// A resent first part replaces the one a crash left longer.
+	t.Run("part sent again after a crash", func(t *testing.T) {
+		store, full := staged(t)
+		testutil.NoError(t, os.WriteFile(partPath(full+".parts", 1), []byte("aaaabbbbc"), 0o644))
+		_, err := store.WriteUploadPart(key, 1, partSize, total, strings.NewReader("aaaa"))
+		testutil.NoError(t, err)
+		restored(t, full)
+		resume(t, store, full)
+	})
 }

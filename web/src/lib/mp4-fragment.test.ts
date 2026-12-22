@@ -407,6 +407,29 @@ describe("parseMp4VideoTrack and fMP4 builders", () => {
     }
   })
 
+  // The server's media tests read the same files, so both sides name a codec
+  // alike.
+  it("agrees with the server on the codec strings of real files", () => {
+    const dir = join(
+      import.meta.dirname,
+      "../../../server/internal/media/testdata/codecs",
+    )
+    // SAFETY: the fixture is a flat map of file names to codec strings.
+    const expected = JSON.parse(
+      readFileSync(join(dir, "expected.json"), "utf8"),
+    ) as Record<string, string>
+    for (const [name, codec] of Object.entries(expected)) {
+      const file = new Uint8Array(readFileSync(join(dir, name)))
+      const moov = mp4.locateMoov(file)
+      assert.ok(moov.status === "ready", name)
+      const track = mp4.parseMp4VideoTrack(
+        file.subarray(moov.moovStart, moov.moovEnd),
+        { moovEndOffset: moov.moovEnd },
+      )
+      assert.equal(track?.codec, codec, name)
+    }
+  })
+
   it("shifts ctts by elst media_time into signed trun v1 offsets", () => {
     const { file, moovStart, moovEnd } = buildSyntheticMp4({
       sampleCount: 4,

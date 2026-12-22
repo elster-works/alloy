@@ -132,21 +132,14 @@ function useLinkedAccountActions(props: LinkedAccountsCardProps) {
     setUnlinking(account)
     setUnlinkError(null)
     try {
-      if (
-        !canRemoveAccount(
-          account,
-          props.accounts,
-          props.config,
-          props.hasPasskeySignIn,
-        )
-      ) {
+      if (!canRemoveAccount(account, props.accounts, props.hasPasskeySignIn)) {
         throw new Error(
           t(
             "This is your last enabled sign-in method. Link another before removing it.",
           ),
         )
       }
-      await api.unlinkMyAccount({ path: { accountId: account.accountId } })
+      await api.unlinkMyAccount({ path: { linkId: account.id } })
       // The unlink saved; drop the row now and let the refetch catch up
       // without turning a refresh failure into "Couldn't unlink".
       props.onUnlinked(account)
@@ -208,9 +201,12 @@ function AccountsList(props: AccountsListProps) {
       <For each={props.accounts} keyed={(account) => account.id}>
         {(account) => (
           <AccountRow
-            label={props.config.oidc?.displayName ?? t("Single sign-on")}
+            label={
+              (account().usable && props.config.oidc?.displayName) ||
+              t("Single sign-on")
+            }
             sublabel={
-              props.config.oidc
+              account().usable
                 ? linkedAccountLabel(account())
                 : t("{label} · No longer configured", {
                     label: linkedAccountLabel(account()),
@@ -221,7 +217,6 @@ function AccountsList(props: AccountsListProps) {
             canUnlink={canRemoveAccount(
               account(),
               props.accounts,
-              props.config,
               props.hasPasskeySignIn,
             )}
             onAction={() => props.onUnlink(account())}
@@ -229,7 +224,12 @@ function AccountsList(props: AccountsListProps) {
         )}
       </For>
 
-      <Show when={props.accounts.length === 0 && props.config.oidc}>
+      {/* A link made at an earlier provider does not count. */}
+      <Show
+        when={
+          !props.accounts.some((account) => account.usable) && props.config.oidc
+        }
+      >
         {(oidc) => (
           <LinkRow
             label={oidc().displayName}
@@ -335,12 +335,9 @@ function ProviderIcon() {
 function canRemoveAccount(
   target: LinkedAccount,
   accounts: LinkedAccount[],
-  config: PublicAuthConfig,
   hasPasskeySignIn: boolean,
 ): boolean {
   if (hasPasskeySignIn) return true
-  // Another linked account keeps a way in only while SSO is on.
-  return (
-    config.oidc !== null && accounts.some((account) => account.id !== target.id)
-  )
+  // Another linked account keeps a way in only if it can sign in.
+  return accounts.some((account) => account.usable && account.id !== target.id)
 }

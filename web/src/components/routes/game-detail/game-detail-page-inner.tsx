@@ -17,6 +17,7 @@ import { feedFilterId } from "@/lib/feed-queries"
 import { DEFAULT_CLIP_SORT, CLIP_SORT_OPTIONS } from "@/lib/feed-search"
 import { getGame, getGameCreators } from "@/lib/game-queries"
 import type { GameSearch } from "@/lib/game-search"
+import { usePageTitle } from "@/lib/page-title"
 import { searchHref } from "@/lib/route-search"
 import { currentUser } from "@/lib/session"
 import { userChipData } from "@/lib/user-display"
@@ -55,6 +56,7 @@ export function GameDetailPageInner(props: {
   }
 
   const game = createMemo(() => getGame(props.gameId))
+  usePageTitle(() => game().name)
   // The search changes with every query-string change (`?clip=` when the
   // viewer opens); the filter keeps its identity while its contents match,
   // so the list keeps the pages it has loaded.

@@ -12,7 +12,7 @@ groups.
 | Permission           | Grants                                                                                                                      |
 | -------------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | `clips:read`         | View clips, media, downloads, own library, queue, storage usage, and browse gated instances                                 |
-| `clips:upload_draft` | Upload private-only drafts (with deferred renditions), look up games, and check own upload status                           |
+| `clips:upload_draft` | Upload private-only drafts (with deferred renditions), look up games, check and cancel own unfinished uploads               |
 | `clips:upload`       | Upload clips with any privacy (`private`, `unlisted`, `public`); implies `clips:upload_draft`                               |
 | `clips:write`        | Edit own clips (metadata, privacy/publish, trim, poster, screenshot edit, re-encode, queue dismissal)                       |
 | `clips:delete`       | Delete own clips                                                                                                            |
@@ -87,12 +87,27 @@ Each user override and permission group uses one of three modes:
 - If every group is set to `inherit` (or the user has no groups), Funkbild falls
   back to the instance default.
 
+### When a quota change applies
+
+Funkbild resolves the quota each time it checks one and stores no copy with the
+account. A change to the instance default therefore applies at once to every
+account that inherits it, existing accounts included. The same holds for a group
+quota and its members.
+
+The check runs when an upload starts and again when it is finalized. An upload
+in progress fails if the quota was lowered meanwhile and it no longer fits.
+Lowering a quota never deletes clips: an account over its quota keeps them, but
+cannot upload until it is below the quota again.
+
 ### What counts toward quota
 
 Only the **source file size** (`source_size_bytes`) of a user's clips and
 screenshots counts against their quota. Transcoded renditions, trimmed cuts,
 thumbnails, posters, avatars, and banners do not count.
 
-Failed clips stop counting once their staged upload is cleaned up; a failed clip
-that still holds an upload ticket for re-encoding continues to count until it is
-deleted or released.
+A failed clip counts while Funkbild keeps its source file or its staged upload
+for a re-encode. Deleting the failed clip frees that space. A clip whose upload
+never finished keeps neither and does not count.
+
+Editing a screenshot replaces its source file. The edit is refused when the new
+file is larger and the difference does not fit the quota.

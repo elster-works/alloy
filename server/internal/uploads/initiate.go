@@ -18,6 +18,7 @@ import (
 	"github.com/elster-works/funkbild/server/internal/clips"
 	"github.com/elster-works/funkbild/server/internal/config"
 	"github.com/elster-works/funkbild/server/internal/db"
+	"github.com/elster-works/funkbild/server/internal/games"
 	"github.com/elster-works/funkbild/server/internal/httpx"
 	"github.com/elster-works/funkbild/server/internal/media"
 	"github.com/elster-works/funkbild/server/internal/storage"
@@ -350,7 +351,7 @@ func (s *Service) resolveDedup(ctx context.Context, viewerID string, in *newClip
 	}
 
 	var result *InitiateResult
-	err = s.withClipLocks(ctx, row.ID, func() error {
+	err = s.deps.Activity.Exclusive(row.ID, func() error {
 		var status string
 		var cleanupAt *time.Time
 		err := s.deps.Pool.QueryRow(ctx,
@@ -515,14 +516,14 @@ func insertInitiatedClip(ctx context.Context, tx pgx.Tx, clipID, viewerID string
 		`insert into clip (id, media_kind, author_id, title, description, game, game_id, privacy,
 			source_content_type, source_size_bytes, width, height, duration_ms,
 			trim_start_ms, trim_end_ms, status, upload_cleanup_at,
-			upload_dedup_key, upload_dedup_content_type, upload_dedup_size_bytes, defer_renditions)
-		 values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, 'pending', $16, $17, $18, $19, $20)`,
+			upload_dedup_key, upload_dedup_content_type, upload_dedup_size_bytes, defer_renditions, game_key)
+		 values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, 'pending', $16, $17, $18, $19, $20, $21)`,
 		clipID, in.MediaKind, viewerID, in.Title, in.Description, gameName, in.GameID, in.Privacy,
 		// Client-probed hints keep the placeholder's media shape while
 		// processing; processing overwrites them.
 		in.ContentType, in.SizeBytes, in.Width, in.Height, in.DurationMs,
 		in.TrimStartMs, in.TrimEndMs, expiresAt,
-		dedupKey, dedupContentType, dedupSizeBytes, in.DeferRenditions,
+		dedupKey, dedupContentType, dedupSizeBytes, in.DeferRenditions, games.NameKey(gameName),
 	)
 	if err != nil {
 		var pgErr *pgconn.PgError

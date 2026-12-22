@@ -1,11 +1,11 @@
 import type { ComponentProps, JSX } from "@solidjs/web"
 import { omit } from "solid-js"
 
+import { LimitedInput } from "@/components/form/limited-field"
 import { t } from "@/i18n"
 import { copyTextToClipboard } from "@/lib/clipboard"
 import { useActionFeedback } from "@/lib/use-action-feedback"
 import { FeedbackButton } from "@/ui/components/feedback-button"
-import { Input } from "@/ui/components/input"
 import { SettingRow } from "@/ui/components/setting-row"
 import { CopyIcon } from "@/ui/icons"
 import { cn } from "@/ui/lib/utils"
@@ -21,7 +21,7 @@ type TextRowProps = {
   /** URLs get the wide input; names and claims fit the narrow one. */
   wide?: boolean
 } & Omit<
-  ComponentProps<typeof Input>,
+  ComponentProps<typeof LimitedInput>,
   "id" | "value" | "onChange" | "onInput" | "class" | "title"
 >
 
@@ -47,7 +47,7 @@ export function TextRow(props: TextRowProps) {
       htmlFor={props.id}
       stack
     >
-      <Input
+      <LimitedInput
         id={props.id}
         value={props.value}
         onInput={(event) => props.onChange(event.currentTarget.value)}

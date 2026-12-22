@@ -5,6 +5,7 @@ import { OAuthSignIn } from "@/components/routes/login/oauth-sign-in"
 import { t } from "@/i18n"
 import { canOidcSignUp, canSignUp } from "@/lib/auth-access"
 import { passkeysSupported } from "@/lib/passkey-support"
+import { searchHref } from "@/lib/route-search"
 import { currentSession } from "@/lib/session"
 import { Separator } from "@/ui/components/separator"
 
@@ -18,6 +19,8 @@ import { PasskeySignUpForm } from "./passkey-sign-up-form"
 export function SignUpForm(props: {
   config: PublicAuthConfig
   passkeySupported: boolean
+  /** The device sign-in to return to with the new account. */
+  handoff?: string
 }) {
   const canPasskeySignUp = () => canSignUp(props.config)
   const showPasskeySignUp = () => canPasskeySignUp() && props.passkeySupported
@@ -37,7 +40,7 @@ export function SignUpForm(props: {
 
       <div class="flex flex-col gap-4">
         <Show when={showPasskeySignUp()}>
-          <PasskeySignUpForm />
+          <PasskeySignUpForm handoff={props.handoff} />
         </Show>
 
         <Show when={canPasskeySignUp() && !props.passkeySupported}>
@@ -59,14 +62,20 @@ export function SignUpForm(props: {
         </Show>
 
         <Show when={oidcSignUp()}>
-          {(oidc) => <OAuthSignIn provider={oidc()} variant="secondary" />}
+          {(oidc) => (
+            <OAuthSignIn
+              provider={oidc()}
+              redirectTo={props.handoff}
+              variant="secondary"
+            />
+          )}
         </Show>
       </div>
 
       <p class="text-foreground-muted mt-5 text-[13px]">
         {t("Already have an account?")}{" "}
         <a
-          href="/login"
+          href={searchHref("/login", { redirect: props.handoff })}
           class="text-foreground hover:text-accent font-medium underline-offset-4 hover:underline"
         >
           {t("Sign in")}
@@ -76,12 +85,16 @@ export function SignUpForm(props: {
   )
 }
 
-export function SignUpPageInner(props: { config: PublicAuthConfig }) {
+export function SignUpPageInner(props: {
+  config: PublicAuthConfig
+  handoff?: string
+}) {
   return (
     <Show when={!currentSession()}>
       <SignUpForm
         config={props.config}
         passkeySupported={passkeysSupported()}
+        handoff={props.handoff}
       />
     </Show>
   )

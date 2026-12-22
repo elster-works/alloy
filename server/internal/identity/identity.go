@@ -140,10 +140,6 @@ func (s *Service) adminAccessTx(ctx context.Context, fn func(tx pgx.Tx) error) e
 	return s.WithAdminAccess(ctx, func() error { return db.Tx(ctx, s.pool, fn) })
 }
 
-// The OIDC provider id stored in auth_account.provider_id. There is one
-// provider.
-const oidcProviderID = "oidc"
-
 // Account statuses.
 const (
 	StatusActive   = "active"
