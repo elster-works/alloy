@@ -346,6 +346,21 @@ test("pick library clips on a phone, then clear the selection", async ({
   ).toBeVisible()
 })
 
+test("open and close a clip on a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 640 })
+  await page.goto("/screenshots")
+  await page
+    .getByRole("link", { name: "Open screenshot: Victory screen" })
+    .click()
+  const viewer = page.getByRole("dialog")
+  await expect(viewer.getByRole("button", { name: "Share" })).toBeVisible()
+  // A clip's own link opens the same viewer.
+  await page.reload()
+  await expect(viewer.getByRole("button", { name: "Share" })).toBeVisible()
+  await viewer.getByRole("button", { name: "Close" }).click()
+  await expect(viewer).toBeHidden()
+})
+
 test("pick a game from the phone menu in place of the chip rail", async ({
   page,
 }) => {
