@@ -1,30 +1,30 @@
 {
   "repo": "elster-works/alloy-brand",
-  "ref": "30f9ffcfa462eaf1edf559eaaca253c91ea54de3",
+  "ref": "e5c839ce82d6a34f824082fbb440e5b54f1bf5f9",
   "files": {
     "public/logo.svg": {
       "source": "icons/favicon.svg",
-      "sha256": "e0ee3b07ea8b0af17a72b77714b9dc7bca1936784ede97e09069fc2783696381"
+      "sha256": "998790e4f3726b9467de74d8579e205fa1455115af94e4433fd0c5b69da30449"
     },
     "public/logo.png": {
       "source": "icons/app-icon-512.png",
-      "sha256": "94c2e582535ce12b07903a292aa119eeeae5d9fc95129f3cf0629c7bb02635f7"
+      "sha256": "90b020d8f29f9a9a01af746587855f7ad985be108433a2061b49d3ebc67040bf"
     },
     "public/apple-touch-icon.png": {
       "source": "icons/apple-touch-icon.png",
-      "sha256": "bffdc6dd220a7dcafd148abb3b5a21d25c5ee8fa2bdd5df57b3ad00dd1d88bc6"
+      "sha256": "62fccac471fe3a396400ab48fc089e2fa188e06c4128699cee98d38cd6e7ed23"
     },
     "public/funkbild-wordmark.svg": {
       "source": "artwork/wordmark.svg",
-      "sha256": "38303ce62c4b0b52871282d7f340aa19c134de07e6e94772bad8909641682924"
+      "sha256": "e0e1a9abfa5d8fc2a607693edca875fa7f439a60a206c00f1219e191d13a34e9"
     },
     "web/src/ui/brand/mark.svg": {
       "source": "icons/mark.svg",
-      "sha256": "1c9ff113aa48ace743c1e1768b575c0cd8c37832fd7b5d8dcb3efbc9597802f0"
+      "sha256": "6dccef5e45746ad5bb6afc184b97258d904068aabb75cf8d8cf83b5f5ccee131"
     },
     "web/src/ui/brand/mark.json": {
       "source": "tokens/mark.json",
-      "sha256": "9e7395324e82698937cf184b3be7d3e415bc04ba4ecfc9b3b6d67957fb1d39ac"
+      "sha256": "9bbaf04d55a6e9316c70d6055ff9df431873e6d3a9aad119955bb77811d82bb8"
     },
     "web/src/ui/brand/wordmark.json": {
       "source": "tokens/wordmark.json",

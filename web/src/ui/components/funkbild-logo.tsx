@@ -53,17 +53,11 @@ function FunkbildLogo(props: FunkbildLogoProps) {
   )
 }
 
-/** At this size and below, the regular mark's reflection blurs. */
-const SMALL_MARK_MAX = 24
-
-// Mark only, in the theme's text color with its signal color for the sun;
-// public/logo.svg adds a backdrop for icon contexts.
 function FunkbildLogoMark(
   props: JSX.HTMLAttributes<HTMLSpanElement> & { size?: number },
 ) {
   const rest = omit(props, "size", "class", "style")
   const size = () => props.size ?? 40
-  const shape = () => (size() <= SMALL_MARK_MAX ? mark.small : mark.regular)
 
   return (
     <span
@@ -78,8 +72,9 @@ function FunkbildLogoMark(
       {...rest}
     >
       <svg viewBox={mark.viewBox} aria-hidden="true" class="block size-full">
-        <path d={shape().ink} fill="currentColor" />
-        <path d={shape().sun} class="fill-signal" />
+        <path d={mark.back} fill={mark.backColor} />
+        <path d={mark.ink} fill="currentColor" />
+        <path d={mark.signal} class="fill-signal" />
       </svg>
     </span>
   )
