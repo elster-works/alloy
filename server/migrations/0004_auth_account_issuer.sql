@@ -1,6 +1,5 @@
--- A subject identifies a person only at the issuer that assigned it. Nothing
--- stored says which issuer an existing link came from, so its issuer stays
--- NULL and matches no sign-in until the operator fills it in (docs/oidc.md).
+-- A subject identifies a person only at the issuer that assigned it. A link
+-- whose issuer is NULL matches no sign-in.
 ALTER TABLE auth_account ADD COLUMN issuer text;
 
 -- The same goes for the claim the subject was read from. That one is 'sub'

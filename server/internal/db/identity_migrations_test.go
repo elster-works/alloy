@@ -37,7 +37,7 @@ func TestAuthAccountIssuerMigration(t *testing.T) {
 		t.Fatalf("%d links without an issuer, want both kept", unknown)
 	}
 
-	// The operator's statement (docs/oidc.md), then the new uniqueness.
+	// With an issuer, a link is unique by issuer, claim and subject.
 	run(t, conn, `UPDATE auth_account SET issuer = 'https://idp.example.com' WHERE provider_id = 'oidc' AND issuer IS NULL;`)
 	const link = `insert into auth_account (user_id, provider_id, issuer, uid_claim, provider_account_id)
 		select id, 'oidc', $1, $2, 'sub-alice' from "user" where username = 'bob'`

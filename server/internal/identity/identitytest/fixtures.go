@@ -103,8 +103,7 @@ func Link(t testing.TB, pool *pgxpool.Pool, userID, accountID string) string {
 	return LinkFrom(t, pool, userID, Issuer, accountID)
 }
 
-// LinkFrom links an identity of any issuer. With "" the link has none, as one
-// made before issuers were stored.
+// LinkFrom links an identity of any issuer. With "" the link has none.
 func LinkFrom(t testing.TB, pool *pgxpool.Pool, userID, issuer, accountID string) string {
 	t.Helper()
 	return testutil.Value[string](t, pool, `

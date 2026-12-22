@@ -156,10 +156,7 @@ func TestOAuthIdentityIsIssuerAndSubject(t *testing.T) {
 	expectCode(t, "no issuer", err, "bad_request")
 }
 
-// setLinkIssuer is the statement docs/oidc.md gives operators for links made
-// before issuers were stored.
-const setLinkIssuer = `UPDATE auth_account SET issuer = '` + identitytest.Issuer + `' WHERE provider_id = 'oidc' AND issuer IS NULL;`
-
+// A link without an issuer could be anyone's, so it signs nobody in.
 func TestLinkWithoutIssuer(t *testing.T) {
 	f := newFixture(t)
 	f.settings.Update(func(s *identitytest.Values) { s.OIDC.Enabled = true; s.OIDC.AllowSignUp = false })
@@ -175,7 +172,7 @@ func TestLinkWithoutIssuer(t *testing.T) {
 		t.Fatalf("listed: %+v, %v", accounts, err)
 	}
 
-	testutil.Exec(t, f.pool, setLinkIssuer)
+	testutil.Exec(t, f.pool, `update auth_account set issuer = $1`, identitytest.Issuer)
 	res, err := f.svc.OAuthSignIn(f.ctx, request(), "/", profile("sub-old", nil))
 	if err != nil || res.Kind != OAuthMatched || res.UserID != user.ID {
 		t.Fatalf("after setting the issuer: %+v, %v", res, err)

@@ -33,8 +33,7 @@ the authorization URL, such as `https://id.example.com`.
 
 The admin settings refuse to save an enabled provider without the `openid` scope
 or a required `http(s)` URL. The server still starts with such settings from the
-environment or an earlier version, and logs an error that names the setting to
-fix.
+environment, and logs an error that names the setting to fix.
 
 ## Claims
 
@@ -125,44 +124,6 @@ an Entra ID tenant given by domain name, and Azure AD B2C. Funkbild still starts
 with them. It refuses to switch to such a provider, or to disable the passkeys
 that admins sign in with, unless an admin has another sign-in method that
 certainly works.
-
-### Upgrade note: links without an issuer
-
-Earlier versions did not store the issuer. Their links match no sign-in until
-you add it. The server migrates the database when it starts, so do this after
-the first start of the new version and before users sign in. Otherwise
-`FUNKBILD_OIDC_ALLOW_SIGN_UP=true` gives them a second account.
-
-1. Back up the database and start the new version once. If no admin can sign in
-   with a passkey, the server stops with an error that starts with `Keep at least
-   one active admin who can sign in`. The database is migrated at that point.
-2. Read the exact issuer from the `issuer` field of the provider's discovery
-   document:
-
-   ```sh
-   curl -s https://id.example.com/.well-known/openid-configuration | jq -r .issuer
-   ```
-
-   Copy it unchanged, including a trailing slash. For Microsoft Entra ID with a
-   `common` or `organizations` URL, the document shows a `{tenantid}` template. Use
-   the issuer of your users' tenant instead:
-   `https://login.microsoftonline.com/<tenant ID>/v2.0`. Without discovery, the
-   issuer is the origin of the authorization URL.
-
-3. Add it to the old links:
-
-   ```sql
-   UPDATE auth_account SET issuer = '<issuer>' WHERE provider_id = 'oidc' AND issuer IS NULL;
-   ```
-
-   If `FUNKBILD_OIDC_UID_CLAIM` or the admin settings name a claim other than `sub`,
-   also set `uid_claim = '<claim>'` in this statement.
-
-4. Start the server if it stopped. A running server needs no restart.
-
-If the statement fails with a duplicate key, someone has already linked or signed
-up again with the identity named in the error. Delete the link of the account that
-should not keep it from `auth_account`, then run the statement again.
 
 ## Provider examples
 
