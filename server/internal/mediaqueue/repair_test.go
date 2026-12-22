@@ -209,11 +209,10 @@ func TestRepairMatchesLegacyPolicy(t *testing.T) {
 		{name: "orphaned lease, media current", want: actionSkip,
 			sql: `update clip set encode_run_id = gen_random_uuid(), encode_locked_at = now() - interval '1 hour',
 				encode_claimed_request_id = gen_random_uuid(), encode_attempt = 3 where id = $1`},
-		// The benchmark seed inserts ready clips with no fingerprint. The
-		// policy compares the stored fingerprint with the expected one
+		// The policy compares the stored fingerprint with the expected one
 		// before it looks at the thumbnail, so a null fingerprint is a full
 		// run.
-		{name: "thumbnail null, fingerprint null (seed rows)", want: actionFull, removeThumb: true,
+		{name: "thumbnail null, fingerprint null", want: actionFull, removeThumb: true,
 			sql: `update clip set thumb_key = null, thumb_blur_hash = null, encode_fingerprint = null where id = $1`},
 		{name: "thumbnail null, older ladder", want: actionFull, removeThumb: true,
 			sql:  `update clip set thumb_key = null, thumb_blur_hash = null, encode_fingerprint = $2 where id = $1`,

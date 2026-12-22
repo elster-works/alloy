@@ -95,11 +95,6 @@ Composition root:
   the HTTP server and background workers until shutdown.
 - `migrations` — embedded SQL migrations.
 
-Benchmark harness:
-
-- `bench` — a fixed HTTP workload against the server, and a comparison of two
-  runs; see `bench/README.md`.
-
 Domain packages form a DAG and never import `internal/api/...` or
 `internal/server`. For each handler package in `internal/api/<x>api`,
 `internal/server` fills in the `API` struct and calls `Register` on it.

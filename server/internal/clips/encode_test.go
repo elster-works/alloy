@@ -265,31 +265,3 @@ func FuzzEncodeClip(f *testing.F) {
 		checkClip(t, &c)
 	})
 }
-
-func BenchmarkEncodePage(b *testing.B) {
-	f := &valueFiller{mode: fillRandomShort, rng: rand.New(rand.NewPCG(3, 4))}
-	items := make([]Clip, 24)
-	for i := range items {
-		items[i] = f.clip()
-	}
-	page := httpx.NewPage(items, "next")
-	b.Run("append", func(b *testing.B) {
-		buf := make([]byte, 0, 1<<16)
-		b.ReportAllocs()
-		for b.Loop() {
-			buf, _ = page.AppendJSON(buf[:0])
-		}
-		b.SetBytes(int64(len(buf)))
-	})
-	b.Run("reflect", func(b *testing.B) {
-		var buf bytes.Buffer
-		enc := json.NewEncoder(&buf)
-		enc.SetEscapeHTML(false)
-		b.ReportAllocs()
-		for b.Loop() {
-			buf.Reset()
-			_ = enc.Encode(page)
-		}
-		b.SetBytes(int64(buf.Len()))
-	})
-}

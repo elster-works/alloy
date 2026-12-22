@@ -24,7 +24,7 @@ npm-debug.log*
 *.pfx
 .direnv/
 
-# Dev shell state: Postgres, uploaded media, benchmark data
+# Dev shell state: Postgres, uploaded media
 data/
 
 # cloned repos to research

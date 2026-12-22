@@ -47,15 +47,3 @@ func TestReadMatchesRequestCookie(t *testing.T) {
 		}
 	}
 }
-
-func BenchmarkSessionToken(b *testing.B) {
-	r, _ := http.NewRequest("GET", "/", nil)
-	r.Header.Set("Cookie", "theme=dark; funkbild_is_authenticated=true; funkbild_session=0123456789abcdef0123456789abcdef0123456789a")
-	c := Cookies{}
-	b.ReportAllocs()
-	for b.Loop() {
-		if c.SessionToken(r) == "" {
-			b.Fatal("no token")
-		}
-	}
-}

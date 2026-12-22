@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -329,6 +330,22 @@ func TestIfNoneMatch(t *testing.T) {
 		}
 		if IfNoneMatchAny(r) {
 			t.Errorf("If-None-Match lines %q read as a wildcard", tc.lines)
+		}
+	}
+}
+
+func TestIsUUIDMatchesPattern(t *testing.T) {
+	pattern := regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+	inputs := []string{
+		"", "0e19dadd-934b-44e2-b1ce-ce7374c5760e", "0E19DADD-934B-44E2-B1CE-CE7374C5760E",
+		"0e19dadd-934b-44e2-b1ce-ce7374c5760", "0e19dadd-934b-44e2-b1ce-ce7374c5760eX",
+		"0e19dadd0934b-44e2-b1ce-ce7374c5760e", "ge19dadd-934b-44e2-b1ce-ce7374c5760e",
+		"0e19dadd-934b-44e2-b1ce-ce7374c5760\n", "{e19dadd-934b-44e2-b1ce-ce7374c5760e}",
+		"0e19dadd-934b-44e2-b1ce-ce7374c576é", "------------------------------------",
+	}
+	for _, in := range inputs {
+		if got, want := IsUUID(in), pattern.MatchString(in); got != want {
+			t.Errorf("IsUUID(%q) = %v, pattern says %v", in, got, want)
 		}
 	}
 }
