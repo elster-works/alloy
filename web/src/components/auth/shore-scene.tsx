@@ -47,7 +47,7 @@ const DOT_SIZES = 6
  * horizon), in sun radii from the point under the sun.
  */
 const REFLECTION = [
-  [-1.17, 0],
+  [-1.01, 0],
   [0.25, 0],
   [1.42, 0.42],
   [-0.25, 0.92],

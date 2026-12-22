@@ -4,27 +4,27 @@
   "files": {
     "public/logo.svg": {
       "source": "icons/favicon.svg",
-      "sha256": "a0918ebcfd91b33e9c9021d807e7908bd5a97a3febba144cb6a3d2dc975338e6"
+      "sha256": "e0ee3b07ea8b0af17a72b77714b9dc7bca1936784ede97e09069fc2783696381"
     },
     "public/logo.png": {
       "source": "icons/app-icon-512.png",
-      "sha256": "2346472df9ac15390dd052294412cd1721ed73e7a1eb83600af647941934aa81"
+      "sha256": "94c2e582535ce12b07903a292aa119eeeae5d9fc95129f3cf0629c7bb02635f7"
     },
     "public/apple-touch-icon.png": {
       "source": "icons/apple-touch-icon.png",
-      "sha256": "9d3fa7d6f3965fd62362aa0344a12536cdde640e310a10654a97131445ec5419"
+      "sha256": "bffdc6dd220a7dcafd148abb3b5a21d25c5ee8fa2bdd5df57b3ad00dd1d88bc6"
     },
     "public/funkbild-wordmark.svg": {
       "source": "artwork/wordmark.svg",
-      "sha256": "dbde731b18d9c624dd4f8a64d1528d17997bc31761fd5153a02c66badaa00f30"
+      "sha256": "38303ce62c4b0b52871282d7f340aa19c134de07e6e94772bad8909641682924"
     },
     "web/src/ui/brand/mark.svg": {
       "source": "icons/mark.svg",
-      "sha256": "356bad62a9a9af5cfe4b8606423e9518cbbea3f83e4aeb4b509aaec13cb3a4f6"
+      "sha256": "1c9ff113aa48ace743c1e1768b575c0cd8c37832fd7b5d8dcb3efbc9597802f0"
     },
     "web/src/ui/brand/mark.json": {
       "source": "tokens/mark.json",
-      "sha256": "a3d5309a1935a211b9fd8ce7c4df11709540a1fbc1dfc1babe3874fbcbf8c649"
+      "sha256": "9e7395324e82698937cf184b3be7d3e415bc04ba4ecfc9b3b6d67957fb1d39ac"
     },
     "web/src/ui/brand/wordmark.json": {
       "source": "tokens/wordmark.json",
