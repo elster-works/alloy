@@ -38,9 +38,7 @@ export function AppearanceSettingsContent(props: { config: AdminConfig }) {
       <SettingRows>
         <SettingRow
           title={t("Show public clips")}
-          description={t(
-            "A moving wall of public clips replaces the Funkbild scene.",
-          )}
+          description={t("A moving wall of public clips replaces the dots.")}
         >
           <div class="flex flex-col items-end gap-1.5">
             <Switch

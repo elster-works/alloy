@@ -2,7 +2,7 @@ import { query } from "@solidjs/router"
 import { createMemo, Errored, For, Loading, Show } from "solid-js"
 
 import { api } from "@/api/client"
-import { ShoreScene } from "@/components/auth/shore-scene"
+import { DotWaves } from "@/components/auth/dot-waves"
 import { clipThumbnailUrl } from "@/lib/clip-urls"
 import { useMediaQuery } from "@/ui/hooks/use-media-query"
 import { cssVariables } from "@/ui/lib/css-properties"
@@ -102,14 +102,14 @@ function MarqueeRow(props: {
  * grid sloped 15° and blurred behind the login form, then faded into the active
  * theme's surface so the form stays readable. No server-side compositing —
  * thumbnails load directly from the clip thumbnail endpoint. While it's off,
- * the page shows {@link ShoreScene}.
+ * the page shows {@link DotWaves}.
  */
 export function LoginBackdrop(props: LoginBackdropProps) {
   return (
-    <Show when={props.enabled} fallback={<ShoreScene />}>
+    <Show when={props.enabled} fallback={<DotWaves />}>
       {/* The wall is decoration: it never holds the page, and a failed read
-          or a server without public clips shows the default scene. */}
-      <Errored fallback={<ShoreScene />}>
+          or a server without public clips shows the dots. */}
+      <Errored fallback={<DotWaves />}>
         <Loading fallback={null}>
           <BackdropWall
             blurPx={props.blurPx}
@@ -132,7 +132,7 @@ function BackdropWall(props: { blurPx: number; darkenOpacity: number }) {
   const rows = createMemo(() => buildRows(urls(), ROW_COUNT))
 
   return (
-    <Show when={urls().length > 0} fallback={<ShoreScene />}>
+    <Show when={urls().length > 0} fallback={<DotWaves />}>
       <div class="bg-surface-sunken pointer-events-none absolute inset-0 overflow-hidden">
         <div
           class="login-backdrop-wall absolute top-1/2 left-1/2 flex h-[170%] w-[170%] flex-col justify-center gap-3"

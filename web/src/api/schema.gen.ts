@@ -1505,7 +1505,7 @@ export type AppearanceConfig = {
 }
 
 /**
- * Login page backdrop that rotates through public clips. While disabled, the web app shows its default scene.
+ * Login page backdrop that rotates through public clips. While disabled, the web app shows a dot pattern.
  */
 export type LoginSplashConfig = {
   enabled: boolean
