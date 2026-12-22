@@ -73,14 +73,14 @@ const scrollRegionClass = cn(
 
 /**
  * Main content region. It scrolls vertically and uses the shared 12px shell
- * inset on every side.
+ * inset on every side. Positioned, so a backdrop can cover it edge to edge.
  */
 function AppMain(props: ComponentProps<"main">) {
   return (
     <main
       id={APP_MAIN_ID}
       data-slot="app-main"
-      {...styledProps(props, scrollRegionClass)}
+      {...styledProps(props, cn("relative", scrollRegionClass))}
     />
   )
 }

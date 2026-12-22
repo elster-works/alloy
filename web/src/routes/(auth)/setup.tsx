@@ -3,6 +3,7 @@ import { createMemo, createSignal, Match, Show, Switch } from "solid-js"
 
 import { api } from "@/api/client"
 import type { SetupStatus } from "@/api/schema.gen"
+import { SystemPage, SystemStep } from "@/components/layout/system-page"
 import { OAuthSignIn } from "@/components/routes/login/oauth-sign-in"
 import { PasskeySignUpForm } from "@/components/routes/sign-up/passkey-sign-up-form"
 import { t } from "@/i18n"
@@ -10,14 +11,13 @@ import { errorMessage } from "@/lib/error-message"
 import { publicConfig } from "@/lib/public-config"
 import { Button } from "@/ui/components/button"
 import { Field, FieldLabel } from "@/ui/components/field"
-import { FunkbildLogo } from "@/ui/components/funkbild-logo"
 import { Input } from "@/ui/components/input"
 import { Spinner } from "@/ui/components/spinner"
 
 /**
- * `/setup` (guard: `requireSetupPending`): first-run setup, outside the
- * `(auth)` frame. Whether this browser still has to present the setup token
- * is its own answer, so it comes from its own request.
+ * `/setup` (guard: `requireSetupPending`): first-run setup. Whether this
+ * browser still has to present the setup token is its own answer, so it comes
+ * from its own request.
  */
 export default function SetupPage() {
   // A verified token answers with the new state; it replaces the first read.
@@ -26,55 +26,47 @@ export default function SetupPage() {
   const status = () => verified() ?? fetched()
 
   return (
-    <div class="bg-background text-foreground relative min-h-screen w-full">
-      <header class="absolute top-8 left-6 z-10 flex items-center sm:left-10">
-        <a href="/" class="inline-flex items-center">
-          <FunkbildLogo showText size={36} />
-        </a>
-      </header>
-
-      <main class="relative flex min-h-screen items-center justify-center px-6 py-24 sm:px-10">
-        <Switch
-          fallback={
-            <AdminAccountStep
-              description={t(
-                "No sign-in method is available. Turn on passkeys, or configure single sign-on with the FUNKBILD_OIDC_* variables, then reload this page.",
-              )}
-            />
-          }
-        >
-          <Match when={status().tokenRequired}>
-            <VerifyTokenStep onVerified={setVerified} />
-          </Match>
-          <Match when={status().mode === "oidc" && publicConfig().oidc}>
-            {(oidc) => (
-              // The provider names the admin, so this step asks for no setup
-              // token: only an identity whose role claim says admin gets in.
-              <AdminAccountStep
-                description={t(
-                  "Sign in with {provider} as an account whose {claim} claim includes admin. That account becomes the admin here.",
-                  {
-                    provider: oidc().displayName,
-                    claim: status().groupsClaim ?? "",
-                  },
-                )}
-              >
-                <OAuthSignIn provider={oidc()} redirectTo="/setup" />
-              </AdminAccountStep>
+    <SystemPage>
+      <Switch
+        fallback={
+          <AdminAccountStep
+            description={t(
+              "No sign-in method is available. Turn on passkeys, or configure single sign-on with the FUNKBILD_OIDC_* variables, then reload this page.",
             )}
-          </Match>
-          <Match when={status().mode === "passkey"}>
+          />
+        }
+      >
+        <Match when={status().tokenRequired}>
+          <VerifyTokenStep onVerified={setVerified} />
+        </Match>
+        <Match when={status().mode === "oidc" && publicConfig().oidc}>
+          {(oidc) => (
+            // The provider names the admin, so this step asks for no setup
+            // token: only an identity whose role claim says admin gets in.
             <AdminAccountStep
               description={t(
-                "This first account will be assigned the admin role.",
+                "Sign in with {provider} as an account whose {claim} claim includes admin. That account becomes the admin here.",
+                {
+                  provider: oidc().displayName,
+                  claim: status().groupsClaim ?? "",
+                },
               )}
             >
-              <PasskeySignUpForm welcome={false} />
+              <OAuthSignIn provider={oidc()} redirectTo="/setup" />
             </AdminAccountStep>
-          </Match>
-        </Switch>
-      </main>
-    </div>
+          )}
+        </Match>
+        <Match when={status().mode === "passkey"}>
+          <AdminAccountStep
+            description={t(
+              "This first account will be assigned the admin role.",
+            )}
+          >
+            <PasskeySignUpForm welcome={false} />
+          </AdminAccountStep>
+        </Match>
+      </Switch>
+    </SystemPage>
   )
 }
 
@@ -100,18 +92,12 @@ function VerifyTokenStep(props: { onVerified: (status: SetupStatus) => void }) {
   }
 
   return (
-    <div class="w-full max-w-sm">
-      <div class="mb-8 space-y-1.5">
-        <h2 class="text-foreground text-2xl font-semibold">
-          {t("Verify that you run this server")}
-        </h2>
-        <p class="text-foreground-muted text-sm">
-          {t(
-            "The first account becomes the admin. Enter the setup token from the server log, or the value of FUNKBILD_SETUP_TOKEN if you set one.",
-          )}
-        </p>
-      </div>
-
+    <SystemStep
+      title={t("Verify that you run this server")}
+      description={t(
+        "The first account becomes the admin. Enter the setup token from the server log, or the value of FUNKBILD_SETUP_TOKEN if you set one.",
+      )}
+    >
       <form
         class="flex flex-col gap-5"
         onSubmit={(event) => {
@@ -161,7 +147,7 @@ function VerifyTokenStep(props: { onVerified: (status: SetupStatus) => void }) {
           {t("Continue")}
         </Button>
       </form>
-    </div>
+    </SystemStep>
   )
 }
 
@@ -170,14 +156,11 @@ function AdminAccountStep(props: {
   children?: JSX.Element
 }) {
   return (
-    <div class="w-full max-w-sm">
-      <div class="mb-8 space-y-1.5">
-        <h2 class="text-foreground text-2xl font-semibold">
-          {t("Create the admin account")}
-        </h2>
-        <p class="text-foreground-muted text-sm">{props.description}</p>
-      </div>
+    <SystemStep
+      title={t("Create the admin account")}
+      description={props.description}
+    >
       {props.children}
-    </div>
+    </SystemStep>
   )
 }

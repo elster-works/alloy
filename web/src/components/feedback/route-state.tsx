@@ -1,6 +1,11 @@
-import { Dynamic, type JSX } from "@solidjs/web"
+import type { JSX } from "@solidjs/web"
 import { Show } from "solid-js"
 
+import {
+  SystemPage,
+  SystemPanel,
+  SystemStep,
+} from "@/components/layout/system-page"
 import { t } from "@/i18n"
 import {
   canGoBackInBrowserHistory,
@@ -14,7 +19,6 @@ import { FeedbackButton } from "@/ui/components/feedback-button"
 import { ArrowLeftIcon, type IconProps } from "@/ui/icons"
 import { Icon } from "@/ui/icons/icon"
 import { buttonVariants } from "@/ui/lib/button-variants"
-import { cn } from "@/ui/lib/utils"
 
 /** "screen" fills the viewport (no shell); "panel" sits inside the shell. */
 type RouteStateVariant = "screen" | "panel"
@@ -62,23 +66,15 @@ function RouteErrorState(props: RouteErrorStateProps): JSX.Element {
 
   return (
     <RouteStateFrame variant={props.variant ?? "screen"}>
-      <div class="flex w-full max-w-md flex-col items-start gap-4 text-left">
-        <div class="flex w-full flex-col gap-2">
-          <h1 class="text-foreground text-lg font-semibold tracking-tight">
-            {t("Something went wrong")}
-          </h1>
-          <pre class="border-border bg-surface-raised text-foreground-muted max-h-32 overflow-auto rounded-lg border px-3 py-2 text-left font-mono text-xs leading-relaxed whitespace-pre-wrap">
-            {message()}
-          </pre>
-        </div>
-
-        <div class="flex flex-wrap items-center gap-2">
-          <Button type="button" onClick={() => props.reset()}>
-            {t("Retry")}
-          </Button>
+      <SystemStep title={t("Something went wrong")}>
+        <pre class="border-border bg-surface-sunken/45 text-foreground-muted max-h-32 overflow-auto rounded-md border px-3 py-2.5 font-mono text-xs leading-relaxed break-words whitespace-pre-wrap">
+          {message()}
+        </pre>
+        <div class="mt-5 grid grid-cols-2 gap-2.5">
           <FeedbackButton
             type="button"
-            variant="outline"
+            variant="secondary"
+            size="lg"
             state={copyFeedback.feedback().state}
             pendingLabel={t("Copying…")}
             successLabel={t("Copied")}
@@ -88,8 +84,16 @@ function RouteErrorState(props: RouteErrorStateProps): JSX.Element {
           >
             {t("Copy error")}
           </FeedbackButton>
+          <Button
+            type="button"
+            variant="primary"
+            size="lg"
+            onClick={() => props.reset()}
+          >
+            {t("Retry")}
+          </Button>
         </div>
-      </div>
+      </SystemStep>
     </RouteStateFrame>
   )
 }
@@ -100,34 +104,39 @@ function RouteNotFoundState(props: RouteNotFoundStateProps): JSX.Element {
 
   return (
     <RouteStateFrame variant={props.variant ?? "screen"}>
-      <div class="flex w-full max-w-md flex-col items-start gap-4 text-left text-balance">
-        <div class="flex w-full flex-col gap-1.5">
-          <h1 class="text-foreground text-lg font-semibold tracking-tight">
-            {props.title ?? t("Page not found")}
-          </h1>
-          <p class="text-foreground-muted text-sm leading-relaxed">
-            {props.description ??
-              t("The page may have moved, been deleted, or never existed.")}
-          </p>
-        </div>
-
-        <div class="flex flex-wrap items-center gap-2">
-          <a href="/" class={buttonVariants({ variant: "outline" })}>
-            <HomeIcon class="size-3.5" />
-            {t("Go home")}
-          </a>
+      <SystemStep
+        title={props.title ?? t("Page not found")}
+        description={
+          props.description ??
+          t("The page may have moved, been deleted, or never existed.")
+        }
+      >
+        <div class="flex gap-2.5">
           <Show when={canGoBack}>
             <Button
               type="button"
-              variant="ghost"
+              variant="secondary"
+              size="lg"
+              class="flex-1"
               onClick={() => goBackInBrowserHistory()}
             >
-              <ArrowLeftIcon class="size-3.5" />
+              <ArrowLeftIcon />
               {t("Go back")}
             </Button>
           </Show>
+          <a
+            href="/"
+            class={buttonVariants({
+              variant: "primary",
+              size: "lg",
+              class: "flex-1",
+            })}
+          >
+            <HomeIcon />
+            {t("Go home")}
+          </a>
         </div>
-      </div>
+      </SystemStep>
     </RouteStateFrame>
   )
 }
@@ -137,15 +146,12 @@ function RouteStateFrame(props: {
   variant: RouteStateVariant
 }) {
   return (
-    <Dynamic
-      component={props.variant === "screen" ? "main" : "div"}
-      class={cn(
-        "flex w-full items-center justify-center bg-background text-foreground",
-        props.variant === "screen" ? "min-h-[100svh] p-6" : "min-h-full py-16",
-      )}
+    <Show
+      when={props.variant === "screen"}
+      fallback={<SystemPanel>{props.children}</SystemPanel>}
     >
-      {props.children}
-    </Dynamic>
+      <SystemPage>{props.children}</SystemPage>
+    </Show>
   )
 }
 

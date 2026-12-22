@@ -3,10 +3,10 @@ import { createSignal, onSettled, Show } from "solid-js"
 
 import { isApiError } from "@/api/client"
 import type { AccountRecovery } from "@/api/schema.gen"
-import { AuthStep } from "@/components/auth/auth-step"
 import { PasskeyField, PasskeyForm } from "@/components/auth/passkey-form"
 import { SignInReactivationPrompt } from "@/components/auth/reactivate-account-prompt"
 import { RecoveryKeyDisplay } from "@/components/auth/recovery-key-display"
+import { SystemStep } from "@/components/layout/system-page"
 import { message, t } from "@/i18n"
 import { recoverAccount } from "@/lib/auth-client"
 import { toastAuthAttemptFailure } from "@/lib/auth-flow"
@@ -38,17 +38,17 @@ export default function RecoverPage() {
         <Show
           when={passkeysSupported()}
           fallback={
-            <AuthStep
+            <SystemStep
               title={t("This browser does not support passkeys.")}
               description={t(
                 "Getting back in creates a new passkey. Open this page in a browser that supports them.",
               )}
             >
               <BackToSignIn />
-            </AuthStep>
+            </SystemStep>
           }
         >
-          <AuthStep
+          <SystemStep
             title={t("Get back into your account")}
             description={t(
               "Enter your username and recovery key. You'll create a new passkey and be signed in.",
@@ -63,12 +63,12 @@ export default function RecoverPage() {
               open={reactivationRequired()}
               onDismiss={() => setReactivationRequired(false)}
             />
-          </AuthStep>
+          </SystemStep>
         </Show>
       }
     >
       {(result) => (
-        <AuthStep
+        <SystemStep
           title={t("Save your new recovery key")}
           description={t(
             "You're signed in with a new passkey. Your old recovery key no longer works.",
@@ -94,7 +94,7 @@ export default function RecoverPage() {
               <ArrowRightIcon />
             </Button>
           </div>
-        </AuthStep>
+        </SystemStep>
       )}
     </Show>
   )
