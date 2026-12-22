@@ -163,14 +163,14 @@ export function VolumeControl(props: {
           />
           <div
             aria-hidden="true"
-            class="bg-accent absolute bottom-5 left-1/2 w-[3px] -translate-x-1/2 rounded-full shadow-[0_0_14px_color-mix(in_oklab,var(--accent)_70%,transparent)]"
+            class="bg-signal absolute bottom-5 left-1/2 w-[3px] -translate-x-1/2 rounded-full shadow-[0_0_14px_color-mix(in_oklab,var(--signal)_70%,transparent)]"
             style={{ height: `calc(${effective()} * (100% - 40px))` }}
           />
           <div
             aria-hidden="true"
             // Same primitive as the progress scrubber's knob: a plain
-            // 10px accent dot, centred on its position.
-            class="bg-accent absolute left-1/2 size-[10px] -translate-x-1/2 translate-y-1/2 rounded-full"
+            // 10px dot, centred on its position.
+            class="bg-signal absolute left-1/2 size-[10px] -translate-x-1/2 translate-y-1/2 rounded-full"
             style={{
               bottom: `calc(20px + ${effective()} * (100% - 40px))`,
             }}

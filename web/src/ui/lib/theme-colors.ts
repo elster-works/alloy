@@ -84,11 +84,15 @@ const RAMP_POSITIONS = {
 const STATUS_ROLES = THEME_COLOR_GROUPS.status
 type StatusRole = (typeof STATUS_ROLES)[number]
 
-/** Funkbild's own anchors, used for whatever a theme leaves out. */
+/**
+ * Used for whatever a theme leaves out. Background and accent are Funkbild's
+ * own. The status colors aren't: Funkbild marks success in plain ink and
+ * trouble in red, which only reads in a black and white theme.
+ */
 const DEFAULT_ANCHORS = {
   dark: {
-    background: "oklch(0.135 0.004 285)",
-    accent: "#b4a1fc",
+    background: "#101115",
+    accent: "#f2f0e9",
     success: "oklch(0.72 0.19 145)",
     warning: "oklch(0.82 0.18 90)",
     danger: "oklch(0.65 0.24 25)",
@@ -96,8 +100,8 @@ const DEFAULT_ANCHORS = {
     live: "oklch(0.65 0.25 25)",
   },
   light: {
-    background: "oklch(0.99 0.002 285)",
-    accent: "#654abb",
+    background: "#edeae2",
+    accent: "#081527",
     success: "oklch(0.72 0.19 145)",
     warning: "oklch(0.62 0.15 75)",
     danger: "oklch(0.65 0.24 25)",
@@ -252,6 +256,10 @@ export function themeColorDeclarations(colors: ThemeColors): string {
   const accent = colorOr(colors.accent, defaultThemeAccent("dark"))
   const alphas = ACCENT_ALPHAS[toneOf(background)]
   const alpha = (opacity: number) => formatCssColor({ ...accent, a: opacity })
+  // An accent in the text color means the theme is black and white, like
+  // Funkbild's own. Its one spot of color is then the live color.
+  const monochrome =
+    normalizeThemeColor(colors.accent) === normalizeThemeColor(colors.text)
   const midpoint = (first: string, second: string) =>
     colorHex(
       mixColor(colorOr(first, "#808080"), colorOr(second, "#808080"), 0.5),
@@ -282,6 +290,7 @@ export function themeColorDeclarations(colors: ThemeColors): string {
     `--accent-border: ${alpha(alphas.border)};`,
     `--accent-glow: ${alpha(alphas.glow)};`,
     `--accent-dim: ${colors.accentDim};`,
+    `--signal: var(${monochrome ? "--live" : "--accent"});`,
     ...STATUS_ROLES.flatMap((role) => [
       `--${role}: ${colors[role]};`,
       `--${role}-soft: color-mix(in srgb, ${colors[role]} 12%, transparent);`,

@@ -73,11 +73,11 @@ an admin resets it, which hands the setting back to the variable.
 
 ### Appearance
 
-| Variable                               | Type    | Default | Required | Purpose                                         |
-| -------------------------------------- | ------- | ------- | -------- | ----------------------------------------------- |
-| `FUNKBILD_LOGIN_SPLASH_ENABLED`        | boolean | `false` | No       | Shows rotating public clips on the login page.  |
-| `FUNKBILD_LOGIN_SPLASH_BLUR_PX`        | number  | `24`    | No       | Blur radius of the login splash backdrop.       |
-| `FUNKBILD_LOGIN_SPLASH_DARKEN_OPACITY` | number  | `0.8`   | No       | Darkening opacity of the login splash backdrop. |
+| Variable                               | Type    | Default | Required | Purpose                                                                     |
+| -------------------------------------- | ------- | ------- | -------- | --------------------------------------------------------------------------- |
+| `FUNKBILD_LOGIN_SPLASH_ENABLED`        | boolean | `false` | No       | Shows rotating public clips on the login page instead of the default scene. |
+| `FUNKBILD_LOGIN_SPLASH_BLUR_PX`        | number  | `24`    | No       | Blur radius of the login splash backdrop.                                   |
+| `FUNKBILD_LOGIN_SPLASH_DARKEN_OPACITY` | number  | `0.8`   | No       | Darkening opacity of the login splash backdrop.                             |
 
 ### Transcoding
 

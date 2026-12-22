@@ -3,24 +3,32 @@
   "ref": "ad0dd128e8b1b2b6a0ad7fe1a1a3ecca0d15f8cf",
   "files": {
     "public/logo.svg": {
-      "source": "icons/app-icon.svg",
-      "sha256": "bdc0bbbd3730898dca645efcc9fbcd93ecd4f62b1ab8fff1ccf5bfd2d3c619e3"
+      "source": "icons/favicon.svg",
+      "sha256": "a0918ebcfd91b33e9c9021d807e7908bd5a97a3febba144cb6a3d2dc975338e6"
     },
     "public/logo.png": {
       "source": "icons/app-icon-512.png",
-      "sha256": "16ca72903e021bcad83c6ae84a21d87fedcc97db84af0b12b1d34d83c2f168f1"
+      "sha256": "2346472df9ac15390dd052294412cd1721ed73e7a1eb83600af647941934aa81"
     },
     "public/apple-touch-icon.png": {
       "source": "icons/apple-touch-icon.png",
-      "sha256": "87d76732db6d25cc9da569c463be89d9685b72f6767c4af7f8f8b4347f5efa3d"
+      "sha256": "9d3fa7d6f3965fd62362aa0344a12536cdde640e310a10654a97131445ec5419"
+    },
+    "public/funkbild-wordmark.svg": {
+      "source": "artwork/wordmark.svg",
+      "sha256": "dbde731b18d9c624dd4f8a64d1528d17997bc31761fd5153a02c66badaa00f30"
     },
     "web/src/ui/brand/mark.svg": {
       "source": "icons/mark.svg",
-      "sha256": "25df58bfe42ad3ad141152f13bc06dad4448bc221cfbf48dbb5261a9fbdd394f"
+      "sha256": "356bad62a9a9af5cfe4b8606423e9518cbbea3f83e4aeb4b509aaec13cb3a4f6"
     },
     "web/src/ui/brand/mark.json": {
       "source": "tokens/mark.json",
-      "sha256": "13d6a3ede24399f66ef5ae1b8bdcb9188b6dc02a801bba077c3efc6e507d12f6"
+      "sha256": "a3d5309a1935a211b9fd8ce7c4df11709540a1fbc1dfc1babe3874fbcbf8c649"
+    },
+    "web/src/ui/brand/wordmark.json": {
+      "source": "tokens/wordmark.json",
+      "sha256": "e9b377051af13ca650eb8e0b2cc7c3eac79516ad516d160ae367cb52d4d03b5a"
     }
   }
 }

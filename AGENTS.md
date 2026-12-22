@@ -45,8 +45,7 @@ changes alone.
   `pnpm --filter @funkbild/web gen:api`. Never edit `web/src/api/schema.gen.ts` by
   hand. Validate runtime inputs; use plain TypeScript types otherwise.
 - **Brand assets**: [elster-works/alloy-brand](https://github.com/elster-works/alloy-brand)
-  is the source of truth for the shared icons and mark geometry. Its wordmark
-  still spells the old name, so it isn't synced; show "Funkbild" as text.
+  is the source of truth for the shared icons, mark geometry and wordmark.
   Local copies stay checked in (`public/` and `web/src/ui/brand/`) and are
   pinned in `brand.json`. Refresh with `pnpm brand:sync` (or
   `python3 scripts/sync-brand.py --update [ref]`) and check with

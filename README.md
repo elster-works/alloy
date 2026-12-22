@@ -1,4 +1,6 @@
-<h1 align="center">Funkbild</h1>
+<p align="center">
+  <img src="./public/funkbild-wordmark.svg" alt="Funkbild" width="300" />
+</p>
 
 <hr />
 

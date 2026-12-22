@@ -66,7 +66,7 @@ function ClipMentionsRow(props: ClipMentionsRowProps) {
               <a
                 href={userProfileHref(first().username)}
                 class={cn(
-                  "font-medium text-foreground",
+                  "font-medium text-foreground underline-offset-2 hover:underline",
                   "transition-colors duration-[var(--duration-fast)] ease-[var(--ease-out)]",
                   "hover:text-accent focus-visible:text-accent focus-visible:outline-none",
                 )}

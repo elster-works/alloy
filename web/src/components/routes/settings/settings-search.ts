@@ -131,7 +131,7 @@ const CATEGORIES = [
     keywords: [
       message("Login"),
       message("Login backdrop"),
-      message("Show the backdrop"),
+      message("Show public clips"),
       message("Blur"),
       message("Fade"),
       [message("Branding"), "appearance"],

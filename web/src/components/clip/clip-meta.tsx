@@ -65,7 +65,7 @@ function ClipMeta(props: ClipMetaProps) {
           <a
             href={userProfileHref(author())}
             tabindex={-1}
-            class="text-foreground hover:text-accent min-w-0 truncate text-[14px] leading-[18px] font-semibold"
+            class="text-foreground hover:text-accent min-w-0 truncate text-[14px] leading-[18px] font-semibold underline-offset-2 hover:underline"
           >
             {author()}
           </a>

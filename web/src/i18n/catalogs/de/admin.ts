@@ -322,7 +322,9 @@ export const ADMIN_MESSAGES = {
   "Sets admin or user role on sign-in.":
     "Setzt die Rolle bei der Anmeldung auf admin oder user.",
   "Setup token": "Setup-Token",
-  "Show the backdrop": "Hintergrund anzeigen",
+  "Show public clips": "Öffentliche Clips anzeigen",
+  "A moving wall of public clips replaces the Funkbild scene.":
+    "Eine bewegte Wand aus öffentlichen Clips ersetzt die Funkbild-Szene.",
   "Shown on the button as Continue with {name}.":
     "Steht auf der Schaltfläche als „Weiter mit {name}“.",
   "Sign in with {provider} as an account whose {claim} claim is admin. That account becomes the admin here.":

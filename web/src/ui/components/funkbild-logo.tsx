@@ -1,7 +1,8 @@
 import type { JSX } from "@solidjs/web"
-import { For, omit, Show } from "solid-js"
+import { omit, Show } from "solid-js"
 
 import mark from "@/ui/brand/mark.json"
+import wordmark from "@/ui/brand/wordmark.json"
 import { cn } from "@/ui/lib/utils"
 
 interface FunkbildLogoProps extends JSX.HTMLAttributes<HTMLSpanElement> {
@@ -37,7 +38,7 @@ function FunkbildLogo(props: FunkbildLogoProps) {
         <FunkbildLogoMark size={size()} />
         <span
           class={cn(
-            "inline-flex items-center font-extrabold tracking-tight text-foreground",
+            "inline-flex items-center text-foreground",
             props.textClassName,
           )}
           style={{
@@ -45,34 +46,41 @@ function FunkbildLogo(props: FunkbildLogoProps) {
             height: `${size()}px`,
           }}
         >
-          Funkbild
+          <FunkbildWordmark />
         </span>
       </span>
     </Show>
   )
 }
 
-// Glyph only, tinted with the theme accent; public/logo.svg adds a backdrop
-// for icon contexts.
+/** At this size and below, the regular mark's reflection blurs. */
+const SMALL_MARK_MAX = 24
+
+// Mark only, in the theme's text color with its signal color for the sun;
+// public/logo.svg adds a backdrop for icon contexts.
 function FunkbildLogoMark(
   props: JSX.HTMLAttributes<HTMLSpanElement> & { size?: number },
 ) {
   const rest = omit(props, "size", "class", "style")
-  const size = () => `${props.size ?? 40}px`
+  const size = () => props.size ?? 40
+  const shape = () => (size() <= SMALL_MARK_MAX ? mark.small : mark.regular)
 
   return (
     <span
       role="img"
       aria-label={"Funkbild"}
-      class={cn("block shrink-0 text-accent select-none", props.class)}
+      class={cn("block shrink-0 text-foreground select-none", props.class)}
       style={{
-        width: size(),
-        height: size(),
+        width: `${size()}px`,
+        height: `${size()}px`,
         ...styleObject(props.style),
       }}
       {...rest}
     >
-      <FunkbildMarkFigure class="block size-full" />
+      <svg viewBox={mark.viewBox} aria-hidden="true" class="block size-full">
+        <path d={shape().ink} fill="currentColor" />
+        <path d={shape().sun} class="fill-signal" />
+      </svg>
     </span>
   )
 }
@@ -83,19 +91,25 @@ function styleObject(
   return typeof style === "object" ? style : {}
 }
 
-function FunkbildMarkFigure(props: { class?: string }) {
+/**
+ * The name set in Elster Orbit as outlines (synced from
+ * elster-works/alloy-brand), since the app doesn't ship that font. Sized in em
+ * like the text it stands for. Hidden from screen readers: the mark beside it
+ * already says the name.
+ */
+function FunkbildWordmark() {
   return (
     <svg
-      viewBox={mark.viewBox}
+      viewBox={wordmark.viewBox}
       aria-hidden="true"
-      class={props.class}
-      fill="none"
-      stroke="currentColor"
-      stroke-width={mark.strokeWidth}
-      stroke-linejoin="round"
-      stroke-linecap="round"
+      class="block"
+      style={{
+        height: `${wordmark.heightEm}em`,
+        width: `${wordmark.widthEm}em`,
+      }}
+      fill="currentColor"
     >
-      <For each={mark.paths}>{(d) => <path d={d} />}</For>
+      <path d={wordmark.path} />
     </svg>
   )
 }

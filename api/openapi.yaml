@@ -10876,7 +10876,7 @@ components:
 
     LoginSplashConfig:
       type: object
-      description: Login page backdrop that rotates through public clips.
+      description: Login page backdrop that rotates through public clips. While disabled, the web app shows its default scene.
       required: [enabled, blurPx, darkenOpacity]
       properties:
         enabled:
