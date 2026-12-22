@@ -25,7 +25,7 @@ A model name is a Hugging Face repository id or a plain name. Anything else is i
 - `funkbild-ml` downloads a repository id from Hugging Face the first time a request needs it. The three files must be at the repository root. `<revision>` is a branch, a tag or a commit sha.
 - A plain name is a bundle placed in the cache folder by hand. `funkbild-ml` never downloads it.
 - Two names never map to one directory, and no name maps outside the cache folder. `owner/name` and `owner/name@main` are different names.
-- Default model name: `zekurio/alloy-game-classifier-v1`.
+- Default model name: `elster-works/funkbild-game-classifier-v1`.
 
 ### Files in a model directory
 
@@ -106,8 +106,8 @@ Returns `200 OK` JSON:
 {
   "status": "ok",
   "version": "0.1.0",
-  "defaultModel": "zekurio/alloy-game-classifier-v1",
-  "loadedModels": ["zekurio/alloy-game-classifier-v1"],
+  "defaultModel": "elster-works/funkbild-game-classifier-v1",
+  "loadedModels": ["elster-works/funkbild-game-classifier-v1"],
   "availableProviders": ["CPUExecutionProvider"],
   "cacheFolder": "/cache"
 }
@@ -124,7 +124,7 @@ Form fields:
   {
     "game-classification": {
       "detection": {
-        "modelName": "zekurio/alloy-game-classifier-v1",
+        "modelName": "elster-works/funkbild-game-classifier-v1",
         "options": {
           "topK": 5,
           "minScore": 0.05
@@ -141,7 +141,7 @@ Response `200 OK` JSON:
 ```json
 {
   "game-classification": {
-    "modelName": "zekurio/alloy-game-classifier-v1",
+    "modelName": "elster-works/funkbild-game-classifier-v1",
     "framesProcessed": 4,
     "isOutOfDistribution": false,
     "oodScore": -7.42,
@@ -164,7 +164,7 @@ Response `200 OK` JSON:
 
 ```json
 {
-  "detail": "Model 'zekurio/alloy-game-classifier-v1' is downloading from Hugging Face and cannot be used until that is done."
+  "detail": "Model 'elster-works/funkbild-game-classifier-v1' is downloading from Hugging Face and cannot be used until that is done."
 }
 ```
 
@@ -186,7 +186,7 @@ Reports the state of one model and starts its download if it is missing. It neve
 Request body, JSON:
 
 ```json
-{ "modelName": "zekurio/alloy-game-classifier-v1" }
+{ "modelName": "elster-works/funkbild-game-classifier-v1" }
 ```
 
 No body, `{}` and a `null` or empty `modelName` mean `MACHINE_LEARNING_DEFAULT_MODEL`.
@@ -196,7 +196,7 @@ Response `200 OK` JSON:
 ```json
 {
   "version": "0.1.0",
-  "modelName": "zekurio/alloy-game-classifier-v1",
+  "modelName": "elster-works/funkbild-game-classifier-v1",
   "state": "cached",
   "error": null,
   "config": {
@@ -237,7 +237,7 @@ The classifier is an admin setting, `gameIdentification` in the runtime configur
 
 - `enabled` (boolean, default `true`).
 - `url` (the `funkbild-ml` base URL, default none; `FUNKBILD_ML_URL` sets the default).
-- `model` (a Hugging Face repository id or a plain bundle name, default `zekurio/alloy-game-classifier-v1`; `FUNKBILD_ML_MODEL` sets the default).
+- `model` (a Hugging Face repository id or a plain bundle name, default `elster-works/funkbild-game-classifier-v1`; `FUNKBILD_ML_MODEL` sets the default).
 
 Game identification is on while `enabled` is true and `url` is set. A saved value wins over the environment, and a change applies to the next request.
 

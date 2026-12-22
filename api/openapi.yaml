@@ -10655,9 +10655,9 @@ components:
             The model the classifier is asked for: a Hugging Face repository
             (`owner/name`, optionally `@revision`) that it downloads on first
             use, or a plain name for a bundle placed in its model directory
-            by hand. Built-in default `zekurio/alloy-game-classifier-v1`
+            by hand. Built-in default `elster-works/funkbild-game-classifier-v1`
             (`FUNKBILD_ML_MODEL`).
-          examples: ["zekurio/alloy-game-classifier-v1"]
+          examples: ["elster-works/funkbild-game-classifier-v1"]
 
     UpdateAdminGameIdentificationConfigRequest:
       type: object

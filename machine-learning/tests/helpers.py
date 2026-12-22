@@ -22,7 +22,7 @@ from PIL import Image
 from funkbild_ml.config import Settings
 
 PLAIN_MODEL = "alloy-game-v1"
-REPO_MODEL = "zekurio/alloy-game-classifier-v1"
+REPO_MODEL = "elster-works/funkbild-game-classifier-v1"
 
 
 def make_settings(cache_root: Path, **overrides: Any) -> Settings:

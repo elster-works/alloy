@@ -389,13 +389,13 @@ in
       model = lib.mkOption {
         type = lib.types.nullOr lib.types.str;
         default = null;
-        example = "zekurio/alloy-game-classifier-v1@main";
+        example = "elster-works/funkbild-game-classifier-v1@main";
         description = ''
           Model Funkbild asks the classifier for (FUNKBILD_ML_MODEL): a Hugging
           Face repository as owner/name or owner/name@revision, which the
           classifier downloads, or the plain name of a bundle placed by hand
           (see offline). Null leaves the server's built-in default,
-          zekurio/alloy-game-classifier-v1. This is a default like url: an
+          elster-works/funkbild-game-classifier-v1. This is a default like url: an
           admin can choose another model under Settings → Administration,
           and the saved value wins.
         '';

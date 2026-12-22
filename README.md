@@ -124,7 +124,7 @@ See [`.env.example`](.env.example) for common options and the guides in `docs/`:
 The upload dialog can suggest games from clip frames using the optional
 [`funkbild-ml`](machine-learning/README.md) classifier. Point `FUNKBILD_ML_URL` at it
 (or set the URL under **Settings → Administration → Game suggestions**). The
-default model (`zekurio/alloy-game-classifier-v1`, ~190 MiB) is downloaded from
+default model (`elster-works/funkbild-game-classifier-v1`, ~190 MiB) is downloaded from
 Hugging Face on first use. On NixOS, `services.funkbild-server.machineLearning.enable`
 runs the classifier alongside the server; see
 [`nix/README.md`](nix/README.md#game-classifier).

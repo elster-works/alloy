@@ -254,7 +254,7 @@ func TestIdentifyGameFollowsSettings(t *testing.T) {
 
 	save(fmt.Sprintf(`{"url":%q}`, first.server.URL+"/"))
 	identified(t, identify(t, carol, jpegFrame))
-	expectCalls(first, 1, "zekurio/alloy-game-classifier-v1")
+	expectCalls(first, 1, "elster-works/funkbild-game-classifier-v1")
 
 	save(`{"model":"owner/other@v2"}`)
 	identified(t, identify(t, carol, jpegFrame))

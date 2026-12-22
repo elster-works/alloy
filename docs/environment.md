@@ -120,10 +120,10 @@ Upload-time game suggestions from a `funkbild-ml` classifier. They are on while
 the setting is enabled and a URL is set. Enabled has no variable: it is on
 until an admin turns it off. `FUNKBILD_ML_TIMEOUT_MS` is a deploy-time variable.
 
-| Variable            | Type                        | Default                            | Required | Purpose                                                                                                                                                                               |
-| ------------------- | --------------------------- | ---------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `FUNKBILD_ML_URL`   | `http://` or `https://` URL | none                               | No       | Base URL of the classifier, without userinfo, query or fragment.                                                                                                                      |
-| `FUNKBILD_ML_MODEL` | string                      | `zekurio/alloy-game-classifier-v1` | No       | Model the classifier is asked for: a Hugging Face repository (`owner/name`, optionally `@revision`) it downloads on first use, or the name of a bundle placed in its model directory. |
+| Variable            | Type                        | Default                                    | Required | Purpose                                                                                                                                                                               |
+| ------------------- | --------------------------- | ------------------------------------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `FUNKBILD_ML_URL`   | `http://` or `https://` URL | none                                       | No       | Base URL of the classifier, without userinfo, query or fragment.                                                                                                                      |
+| `FUNKBILD_ML_MODEL` | string                      | `elster-works/funkbild-game-classifier-v1` | No       | Model the classifier is asked for: a Hugging Face repository (`owner/name`, optionally `@revision`) it downloads on first use, or the name of a bundle placed in its model directory. |
 
 ## Test-only
 
