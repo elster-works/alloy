@@ -56,6 +56,63 @@
           Volumes."/data" = { };
         };
       };
+      mlDockerImage = pkgs.dockerTools.buildLayeredImage {
+        name = "funkbild-ml";
+        # Follow the server release version so both container images share
+        # matching X.Y.Z release tags.
+        tag = funkbild-server.version;
+        contents = [
+          # Outbound HTTPS to Hugging Face (httpx and Xet's rustls store).
+          pkgs.cacert
+          # glibc DNS resolution (/etc/nsswitch.conf) and UID 10001 user
+          # lookup for Python and runtime libraries.
+          (pkgs.dockerTools.fakeNss.override {
+            extraPasswdLines = [
+              "funkbild:x:10001:10001:funkbild:/cache:/sbin/nologin"
+            ];
+            extraGroupLines = [
+              "funkbild:x:10001:"
+            ];
+          })
+        ];
+        fakeRootCommands = ''
+          mkdir -m 1777 ./tmp
+          mkdir -m 0755 ./cache
+          chown 10001:10001 ./cache
+        '';
+        config = {
+          Cmd = [ "${pkgs.lib.getExe funkbild-ml}" ];
+          User = "10001:10001";
+          WorkingDir = "/cache";
+          ExposedPorts."3003/tcp" = { };
+          Env = [
+            "PYTHONUNBUFFERED=1"
+            "HOME=/cache"
+            "SSL_CERT_FILE=/etc/ssl/certs/ca-bundle.crt"
+            "MACHINE_LEARNING_HOST=0.0.0.0"
+            "MACHINE_LEARNING_PORT=3003"
+            "MACHINE_LEARNING_CACHE_FOLDER=/cache"
+            "HF_HOME=/cache/huggingface"
+          ];
+          Volumes."/cache" = { };
+          Labels = {
+            "org.opencontainers.image.source" = "https://github.com/elster-works/funkbild";
+            "org.opencontainers.image.licenses" = "MIT";
+          };
+          Healthcheck = {
+            Test = [
+              "CMD"
+              "${pkgs.python3.interpreter}"
+              "-c"
+              "import os, urllib.request; port = os.environ.get('MACHINE_LEARNING_PORT', '3003'); urllib.request.urlopen(f'http://127.0.0.1:{port}/ping', timeout=3)"
+            ];
+            Interval = 30000000000;
+            Timeout = 5000000000;
+            StartPeriod = 10000000000;
+            Retries = 3;
+          };
+        };
+      };
       moduleTests = import ./nix/module-test.nix {
         inherit
           nixpkgs
@@ -73,6 +130,7 @@
           funkbild-ml
           funkbild-web
           dockerImage
+          mlDockerImage
           ;
       };
 

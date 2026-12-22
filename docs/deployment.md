@@ -64,19 +64,20 @@ Health checks can probe `GET /health`, which returns `200` with
 
 ### Adding `funkbild-ml` (optional)
 
-The game classifier does not have a prebuilt registry image. Build it from
-[`machine-learning/Dockerfile`](../machine-learning/Dockerfile) and attach it on
-the same Compose network:
+Attach the published `ghcr.io/elster-works/funkbild-ml` image on the same
+Compose network (it shares the `X.Y.Z`, `latest`, and `unstable` tags with the
+server image):
 
 ```yaml
 funkbild-ml:
-  build: ./machine-learning
+  image: ghcr.io/elster-works/funkbild-ml:latest
   restart: unless-stopped
   volumes:
     - funkbild-ml-cache:/cache
 ```
 
-Then set `FUNKBILD_ML_URL: http://funkbild-ml:3003` on the `funkbild` service (or set it
+Declare `funkbild-ml-cache:` under the top-level `volumes:` key, then set
+`FUNKBILD_ML_URL: http://funkbild-ml:3003` on the `funkbild` service (or set it
 under **Settings → Administration → Game suggestions**). See
 [`machine-learning/README.md`](../machine-learning/README.md) for cache
 permissions, offline bundles, and worker tuning.
