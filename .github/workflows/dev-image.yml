@@ -2,8 +2,8 @@ name: dev image
 
 run-name: "dev image ${{ github.sha }}"
 
-# Only rebuild when inputs of the server image change; docs-only merges do
-# not affect it.
+# Only rebuild when inputs of the container images change; docs-only merges do
+# not affect them.
 on:
   push:
     branches:
@@ -13,6 +13,7 @@ on:
       - "api/**"
       - "web/**"
       - "public/**"
+      - "machine-learning/**"
       - "nix/**"
       - "flake.nix"
       - "flake.lock"
@@ -52,8 +53,10 @@ jobs:
             extra-substituters = https://cache.zekurio.me/zekurio
             extra-trusted-public-keys = zekurio:G+JTWo2guoIkJkulhc/yIuW5iP2HSihgqxYWofoTISg=
 
-      - name: build image
-        run: nix build .#dockerImage --print-build-logs --out-link result
+      - name: build images
+        run: |
+          nix build .#dockerImage --print-build-logs --out-link result-server
+          nix build .#mlDockerImage --print-build-logs --out-link result-ml
 
       - name: publish packages to binary cache
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
@@ -89,18 +92,24 @@ jobs:
                   --content-type text/x-nix-cache-info
           fi
 
-      - name: load image
-        run: docker load --input result
+      - name: load images
+        run: |
+          docker load --input result-server
+          docker load --input result-ml
 
       - name: authenticate to ghcr
         env:
           GH_TOKEN: ${{ github.token }}
         run: printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
 
-      - name: push unstable image
+      - name: push unstable images
         shell: bash
         run: |
-          source_tag="$(nix eval --raw .#dockerImage.imageTag)"
-          image="ghcr.io/${GITHUB_REPOSITORY,,}:unstable"
-          docker tag "funkbild:$source_tag" "$image"
-          docker push "$image"
+          repo="ghcr.io/${GITHUB_REPOSITORY,,}"
+          server_tag="$(nix eval --raw .#dockerImage.imageTag)"
+          docker tag "funkbild:$server_tag" "$repo:unstable"
+          docker push "$repo:unstable"
+
+          ml_tag="$(nix eval --raw .#mlDockerImage.imageTag)"
+          docker tag "funkbild-ml:$ml_tag" "$repo-ml:unstable"
+          docker push "$repo-ml:unstable"

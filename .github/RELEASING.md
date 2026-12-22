@@ -22,9 +22,10 @@ Dispatch the **publish** workflow from the Actions tab (it only runs on
 3. For a new tag, pushes the verified commit and tag `vX.Y.Z` atomically.
    If `main` moved ahead during testing, the push fails and the next dispatch
    tests the new head.
-4. Builds and pushes the server container image tagged with the release
-   version, then publishes the GitHub Release with categorized generated notes.
-5. Moves the `latest` container image tag to the new release.
+4. Builds and pushes the server and classifier container images tagged with the
+   release version, then publishes the GitHub Release with categorized generated
+   notes.
+5. Moves the `latest` container image tags to the new release.
 
 ## Release candidates
 
@@ -35,15 +36,22 @@ for example `1.0.0-rc.2` or `1.0.0`.
 
 ## Container images
 
-The server image is built from the flake's `dockerImage` output and pushed to
-`ghcr.io/elster-works/funkbild` (the lowercased repository name). It exposes port 2552
-and stores uploads in the `/data` volume. Three kinds of tag exist:
+Container images are built from the flake and pushed to GitHub Container
+Registry:
+
+- `ghcr.io/elster-works/funkbild` (`.#dockerImage`): the server image. Exposes
+  port 2552 and stores uploads in the `/data` volume.
+- `ghcr.io/elster-works/funkbild-ml` (`.#mlDockerImage`): the optional game
+  classifier image. Exposes port 3003 and stores downloaded models in the
+  `/cache` volume.
+
+Both images share the same three kinds of tags:
 
 | Tag        | Pushed by                | Meaning                                                                                |
 | ---------- | ------------------------ | -------------------------------------------------------------------------------------- |
 | `X.Y.Z`    | **publish**, `image` job | The release `vX.Y.Z` (no `v` prefix). Built from the tagged commit; never overwritten. |
 | `latest`   | **publish**, `promote`   | Points at the newest stable release. Moves only after the GitHub Release is published. |
-| `unstable` | **dev image** workflow   | The head of `main`. Rebuilt on every merge that touches server inputs.                 |
+| `unstable` | **dev image** workflow   | The head of `main`. Rebuilt on every merge that touches image inputs.                  |
 
 `unstable` is not a release: it carries the version checked into `main` (the
 last release's version), so it is not a pinned or reproducible reference.

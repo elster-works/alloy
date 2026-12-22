@@ -96,21 +96,37 @@ jobs:
       - name: check dev shell
         run: nix develop --command bash -c 'go version && pnpm --version && test -s .env && pg_isready && funkbild-postgres stop'
 
-      # Nothing else starts the image the release and dev workflows publish.
+      # Nothing else starts the images the release and dev workflows publish.
       # The temporary server Postgres runs while it sets up has no TCP port,
       # so one that answers on it is the real one. The server migrates the
-      # empty database, then must answer for the API and serve the web app.
-      - name: boot container image
+      # empty database, then must answer for the API and serve the web app,
+      # while the classifier container answers health and info probes.
+      - name: boot container images
         run: |
           nix build .#dockerImage --print-build-logs --out-link docker-image
           docker load --input docker-image
+          nix build .#mlDockerImage --print-build-logs --out-link ml-docker-image
+          docker load --input ml-docker-image
           docker network create funkbild
           docker run --detach --network funkbild --name postgres \
             --env POSTGRES_PASSWORD=postgres --env POSTGRES_DB=funkbild postgres:17
           timeout 60 bash -c 'until docker exec postgres pg_isready --quiet --host 127.0.0.1; do sleep 1; done'
+          docker run --detach --network funkbild --name funkbild-ml --publish 127.0.0.1:3003:3003 \
+            --volume funkbild-ml-cache:/cache \
+            "funkbild-ml:$(nix eval --raw .#mlDockerImage.imageTag)"
+          ping_body="$(curl --fail --silent --show-error --retry 30 --retry-delay 2 --retry-all-errors \
+            http://127.0.0.1:3003/ping)" || { docker logs funkbild-ml; exit 1; }
+          if [ "$ping_body" != "pong" ]; then
+            echo "Unexpected /ping response: $ping_body" >&2
+            docker logs funkbild-ml
+            exit 1
+          fi
+          curl --fail --silent --show-error http://127.0.0.1:3003/info \
+            | jq -e '.status == "ok" and .cacheFolder == "/cache"' >/dev/null || { docker logs funkbild-ml; exit 1; }
           docker run --detach --network funkbild --name funkbild --publish 127.0.0.1:2552:2552 \
             --env DATABASE_URL=postgres://postgres:postgres@postgres/funkbild \
             --env PUBLIC_SERVER_URL=https://funkbild.test \
+            --env FUNKBILD_ML_URL=http://funkbild-ml:3003 \
             "funkbild:$(nix eval --raw .#dockerImage.imageTag)"
           curl --fail --silent --show-error --retry 30 --retry-delay 2 --retry-all-errors \
             http://127.0.0.1:2552/api/v1/setup || { docker logs funkbild; exit 1; }

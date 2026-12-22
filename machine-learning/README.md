@@ -94,11 +94,20 @@ uv run pytest
 
 ## Docker
 
-The image contains no model. This container downloads the default model into the `funkbild-ml-cache` volume when the first request asks for it.
+The container image is built from the Nix flake (`.#mlDockerImage`) and
+published at `ghcr.io/elster-works/funkbild-ml` with the same `X.Y.Z`, `latest`,
+and `unstable` tags as the server image. It includes nixpkgs' ONNX Runtime with
+OpenVINO support and contains no model. This container downloads the default
+model into the `funkbild-ml-cache` volume when the first request asks for it.
 
 ```bash
-docker build -t funkbild-ml machine-learning
-docker run --rm -p 3003:3003 -v funkbild-ml-cache:/cache funkbild-ml
+docker run --rm -p 3003:3003 -v funkbild-ml-cache:/cache ghcr.io/elster-works/funkbild-ml:latest
+```
+
+To build and load the image locally from this repository:
+
+```bash
+nix build .#mlDockerImage && docker load < result
 ```
 
 The image sets `MACHINE_LEARNING_CACHE_FOLDER=/cache` and `HF_HOME=/cache/huggingface`, and runs as uid 10001. If you mount a host directory at `/cache`, that uid must be able to write to it.

@@ -1,10 +1,10 @@
 # Nix packaging
 
-`flake.nix` exposes the Linux server package, container image, NixOS module,
+`flake.nix` exposes the Linux server package, container images, NixOS module,
 and development shell. `.#funkbild` is the Go server (`server/`) serving the
 SolidJS web app (`web/`) and `.#funkbild-web` the web app alone. `.#dockerImage` is the
 server's container image. `.#funkbild-ml` is the game classifier the server can
-call (`machine-learning`).
+call (`machine-learning`), and `.#mlDockerImage` is its container image.
 
 ## Files
 
@@ -233,6 +233,8 @@ nix flake check
 nix build .#funkbild
 nix build .#funkbild-web
 nix build .#funkbild-ml
+nix build .#dockerImage
+nix build .#mlDockerImage
 nix develop --command pg_isready
 ```
 

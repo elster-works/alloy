@@ -65,7 +65,9 @@ FUNKBILD_STEAMGRIDDB_API_KEY=replace-with-your-steamgriddb-api-key
 The same server build is published at `ghcr.io/elster-works/funkbild` with `X.Y.Z`
 release tags, `latest` for the newest release, and `unstable` tracking `main`.
 The image listens on port `2552` and stores clips, thumbnails, and assets under
-`/data` (mount a persistent volume there). See
+`/data` (mount a persistent volume there). The optional game classifier is
+published alongside it at `ghcr.io/elster-works/funkbild-ml` with matching tags,
+listening on port `3003` and caching downloaded models under `/cache`. See
 [`docs/deployment.md`](docs/deployment.md) for a Docker Compose setup and
 reverse proxy configuration, and
 [RELEASING.md](.github/RELEASING.md#container-images) for tag conventions.
