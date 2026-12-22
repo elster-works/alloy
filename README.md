@@ -60,17 +60,33 @@ without it):
 FUNKBILD_STEAMGRIDDB_API_KEY=replace-with-your-steamgriddb-api-key
 ```
 
-### Container image
+### Docker Compose
 
-The same server build is published at `ghcr.io/elster-works/funkbild` with `X.Y.Z`
-release tags, `latest` for the newest release, and `unstable` tracking `main`.
-The image listens on port `2552` and stores clips, thumbnails, and assets under
-`/data` (mount a persistent volume there). The optional game classifier is
-published alongside it at `ghcr.io/elster-works/funkbild-ml` with matching tags,
-listening on port `3003` and caching downloaded models under `/cache`. See
-[`docs/deployment.md`](docs/deployment.md) for a Docker Compose setup and
-reverse proxy configuration, and
-[RELEASING.md](.github/RELEASING.md#container-images) for tag conventions.
+Container images are published at `ghcr.io/elster-works/funkbild` (server, port
+`2552`, `/data` volume) and `ghcr.io/elster-works/funkbild-ml` (optional game
+classifier, port `3003`, `/cache` volume) with matching `X.Y.Z`, `latest`, and
+`unstable` tags.
+
+Start from [`compose.example.yaml`](compose.example.yaml):
+
+```bash
+curl -o compose.yaml https://raw.githubusercontent.com/elster-works/funkbild/main/compose.example.yaml
+```
+
+Edit `compose.yaml` to set `PUBLIC_SERVER_URL` to your HTTPS domain and replace
+`change-me` in both `POSTGRES_PASSWORD` and `DATABASE_URL` (remove `funkbild-ml`
+and `FUNKBILD_ML_URL` if you do not want upload-time game suggestions), then
+start the stack:
+
+```bash
+docker compose up -d
+```
+
+Funkbild binds `127.0.0.1:2552` and requires HTTPS in production, so put a
+TLS-terminating reverse proxy in front of it. See
+[`docs/deployment.md`](docs/deployment.md) for reverse proxy configuration
+(Caddy, Nginx, Traefik), and
+[RELEASING.md](.github/RELEASING.md#container-images) for image tag conventions.
 
 ### First-run setup and accounts
 

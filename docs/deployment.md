@@ -13,6 +13,8 @@ backup/restore procedure, see [`environment.md`](environment.md).
 The container image listens on port `2552`, forces production mode
 (`FUNKBILD_ENV=production`), and stores clips, thumbnails, and artwork under
 `/data`. Production mode requires an HTTPS, non-loopback `PUBLIC_SERVER_URL`.
+A ready-to-copy stack (including `funkbild-ml`) lives at
+[`compose.example.yaml`](../compose.example.yaml).
 
 Image tags (`X.Y.Z`, `latest`, and `unstable` for `main`) are documented in
 [`.github/RELEASING.md`](../.github/RELEASING.md#container-images).

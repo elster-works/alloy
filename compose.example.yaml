@@ -1,0 +1,56 @@
+# Example Docker Compose stack for Funkbild.
+# Copy to compose.yaml, replace PUBLIC_SERVER_URL and POSTGRES_PASSWORD
+# (in both postgres and DATABASE_URL), then run:
+#   docker compose up -d
+#
+# Put a TLS-terminating reverse proxy in front of 127.0.0.1:2552.
+# See docs/deployment.md for Caddy, Nginx, and Traefik examples.
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: funkbild
+      POSTGRES_PASSWORD: change-me
+      POSTGRES_DB: funkbild
+    volumes:
+      - funkbild-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U funkbild -d funkbild"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  funkbild:
+    image: ghcr.io/elster-works/funkbild:latest
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:2552:2552"
+    environment:
+      PUBLIC_SERVER_URL: https://funkbild.example.com
+      DATABASE_URL: postgresql://funkbild:change-me@postgres:5432/funkbild?sslmode=disable
+      # Required behind a reverse proxy so client IPs are read from X-Forwarded-For.
+      FUNKBILD_TRUSTED_PROXIES: 127.0.0.1,::1,172.16.0.0/12
+      # Optional: SteamGridDB key for game search and artwork.
+      # FUNKBILD_STEAMGRIDDB_API_KEY: replace-me
+      # Optional: remove this line and the funkbild-ml service to disable game suggestions.
+      FUNKBILD_ML_URL: http://funkbild-ml:3003
+    volumes:
+      - funkbild-data:/data
+
+  # Optional: upload-time game suggestions. Downloads the default model (~190 MiB)
+  # into /cache on first use. Keep it off public ports because it has no auth.
+  funkbild-ml:
+    image: ghcr.io/elster-works/funkbild-ml:latest
+    restart: unless-stopped
+    volumes:
+      - funkbild-ml-cache:/cache
+
+volumes:
+  funkbild-pg:
+  funkbild-data:
+  funkbild-ml-cache:
