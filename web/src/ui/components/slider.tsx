@@ -60,7 +60,7 @@ function SliderRoot(
       >
         <SliderTrack
           class={cn(
-            "relative grow rounded-full bg-white/20 select-none",
+            "relative grow rounded-full bg-border-strong select-none",
             touch()
               ? "data-[orientation=horizontal]:h-1.5 data-[orientation=horizontal]:w-full"
               : "data-[orientation=horizontal]:h-1 data-[orientation=horizontal]:w-full",

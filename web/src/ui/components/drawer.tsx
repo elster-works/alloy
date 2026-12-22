@@ -26,7 +26,7 @@ function DrawerRoot(props: ComponentProps<typeof DrawerPrimitive>) {
  */
 const DrawerHandle = divSlot(
   "drawer-handle",
-  "mx-auto mt-2 mb-1 h-1 w-10 shrink-0 rounded-full bg-white/20",
+  "mx-auto mt-2 mb-1 h-1 w-10 shrink-0 rounded-full bg-border-strong",
 )
 
 /** UI SDK fades the backdrop with the sheet's position, so it has no motion classes. */

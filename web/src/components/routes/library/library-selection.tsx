@@ -119,7 +119,9 @@ export function ClipPickOverlay(props: {
           "pointer-events-none absolute inset-x-0 top-0 z-20 aspect-video md:rounded-lg",
           "transition-shadow duration-[var(--duration-fast)] ease-[var(--ease-out)]",
           props.selected
-            ? "ring-accent ring-3 ring-inset"
+            ? // The accent is black or white, so a contrasting line keeps the
+              // ring visible on a picture of the same tone.
+              "shadow-[inset_0_0_0_3px_var(--accent),inset_0_0_0_4.5px_var(--accent-foreground)]"
             : props.selecting && "bg-black/25",
         )}
       />
@@ -135,7 +137,7 @@ export function ClipPickOverlay(props: {
             "transition-[background-color,border-color] duration-[var(--duration-fast)] ease-[var(--ease-out)]",
             "focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
             props.selected
-              ? "border-accent bg-accent text-accent-foreground border-2"
+              ? "border-accent bg-accent text-accent-foreground border-2 shadow-[0_0_0_1.5px_var(--accent-foreground)]"
               : "border-[1.5px] border-white/80 bg-black/55 text-transparent shadow-[0_0_0_1px_oklch(0_0_0/0.4)] hover:border-white",
           )}
         >
