@@ -213,14 +213,14 @@ test("keep unresolved clips selected when a later batch fails ambiguously", asyn
   await option(page, "Public").click()
 
   const left = total - 100
-  await expect(
-    page.getByText(
+  const notice = page.locator(".funkbild-toast").filter({
+    hasText:
       left === 1
         ? "Couldn't confirm the result for 1 clip"
         : `Couldn't confirm the result for ${left} clips`,
-    ),
-  ).toBeVisible()
-  await expect(page.getByText("100 clips set to Public")).toBeVisible()
+  })
+  await expect(notice).toBeVisible()
+  await expect(notice).toContainText("100 clips set to Public")
   await expect(toolbar).toContainText(`${left} selected`)
   await expect(
     page.getByRole("checkbox", { name: "Select Practice 100", exact: true }),
@@ -250,14 +250,14 @@ test("keep unresolved clips selected after a lost delete response", async ({
   await button(page, "Delete clips").click()
 
   const left = total - 100
-  await expect(
-    page.getByText(
+  const notice = page.locator(".funkbild-toast").filter({
+    hasText:
       left === 1
         ? "Couldn't confirm the result for 1 clip"
         : `Couldn't confirm the result for ${left} clips`,
-    ),
-  ).toBeVisible()
-  await expect(page.getByText("100 clips deleted")).toBeVisible()
+  })
+  await expect(notice).toBeVisible()
+  await expect(notice).toContainText("100 clips deleted")
   await expect(toolbar).toContainText(`${left} selected`)
   await expect(page.getByRole("alertdialog")).toHaveCount(0)
   await expect(page.getByRole("checkbox", { name: /^Select / })).toHaveCount(
