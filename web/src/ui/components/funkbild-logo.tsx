@@ -97,7 +97,7 @@ function FunkbildWordmark() {
     <svg
       viewBox={wordmark.viewBox}
       aria-hidden="true"
-      class="block"
+      class="block overflow-visible"
       style={{
         height: `${wordmark.heightEm}em`,
         width: `${wordmark.widthEm}em`,
