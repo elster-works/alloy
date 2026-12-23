@@ -6,10 +6,10 @@ import { join } from "node:path"
 
 import { runnerImport } from "vite"
 
-const root = join(import.meta.dirname, "../..")
+const root = join(import.meta.dirname, "..")
 // The catalogs are app modules (extensionless imports), so Vite loads them.
 const { SUPPORTED_LOCALES } = (
-  await runnerImport<typeof import("../src/i18n/locales")>(
+  await runnerImport<typeof import("../web/src/i18n/locales")>(
     join(root, "web/src/i18n/locales.ts"),
     { configFile: false },
   )

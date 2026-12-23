@@ -14,7 +14,7 @@ pnpm --filter @funkbild/web dev        # http://localhost:5173, proxies /api
 pnpm --filter @funkbild/web build      # writes web/dist
 pnpm --filter @funkbild/web typecheck
 pnpm --filter @funkbild/web test:unit  # src/lib/*.test.ts
-pnpm --filter @funkbild/web gen:api    # after api/openapi.yaml changes
+pnpm gen:api                          # after api/openapi.yaml changes
 pnpm verify                         # format, lint, typecheck, unit tests
 pnpm test:e2e                       # production build and Chromium workflows
 ```
@@ -362,7 +362,7 @@ Only `one` and `other` plurals exist, which covers English and German.
   runtime/server errors). Entries are sorted by key; `mergeCatalogs` throws
   on a key that two files define.
 - **The check**: `pnpm lint` runs `scripts/check-catalogs.ts`
-  (`pnpm --filter @funkbild/web check:catalogs`). It collects the literal keys
+  (`pnpm check:catalogs`). It collects the literal keys
   passed to `t()`, `tp()`, `translate()` and `message()` in `src` and fails
   if a non-English catalog lacks one. Keys built at runtime, such as server error messages,
   are invisible to it, so check those by hand in each language.

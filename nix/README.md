@@ -12,8 +12,7 @@ call (`machine-learning`), and `.#mlDockerImage` is its container image.
   `web-package.nix`.
 - `web-package.nix` builds the SolidJS web app with Node 24; the output is
   `web/dist`. The API client (`web/src/api/schema.gen.ts`) is committed, so
-  `api/` is not a build input; regenerate it with `pnpm --filter @funkbild/web
-  gen:api` after a spec change.
+  `api/` is not a build input; regenerate it with `pnpm gen:api` after a spec change.
 - `server-package.nix` builds the Go server with `buildGoModule`: a static
   binary (`CGO_ENABLED=0`) with the migrations embedded, the version from
   `package.json` stamped into `internal/server.Version`, and ffmpeg on its

@@ -1,4 +1,4 @@
-// Generates src/api/schema.gen.ts from api/openapi.yaml: one exported type
+// Generates web/src/api/schema.gen.ts from api/openapi.yaml: one exported type
 // per component schema, an `Operations` interface keyed by operationId, and
 // the runtime method/path table the client needs. Run `pnpm gen:api` after
 // the spec changes and commit the result.
@@ -14,11 +14,9 @@ import { parse } from "yaml"
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
 type Node = { [key: string]: Json }
 
-const specPath = fileURLToPath(
-  new URL("../../api/openapi.yaml", import.meta.url),
-)
+const specPath = fileURLToPath(new URL("../api/openapi.yaml", import.meta.url))
 const outPath = fileURLToPath(
-  new URL("../src/api/schema.gen.ts", import.meta.url),
+  new URL("../web/src/api/schema.gen.ts", import.meta.url),
 )
 
 const spec = node(parse(await readFile(specPath, "utf8")))
@@ -244,5 +242,5 @@ ${operationTable.join("\n")}
 
 await writeFile(outPath, output)
 process.stdout.write(
-  `Wrote ${operationTable.length} operations and ${Object.keys(node(components.schemas)).length} schemas to src/api/schema.gen.ts\n`,
+  `Wrote ${operationTable.length} operations and ${Object.keys(node(components.schemas)).length} schemas to web/src/api/schema.gen.ts\n`,
 )

@@ -90,7 +90,7 @@ jobs:
 
       - name: check generated API client
         run: |
-          corepack pnpm --filter @funkbild/web gen:api
+          corepack pnpm gen:api
           git diff --exit-code -- web/src/api/schema.gen.ts
 
       - name: verify brand assets

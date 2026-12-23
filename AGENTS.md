@@ -21,7 +21,8 @@ changes alone.
   Dataset preparation and training live in
   [alloy-ml-models](https://github.com/zekurio/alloy-ml-models).
 - `nix`: packages, container image, NixOS module, and development shell.
-- `tools/oxlint`: custom lint rules. `scripts`: release tooling.
+- `tools/oxlint`: custom lint rules.
+- `scripts`: TypeScript tooling for releases, brand assets, API types, and translations.
 
 ## Development
 
@@ -42,13 +43,13 @@ changes alone.
 
 - **API contract**: `api/openapi.yaml` is the source of truth for `/api/v1`.
   Update the spec first, then the server, then regenerate web types with
-  `pnpm --filter @funkbild/web gen:api`. Never edit `web/src/api/schema.gen.ts` by
-  hand. Validate runtime inputs; use plain TypeScript types otherwise.
+  `pnpm gen:api`. Never edit `web/src/api/schema.gen.ts` by hand.
+  Validate runtime inputs; use plain TypeScript types otherwise.
 - **Brand assets**: [elster-works/alloy-brand](https://github.com/elster-works/alloy-brand)
   is the source of truth for the shared icons, mark geometry and wordmark.
   Local copies stay checked in (`public/` and `web/src/ui/brand/`) and are
   pinned in `brand.json`. Refresh with `pnpm brand:sync` (or
-  `python3 scripts/sync-brand.py --update [ref]`) and check with
+  `node scripts/sync-brand.ts --update [ref]`) and check with
   `pnpm brand:check`.
 - **Migrations**: for every schema change, add a new
   `server/migrations/NNNN_descriptive_name.sql` with the next number (see

@@ -26,6 +26,12 @@ importers:
       typescript:
         specifier: 7.0.2
         version: 7.0.2
+      vite:
+        specifier: 8.3.8
+        version: 8.3.8(@types/node@26.6.5)(jiti@2.7.0)(yaml@2.9.0)
+      yaml:
+        specifier: 2.9.0
+        version: 2.9.0
 
   web:
     dependencies:
@@ -69,9 +75,6 @@ importers:
       vite:
         specifier: 8.3.8
         version: 8.3.8(@types/node@26.6.5)(jiti@2.7.0)(yaml@2.9.0)
-      yaml:
-        specifier: 2.9.0
-        version: 2.9.0
 
 packages:
 
