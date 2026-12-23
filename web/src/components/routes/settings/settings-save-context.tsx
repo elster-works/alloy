@@ -54,6 +54,7 @@ function createSettingsSaveStore() {
       if (saving() || !valid() || feedback().state === "pending") return
       await run(async () => {
         await Promise.all(edited().map((form) => form.save()))
+        return !dirty()
       }, t("Couldn't save changes"))
     },
     discardAll: () => {

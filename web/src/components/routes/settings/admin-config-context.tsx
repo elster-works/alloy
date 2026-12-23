@@ -1,7 +1,14 @@
 import { query } from "@solidjs/router"
 import type { JSX } from "@solidjs/web"
 import type { Accessor } from "solid-js"
-import { createContext, createMemo, createSignal, useContext } from "solid-js"
+import {
+  createContext,
+  createMemo,
+  createSignal,
+  flush,
+  snapshot,
+  useContext,
+} from "solid-js"
 
 import { api } from "@/api/client"
 import type { AdminConfig } from "@/api/schema.gen"
@@ -103,15 +110,25 @@ export function createAdminForm<Values extends object>(
   const defaults = createMemo(() => options.draft(config()), {
     equals: (a, b) => JSON.stringify(a) === JSON.stringify(b),
   })
-  const form = createMemo(() =>
+  const form = createMemo<Form<Values>>(() =>
     createForm({
       defaultValues: defaults(),
       onSubmit: async (value, current) => {
         const error = options.validate?.(value)
         if (error) throw new Error(error)
         const updated = await options.save(value)
+        const draft = snapshot(current.values)
+        // Applying config can replace the form. Replay later edits on the
+        // live form, with the server's normalized values as Cancel's target.
         apply(updated, options)
-        current.reset(options.draft(updated))
+        flush()
+        const live = form()
+        live.reset(options.draft(updated))
+        for (const key in value) {
+          if (JSON.stringify(draft[key]) !== JSON.stringify(value[key])) {
+            live.setValue(key, draft[key])
+          }
+        }
         options.afterSave?.()
       },
     }),
