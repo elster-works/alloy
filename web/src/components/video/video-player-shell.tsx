@@ -7,6 +7,7 @@ import { CLIP_MEDIA_BACKGROUND_CLASS } from "@/ui/lib/media-frame"
 import { cn } from "@/ui/lib/utils"
 
 import { handlePlayerKeyDown, type VideoKeyCommand } from "./video-keyboard"
+import { usePlayerFocusRing } from "./video-player-focus"
 import { type LoadStatus, usePlayerState } from "./video-player-store"
 
 export { ChromeBar } from "./video-player-chrome"
@@ -14,13 +15,14 @@ export { ChromeBar } from "./video-player-chrome"
 type DivHandler<E extends Event> = JSX.EventHandler<HTMLDivElement, E>
 
 /**
- * The shortcuts work while the player has focus, so it shows when it does.
- * The ring sits over the media: the shell clips anything outside its box.
+ * The shortcuts work while the player has focus, so it shows when Tab puts
+ * focus there. The ring sits over the media: the shell clips anything outside
+ * its box.
  */
 const PLAYER_FOCUS_CLASS_NAME = cn(
   "focus:outline-none",
   "after:pointer-events-none after:absolute after:inset-0 after:z-50 after:rounded-[inherit]",
-  "focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset",
+  "data-[focus-ring=true]:after:ring-2 data-[focus-ring=true]:after:ring-ring data-[focus-ring=true]:after:ring-inset",
 )
 
 export function BareShell(props: {
@@ -35,6 +37,8 @@ export function BareShell(props: {
   enableHorizontalSeekShortcuts?: boolean
   children: JSX.Element
 }) {
+  const focusRing = usePlayerFocusRing()
+
   return (
     <div
       ref={props.containerRef}
@@ -43,6 +47,9 @@ export function BareShell(props: {
       role="group"
       aria-label={t("Video player")}
       tabindex={0}
+      data-focus-ring={focusRing.visible() ? "true" : "false"}
+      onFocus={focusRing.onFocus}
+      onBlur={focusRing.onBlur}
       onKeyDown={(event) =>
         handlePlayerKeyDown(event, event.currentTarget, props.onKeyCommand, {
           enableHorizontalSeek: props.enableHorizontalSeekShortcuts ?? true,
@@ -85,6 +92,7 @@ export function ChromeShell(props: {
 }) {
   // Mirrored onto the root so surrounding overlays can fade with the chrome.
   const state = usePlayerState()
+  const focusRing = usePlayerFocusRing()
   // The shell owns the aspect-ratio so there is a single rounded box defining
   // the video area; the media frame simply fills it. Re-deriving the media
   // height from its own `aspect-ratio` would create a second, independently
@@ -104,6 +112,9 @@ export function ChromeShell(props: {
       role="group"
       aria-label={t("Video player")}
       tabindex={0}
+      data-focus-ring={focusRing.visible() ? "true" : "false"}
+      onFocus={focusRing.onFocus}
+      onBlur={focusRing.onBlur}
       onKeyDown={(event) =>
         handlePlayerKeyDown(event, event.currentTarget, props.onKeyCommand, {
           enableHorizontalSeek: props.enableHorizontalSeekShortcuts ?? true,
