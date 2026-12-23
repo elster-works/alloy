@@ -332,32 +332,17 @@ test.describe("admin forms", () => {
         0,
       )
 
-      // Closing a clip goes back in history. From a tab's first entry that goes
-      // nowhere, and the page shows under the clip's address. A rename must not
-      // take it away.
-      const tab = await page.context().newPage()
-      try {
-        const address = `/games/moved-game/clips/${clip.id}`
-        await tab.evaluate(
-          (url) => location.replace(url),
-          new URL(address, page.url()).href,
-        )
-        await tab.waitForURL(address)
-        await tab.goto("/games")
-        await tab.goBack()
-        const viewer = tab.getByRole("dialog")
-        await expect(viewer).toBeVisible()
-        await viewer.getByRole("button", { name: "Close" }).click()
-        const heading = (name: string) =>
-          tab.getByRole("main").getByRole("heading", { name, exact: true })
-        await expect(heading("Moved game")).toBeVisible()
-        await expect(tab).toHaveURL(/\/games\/moved-game\/clips\//)
-        await renameGame(tab, "Moved game", "Moved again")
-        await expect(tab).toHaveURL(/\/games\/moved-again\/clips\//)
-        await expect(heading("Moved again")).toBeVisible()
-      } finally {
-        await tab.close()
-      }
+      // Renaming after closing a shared clip keeps the viewer closed.
+      await page.goto(`/games/moved-game/clips/${clip.id}`)
+      const viewer = page.getByRole("dialog")
+      await viewer.getByRole("button", { name: "Close" }).click()
+      await expect(page).toHaveURL(/\/games\/moved-game$/)
+      await renameGame(page, "Moved game", "Moved again")
+      await expect(page).toHaveURL(/\/games\/moved-again$/)
+      await expect(
+        main.getByRole("heading", { name: "Moved again", exact: true }),
+      ).toBeVisible()
+      await expect(viewer).toHaveCount(0)
     } finally {
       await deleteClipQuietly(page, clip.id)
       await deleteGameQuietly(page, game.id)

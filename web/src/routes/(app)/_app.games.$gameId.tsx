@@ -1,20 +1,12 @@
-import { useMatch, type RouteProps } from "@solidjs/router"
+import type { RouteProps } from "@solidjs/router"
 import type { JSX } from "@solidjs/web"
-import {
-  createEffect,
-  createMemo,
-  createSignal,
-  Errored,
-  Loading,
-  Show,
-} from "solid-js"
+import { createEffect, Errored, Loading, Show } from "solid-js"
 
 import { RouteNotFoundState } from "@/components/feedback/route-state"
 import { GameDetailPageInner } from "@/components/routes/game-detail/game-detail-page-inner"
 import { LoadErrorState } from "@/components/routes/load-error"
 import { t } from "@/i18n"
 import { GAME_BANNER_HEIGHT_CLASS } from "@/lib/banner-layout"
-import { GamePageRevealContext } from "@/lib/game-page-reveal"
 import { parseGameSearch } from "@/lib/game-search"
 import { isHttpNotFound } from "@/lib/http-not-found"
 import { usePageTitle } from "@/lib/page-title"
@@ -27,39 +19,19 @@ import { cn } from "@/ui/lib/utils"
  * `/games/:gameId`: a game's page (`gameId` is the slug), and the layout of
  * its clip permalink (`props.children` is the clip modal at
  * `/games/:gameId/clips/:clipId`, or nothing).
- *
- * Opened at a clip's permalink (a shared link), the page waits under the
- * modal: the viewer covers it, so its reads, grid and thumbnails start only
- * when the viewer closes. Once shown, a game's page stays; the route is
- * reused for another game, whose page waits again.
  */
 export default function GameDetailPage(props: RouteProps<"/games/:gameId">) {
   const search = useRouteSearch(parseGameSearch)
-  const clipMatch = useMatch(() => "/games/:gameId/clips/:clipId")
   const gameSlug = () => props.params.gameId
-  // The clip permalink whose viewer was closed while the URL stayed on it.
-  // Keyed by clip id so renaming the game underneath does not hide the page.
-  const [revealedClip, setRevealedClip] = createSignal<string | null>(null)
-  const shownGame = createMemo<string | null>((shown) => {
-    const game = gameSlug()
-    const clipId = clipMatch()?.params.clipId
-    return !clipId || shown === game || revealedClip() === clipId ? game : null
-  })
 
   return (
     <>
-      <Show when={shownGame() !== null} fallback={<AppMain />}>
-        <Errored fallback={gameFailure(gameSlug)}>
-          <Loading fallback={<GameLoading />}>
-            <GameDetailPageInner gameId={gameSlug()} search={search()} />
-          </Loading>
-        </Errored>
-      </Show>
-      <GamePageRevealContext
-        value={() => setRevealedClip(clipMatch()?.params.clipId ?? null)}
-      >
-        {props.children}
-      </GamePageRevealContext>
+      <Errored fallback={gameFailure(gameSlug)}>
+        <Loading fallback={<GameLoading />}>
+          <GameDetailPageInner gameId={gameSlug()} search={search()} />
+        </Loading>
+      </Errored>
+      {props.children}
     </>
   )
 }
