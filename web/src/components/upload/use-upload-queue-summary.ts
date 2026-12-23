@@ -8,16 +8,13 @@ import type { QueueItem } from "./upload-queue-types"
 interface UploadQueueSummary {
   /** All visible queue rows, including completed and failed work. */
   items: QueueItem[]
-  activeCount: number
-  failedCount: number
+  /** The clip that stands for the queue: running, else failed, else newest. */
+  lead: QueueItem
+  /** How many more are running, or failed, like the lead. */
+  others: number
   /** Whether something is running or failed in a way the user can act on. */
   unsettled: boolean
   label: string
-  /**
-   * Mean progress (0-100) of the active jobs that report a number, or null
-   * when none do yet.
-   */
-  progress: number | null
 }
 
 /**
@@ -28,29 +25,28 @@ export function useUploadQueueSummary(): Accessor<UploadQueueSummary | null> {
   const uploadQueue = useUploadQueue()
   return createMemo(() => {
     const queue = uploadQueue()
-    if (queue.length === 0) return null
+    const [newest] = queue
+    if (!newest) return null
 
     const active = queue.filter(
       (item) => item.status !== "failed" && item.status !== "finished",
     )
     const failed = queue.filter((item) => item.status === "failed")
-    const failedCount = failed.length
-    const measured = active
-      .map((item) => item.progress)
-      .filter((value) => value !== null)
+    // A clip that is moving says more than one that waits its turn.
+    const lead =
+      active.find((item) => item.status === "uploading") ??
+      active[0] ??
+      failed[0] ??
+      newest
 
     return {
       items: queue,
-      activeCount: active.length,
-      failedCount,
+      lead,
+      others: Math.max(0, (active.length || failed.length) - 1),
       unsettled:
         active.length > 0 ||
         failed.some((item) => item.onRetry || item.onDismiss || item.onDelete),
-      label: summaryLabel(active, failedCount),
-      progress:
-        measured.length > 0
-          ? measured.reduce((sum, value) => sum + value, 0) / measured.length
-          : null,
+      label: summaryLabel(active, failed.length),
     }
   })
 }

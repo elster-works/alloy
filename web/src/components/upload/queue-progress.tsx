@@ -18,10 +18,12 @@ import { Button } from "@/ui/components/button"
 import { FeedbackButton } from "@/ui/components/feedback-button"
 import { MediaPlaceholder } from "@/ui/components/media-placeholder"
 import {
+  CheckIcon,
   CopyIcon,
   ExternalLinkIcon,
   RefreshCwIcon,
   Trash2Icon,
+  TriangleAlertIcon,
   XIcon,
 } from "@/ui/icons"
 import {
@@ -125,7 +127,7 @@ export function QueueProgressBar(props: {
 /**
  * A single upload/download row: thumbnail, title, stage label + progress,
  * and the contextual actions the caller wired onto the item. Used by the
- * global upload pill's popover; library cards use the bare
+ * upload center's list; library cards use the bare
  * {@link QueueProgressBar} instead because their meta line is space-limited.
  */
 export function QueueItemRow(props: {
@@ -199,6 +201,54 @@ export function QueueItemRow(props: {
   )
 }
 
+/** The clip the closed queue stands for, and how many more like it there are. */
+export function QueueLead(props: { item: QueueItem; others: number }) {
+  const active = () =>
+    props.item.status !== "failed" && props.item.status !== "finished"
+  return (
+    <>
+      <QueueThumb item={props.item} class="h-7 w-[calc(1.75rem*16/9)]" />
+      <span class="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span class="truncate text-sm leading-4 font-semibold tracking-[var(--tracking-tight)]">
+          {props.item.title}
+        </span>
+        <span
+          class={cn(
+            "flex min-w-0 items-center gap-1 text-xs leading-4 font-medium",
+            active()
+              ? "text-foreground-muted"
+              : queueItemTone(props.item).label,
+          )}
+        >
+          <Show when={props.item.status === "failed"}>
+            <TriangleAlertIcon class="size-3.5 shrink-0" />
+          </Show>
+          <Show when={props.item.status === "finished"}>
+            <CheckIcon class="size-3.5 shrink-0" />
+          </Show>
+          <span class="truncate">{props.item.label}</span>
+          <Show when={active() && props.item.progress !== null}>
+            <span class="shrink-0 tabular-nums">{props.item.progress}%</span>
+          </Show>
+        </span>
+        <Show when={active()}>
+          <QueueProgressBar
+            value={props.item.progress ?? 0}
+            indeterminate={props.item.progress === null}
+            label={props.item.label}
+            class="[&>div]:h-0.5"
+          />
+        </Show>
+      </span>
+      <Show when={props.others > 0}>
+        <span class="text-foreground-muted shrink-0 text-xs font-semibold tabular-nums">
+          +{props.others}
+        </span>
+      </Show>
+    </>
+  )
+}
+
 function queueItemTone(item: QueueItem) {
   if (item.status === "failed") {
     return { label: "text-destructive", bar: "bg-destructive" }
@@ -209,12 +259,13 @@ function queueItemTone(item: QueueItem) {
   return { label: "text-accent", bar: "bg-accent" }
 }
 
-function QueueThumb(props: { item: QueueItem }) {
+function QueueThumb(props: { item: QueueItem; class?: string }) {
   return (
     <div
       class={cn(
         CLIP_MEDIA_VIEWPORT_CLASS,
         "h-10 w-[calc(2.5rem*16/9)] shrink-0 rounded-sm",
+        props.class,
       )}
     >
       <MediaPlaceholder

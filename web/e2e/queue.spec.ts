@@ -129,6 +129,8 @@ test("cancelling can't remove a trimmed clip, deleting it asks first", async ({
   await expect(
     toast(page, "The upload had already finished, so the clip was kept."),
   ).toBeVisible()
+  // The queue closed with its only row.
+  await center(page).click()
   await expect(row(page, "Trimmed ace")).toBeVisible()
   await readClip(page, id)
 
@@ -137,8 +139,6 @@ test("cancelling can't remove a trimmed clip, deleting it asks first", async ({
   await expect
     .poll(async () => (await readClip(page, id)).encodeActive)
     .toBe(false)
-  await page.reload()
-  await center(page).click()
   await expect(row(page, "Trimmed ace")).toContainText("Private")
   await action(page, "Trimmed ace", "Delete clip").click()
   const dialog = page.getByRole("alertdialog", { name: "Delete this clip?" })
@@ -404,16 +404,73 @@ test("a failure nobody can act on leaves a phone's screen once it was seen", asy
   await expect(center(page)).toHaveAccessibleName("Upload center: 1 failed")
 })
 
+test("the queue joins the Upload button only while there is something to follow", async ({
+  page,
+}) => {
+  const clip = { id: "ace", title: "Ace on Ascent" }
+  const upload = page.getByRole("button", { name: "Upload", exact: true })
+  // Clips that were done before the visit are the library's business.
+  await mockQueue(page, [queueClip(clip)])
+  await page.goto("/")
+  await expect(upload).toBeVisible()
+  await expect(center(page)).toHaveCount(0)
+
+  await page.unroute(EVENTS)
+  await mockQueue(page, [
+    queueClip({
+      ...clip,
+      status: "processing",
+      encodeActive: true,
+      encodeStage: "encoding",
+      encodeProgress: 64,
+    }),
+    queueClip({ id: "clutch", status: "processing", encodeActive: true }),
+  ])
+  await expect(center(page)).toContainText("Ace on Ascent")
+  await expect(center(page)).toContainText("64%")
+  await expect(center(page)).toContainText("+1")
+
+  // Opening it lists the clips and leaves focus on the button.
+  await center(page).click()
+  await expect(row(page, "Ace on Ascent")).toBeVisible()
+  await expect(row(page, "clutch")).toBeVisible()
+  await expect(center(page)).toBeFocused()
+  await expect(upload).toBeInViewport({ ratio: 1 })
+  await page.getByRole("banner").click({ position: { x: 2, y: 2 } })
+  await expect(row(page, "Ace on Ascent")).toHaveCount(0)
+
+  await page.unroute(EVENTS)
+  await mockQueue(page, [queueClip(clip), queueClip({ id: "clutch" })])
+  await expect(center(page)).toHaveAccessibleName(
+    "Upload center: No active jobs",
+  )
+  await center(page).click()
+  await page.keyboard.press("Escape")
+  await expect(center(page)).toHaveAttribute("aria-expanded", "false")
+  await page
+    .getByRole("navigation", { name: "Primary" })
+    .getByRole("link", { name: "Games" })
+    .click()
+  await expect(center(page)).toHaveCount(0)
+  await expect(upload).toBeVisible()
+})
+
 test("finished clips say who can see them, and a refused removal undoes itself", async ({
   page,
 }) => {
-  await mockQueue(page, [
+  const finished = [
     queueClip({ id: "for-everyone", privacy: "public" }),
     queueClip({ id: "by-link", privacy: "unlisted" }),
-    queueClip({ id: "just-me", privacy: "private" }),
+  ]
+  const last = { id: "just-me", privacy: "private" } as const
+  await mockQueue(page, [
+    queueClip({ ...last, status: "processing" }),
+    ...finished,
   ])
   await page.goto("/")
   await center(page).click()
+  await page.unroute(EVENTS)
+  await mockQueue(page, [...finished, queueClip(last)])
   await expect(row(page, "for-everyone")).toContainText("Public")
   await expect(row(page, "by-link")).toContainText("Unlisted")
   await expect(row(page, "just-me")).toContainText("Private")
