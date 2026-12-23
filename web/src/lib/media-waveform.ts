@@ -12,12 +12,7 @@ const PEAK_COUNT = 1_200
  * reads the whole audio track, while the peaks themselves are a few KB.
  */
 const MAX_WAVEFORM_CACHE_ENTRIES = 16
-/**
- * Largest source decoded in memory. The browser's decoder takes the whole
- * file at once, so a long local capture is left without a waveform rather
- * than holding gigabytes; server clips decode their compact audio file,
- * which stays far below this.
- */
+/** Limit whole-file decoding for server audio and the Web Audio fallback. */
 const MAX_DECODE_BYTES = 512 * 1024 * 1024
 /**
  * Peaks only need the envelope, so audio decodes at a low rate to keep the
@@ -200,16 +195,24 @@ function subscribeWaveform(
   }
 }
 
-/**
- * Reads the source and computes its peaks. This is the one place that turns
- * media bytes into audio, so a streaming decoder could replace it without
- * touching the editors.
- */
 async function loadMediaWaveform(
   source: WaveformSource,
   durationHintMs: number,
   signal: AbortSignal,
 ): Promise<MediaWaveformData> {
+  if (
+    typeof source !== "string" &&
+    durationHintMs > 0 &&
+    typeof AudioDecoder !== "undefined"
+  ) {
+    try {
+      return await streamLocalWaveform(source, durationHintMs, signal)
+    } catch (error) {
+      signal.throwIfAborted()
+      // Web Audio can support codecs that WebCodecs does not expose.
+      if (source.size > MAX_DECODE_BYTES) throw error
+    }
+  }
   const bytes = await readSource(source, signal)
   signal.throwIfAborted()
 
@@ -230,57 +233,107 @@ async function loadMediaWaveform(
     return { ...EMPTY_WAVEFORM_DATA, durationMs: 0, hasAudio: true }
   }
 
+  const envelope = createEnvelope(durationSeconds)
+  envelope.add(buffer, 0)
+  return envelope.finish()
+}
+
+/** Demux only the audio track, keeping decoded PCM for one chunk at a time. */
+async function streamLocalWaveform(
+  source: Blob,
+  durationMs: number,
+  signal: AbortSignal,
+): Promise<MediaWaveformData> {
+  const { Input, BlobSource, MP4, QTFF, MATROSKA, WEBM, AudioBufferSink } =
+    await import("mediabunny")
+  signal.throwIfAborted()
+  const input = new Input({
+    source: new BlobSource(source),
+    formats: [MP4, QTFF, WEBM, MATROSKA],
+  })
+  const dispose = () => input.dispose()
+  signal.addEventListener("abort", dispose, { once: true })
+  try {
+    const track = await input.getPrimaryAudioTrack()
+    if (!track) return { ...EMPTY_WAVEFORM_DATA, durationMs }
+    const envelope = createEnvelope(durationMs / 1000)
+    const sink = new AudioBufferSink(track)
+    let decoded = false
+    for await (const { buffer, timestamp } of sink.buffers()) {
+      signal.throwIfAborted()
+      envelope.add(buffer, timestamp)
+      decoded = true
+    }
+    if (!decoded) throw new Error("No audio samples decoded")
+    return envelope.finish()
+  } finally {
+    signal.removeEventListener("abort", dispose)
+    dispose()
+  }
+}
+
+function createEnvelope(durationSeconds: number) {
   const minima = new Float32Array(PEAK_COUNT).fill(1)
   const maxima = new Float32Array(PEAK_COUNT).fill(-1)
-  const sampleRate = buffer.sampleRate
-  const bucketFrames = Math.max(1, (durationSeconds * sampleRate) / PEAK_COUNT)
-  const stride = Math.max(1, Math.floor(bucketFrames / SAMPLE_POINTS_PER_PEAK))
-  const channelData = Array.from(
-    { length: buffer.numberOfChannels },
-    (_, channel) => buffer.getChannelData(channel),
-  )
-  for (let frame = 0; frame < buffer.length; frame += stride) {
-    const bucket = Math.floor(
-      (frame / sampleRate / durationSeconds) * PEAK_COUNT,
+  function add(buffer: AudioBuffer, timestamp: number) {
+    const sampleRate = buffer.sampleRate
+    const bucketFrames = Math.max(
+      1,
+      (durationSeconds * sampleRate) / PEAK_COUNT,
     )
-    if (bucket < 0 || bucket >= PEAK_COUNT) continue
+    const stride = Math.max(
+      1,
+      Math.floor(bucketFrames / SAMPLE_POINTS_PER_PEAK),
+    )
+    const channelData = Array.from(
+      { length: buffer.numberOfChannels },
+      (_, channel) => buffer.getChannelData(channel),
+    )
+    for (let frame = 0; frame < buffer.length; frame += stride) {
+      const bucket = Math.floor(
+        ((timestamp + frame / sampleRate) / durationSeconds) * PEAK_COUNT,
+      )
+      if (bucket < 0 || bucket >= PEAK_COUNT) continue
 
-    let minimum = 1
-    let maximum = -1
-    for (const channel of channelData) {
-      const value = channel[frame] ?? 0
-      minimum = Math.min(minimum, value)
-      maximum = Math.max(maximum, value)
+      let minimum = 1
+      let maximum = -1
+      for (const channel of channelData) {
+        const value = channel[frame] ?? 0
+        minimum = Math.min(minimum, value)
+        maximum = Math.max(maximum, value)
+      }
+      minima[bucket] = Math.min(minima[bucket] ?? 1, minimum)
+      maxima[bucket] = Math.max(maxima[bucket] ?? -1, maximum)
     }
-    minima[bucket] = Math.min(minima[bucket] ?? 1, minimum)
-    maxima[bucket] = Math.max(maxima[bucket] ?? -1, maximum)
   }
+  function finish(): MediaWaveformData {
+    const peaks = new Float32Array(PEAK_COUNT * 2)
+    const amplitudes: number[] = []
+    for (let index = 0; index < PEAK_COUNT; index++) {
+      const minimum = minima[index] === 1 ? 0 : (minima[index] ?? 0)
+      const maximum = maxima[index] === -1 ? 0 : (maxima[index] ?? 0)
+      peaks[index * 2] = minimum
+      peaks[index * 2 + 1] = maximum
+      const amplitude = Math.max(Math.abs(minimum), Math.abs(maximum))
+      if (amplitude > 0) amplitudes.push(amplitude)
+    }
+    amplitudes.sort((left, right) => left - right)
+    const reference =
+      amplitudes[
+        Math.floor((amplitudes.length - 1) * NORMALIZATION_PERCENTILE)
+      ] ?? 0
+    const gain = reference > 0 ? 0.92 / reference : 1
+    for (let index = 0; index < peaks.length; index++) {
+      peaks[index] = clampAmplitude((peaks[index] ?? 0) * gain)
+    }
 
-  const peaks = new Float32Array(PEAK_COUNT * 2)
-  const amplitudes: number[] = []
-  for (let index = 0; index < PEAK_COUNT; index++) {
-    const minimum = minima[index] === 1 ? 0 : (minima[index] ?? 0)
-    const maximum = maxima[index] === -1 ? 0 : (maxima[index] ?? 0)
-    peaks[index * 2] = minimum
-    peaks[index * 2 + 1] = maximum
-    const amplitude = Math.max(Math.abs(minimum), Math.abs(maximum))
-    if (amplitude > 0) amplitudes.push(amplitude)
+    return {
+      peaks,
+      durationMs: durationSeconds * 1000,
+      hasAudio: true,
+    }
   }
-  amplitudes.sort((left, right) => left - right)
-  const reference =
-    amplitudes[
-      Math.floor((amplitudes.length - 1) * NORMALIZATION_PERCENTILE)
-    ] ?? 0
-  const gain = reference > 0 ? 0.92 / reference : 1
-  for (let index = 0; index < peaks.length; index++) {
-    peaks[index] = clampAmplitude((peaks[index] ?? 0) * gain)
-  }
-
-  return {
-    peaks,
-    durationMs: durationSeconds * 1000,
-    hasAudio: true,
-  }
+  return { add, finish }
 }
 
 async function readSource(

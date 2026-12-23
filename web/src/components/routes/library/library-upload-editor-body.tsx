@@ -28,7 +28,10 @@ import type {
   WebUploadAction,
   WebUploadMetadata,
 } from "@/components/upload/web-upload-action"
-import { VideoPlayer } from "@/components/video/video-player"
+import {
+  useExternalVideoVolume,
+  VideoPlayer,
+} from "@/components/video/video-player"
 import { t } from "@/i18n"
 import { ownClipCapabilities } from "@/lib/clip-capabilities"
 import { CLIP_TITLE_MAX, type ClipMetadata } from "@/lib/clip-fields"
@@ -51,6 +54,8 @@ import {
   LockIcon,
   UploadIcon,
 } from "@/ui/icons"
+
+import { EditorVolumeControl } from "./library-clip-editor-media"
 
 type UploadEditorBodyProps = {
   uploadAction: WebUploadAction
@@ -77,6 +82,7 @@ export function UploadEditorBody(props: UploadEditorBodyProps) {
   const playback = useTrimPlayback({
     initialDurationMs: () => props.selected.durationMs,
   })
+  const playerVolume = useExternalVideoVolume(playback.player)
   const waveform = useMediaWaveform(
     () => (isImage() ? null : props.selected.file),
     () => `upload:${props.previewUrl}`,
@@ -162,7 +168,10 @@ export function UploadEditorBody(props: UploadEditorBodyProps) {
                   />
                 </MediaStage>
 
-                <TrimTransportControls playback={playback} />
+                <TrimTransportControls
+                  playback={playback}
+                  trailing={<EditorVolumeControl playerVolume={playerVolume} />}
+                />
 
                 <TrimBar waveform={waveform()} playback={playback} />
               </>

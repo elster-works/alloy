@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises"
+import { copyFile, readFile, appendFile, truncate } from "node:fs/promises"
 
 import { expect, test, type Page, type Request } from "@playwright/test"
 
@@ -85,6 +85,39 @@ const option = (page: Page, name: string) =>
   page.getByRole("menuitem", { name, exact: true })
 const button = (page: Page, name: string) =>
   page.getByRole("button", { name, exact: true })
+
+test("preview a large upload with audio peaks, volume and mute", async ({
+  page,
+}, testInfo) => {
+  // A sparse MP4 free box takes the file past the whole-file decode limit.
+  const path = testInfo.outputPath("large.mp4")
+  await copyFile(fixturePath("video.mp4"), path)
+  const padding = Buffer.alloc(8)
+  padding.write("free", 4)
+  await appendFile(path, padding)
+  await truncate(path, 513 * 1024 * 1024)
+  await pickUpload(page, path)
+  const video = page.locator("video:visible").first()
+  await page.getByRole("slider", { name: "Volume" }).press("ArrowDown")
+  await expect(video).toHaveJSProperty("volume", 0.9)
+  await button(page, "Mute").click()
+  await expect(video).toHaveJSProperty("muted", true)
+  await button(page, "Unmute").click()
+  await expect(video).toHaveJSProperty("muted", false)
+  await expect
+    .poll(() =>
+      page.locator("canvas").evaluateAll((canvases) =>
+        canvases.some((canvas) => {
+          if (!(canvas instanceof HTMLCanvasElement)) return false
+          const pixels = canvas
+            .getContext("2d")
+            ?.getImageData(0, Math.floor(canvas.height / 4), canvas.width, 1)
+          return pixels?.data.some((value) => value > 0)
+        }),
+      ),
+    )
+    .toBe(true)
+})
 
 test("repeat a failed Create Link without ever posting the clip", async ({
   page,

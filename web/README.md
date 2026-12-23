@@ -53,11 +53,12 @@ with the absolute path to a trace zip to inspect it locally.
 
 Every runtime dependency needs a reason. The whole list:
 
-| Package                         | Why                                               |
-| ------------------------------- | ------------------------------------------------- |
-| `solid-js`, `@solidjs/web`      | The framework and its DOM renderer.               |
-| `@solidjs/router`               | Routing, link handling, the `query` read cache.   |
-| `@ui-sdk/core`, `@ui-sdk/solid` | Behaviour and accessibility of interactive parts. |
+| Package                         | Why                                                  |
+| ------------------------------- | ---------------------------------------------------- |
+| `solid-js`, `@solidjs/web`      | The framework and its DOM renderer.                  |
+| `@solidjs/router`               | Routing, link handling, the `query` read cache.      |
+| `@ui-sdk/core`, `@ui-sdk/solid` | Behaviour and accessibility of interactive parts.    |
+| `mediabunny`                    | Stream audio from local videos for upload waveforms. |
 
 Icons, toasts' look, BlurHash decoding, class-name merging, forms, message
 catalogs and the API client are owned code in `src/`. Do not add a package for something a
