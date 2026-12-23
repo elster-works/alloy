@@ -8,7 +8,6 @@ export const MEDIA_MESSAGES = {
   "Add a description…": "Beschreibung hinzufügen…",
   "Add at most {max} hashtags": "Füge höchstens {max} Hashtags hinzu",
   "Add game": "Spiel hinzufügen",
-  "Add hashtag...": "Hashtag hinzufügen...",
   "All games": "Alle Spiele",
   "All media": "Alle Medien",
   "All users": "Alle Nutzer",
@@ -98,6 +97,7 @@ export const MEDIA_MESSAGES = {
   "Deleting...": "Wird gelöscht...",
   "Description can be at most {max} characters":
     "Die Beschreibung darf höchstens {max} Zeichen lang sein",
+  Description: "Beschreibung",
   "Detecting game…": "Spiel wird erkannt…",
   Discard: "Verwerfen",
   "Download clips": "Clips herunterladen",
@@ -138,7 +138,6 @@ export const MEDIA_MESSAGES = {
   "Media type": "Medientyp",
   "More clip options": "Weitere Clip-Optionen",
   "More clips": "Weitere Clips",
-  "More post options": "Weitere Post-Optionen",
   "More screenshots": "Weitere Screenshots",
   "Move trim window": "Trimmfenster verschieben",
   Mute: "Stumm",
@@ -242,6 +241,8 @@ export const MEDIA_MESSAGES = {
   Stop: "Stoppen",
   "Suggested game: {name}, {percent}% match":
     "Vorgeschlagenes Spiel: {name}, {percent} % Übereinstimmung",
+  Suggestion: "Vorschlag",
+  Suggestions: "Vorschläge",
   "Swipe to navigate": "Zum Navigieren wischen",
   "Tag at most {max} people": "Markiere höchstens {max} Personen",
   "The browser could not decode this video.":
@@ -290,8 +291,10 @@ export const MEDIA_MESSAGES = {
   "Uploading...": "Wird hochgeladen...",
   "Uploading…": "Wird hochgeladen…",
   Uploads: "Uploads",
+  Use: "Übernehmen",
   "Use as link preview": "Als Link-Vorschau verwenden",
   "Use frame as poster": "Frame als Poster verwenden",
+  "Use {name}": "{name} übernehmen",
   "Vertical box art": "Vertikales Box-Artwork",
   "Video loading was aborted.": "Das Laden des Videos wurde abgebrochen.",
   "Video playback failed.": "Die Videowiedergabe ist fehlgeschlagen.",

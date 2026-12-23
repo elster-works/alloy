@@ -2,6 +2,7 @@ import { copyFile, readFile, appendFile, truncate } from "node:fs/promises"
 
 import { expect, test, type Page, type Request } from "@playwright/test"
 
+import type { GameRef } from "../src/api/schema.gen"
 import { fixturePath, mockPermissions, signIn } from "./helpers"
 
 // These run before funkbild.spec.ts on the same library, so every test puts
@@ -85,6 +86,8 @@ const option = (page: Page, name: string) =>
   page.getByRole("menuitem", { name, exact: true })
 const button = (page: Page, name: string) =>
   page.getByRole("button", { name, exact: true })
+const visibility = (page: Page, name: "Public" | "Unlisted" | "Private") =>
+  page.getByRole("radio", { name, exact: true })
 
 test("preview a large upload with audio peaks, volume and mute", async ({
   page,
@@ -304,8 +307,8 @@ test("keep unsaved metadata while a phone trim processes and hide trim without w
   await pickUpload(page, fixturePath("video.mp4"))
   const title = page.getByRole("textbox", { name: "Title" })
   await title.fill("Ranked draft")
-  await button(page, "More post options").click()
-  await option(page, "Save as draft").click()
+  await visibility(page, "Private").check()
+  await button(page, "Save as draft").click()
   await page.setViewportSize({ width: 360, height: 740 })
   await clipCard(page, "Ranked draft").click()
   await expect(button(page, "Trim clip")).toBeVisible({ timeout: 30_000 })
@@ -385,8 +388,8 @@ test("cut a long file name to a title that can be posted", async ({ page }) => {
   await expect(button(page, "Post")).toBeDisabled()
   await page.getByPlaceholder("Add a description…").fill("")
 
-  await button(page, "More post options").click()
-  await option(page, "Save as draft").click()
+  await visibility(page, "Private").check()
+  await button(page, "Save as draft").click()
   await expect(clipCard(page, cut)).toBeVisible()
   await removeUpload(page, cut)
 })
@@ -410,6 +413,61 @@ test("a list read before an edit shows it after going back", async ({
   await sendElsewhere(page, "PATCH", `/clips/${clipId}`, {
     title: "Practice 5",
   })
+})
+
+test("a detected game is only the clip's once it is used", async ({ page }) => {
+  const clipId = await openEditor(page, "Practice 6")
+  const clip = await sendElsewhere(page, "GET", `/clips/${clipId}`)
+  const { gameRef }: { gameRef: GameRef } = await clip.json()
+  await page.route("**/api/v1/instance", async (route) => {
+    const response = await route.fetch()
+    const json = await response.json()
+    json.gameIdentificationEnabled = true
+    await route.fulfill({ response, json })
+  })
+  const suggest = (game: GameRef, confidence: number) => ({
+    name: game.name,
+    slug: game.slug,
+    confidence,
+    steamAppId: null,
+    game,
+    catalogMatch: null,
+  })
+  const other = { ...gameRef, id: "other", slug: "other", name: "Snowfall" }
+  await page.route("**/api/v1/games/identify", (route) =>
+    route.fulfill({
+      json: {
+        modelName: "test",
+        isOutOfDistribution: false,
+        items: [suggest(gameRef, 0.91), suggest(other, 0.06)],
+      },
+    }),
+  )
+  const uploads = recordUploads(page)
+  const suggested = button(page, "Suggested game: Avalanche, 91% match")
+  const save = async (title: string) => {
+    await page.getByRole("textbox", { name: "Title" }).fill(title)
+    await visibility(page, "Private").check()
+    await button(page, "Save as draft").click()
+    await expect(clipCard(page, title)).toBeVisible()
+    await removeUpload(page, title)
+  }
+
+  await pickUpload(page, fixturePath("shot.png"))
+  await expect(suggested).toBeVisible()
+  await save("Only suggested")
+
+  await pickUpload(page, fixturePath("shot.png"))
+  // The other matches are in the list, before anything is typed.
+  await suggested.click()
+  await expect(page.getByRole("option")).toHaveText([/Avalanche/, /Snowfall/])
+  await page.keyboard.press("Escape")
+  await page.getByRole("textbox", { name: "Title" }).click()
+  await button(page, "Use Avalanche").press("Enter")
+  await expect(button(page, "Avalanche")).toBeFocused()
+  await save("Suggestion used")
+
+  expect(uploads).toMatchObject([{ gameId: null }, { gameId: gameRef.id }])
 })
 
 test("picking a game leaves the focus on it", async ({ page }) => {
@@ -500,8 +558,8 @@ test("upload an unedited screenshot as the file that was picked", async ({
     (request) =>
       request.method() === "POST" && request.url().endsWith("/api/v1/clips"),
   )
-  await button(page, "More post options").click()
-  await option(page, "Save as draft").click()
+  await visibility(page, "Private").check()
+  await button(page, "Save as draft").click()
   expect((await create).postDataJSON()).toMatchObject({
     contentType: "image/jpeg",
     sizeBytes: buffer.length,
@@ -570,8 +628,8 @@ test("upload an image the server would refuse as a PNG of it", async ({
   ]
   for (const [index, file] of files.entries()) {
     await pickUpload(page, file)
-    await button(page, "More post options").click()
-    await option(page, "Save as draft").click()
+    await visibility(page, "Private").check()
+    await button(page, "Save as draft").click()
     const title = file.name.split(".")[0] ?? ""
     await expect(clipCard(page, title)).toBeVisible({ timeout: 20_000 })
     expect(uploads[index]).toMatchObject({ contentType: "image/png" })
@@ -633,8 +691,8 @@ test("repeat a failed draft upload as a draft", async ({ page }) => {
   await pickUpload(page, fixturePath("shot.png"))
   await page.getByRole("textbox", { name: "Title" }).fill("Flipped draft")
   await button(page, "Flip horizontal").click()
-  await button(page, "More post options").click()
-  await option(page, "Save as draft").click()
+  await visibility(page, "Private").check()
+  await button(page, "Save as draft").click()
   await expect(page.getByText("Could not export screenshot")).toBeVisible()
   await button(page, "Try again").click()
   await expect(clipCard(page, "Flipped draft")).toBeVisible()
@@ -647,8 +705,8 @@ test("retry the poster frame that failed, not the one on screen", async ({
 }) => {
   await pickUpload(page, fixturePath("video.mp4"))
   await page.getByRole("textbox", { name: "Title" }).fill("Poster draft")
-  await button(page, "More post options").click()
-  await option(page, "Save as draft").click()
+  await visibility(page, "Private").check()
+  await button(page, "Save as draft").click()
   await clipCard(page, "Poster draft").click()
   const poster = button(page, "Use frame as poster")
   await expect(poster).toBeVisible({ timeout: 30_000 })

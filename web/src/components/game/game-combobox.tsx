@@ -1,15 +1,24 @@
 import { createMemo, createSignal, For, onSettled, Show } from "solid-js"
 
 import type { CatalogGameSearchResult, GameRef } from "@/api/schema.gen"
+import type { GameSuggestion } from "@/components/upload/use-game-identification"
 import { t, tp } from "@/i18n"
 import { errorMessage } from "@/lib/error-message"
-import { resolveGame, searchGames, searchLocalGames } from "@/lib/game-queries"
+import {
+  type GameOption,
+  isLocalGame,
+  resolveGame,
+  searchGames,
+  searchLocalGames,
+} from "@/lib/game-queries"
 import { useDebouncedValue } from "@/lib/use-debounced-value"
 import { useSearchResults } from "@/lib/use-search-results"
 import {
   Combobox,
   ComboboxContent,
   ComboboxEmpty,
+  ComboboxGroup,
+  ComboboxGroupLabel,
   ComboboxInput,
   ComboboxItem,
   ComboboxList,
@@ -20,31 +29,18 @@ import { SearchIcon } from "@/ui/icons"
 import { toast } from "@/ui/lib/toast"
 import { cn } from "@/ui/lib/utils"
 
-const INLINE_PICKER_INPUT_CLASS = cn(
-  // Same shape, padding and type as the display Chip, so opening the picker
-  // swaps the label for a caret without the control changing size or weight.
-  "h-8! rounded-full border-border bg-surface text-sm leading-4 font-medium sm:h-8!",
-  "[&_[data-slot=input-group-addon]]:py-0",
+const INPUT_CLASS = cn(
   "[&_[data-slot=input-group-addon][data-align=inline-start]]:pl-3",
-  "[&_[data-slot=combobox-input]]:text-sm",
-  "[&_[data-slot=combobox-input]]:leading-4",
-  "[&_[data-slot=combobox-input]]:font-medium",
-  // Center the input's line box with flex like the display chip's text span.
-  // A stretched (h-full) native input centers text by font ascent/descent,
-  // which Chromium rounds differently from the chip's line-box centering,
-  // so the game name jumps a pixel when the picker opens.
-  "[&_[data-slot=combobox-input]]:h-auto",
   "[&_[data-slot=combobox-input]]:pl-2!",
-  "[&_[data-slot=combobox-input]]:pr-3.5!",
-  "[&_[data-slot=combobox-input]]:placeholder:text-foreground-muted",
-  "[&_svg:not([class*='size-'])]:size-4",
+  "[&_[data-slot=combobox-input]]:pr-3!",
+  "[&_[data-slot=combobox-input]]:placeholder:text-muted-foreground",
+  // Center the input's line box with flex like the text of the closed field.
+  // A stretched (h-full) native input centers text by font ascent/descent,
+  // which Chromium rounds differently, so the game name jumps a pixel when
+  // the picker opens.
+  "[&_[data-slot=combobox-input]]:h-auto",
+  "[&_[data-slot=combobox-input]]:leading-4",
 )
-
-type GameOption = GameRef | CatalogGameSearchResult
-
-function isLocal(item: GameOption): item is GameRef {
-  return typeof item.id === "string"
-}
 
 const PAGE_SIZE = 6
 
@@ -52,6 +48,8 @@ export function GameCombobox(props: {
   value: GameRef | null
   onChange: (next: GameRef) => void
   disabled: boolean
+  /** Listed while nothing is typed, best first. */
+  suggestions?: readonly GameSuggestion[]
 }) {
   // Input text is controlled so a picked value can show the game name. A new
   // name from the parent replaces the text; the memo keeps an unchanged name
@@ -95,7 +93,7 @@ export function GameCombobox(props: {
     }
 
     setInputValue(picked.name)
-    if (isLocal(picked)) {
+    if (isLocalGame(picked)) {
       setOverride(null)
       props.onChange(picked)
       return
@@ -136,8 +134,15 @@ export function GameCombobox(props: {
     return rankGameComboboxItems([...known, ...remote], q)
   })
 
+  const suggestions = createMemo(() =>
+    inputValue().trim() || debouncedQuery().trim()
+      ? []
+      : (props.suggestions ?? []),
+  )
   const visibleItems = createMemo(() =>
-    effectiveItems().slice(0, visibleCount()),
+    suggestions().length > 0
+      ? suggestions().map((suggestion) => suggestion.game)
+      : effectiveItems().slice(0, visibleCount()),
   )
   const options = createMemo(() =>
     visibleItems().map((value) => ({ value, label: value.name })),
@@ -173,15 +178,18 @@ export function GameCombobox(props: {
         query={inputValue()}
         onQueryChange={(query) => setInputValue(query)}
         itemToLabel={(item) => item.name}
-        itemToValue={(item) => (isLocal(item) ? item.id : `sgdb:${item.id}`)}
+        itemToValue={(item) =>
+          isLocalGame(item) ? item.id : `sgdb:${item.id}`
+        }
         isItemEqualToValue={(a, b) => a.id === b.id}
         // The server already narrowed the list.
         filter={false}
         disabled={isDisabled()}
+        defaultOpen={suggestions().length > 0}
         autoHighlight
       >
         <ComboboxInput
-          class={INLINE_PICKER_INPUT_CLASS}
+          class={INPUT_CLASS}
           placeholder={t("Search game...")}
           disabled={isDisabled()}
           aria-label={t("Game")}
@@ -209,33 +217,28 @@ export function GameCombobox(props: {
             )}
           </Show>
         </ComboboxInput>
-        <ComboboxContent
-          side="bottom"
-          anchor={() => anchor}
-          class="min-w-[360px]"
-        >
+        <ComboboxContent side="bottom" anchor={() => anchor}>
           <ComboboxList>
-            <For each={visibleItems()} keyed={(item) => item.id}>
-              {(item) => (
-                <ComboboxItem
-                  value={item()}
-                  label={item().name}
-                  class="h-8 items-center gap-2 py-0 pr-9 pl-2.5"
-                >
-                  <GameIcon
-                    src={item().iconUrl ?? item().logoUrl}
-                    name={item().name}
-                    class="size-4 rounded-sm [&_img]:object-contain"
-                  />
-                  <span class="flex min-w-0 flex-1 items-center gap-1.5">
-                    <span class="text-foreground min-w-0 truncate text-sm leading-4 font-semibold">
-                      {item().name}
-                    </span>
-                    <GameSearchResultYear item={item()} />
-                  </span>
-                </ComboboxItem>
-              )}
-            </For>
+            <Show
+              when={suggestions().length > 0}
+              fallback={
+                <For each={visibleItems()} keyed={(item) => item.id}>
+                  {(item) => <GameComboboxItem item={item()} />}
+                </For>
+              }
+            >
+              <ComboboxGroup>
+                <ComboboxGroupLabel>{t("Suggestions")}</ComboboxGroupLabel>
+                <For each={suggestions()} keyed={(item) => item.game.id}>
+                  {(item) => (
+                    <GameComboboxItem
+                      item={item().game}
+                      confidence={item().confidence}
+                    />
+                  )}
+                </For>
+              </ComboboxGroup>
+            </Show>
             <Show when={effectiveItems().length > visibleCount()}>
               <button
                 type="button"
@@ -270,6 +273,41 @@ export function GameCombobox(props: {
       </Combobox>
     </div>
   )
+}
+
+function GameComboboxItem(props: { item: GameOption; confidence?: number }) {
+  return (
+    <ComboboxItem
+      value={props.item}
+      label={props.item.name}
+      class={cn(
+        "h-8 items-center gap-2 py-0 pl-2.5",
+        // The check of the picked game sits where a suggestion has its match.
+        props.confidence === undefined ? "pr-9" : "pr-2.5",
+      )}
+    >
+      <GameIcon
+        src={props.item.iconUrl ?? props.item.logoUrl}
+        name={props.item.name}
+        class="size-4 rounded-sm [&_img]:object-contain"
+      />
+      <span class="flex min-w-0 flex-1 items-center gap-1.5">
+        <span class="text-foreground min-w-0 truncate text-sm leading-4 font-semibold">
+          {props.item.name}
+        </span>
+        <GameSearchResultYear item={props.item} />
+      </span>
+      <Show when={props.confidence !== undefined}>
+        <span class="text-foreground-faint shrink-0 text-xs tabular-nums">
+          {t("{percent}%", { percent: matchPercent(props.confidence ?? 0) })}
+        </span>
+      </Show>
+    </ComboboxItem>
+  )
+}
+
+export function matchPercent(confidence: number): number {
+  return Math.round(confidence * 100)
 }
 
 function GameSearchResultYear(props: { item: GameOption }) {
@@ -310,7 +348,7 @@ function rankGameComboboxItems(
       else if (name.startsWith(normalizedQuery)) score += 600
       else if (name.includes(normalizedQuery)) score += 250
 
-      if (isLocal(item)) {
+      if (isLocalGame(item)) {
         score += 140
       } else {
         const types = item.types?.map((type) => type.toLowerCase()) ?? []

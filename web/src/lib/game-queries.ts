@@ -46,6 +46,13 @@ export function resolveGame(steamgriddbId: number): Promise<GameRef> {
   return api.resolveGame({ body: { steamgriddbId } })
 }
 
+/** A game to pick: a catalogue row, or a SteamGridDB game without one yet. */
+export type GameOption = GameRef | CatalogGameSearchResult
+
+export function isLocalGame(option: GameOption): option is GameRef {
+  return typeof option.id === "string"
+}
+
 /**
  * Every game that has clips, for the `/games` grid. v1 pages this list; the
  * grid shows it whole, so all pages are fetched (one request for up to 100).

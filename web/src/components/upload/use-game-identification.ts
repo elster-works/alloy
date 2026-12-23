@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, type Accessor } from "solid-js"
 
 import { api } from "@/api/client"
-import type { GameIdentifySuggestion } from "@/api/schema.gen"
+import type { GameOption } from "@/lib/game-queries"
 import { getInstanceInfo } from "@/lib/instance-queries"
 
 import { extractIdentificationFrames } from "./extract-identification-frames"
@@ -9,15 +9,21 @@ import type { SelectedFile } from "./new-clip-helpers"
 
 const MAX_SUGGESTIONS = 3
 
+export interface GameSuggestion {
+  game: GameOption
+  /** From 0 to 1. */
+  confidence: number
+}
+
 export interface GameIdentificationState {
   identifying: boolean
   /** Best first; only suggestions that can be picked. */
-  suggestions: GameIdentifySuggestion[]
+  suggestions: GameSuggestion[]
 }
 
 type IdentificationRun =
   | { file: File; status: "identifying" }
-  | { file: File; status: "done"; suggestions: GameIdentifySuggestion[] }
+  | { file: File; status: "done"; suggestions: GameSuggestion[] }
 
 const IDLE: GameIdentificationState = { identifying: false, suggestions: [] }
 
@@ -69,7 +75,7 @@ async function identify(
   contentType: string,
   signal: AbortSignal,
   onStart: () => void,
-): Promise<GameIdentifySuggestion[]> {
+): Promise<GameSuggestion[]> {
   const instance = await getInstanceInfo()
   if (!instance.gameIdentificationEnabled || signal.aborted) return []
   onStart()
@@ -82,6 +88,9 @@ async function identify(
   const response = await api.identifyGame({ body, signal })
   if (response.isOutOfDistribution) return []
   return response.items
-    .filter((item) => item.game !== null || item.catalogMatch !== null)
+    .flatMap(({ game, catalogMatch, confidence }) => {
+      const option = game ?? catalogMatch
+      return option ? [{ game: option, confidence }] : []
+    })
     .slice(0, MAX_SUGGESTIONS)
 }

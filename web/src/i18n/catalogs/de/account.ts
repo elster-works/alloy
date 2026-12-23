@@ -232,7 +232,6 @@ export const ACCOUNT_MESSAGES = {
   "Save your recovery key": "Speichere deinen Wiederherstellungsschlüssel",
   "Search game...": "Spiel suchen...",
   "Search people": "Nutzer suchen",
-  "Search people...": "Nutzer suchen...",
   "Search users": "Nutzer suchen",
   "Select at least one permission.": "Wähle mindestens eine Berechtigung aus.",
   "Send it with every API request in this header:":
