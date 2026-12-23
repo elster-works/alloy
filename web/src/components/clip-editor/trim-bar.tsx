@@ -9,7 +9,7 @@ import { t } from "@/i18n"
 import { FRAME_COUNT, useMediaFilmstrip } from "@/lib/media-filmstrip"
 import { formatTrimMs } from "@/lib/media-time"
 import type { MediaWaveformState } from "@/lib/media-waveform"
-import { cn } from "@/ui/lib/utils"
+import { cx } from "@/ui/lib/utils"
 
 import { TrimHandles, nudgeTrim } from "./trim-handle"
 import { FilmstripTiles } from "./trim-timeline"
@@ -132,7 +132,7 @@ export function TrimBar(props: {
 
   return (
     <div
-      class={cn(
+      class={cx(
         "relative h-20 shrink-0 touch-none select-none",
         ready() && (dragging() ? "cursor-grabbing" : "cursor-pointer"),
       )}
@@ -183,8 +183,8 @@ export function TrimBar(props: {
       {/* Kept range: a selected clip block over the full source strip. */}
       <div
         data-trim-move=""
-        class={cn(
-          "border-accent absolute inset-y-0 z-10 overflow-hidden rounded-md border-2",
+        class={cx(
+          "absolute inset-y-0 z-10 overflow-hidden rounded-md inset-ring-2 inset-ring-accent",
           dragging() ? "cursor-grabbing" : "cursor-grab",
         )}
         style={{
