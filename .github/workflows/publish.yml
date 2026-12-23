@@ -147,7 +147,7 @@ jobs:
             if [[ "$version" != "$current" ]]; then
               git config user.name "github-actions[bot]"
               git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-              node scripts/update-release-package-versions.mjs "$version"
+              node scripts/update-release-package-versions.ts "$version"
               git commit -m "chore: release $tag" -- package.json
             fi
             push=true
@@ -173,7 +173,7 @@ jobs:
       - name: verify web and API types
         run: |
           corepack pnpm verify
-          corepack pnpm --filter @funkbild/web gen:api
+          corepack pnpm gen:api
           git diff --exit-code HEAD -- web/src/api/schema.gen.ts
 
       - name: verify server and migrations
