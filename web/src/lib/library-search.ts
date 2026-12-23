@@ -10,6 +10,8 @@ export type LibrarySearch = {
   media: MediaFilter
   visibility: "any" | ClipPrivacy
   group: string | null
+  /** Free text matched against titles, games and descriptions. */
+  q: string
 }
 
 export function parseLibrarySearch(search: {
@@ -17,6 +19,7 @@ export function parseLibrarySearch(search: {
   media?: unknown
   visibility?: unknown
   group?: unknown
+  q?: unknown
 }): LibrarySearch {
   const { visibility, group } = search
   return {
@@ -29,16 +32,18 @@ export function parseLibrarySearch(search: {
       (group === "none" || (group.startsWith("game:") && group.length > 5))
         ? group
         : null,
+    q: typeof search.q === "string" ? search.q : "",
   }
 }
 
-/** Defaults stay out of the URL. Free text belongs to the shell's search box. */
+/** Defaults stay out of the URL. */
 export function librarySearchHref(path: string, search: LibrarySearch): string {
   return searchHref(path, {
     sort: search.sort === "recent" ? undefined : search.sort,
     media: search.media === "all" ? undefined : search.media,
     visibility: search.visibility === "any" ? undefined : search.visibility,
     group: search.group,
+    q: search.q || undefined,
   })
 }
 
@@ -58,10 +63,9 @@ export function libraryGroupKey(
 export function filterLibraryClips<T extends LibraryItem>(
   rows: T[],
   search: LibrarySearch,
-  query: string,
 ): T[] {
   const { media, visibility, group } = search
-  const text = query.trim().toLowerCase()
+  const text = search.q.trim().toLowerCase()
   return rows.filter((row) => {
     if (media !== "all" && row.mediaKind !== media) return false
     if (visibility !== "any" && row.privacy !== visibility) return false

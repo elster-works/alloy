@@ -6,7 +6,7 @@ import {
 } from "@ui-sdk/solid/popover"
 import { omit } from "solid-js"
 
-import { divSlot, styledProps } from "@/ui/lib/styled"
+import { styledProps } from "@/ui/lib/styled"
 import { cn, type WithClass } from "@/ui/lib/utils"
 
 /**
@@ -78,11 +78,6 @@ function PopoverContent(props: PopoverContentProps) {
   )
 }
 
-const PopoverHeader = divSlot(
-  "popover-header",
-  "border-border flex min-h-10 shrink-0 items-center justify-between gap-3 border-b px-3 py-1.5 text-sm",
-)
-
 function PopoverTitle(
   props: WithClass<ComponentProps<typeof PopoverTitlePrimitive>>,
 ) {
@@ -90,6 +85,6 @@ function PopoverTitle(
 }
 
 export { Popover, PopoverTrigger } from "@ui-sdk/solid/popover"
-export { PopoverContent, PopoverHeader, PopoverTitle }
+export { PopoverContent, PopoverTitle }
 export { POPUP_MOTION_CLASS_NAME, resolveAnchor }
 export type { PopupAnchor }

@@ -5,7 +5,7 @@ import { t } from "@/i18n"
 import { useUploadQueue } from "./upload-flow-queue-items"
 import type { QueueItem } from "./upload-queue-types"
 
-interface UploadQueueSummary {
+export interface UploadQueueSummary {
   /** All visible queue rows, including completed and failed work. */
   items: QueueItem[]
   activeCount: number

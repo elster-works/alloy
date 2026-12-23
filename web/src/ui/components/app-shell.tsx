@@ -65,7 +65,6 @@ function skipToMain(event: MouseEvent) {
 
 const scrollRegionClass = cn(
   "overflow-x-hidden overflow-y-auto p-[var(--app-content-padding)]",
-  "md:pb-[var(--app-scroll-bottom,var(--app-content-padding))]",
   // Clear the fixed mobile bottom-nav (hidden on md+) so the last row of
   // content isn't trapped behind it.
   "max-md:pb-[calc(var(--bottomnav-h)+env(safe-area-inset-bottom)+var(--app-content-padding))]",

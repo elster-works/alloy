@@ -1,6 +1,5 @@
 import { createMemo, type Accessor } from "solid-js"
 
-import { deferredSearchQuery as query } from "@/components/search/app-search"
 import { createClipList, getUserClipsPage } from "@/lib/clip-queries"
 import { filterLibraryClips, type LibrarySearch } from "@/lib/library-search"
 import { currentUser } from "@/lib/session"
@@ -13,9 +12,7 @@ export function useLibraryEntries(search: Accessor<LibrarySearch>) {
     getUserClipsPage(currentUser()?.username ?? "", sort(), cursor),
   )
 
-  const rows = createMemo(() =>
-    filterLibraryClips(list.items(), search(), query()),
-  )
+  const rows = createMemo(() => filterLibraryClips(list.items(), search()))
 
-  return { list, rows, query }
+  return { list, rows }
 }

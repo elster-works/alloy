@@ -26,6 +26,7 @@ export const MEDIA_MESSAGES = {
     "Wähle ein MP4-Video oder ein Bild im Format PNG, JPEG oder WebP.",
   "Choose date": "Datum wählen",
   "Clear date": "Datum löschen",
+  "Clear finished": "Fertige entfernen",
   "Clear selection": "Auswahl aufheben",
   "Click the avatar or banner to add media.":
     "Klicke auf Avatar oder Banner, um Medien hinzuzufügen.",
@@ -136,8 +137,6 @@ export const MEDIA_MESSAGES = {
   "Network error while loading the video.":
     "Netzwerkfehler beim Laden des Videos.",
   "New custom game": "Neues eigenes Spiel",
-  "New uploads and processing jobs appear here.":
-    "Neue Uploads und Verarbeitungsaufträge erscheinen hier.",
   Newest: "Neueste",
   "Next clip": "Nächster Clip",
   "Next library item": "Nächster Eintrag",
@@ -161,7 +160,6 @@ export const MEDIA_MESSAGES = {
   Normal: "Normal",
   "Nothing found for {query}. Try a different title, game, file, or user.":
     "Keine Treffer für {query}. Such nach Titel, Spiel, Datei oder Nutzer.",
-  "Nothing in the queue": "Nichts in der Warteschlange",
   Oldest: "Älteste",
   "On Server": "Auf dem Server",
   "Open clip: {title}": "Clip öffnen: {title}",
@@ -214,7 +212,9 @@ export const MEDIA_MESSAGES = {
   "Screenshot preview": "Screenshot-Vorschau",
   Screenshots: "Screenshots",
   "Search failed": "Suche fehlgeschlagen",
-  "Search...": "Suchen...",
+  "Search library": "Bibliothek durchsuchen",
+  "Title, game or description": "Titel, Spiel oder Beschreibung",
+  "Search clips, games and users": "Clips, Spiele und Nutzer suchen",
   Seek: "Spulen",
   Select: "Auswählen",
   "Select all": "Alle auswählen",
@@ -267,7 +267,6 @@ export const MEDIA_MESSAGES = {
   Upload: "Hochladen",
   "Upload a clip and pick a game to seed this list.":
     "Lade einen Clip hoch und wähle ein Spiel, um diese Liste zu füllen.",
-  "Upload center": "Upload-Center",
   "Upload center: {label}": "Upload-Center: {label}",
   "Upload failed": "Upload fehlgeschlagen",
   "Upload media": "Medien hochladen",

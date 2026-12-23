@@ -1,162 +1,127 @@
 import { createSignal, For, Match, Show, Switch } from "solid-js"
 
-import { t, tp } from "@/i18n"
-import { hasPermission } from "@/lib/auth-access"
-import { NumberBadge } from "@/ui/components/badge"
-import { Button } from "@/ui/components/button"
+import { t } from "@/i18n"
+import { HEADER_ICON_BUTTON_CLASS_NAME } from "@/ui/components/app-header"
 import {
   Popover,
   PopoverContent,
-  PopoverHeader,
   PopoverTitle,
   PopoverTrigger,
 } from "@/ui/components/popover"
-import { Spinner } from "@/ui/components/spinner"
+import { CheckIcon, TriangleAlertIcon } from "@/ui/icons"
+
+import { QueueItemRow } from "./queue-progress"
 import {
-  ArrowRightIcon,
-  CheckIcon,
-  ListChecksIcon,
-  TriangleAlertIcon,
-} from "@/ui/icons"
-import { cn } from "@/ui/lib/utils"
+  useUploadQueueSummary,
+  type UploadQueueSummary,
+} from "./use-upload-queue-summary"
 
-import { GlobalUploadControl } from "./global-upload-control"
-import { QueueItemRow, QueueProgressBar } from "./queue-progress"
-import { useUploadQueueSummary } from "./use-upload-queue-summary"
+const CORNER_GAP = 12
 
-/** Keep the file picker available while other clips transfer or encode. */
+/** The header's status of the clips being uploaded; absent without any. */
 export function UploadCenter() {
-  const [open, setOpen] = createSignal(false)
   const summary = useUploadQueueSummary()
-  const activeCount = () => summary()?.activeCount ?? 0
-  const failedCount = () => summary()?.failedCount ?? 0
-  const itemCount = () => summary()?.items.length ?? 0
-  const progress = () => summary()?.progress ?? null
+  return (
+    <Show when={summary()}>
+      {(current) => <UploadStatus summary={current()} />}
+    </Show>
+  )
+}
+
+function UploadStatus(props: { summary: UploadQueueSummary }) {
+  const [open, setOpen] = createSignal(false)
+  const label = () => {
+    const { label, progress } = props.summary
+    return progress === null ? label : `${label} ${Math.round(progress)}%`
+  }
+  const finished = () =>
+    props.summary.items.filter((item) => item.status === "published")
 
   return (
-    <div
-      data-slot="upload-center"
-      class="bg-popover border-border fixed right-[var(--app-content-padding)] bottom-6 z-30 flex items-center gap-1 rounded-full border p-1 shadow-lg"
-    >
-      <GlobalUploadControl variant="floating" />
-      <Popover open={open()} onOpenChange={setOpen}>
-        <PopoverTrigger
-          render={(triggerProps) => (
+    <Popover open={open()} onOpenChange={setOpen}>
+      <PopoverTrigger
+        aria-label={t("Upload center: {label}", { label: label() })}
+        title={label()}
+        class={HEADER_ICON_BUTTON_CLASS_NAME}
+      >
+        <Switch fallback={<CheckIcon />}>
+          <Match when={props.summary.activeCount > 0}>
+            <ProgressRing
+              progress={props.summary.progress}
+              count={props.summary.activeCount}
+            />
+          </Match>
+          <Match when={props.summary.failedCount > 0}>
+            <TriangleAlertIcon class="text-warning" />
+          </Match>
+        </Switch>
+      </PopoverTrigger>
+      {/* Pinned to the window's corner, as far below the header as from the
+          right edge, instead of following the button. */}
+      <PopoverContent
+        anchor="[data-slot=app-header]"
+        align="end"
+        alignOffset={CORNER_GAP}
+        sideOffset={CORNER_GAP}
+        collisionPadding={CORNER_GAP}
+        class="border-border-strong max-h-[min(28rem,calc(100dvh-var(--header-h)-1.5rem))] w-[360px] origin-top-right gap-0 overflow-hidden border p-0 ring-0"
+      >
+        <div class="flex shrink-0 items-baseline justify-between gap-3 px-3 pt-3 pb-1.5">
+          <PopoverTitle class="text-sm font-semibold">
+            {t("Uploads")}
+          </PopoverTitle>
+          <Show when={finished().length > 0}>
             <button
-              {...triggerProps}
               type="button"
-              aria-label={
-                summary()
-                  ? t("Upload center: {label}", {
-                      label: summary()?.label ?? "",
-                    })
-                  : t("Upload center")
-              }
-              title={t("Upload center")}
-              class={cn(
-                "relative inline-flex h-11 min-w-11 shrink-0 items-center justify-center gap-2 overflow-hidden rounded-full px-3 text-sm font-semibold outline-none",
-                "text-foreground transition-colors duration-[var(--duration-fast)] ease-[var(--ease-out)]",
-                "hover:bg-surface-raised data-open:bg-surface-raised",
-                "focus-visible:ring-ring focus-visible:ring-offset-background focus-visible:ring-2 focus-visible:ring-offset-2",
-              )}
+              onClick={() => {
+                for (const item of finished()) item.onDismiss?.()
+              }}
+              class="text-foreground-muted hover:text-foreground focus-visible:ring-ring rounded-sm text-xs font-medium transition-colors duration-[var(--duration-fast)] outline-none focus-visible:ring-2"
             >
-              <Switch fallback={<ListChecksIcon class="size-5" />}>
-                <Match when={activeCount() > 0}>
-                  <Spinner class="text-accent size-4" />
-                </Match>
-                <Match when={failedCount() > 0}>
-                  <TriangleAlertIcon class="text-warning size-4" />
-                </Match>
-                <Match when={itemCount() > 0}>
-                  <CheckIcon class="text-success size-5" />
-                </Match>
-              </Switch>
-              <Show when={activeCount() > 0 || failedCount() > 0}>
-                <span>{summary()?.label}</span>
-              </Show>
-              <Show when={activeCount() > 0 && progress() !== null}>
-                <span class="text-foreground-dim tabular-nums">
-                  {Math.round(progress() ?? 0)}%
-                </span>
-              </Show>
-              <Show when={activeCount() > 1}>
-                <NumberBadge aria-hidden="true">
-                  {activeCount() > 99 ? "99+" : activeCount()}
-                </NumberBadge>
-              </Show>
-              <Show when={activeCount() > 0}>
-                {/* The pill's bottom edge doubles as the overall progress. */}
-                <QueueProgressBar
-                  value={progress() ?? 0}
-                  indeterminate={progress() === null}
-                  label={summary()?.label}
-                  class="pointer-events-none absolute inset-x-0 bottom-0 [&>div]:h-0.5 [&>div]:rounded-none [&>div]:bg-transparent"
-                />
-              </Show>
+              {t("Clear finished")}
             </button>
-          )}
-        />
-        <PopoverContent
-          align="end"
-          side="top"
-          sideOffset={10}
-          class="max-h-[calc(100dvh-var(--header-h)-6rem)] w-[420px] max-w-[calc(100vw-2rem)] gap-0 overflow-hidden border p-0 ring-0"
-        >
-          <PopoverHeader>
-            <PopoverTitle class="text-sm font-semibold">
-              {t("Uploads")}
-            </PopoverTitle>
-            <div class="text-foreground-muted text-xs font-semibold tabular-nums">
-              {itemCount() === 0
-                ? t("empty")
-                : tp(itemCount(), "{count} item", "{count} items")}
-            </div>
-          </PopoverHeader>
-          <div class="max-h-[28rem] min-h-0 flex-1 overflow-y-auto px-2 py-2">
-            <Show
-              when={summary()}
-              fallback={
-                <div class="flex flex-col items-center justify-center gap-1 px-6 py-8 text-center">
-                  <p class="text-foreground text-sm font-medium">
-                    {t("Nothing in the queue")}
-                  </p>
-                  <p class="text-foreground-muted text-xs font-semibold">
-                    {t("New uploads and processing jobs appear here.")}
-                  </p>
-                </div>
-              }
-            >
-              {(current) => (
-                <div class="flex flex-col">
-                  {/* Keyed by id: a progress tick rebuilds the item, not the row. */}
-                  <For each={current().items} keyed={(item) => item.id}>
-                    {(item) => <QueueItemRow item={item()} />}
-                  </For>
-                </div>
-              )}
-            </Show>
-          </div>
-          <Show when={hasPermission("clips:read")}>
-            <div class="border-border shrink-0 border-t p-2">
-              <Button
-                variant="ghost"
-                size="sm"
-                class="text-foreground-muted w-full justify-between"
-                render={(linkProps) => (
-                  <a
-                    {...linkProps}
-                    href="/library"
-                    onClick={() => setOpen(false)}
-                  >
-                    <span>{t("Open library")}</span>
-                    <ArrowRightIcon class="text-foreground-dim size-4" />
-                  </a>
-                )}
-              />
-            </div>
           </Show>
-        </PopoverContent>
-      </Popover>
-    </div>
+        </div>
+        <div class="flex min-h-0 flex-1 flex-col overflow-y-auto p-1.5 pt-0">
+          {/* Keyed by id: a progress tick rebuilds the item, not the row. */}
+          <For each={props.summary.items} keyed={(item) => item.id}>
+            {(item) => <QueueItemRow item={item()} />}
+          </For>
+        </div>
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+/** How many clips are in progress, inside a ring of how far they are. */
+function ProgressRing(props: { progress: number | null; count: number }) {
+  return (
+    <span class="relative grid size-7 place-items-center">
+      <svg
+        viewBox="0 0 28 28"
+        fill="none"
+        stroke-width="2.5"
+        aria-hidden="true"
+        class={[
+          "absolute inset-0 !size-full -rotate-90",
+          {
+            "animate-spin motion-reduce:animate-none": props.progress === null,
+          },
+        ]}
+      >
+        <circle cx="14" cy="14" r="12.5" class="stroke-foreground/15" />
+        <circle
+          cx="14"
+          cy="14"
+          r="12.5"
+          pathLength="100"
+          stroke-dasharray={`${props.progress ?? 25} 100`}
+          class="stroke-accent transition-[stroke-dasharray] duration-300 ease-out motion-reduce:transition-none"
+        />
+      </svg>
+      <span class="text-2xs font-semibold tabular-nums">
+        {props.count > 99 ? "99+" : props.count}
+      </span>
+    </span>
   )
 }

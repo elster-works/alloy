@@ -16,13 +16,7 @@ import { useActionFeedback } from "@/lib/use-action-feedback"
 import { Button } from "@/ui/components/button"
 import { FeedbackButton } from "@/ui/components/feedback-button"
 import { MediaPlaceholder } from "@/ui/components/media-placeholder"
-import {
-  CopyIcon,
-  ExternalLinkIcon,
-  RefreshCwIcon,
-  Trash2Icon,
-  XIcon,
-} from "@/ui/icons"
+import { CopyIcon, RefreshCwIcon, XIcon } from "@/ui/icons"
 import {
   CLIP_MEDIA_CLASS,
   CLIP_MEDIA_VIEWPORT_CLASS,
@@ -121,72 +115,94 @@ export function QueueProgressBar(props: {
   )
 }
 
-/**
- * A single upload/download row: thumbnail, title, stage label + progress,
- * and the contextual actions the caller wired onto the item. Used by the
- * global upload pill's popover; library cards use the bare
- * {@link QueueProgressBar} instead because their meta line is space-limited.
- */
+/** One upload in the upload center: its picture, state and actions. */
 export function QueueItemRow(props: { item: QueueItem }) {
   const failed = () => props.item.status === "failed"
-  const showBar = () => props.item.status === "uploading"
-  const tone = () => queueItemTone(props.item)
+  const active = () => !failed() && props.item.status !== "published"
   return (
-    <article class="group/row border-border hover:bg-surface-raised/60 relative flex flex-col gap-2 rounded-md border-b px-2 py-2.5 transition-colors last:border-b-0">
-      <div class="flex items-center gap-3">
-        <QueueThumb item={props.item} />
-        <div class="flex min-w-0 flex-1 flex-col gap-1.5 pr-9">
-          <div class="text-foreground truncate text-sm leading-tight font-semibold tracking-[var(--tracking-tight)]">
-            {props.item.title}
+    <article
+      class={cn(
+        "relative flex items-center gap-3 rounded-md p-1.5",
+        props.item.onOpen &&
+          "transition-colors duration-[var(--duration-fast)] hover:bg-foreground/6",
+      )}
+    >
+      <QueueThumb item={props.item} />
+      <div class="flex min-w-0 flex-1 flex-col gap-1">
+        <Show
+          when={props.item.onOpen}
+          fallback={<span class={QUEUE_TITLE_CLASS}>{props.item.title}</span>}
+        >
+          {(onOpen) => (
+            // Stretched over the row, below its other actions.
+            <button
+              type="button"
+              title={t("Open")}
+              onClick={() => onOpen()()}
+              class={cn(
+                QUEUE_TITLE_CLASS,
+                "text-left outline-none after:absolute after:inset-0 after:rounded-md",
+                "focus-visible:after:ring-ring focus-visible:after:ring-2",
+              )}
+            >
+              {props.item.title}
+            </button>
+          )}
+        </Show>
+        <Show
+          when={failed()}
+          fallback={
+            <>
+              <div class="text-foreground-muted flex min-w-0 justify-between gap-2 text-xs">
+                <span class="truncate">{props.item.label}</span>
+                <Show when={active() && props.item.progress !== null}>
+                  <span class="shrink-0 tabular-nums">
+                    {props.item.progress}%
+                  </span>
+                </Show>
+              </div>
+              <Show when={active()}>
+                <QueueProgressBar
+                  value={props.item.progress ?? 0}
+                  indeterminate={
+                    props.item.progress === null &&
+                    props.item.status !== "queued"
+                  }
+                  label={props.item.label}
+                />
+              </Show>
+            </>
+          }
+        >
+          <div
+            class="text-destructive line-clamp-2 text-xs"
+            title={props.item.detail}
+          >
+            {props.item.detail ?? props.item.label}
           </div>
-          <div class="flex min-w-0 items-center gap-1.5 text-xs font-medium">
-            <span class={cn("truncate", tone().label)}>{props.item.label}</span>
-            <Show when={showBar() && props.item.progress !== null}>
-              <span
-                class={cn("shrink-0 font-semibold tabular-nums", tone().label)}
-              >
-                {props.item.progress}%
-              </span>
-            </Show>
-          </div>
-          <Show when={failed() && props.item.detail}>
-            <div class="text-destructive/90 line-clamp-2 text-xs leading-snug font-medium">
-              {props.item.detail}
-            </div>
-          </Show>
-        </div>
-        <div class="bg-surface-raised border-border ring-border absolute top-1.5 right-1.5 flex shrink-0 items-center gap-0.5 rounded-md p-0.5 shadow-[0_4px_12px_-4px_rgb(0_0_0_/_0.35)] ring-1">
-          <QueueItemActions item={props.item} />
-        </div>
+        </Show>
       </div>
-      <Show when={showBar()}>
-        <QueueProgressBar
-          value={props.item.progress ?? 0}
-          indeterminate={props.item.progress === null}
-          label={props.item.label}
-          indicatorClassName={tone().bar}
-        />
-      </Show>
+      <div class="relative flex shrink-0 items-center">
+        <QueueItemActions item={props.item} />
+      </div>
     </article>
   )
 }
 
-function queueItemTone(item: QueueItem) {
-  if (item.status === "failed") {
-    return { label: "text-destructive", bar: "bg-destructive" }
-  }
-  if (item.status === "published") {
-    return { label: "text-success", bar: "bg-success" }
-  }
-  return { label: "text-accent", bar: "bg-accent" }
-}
+const QUEUE_TITLE_CLASS =
+  "text-foreground truncate text-sm font-semibold tracking-[var(--tracking-tight)]"
+
+const QUEUE_THUMB_CLASS = cn(
+  CLIP_MEDIA_VIEWPORT_CLASS,
+  "h-12 shrink-0 rounded-sm",
+)
 
 function QueueThumb(props: { item: QueueItem }) {
   return (
     <div
       class={cn(
-        CLIP_MEDIA_VIEWPORT_CLASS,
-        "h-10 w-[calc(2.5rem*16/9)] shrink-0 rounded-sm",
+        QUEUE_THUMB_CLASS,
+        props.item.status === "failed" && "opacity-40 grayscale",
       )}
     >
       <MediaPlaceholder
@@ -198,7 +214,7 @@ function QueueThumb(props: { item: QueueItem }) {
           <img
             src={src()}
             srcset={props.item.thumbSrcSet ?? undefined}
-            sizes="72px"
+            sizes="86px"
             alt=""
             aria-hidden="true"
             class={CLIP_MEDIA_CLASS}
@@ -212,13 +228,6 @@ function QueueThumb(props: { item: QueueItem }) {
 function QueueItemActions(props: { item: QueueItem }) {
   return (
     <>
-      <Show when={props.item.onOpen}>
-        {(onOpen) => (
-          <QueueIconButton label={t("Open")} onClick={() => onOpen()()}>
-            <ExternalLinkIcon />
-          </QueueIconButton>
-        )}
-      </Show>
       <Show when={props.item.onCopyLink}>
         {(onCopy) => <QueueCopyButton onCopy={() => onCopy()()} />}
       </Show>
@@ -243,9 +252,8 @@ function QueueItemActions(props: { item: QueueItem }) {
           <QueueIconButton
             label={t("Remove from queue")}
             onClick={() => onDismiss()()}
-            destructive
           >
-            <Trash2Icon />
+            <XIcon />
           </QueueIconButton>
         )}
       </Show>
@@ -284,7 +292,6 @@ function QueueIconButton(props: {
   label: string
   onClick: () => void
   children: JSX.Element
-  destructive?: boolean
 }) {
   return (
     <Button
@@ -294,10 +301,7 @@ function QueueIconButton(props: {
       aria-label={props.label}
       title={props.label}
       onClick={() => props.onClick()}
-      class={cn(
-        "text-foreground-muted size-7",
-        props.destructive ? "hover:text-destructive" : "hover:text-foreground",
-      )}
+      class="text-foreground-muted hover:text-foreground size-7"
     >
       {props.children}
     </Button>

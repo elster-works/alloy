@@ -28,7 +28,6 @@ import {
   ClipViewerSlot,
   SettingsDialogSlot,
   UploadEditorHost,
-  useUploadEditorOpen,
   WelcomeDialogSlot,
 } from "../layout-slots"
 import { RouteBoundary } from "../route-boundary"
@@ -167,13 +166,6 @@ export default function AppLayout(props: { children?: JSX.Element }) {
 }
 
 function AppShellContent(props: { session: boolean; children?: JSX.Element }) {
-  const location = useLocation()
-  const uploadEditorOpen = useUploadEditorOpen()
-  // The library editor (`/library/clips/:clipId`) takes the whole page.
-  const libraryEditorOpen = () =>
-    location.pathname.startsWith("/library/clips/")
-  const editorOpen = () => libraryEditorOpen() || uploadEditorOpen()
-
   return (
     <AppShell>
       <HomeHeader />
@@ -182,7 +174,7 @@ function AppShellContent(props: { session: boolean; children?: JSX.Element }) {
           {props.children}
         </RouteBoundary>
       </UploadEditorHost>
-      <AppShellExtras session={props.session} editorOpen={editorOpen()} />
+      <AppShellExtras session={props.session} />
     </AppShell>
   )
 }

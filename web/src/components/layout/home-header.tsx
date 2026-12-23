@@ -1,13 +1,16 @@
 import { useLocation } from "@solidjs/router"
 import type { JSX } from "@solidjs/web"
-import { createEffect, createSignal, Show } from "solid-js"
+import { createEffect, createSignal, lazy, Loading, Show } from "solid-js"
 
 import { HeaderSearch } from "@/components/search/header-search"
 import { t } from "@/i18n"
+import { hasPermission } from "@/lib/auth-access"
+import { currentSession } from "@/lib/session"
 import {
   AppHeader,
   AppHeaderActions,
   AppHeaderBrand,
+  HEADER_ICON_BUTTON_CLASS_NAME,
 } from "@/ui/components/app-header"
 import { FunkbildLogo } from "@/ui/components/funkbild-logo"
 import {
@@ -16,12 +19,31 @@ import {
   TooltipTrigger,
 } from "@/ui/components/tooltip"
 import { useEventListener } from "@/ui/hooks/use-event-listener"
+import { useIsMobile } from "@/ui/hooks/use-mobile"
 import { ChevronLeftIcon, ChevronRightIcon } from "@/ui/icons"
 
 import { HeaderNav } from "./header-nav"
 import { UserMenu } from "./user-menu"
 
+const GlobalUploadControl = lazy(() =>
+  import("@/components/upload/global-upload-control").then((m) => ({
+    default: m.GlobalUploadControl,
+  })),
+)
+
+const UploadCenter = lazy(() =>
+  import("@/components/upload/upload-center").then((m) => ({
+    default: m.UploadCenter,
+  })),
+)
+
 export function HomeHeader() {
+  const isMobile = useIsMobile()
+  // Phones upload from the bottom bar.
+  const uploads = () =>
+    !isMobile() &&
+    currentSession() !== null &&
+    hasPermission("clips:upload_draft")
   return (
     <AppHeader>
       <AppHeaderBrand class="max-md:hidden">
@@ -47,9 +69,20 @@ export function HomeHeader() {
         <FunkbildLogo size={32} />
       </a>
       <HeaderNav />
-      <HeaderSearch />
+      {/* What comes and goes sits on the left, so nothing else moves. */}
       <AppHeaderActions class="h-full gap-2">
+        <Show when={uploads()}>
+          <Loading fallback={null}>
+            <UploadCenter />
+          </Loading>
+        </Show>
         <HeaderNavigation />
+        <HeaderSearch />
+        <Show when={uploads()}>
+          <Loading fallback={null}>
+            <GlobalUploadControl variant="header" />
+          </Loading>
+        </Show>
         <UserMenu />
       </AppHeaderActions>
     </AppHeader>
@@ -170,7 +203,7 @@ function HeaderNavigationButton(props: {
         onClick={() => {
           if (!props.disabled) props.onClick()
         }}
-        class="text-foreground hover:bg-surface-raised focus-visible:ring-ring focus-visible:ring-offset-background active:text-foreground-dim aria-disabled:text-foreground-faint grid size-9 place-items-center rounded-full border-0 bg-transparent p-0 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-offset-2 aria-disabled:pointer-events-none aria-disabled:opacity-40 [&_svg]:size-5"
+        class={HEADER_ICON_BUTTON_CLASS_NAME}
       >
         {props.children}
       </TooltipTrigger>

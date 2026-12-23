@@ -1,6 +1,6 @@
 import { useNavigate } from "@solidjs/router"
 import type { JSX } from "@solidjs/web"
-import { createMemo, For, Loading, Show } from "solid-js"
+import { createMemo, createSignal, For, Loading, Show } from "solid-js"
 
 import { ClipGrid } from "@/components/clip/clip-grid"
 import {
@@ -27,8 +27,19 @@ import {
 } from "@/lib/library-search"
 import { AppMainColumn, AppMainScroll } from "@/ui/components/app-shell"
 import { GameIcon } from "@/ui/components/game-icon"
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "@/ui/components/input-group"
 import { LoadingState } from "@/ui/components/loading-state"
 import { PageToolbar } from "@/ui/components/page-toolbar"
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/ui/components/popover"
 import {
   EyeIcon,
   GlobeIcon,
@@ -36,8 +47,10 @@ import {
   LockIcon,
   BanIcon,
   LayersIcon,
+  SearchIcon,
   SearchXIcon,
   SquareCheckIcon,
+  XIcon,
 } from "@/ui/icons"
 
 import { buildLibraryGroups, type LibraryGroupView } from "./library-data"
@@ -66,7 +79,7 @@ const LIBRARY_SORT_OPTIONS: ReadonlyArray<SortDropdownOption<LibrarySort>> = [
 export function LibraryPage(props: { search: LibrarySearch }) {
   const navigate = useNavigate()
   const uploadQueue = useUploadQueue()
-  const { list, rows, query } = useLibraryEntries(() => props.search)
+  const { list, rows } = useLibraryEntries(() => props.search)
   const groups = createMemo(() => buildLibraryGroups(list.items()))
   const href = (changes: Partial<LibrarySearch>) =>
     librarySearchHref("/library", { ...props.search, ...changes })
@@ -79,6 +92,10 @@ export function LibraryPage(props: { search: LibrarySearch }) {
   // first page lands, so the loading frame shows the same toolbar.
   const toolbarControls = (selectButton: JSX.Element) => (
     <div class="flex shrink-0 items-center gap-1 md:gap-2">
+      <LibrarySearchControl
+        query={props.search.q}
+        onChange={(q) => navigate(href({ q }), { replace: true })}
+      />
       <MediaFilterControl
         value={props.search.media}
         onChange={(media) => navigate(href({ media }))}
@@ -152,7 +169,7 @@ export function LibraryPage(props: { search: LibrarySearch }) {
               transferByClipId={transferByClipId()}
               hasMore={list.hasMore()}
               hasAnything={list.items().length > 0}
-              query={query()}
+              query={props.search.q}
               selection={selection}
               onOpen={(row) => {
                 warmClipDetailCache(row)
@@ -170,6 +187,79 @@ export function LibraryPage(props: { search: LibrarySearch }) {
         <LibrarySelectionBar selection={selection} total={rows().length} />
       </AppMainColumn>
     </Loading>
+  )
+}
+
+/** Finds any of the user's own clips; the header's search only has public ones. */
+function LibrarySearchControl(props: {
+  query: string
+  onChange: (query: string) => void
+}) {
+  const [open, setOpen] = createSignal(false)
+  return (
+    <Popover open={open()} onOpenChange={setOpen}>
+      <PopoverTrigger
+        render={(triggerProps) => (
+          <ToolbarChipButton
+            {...triggerProps}
+            icon={<SearchIcon />}
+            label={props.query.trim() || t("Search")}
+            aria-label={t("Search library")}
+            data-active={props.query.trim() ? "" : undefined}
+          />
+        )}
+      />
+      <PopoverContent
+        align="end"
+        sideOffset={6}
+        aria-label={t("Search library")}
+        class="border-border-strong border p-1.5 ring-0"
+      >
+        <LibrarySearchField {...props} onDone={() => setOpen(false)} />
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+function LibrarySearchField(props: {
+  query: string
+  onChange: (query: string) => void
+  onDone: () => void
+}) {
+  let input: HTMLInputElement | undefined
+  return (
+    <InputGroup>
+      <InputGroupAddon>
+        <SearchIcon />
+      </InputGroupAddon>
+      <InputGroupInput
+        ref={(element) => (input = element)}
+        value={props.query}
+        onInput={(event) => props.onChange(event.currentTarget.value)}
+        onKeyDown={(event) => {
+          if (event.key !== "Enter" || event.isComposing) return
+          // Focus returns to the trigger, which this key press would reopen.
+          event.preventDefault()
+          props.onDone()
+        }}
+        placeholder={t("Title, game or description")}
+        aria-label={t("Search library")}
+      />
+      <Show when={props.query}>
+        <InputGroupAddon align="inline-end">
+          <InputGroupButton
+            size="icon-xs"
+            aria-label={t("Clear search")}
+            onClick={() => {
+              props.onChange("")
+              input?.focus()
+            }}
+          >
+            <XIcon />
+          </InputGroupButton>
+        </InputGroupAddon>
+      </Show>
+    </InputGroup>
   )
 }
 

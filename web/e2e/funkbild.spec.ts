@@ -87,7 +87,7 @@ test("follow encoding progress while browsing and keep Upload available", async 
   const center = page.getByRole("button", {
     name: /^Upload center: Processing/,
   })
-  await expect(center).toContainText("42%")
+  await expect(center).toHaveAccessibleName(/42%/)
   await page
     .getByRole("navigation", { name: "Primary" })
     .getByRole("link", { name: "Games" })
@@ -99,6 +99,51 @@ test("follow encoding progress while browsing and keep Upload available", async 
   await expect(
     page.getByRole("button", { name: "Upload", exact: true }),
   ).toBeEnabled()
+})
+
+test("open a profile from the search dialog with the keyboard", async ({
+  page,
+}) => {
+  await page.goto("/")
+  const trigger = page.getByRole("button", { name: "Search", exact: true })
+  await expect(trigger).toBeVisible()
+  await page.keyboard.press("ControlOrMeta+k")
+  const dialog = page.getByRole("dialog", { name: "Search" })
+  const field = dialog.getByRole("combobox", { name: "Search" })
+  const result = dialog.getByRole("option", { name: /alice/ })
+  await expect(field).toBeFocused()
+  await field.fill("alic")
+  await expect(result).toHaveAttribute("aria-selected", "true")
+  await page.keyboard.press("Escape")
+  await expect(dialog).toHaveCount(0)
+  await expect(trigger).toBeFocused()
+
+  await trigger.click()
+  await expect(field).toHaveValue("")
+  await field.fill("alic")
+  await expect(result).toBeVisible()
+  await page.keyboard.press("Enter")
+  await expect(dialog).toHaveCount(0)
+  await expect(page).toHaveURL(/\/u\/alice(\/all)?$/)
+})
+
+test("search the library and keep the query in the address", async ({
+  page,
+}) => {
+  await page.goto("/library")
+  const match = page.getByRole("button", { name: "Edit Victory screen" })
+  const other = page.getByRole("button", { name: "Edit Overtime" })
+  await expect(other).toBeVisible()
+  const trigger = page.getByRole("button", { name: "Search library" })
+  await trigger.click()
+  await page.getByRole("textbox", { name: "Search library" }).fill("victory")
+  await expect(match).toBeVisible()
+  await expect(other).toHaveCount(0)
+  await page.keyboard.press("Enter")
+  await expect(trigger).toBeFocused()
+  await page.reload()
+  await expect(match).toBeVisible()
+  await expect(other).toHaveCount(0)
 })
 
 test("jump between transcoding sections without scrolling the settings shell", async ({

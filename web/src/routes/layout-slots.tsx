@@ -5,22 +5,18 @@ import {
   Errored,
   lazy,
   Loading,
-  onSettled,
   Show,
-  type Accessor,
 } from "solid-js"
 
 import { loadClipViewer } from "@/components/clip/load-clip-viewer"
 import { MobileBottomNav } from "@/components/layout/mobile-bottom-nav"
 import { loadLibraryEditorPage } from "@/components/routes/library/load-library-editor-page"
-import { appSearch } from "@/components/search/app-search"
 import {
   useWebUploadActionContext,
   UploadFlowProvider,
 } from "@/components/upload/upload-flow-controls"
-import { hasAnyPermission, hasPermission } from "@/lib/auth-access"
+import { hasAnyPermission } from "@/lib/auth-access"
 import { getClip } from "@/lib/clip-queries"
-import { useIsMobile } from "@/ui/hooks/use-mobile"
 import { animateWithMotionTokens } from "@/ui/lib/motion"
 
 /**
@@ -31,18 +27,10 @@ import { animateWithMotionTokens } from "@/ui/lib/motion"
  */
 
 export function AppProviders(props: { children: JSX.Element }) {
-  // Don't carry the header or library query across sign-outs.
-  onSettled(() => appSearch.reset)
   return <UploadFlowProvider>{props.children}</UploadFlowProvider>
 }
 
 export { HomeHeader } from "@/components/layout/home-header"
-
-const UploadCenter = lazy(() =>
-  import("@/components/upload/upload-center").then((m) => ({
-    default: m.UploadCenter,
-  })),
-)
 
 const UploadFlow = lazy(() =>
   import("@/components/upload/upload-flow").then((m) => ({
@@ -50,11 +38,7 @@ const UploadFlow = lazy(() =>
   })),
 )
 
-export function AppShellExtras(props: {
-  session: boolean
-  editorOpen: boolean
-}) {
-  const isMobile = useIsMobile()
+export function AppShellExtras(props: { session: boolean }) {
   return (
     <>
       {/* The upload queue reads the clip queue, which needs one of these. */}
@@ -67,29 +51,10 @@ export function AppShellExtras(props: {
         <Loading fallback={null}>
           <UploadFlow />
         </Loading>
-        <Show
-          when={
-            !isMobile() &&
-            !props.editorOpen &&
-            hasPermission("clips:upload_draft")
-          }
-        >
-          <Loading fallback={null}>
-            <UploadCenter />
-          </Loading>
-        </Show>
       </Show>
       <MobileBottomNav session={props.session} />
     </>
   )
-}
-
-/**
- * Whether the upload editor covers the page. Called inside `AppProviders`.
- */
-export function useUploadEditorOpen(): Accessor<boolean> {
-  const uploadAction = useWebUploadActionContext()
-  return () => uploadAction.selected !== null
 }
 
 /**

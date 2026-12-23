@@ -180,7 +180,6 @@ export const ACCOUNT_MESSAGES = {
   "Only allow this if you started signing in from an app on this device. You can revoke access anytime in your account settings.":
     "Erlaube das nur, wenn du die Anmeldung selbst in einer App auf diesem Gerät gestartet hast. Du kannst den Zugriff jederzeit in deinen Kontoeinstellungen widerrufen.",
   "Open account menu for {name}": "Kontomenü für {name} öffnen",
-  "Open library": "Bibliothek öffnen",
   "Open the link in a browser that does.":
     "Öffne den Link in einem Browser, der sie unterstützt.",
   "Open {name}'s profile": "Profil von {name} öffnen",

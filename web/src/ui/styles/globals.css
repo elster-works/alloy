@@ -412,14 +412,14 @@ html[data-theme-inspecting] *:not([data-theme-editor], [data-theme-editor] *) {
      the way a centred spinner does. Used by the header search popover. */
   @keyframes funkbild-indeterminate {
     0% {
-      transform: translateX(-120%);
+      transform: translateX(-100%);
     }
     100% {
-      transform: translateX(420%);
+      transform: translateX(400%);
     }
   }
   .animate-indeterminate {
-    animation: funkbild-indeterminate 1.05s var(--ease-out) infinite;
+    animation: funkbild-indeterminate 1.4s linear infinite;
   }
   @media (prefers-reduced-motion: reduce) {
     .animate-indeterminate {
@@ -620,17 +620,6 @@ html[data-theme-inspecting] *:not([data-theme-editor], [data-theme-editor] *) {
   height: var(--toast-front-height, 0px);
   font-family: var(--font-sans);
   transition: height 400ms var(--ease-out);
-}
-
-/* Allow the last row to scroll clear of the desktop upload controls. */
-@media (width >= 48rem) {
-  [data-slot="app-shell"]:has([data-slot="upload-center"]) {
-    --app-scroll-bottom: 6rem;
-  }
-
-  body:has([data-slot="upload-center"]) .funkbild-toaster {
-    bottom: calc(6rem + env(safe-area-inset-bottom, 0px));
-  }
 }
 
 .funkbild-toaster[data-expanded] {
@@ -907,48 +896,5 @@ html[data-theme-inspecting] *:not([data-theme-editor], [data-theme-editor] *) {
   .funkbild-toast-title,
   .funkbild-toast-description {
     font-size: var(--text-sm);
-  }
-}
-
-@media (width < 48rem) {
-  [data-slot="app-header"] {
-    column-gap: 0.5rem;
-    grid-template-columns: 2.75rem minmax(0, 1fr) max-content;
-    padding-inline: 0.5rem;
-  }
-
-  [data-slot="app-header-brand"] {
-    justify-self: start;
-  }
-
-  [data-slot="app-header-search"] {
-    grid-column-start: 2;
-  }
-
-  [data-slot="app-header-actions"] {
-    grid-column-start: 3;
-    justify-self: end;
-  }
-
-  [data-slot="app-header"]:has(
-    [data-slot="app-header-search"][data-expanded="true"]
-  ) {
-    column-gap: 0;
-    grid-template-columns: 0 minmax(0, 1fr) 0;
-    padding-inline: calc((var(--header-h) - 2rem) / 2);
-  }
-
-  [data-slot="app-header"]:has(
-      [data-slot="app-header-search"][data-expanded="true"]
-    )
-    [data-slot="app-header-search"] {
-    max-width: none;
-  }
-
-  [data-slot="app-header"]:has(
-      [data-slot="app-header-search"][data-expanded="true"]
-    )
-    :where([data-slot="app-header-brand"], [data-slot="app-header-actions"]) {
-    opacity: 0;
   }
 }

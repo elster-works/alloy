@@ -213,7 +213,7 @@ function UserRowItem(props: { active: boolean; row: UserListItem }) {
 }
 
 /**
- * Thin indeterminate bar pinned to the top edge of the results popover. It
+ * Thin indeterminate bar pinned to the top edge of the results. It
  * conveys "a fresh search is in flight" without shifting layout or replacing
  * already-rendered results, so typing stays visually quiet.
  */
@@ -231,7 +231,7 @@ export function SearchLoadingBar() {
 /**
  * Placeholder rows shown only on the first paint of a query — when there are
  * no prior results to keep visible. Reads as "content arriving" rather than a
- * spinner, which makes the popover feel instant while the request lands.
+ * spinner, which makes the dialog feel instant while the request lands.
  */
 export function SearchResultsSkeleton() {
   return (

@@ -7,7 +7,7 @@ import { PlusIcon, UploadIcon } from "@/ui/icons"
 import { ACCEPT_LIST } from "./new-clip-helpers"
 import { useWebUploadActionContext } from "./upload-flow-controls"
 
-type GlobalUploadControlVariant = "floating" | "mobile"
+type GlobalUploadControlVariant = "header" | "mobile"
 
 /**
  * Global "Upload" entry point, mounted wherever the app exposes the upload
@@ -24,7 +24,7 @@ export function GlobalUploadControl(props: {
   const triggerClassName = () =>
     props.variant === "mobile"
       ? "size-12 place-self-center rounded-full p-0 [&_svg]:!size-[22px]"
-      : "h-11 rounded-full px-5 text-sm [&_svg]:!size-[18px]"
+      : "h-9 text-sm [&_svg]:!size-4"
   const triggerLabel = t("Upload media")
 
   const pending = () => webUploadAction.picking || webUploadAction.publishing
