@@ -3,6 +3,8 @@ import {
   Combobox as ComboboxPrimitive,
   ComboboxContent as ComboboxContentPrimitive,
   ComboboxEmpty as ComboboxEmptyPrimitive,
+  ComboboxGroup,
+  ComboboxGroupLabel as ComboboxGroupLabelPrimitive,
   ComboboxInput as ComboboxInputPrimitive,
   ComboboxItem as ComboboxItemPrimitive,
   ComboboxItemIndicator,
@@ -114,6 +116,19 @@ function ComboboxItem<T>(
   )
 }
 
+function ComboboxGroupLabel(
+  props: WithClass<ComponentProps<typeof ComboboxGroupLabelPrimitive>>,
+) {
+  return (
+    <ComboboxGroupLabelPrimitive
+      {...styledProps(
+        props,
+        "px-2.5 py-1.5 text-xs font-medium text-muted-foreground",
+      )}
+    />
+  )
+}
+
 /** Shown while no option matches; UI SDK sets `data-empty` on it then. */
 function ComboboxEmpty(
   props: WithClass<ComponentProps<typeof ComboboxEmptyPrimitive>>,
@@ -132,6 +147,8 @@ export {
   ComboboxPrimitive as Combobox,
   ComboboxContent,
   ComboboxEmpty,
+  ComboboxGroup,
+  ComboboxGroupLabel,
   ComboboxInput,
   ComboboxItem,
   ComboboxList,

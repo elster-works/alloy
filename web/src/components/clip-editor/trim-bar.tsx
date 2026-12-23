@@ -1,15 +1,18 @@
 import { createSignal, Show } from "solid-js"
 
+import { useElementSize } from "@/components/media/use-element-size"
 import {
   WaveformCanvas,
   WaveformStatus,
 } from "@/components/media/waveform-canvas"
 import { t } from "@/i18n"
+import { FRAME_COUNT, useMediaFilmstrip } from "@/lib/media-filmstrip"
 import { formatTrimMs } from "@/lib/media-time"
 import type { MediaWaveformState } from "@/lib/media-waveform"
 import { cn } from "@/ui/lib/utils"
 
 import { TrimHandles, nudgeTrim } from "./trim-handle"
+import { FilmstripTiles } from "./trim-timeline"
 import type { TrimPlayback, TrimTarget } from "./use-trim-playback"
 
 const TRIM_DRAG_THRESHOLD_PX = 4
@@ -26,17 +29,32 @@ type DragState = {
 }
 
 /**
- * Simple single-range trimmer for the publish screen: an audio waveform for
- * the whole capture with one kept range styled like a selected clip block.
+ * Desktop trimmer for local uploads and library clips. Frames and audio
+ * share the full source timeline beneath a single selection.
  * Dragging the block slides the trim window; dragging either edge resizes it.
  * Material outside the range stays visible but dimmed. Clicking or dragging
  * the strip scrubs the playhead.
  */
 export function TrimBar(props: {
+  src: string | null
+  sourceKey: string
   waveform: MediaWaveformState
   playback: TrimPlayback
 }) {
   const durationMs = () => props.playback.durationMs()
+  const strip = useMediaFilmstrip(
+    () => props.src,
+    () => props.sourceKey,
+    durationMs,
+  )
+  const showFrames = () =>
+    strip().frames.length > 0 || strip().status === "loading"
+  const showWave = () =>
+    !showFrames() ||
+    props.waveform.status === "ready" ||
+    props.waveform.status === "loading"
+  let track: HTMLDivElement | undefined
+  const size = useElementSize(() => track)
   const startMs = () => props.playback.trim().startMs
   const endMs = () => props.playback.trim().endMs
   // Per-pointer drag bookkeeping stays out of reactive state; only whether
@@ -115,21 +133,38 @@ export function TrimBar(props: {
   return (
     <div
       class={cn(
-        "relative h-20 touch-none select-none",
+        "relative h-20 shrink-0 touch-none select-none",
         ready() && (dragging() ? "cursor-grabbing" : "cursor-pointer"),
       )}
+      ref={(element) => (track = element)}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={finishPointer}
       onPointerCancel={finishPointer}
     >
-      <div class="bg-surface-raised absolute inset-x-0 top-4 bottom-0 overflow-hidden rounded-md">
-        <WaveformCanvas
-          peaks={props.waveform.peaks}
-          durationMs={durationMs()}
-          status={props.waveform.status}
-        />
-        <WaveformStatus status={props.waveform.status} />
+      <div class="bg-surface-raised absolute inset-0 flex flex-col overflow-hidden rounded-md">
+        <Show when={showFrames()}>
+          <div class="relative flex-3 overflow-hidden">
+            <FilmstripTiles
+              frames={strip().frames}
+              viewStartMs={0}
+              viewEndMs={durationMs()}
+              pxPerMs={ready() ? size().width / durationMs() : 0}
+              tileWidth={size().width / FRAME_COUNT}
+              height="100%"
+            />
+          </div>
+        </Show>
+        <Show when={showWave()}>
+          <div class="relative min-h-0 flex-2">
+            <WaveformCanvas
+              peaks={props.waveform.peaks}
+              durationMs={durationMs()}
+              status={props.waveform.status}
+            />
+            <WaveformStatus status={props.waveform.status} />
+          </div>
+        </Show>
         {/* Cut-away material outside the kept range stays visible, dimmed
             toward the sunken surface so it reads as excluded on either theme,
             while the handles can always be dragged back out to recover it. */}
@@ -168,13 +203,8 @@ export function TrimBar(props: {
           aria-valuetext={`${formatTrimMs(startMs())} - ${formatTrimMs(endMs())}`}
           tabindex={0}
           onKeyDown={(e) => nudgeTrim(props.playback, "move", e)}
-          class="bg-accent text-accent-foreground focus-visible:ring-ring flex h-4 items-center gap-1 px-4 text-[10px] leading-none font-semibold focus-visible:ring-2 focus-visible:outline-none"
-        >
-          <span class="truncate">{t("Trim selection")}</span>
-          <span class="ml-auto shrink-0 tabular-nums opacity-80">
-            {formatTrimMs(endMs() - startMs())}
-          </span>
-        </div>
+          class="absolute inset-0 focus-visible:inset-ring-4 focus-visible:inset-ring-black focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-white"
+        />
         <TrimHandles variant="bar" playback={props.playback} />
       </div>
 

@@ -179,12 +179,6 @@ export function useTrimPlayback(options: {
     void player.play()
   }
 
-  const stopPlayback = () => {
-    if (!player) return
-    player.pause()
-    seekPaused(trim().startMs)
-  }
-
   const handleEnded = () => {
     seek(trim().startMs)
     void player?.play()
@@ -250,7 +244,6 @@ export function useTrimPlayback(options: {
     handleTimeUpdate,
     seek,
     togglePlayback,
-    stopPlayback,
     handleEnded,
     adjustTrim,
     scrub,

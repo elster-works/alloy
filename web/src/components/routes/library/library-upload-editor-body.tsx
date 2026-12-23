@@ -1,3 +1,4 @@
+import { Dynamic } from "@solidjs/web"
 import { createSignal, Show } from "solid-js"
 
 import type { ClipPrivacy } from "@/api/schema.gen"
@@ -14,6 +15,7 @@ import {
   useTrimPlayback,
 } from "@/components/clip-editor/use-trim-playback"
 import { ClipMetadataEditor } from "@/components/clip/clip-metadata-editor"
+import { ClipMetadataSection } from "@/components/clip/clip-metadata-section"
 import {
   DEFAULT_SCREENSHOT_EDIT,
   type ScreenshotEdit,
@@ -28,34 +30,44 @@ import type {
   WebUploadAction,
   WebUploadMetadata,
 } from "@/components/upload/web-upload-action"
-import { VideoPlayer } from "@/components/video/video-player"
+import {
+  useExternalVideoVolume,
+  VideoPlayer,
+} from "@/components/video/video-player"
 import { t } from "@/i18n"
 import { ownClipCapabilities } from "@/lib/clip-capabilities"
-import { CLIP_TITLE_MAX, type ClipMetadata } from "@/lib/clip-fields"
+import {
+  CLIP_TITLE_MAX,
+  type ClipMetadata,
+  PRIVACY_BY_VALUE,
+} from "@/lib/clip-fields"
 import { useMediaWaveform } from "@/lib/media-waveform"
 import { truncateCodePoints } from "@/lib/text-length"
 import { Button } from "@/ui/components/button"
 import { Callout } from "@/ui/components/callout"
 import { Card } from "@/ui/components/card"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/ui/components/dropdown-menu"
 import { FeedbackButton } from "@/ui/components/feedback-button"
-import {
-  ChevronUpIcon,
-  CircleAlertIcon,
-  Link2Icon,
-  LockIcon,
-  UploadIcon,
-} from "@/ui/icons"
+import { SegmentedControl } from "@/ui/components/segmented-control"
+import { CircleAlertIcon, Link2Icon, LockIcon, UploadIcon } from "@/ui/icons"
+
+import { EditorVolumeControl } from "./library-clip-editor-media"
 
 type UploadEditorBodyProps = {
   uploadAction: WebUploadAction
   selected: SelectedFile
   previewUrl: string
+}
+
+/** What the publish button says and shows for a visibility. */
+function publishActionFor(privacy: ClipPrivacy) {
+  switch (privacy) {
+    case "public":
+      return { label: t("Post"), icon: UploadIcon }
+    case "unlisted":
+      return { label: t("Create Link"), icon: Link2Icon }
+    case "private":
+      return { label: t("Save as draft"), icon: LockIcon }
+  }
 }
 
 type UploadAttempt = {
@@ -77,6 +89,7 @@ export function UploadEditorBody(props: UploadEditorBodyProps) {
   const playback = useTrimPlayback({
     initialDurationMs: () => props.selected.durationMs,
   })
+  const playerVolume = useExternalVideoVolume(playback.player)
   const waveform = useMediaWaveform(
     () => (isImage() ? null : props.selected.file),
     () => `upload:${props.previewUrl}`,
@@ -102,35 +115,39 @@ export function UploadEditorBody(props: UploadEditorBodyProps) {
     !props.uploadAction.publishing &&
     !metadata.invalid() &&
     (isImage() || playback.rangeMs() >= MIN_TRIM_MS)
+  const [chosenPrivacy, setChosenPrivacy] = createSignal<ClipPrivacy>("public")
+  // An account that may only upload drafts has nothing to choose.
+  const privacy = (): ClipPrivacy =>
+    ownClipCapabilities().publish ? chosenPrivacy() : "private"
+  const publishAction = () => publishActionFor(privacy())
   // What the last publish sent. Its failure stands until one of these
-  // changes, so "Try again" repeats the same upload with the same privacy.
+  // changes, so "Try again" repeats the same upload.
   const [attempt, setAttempt] = createSignal<UploadAttempt | null>(null)
-  const failedPrivacy = () => {
+  const error = () => {
     const last = attempt()
-    return props.uploadAction.error &&
-      last?.metadata === metadata.normalized() &&
+    return last?.privacy === privacy() &&
+      last.metadata === metadata.normalized() &&
       last.edit === screenshotEdit() &&
       last.trim === playback.trim()
-      ? last.privacy
+      ? props.uploadAction.error
       : null
   }
-  const error = () => (failedPrivacy() ? props.uploadAction.error : null)
   const feedbackState = () =>
     props.uploadAction.publishing ? "pending" : error() ? "error" : "idle"
 
-  const publish = (privacy: ClipPrivacy) => {
+  const publish = () => {
     if (!canPublish()) return
     const image = isImage()
     const trim = playback.trim()
     setAttempt({
-      privacy,
+      privacy: privacy(),
       metadata: metadata.normalized(),
       edit: screenshotEdit(),
       trim,
     })
     const metadataInput: WebUploadMetadata = {
       ...metadata.normalized(),
-      privacy,
+      privacy: privacy(),
       trim: { startMs: trim.startMs, endMs: trim.endMs },
       trimmed: !image && playback.trimmed(),
       screenshotEdit: image ? screenshotEdit() : undefined,
@@ -146,7 +163,7 @@ export function UploadEditorBody(props: UploadEditorBodyProps) {
             when={isImage()}
             fallback={
               <>
-                <MediaStage aspectRatio={aspectRatio()}>
+                <MediaStage class="lg:bg-black" aspectRatio={aspectRatio()}>
                   <VideoPlayer
                     src={props.previewUrl}
                     sourceIdentity={props.previewUrl}
@@ -162,9 +179,17 @@ export function UploadEditorBody(props: UploadEditorBodyProps) {
                   />
                 </MediaStage>
 
-                <TrimTransportControls playback={playback} />
+                <TrimTransportControls
+                  playback={playback}
+                  trailing={<EditorVolumeControl playerVolume={playerVolume} />}
+                />
 
-                <TrimBar waveform={waveform()} playback={playback} />
+                <TrimBar
+                  src={props.previewUrl}
+                  sourceKey={`upload:${props.previewUrl}`}
+                  waveform={waveform()}
+                  playback={playback}
+                />
               </>
             }
           >
@@ -179,91 +204,58 @@ export function UploadEditorBody(props: UploadEditorBodyProps) {
 
         <Card
           role="complementary"
-          class="min-w-0 gap-5 self-stretch overflow-visible p-4 lg:min-h-0 lg:overflow-y-auto"
+          class="min-w-0 self-stretch overflow-visible lg:min-h-0 lg:overflow-hidden"
         >
-          <ClipMetadataEditor
-            draft={metadata}
-            disabled={props.uploadAction.publishing}
-            gameIdentification={gameIdentification()}
-          />
-          <Show when={error()}>
-            {(message) => (
-              <Callout tone="destructive" class="text-xs">
-                <CircleAlertIcon />
-                <span>{message()}</span>
-              </Callout>
-            )}
-          </Show>
-
-          <div class="border-border mt-auto flex items-center justify-between gap-2 border-t pt-4">
-            <Button
-              type="button"
-              variant="ghost"
+          <div class="flex min-h-0 flex-1 flex-col gap-5 p-4 lg:overflow-y-auto">
+            <ClipMetadataEditor
+              draft={metadata}
               disabled={props.uploadAction.publishing}
-              onClick={() => props.uploadAction.discard()}
-            >
-              {t("Cancel")}
-            </Button>
-            <Show
-              when={ownClipCapabilities().publish}
-              fallback={
-                <FeedbackButton
-                  type="button"
-                  variant="primary"
-                  disabled={!canPublish()}
-                  state={feedbackState()}
-                  pendingLabel={t("Uploading...")}
-                  errorLabel={t("Try again")}
-                  onClick={() => publish("private")}
-                >
-                  <LockIcon />
-                  {t("Save as draft")}
-                </FeedbackButton>
-              }
-            >
-              <div class="flex items-center">
-                <FeedbackButton
-                  type="button"
-                  variant="primary"
-                  disabled={!canPublish()}
-                  state={feedbackState()}
-                  pendingLabel={t("Uploading...")}
-                  errorLabel={t("Try again")}
-                  class="rounded-r-none"
-                  onClick={() => publish(failedPrivacy() ?? "public")}
-                >
-                  <UploadIcon />
-                  {t("Post")}
-                </FeedbackButton>
-                <DropdownMenu>
-                  <DropdownMenuTrigger
-                    render={(triggerProps) => (
-                      <Button
-                        {...triggerProps}
-                        type="button"
-                        variant="primary"
-                        size="icon"
-                        disabled={!canPublish()}
-                        aria-label={t("More post options")}
-                        class="border-l-accent-hover size-9 rounded-l-none sm:size-8"
-                      />
-                    )}
-                  >
-                    <ChevronUpIcon />
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" side="top" class="w-52">
-                    <DropdownMenuItem onSelect={() => publish("unlisted")}>
-                      <Link2Icon class="size-4" />
-                      {t("Create Link")}
-                    </DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => publish("private")}>
-                      <LockIcon class="size-4" />
-                      {t("Save as draft")}
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </div>
+              gameIdentification={gameIdentification()}
+            />
+            <Show when={ownClipCapabilities().publish}>
+              <ClipMetadataSection label={t("Visibility")}>
+                <SegmentedControl
+                  label={t("Visibility")}
+                  options={Object.values(PRIVACY_BY_VALUE)}
+                  value={chosenPrivacy()}
+                  onChange={setChosenPrivacy}
+                  disabled={props.uploadAction.publishing}
+                />
+              </ClipMetadataSection>
             </Show>
+          </div>
+
+          <div class="border-border flex flex-col gap-4 border-t p-4">
+            <Show when={error()}>
+              {(message) => (
+                <Callout tone="destructive" class="text-xs">
+                  <CircleAlertIcon />
+                  <span>{message()}</span>
+                </Callout>
+              )}
+            </Show>
+            <div class="flex items-center justify-between gap-2">
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={props.uploadAction.publishing}
+                onClick={() => props.uploadAction.discard()}
+              >
+                {t("Cancel")}
+              </Button>
+              <FeedbackButton
+                type="button"
+                variant="primary"
+                disabled={!canPublish()}
+                state={feedbackState()}
+                pendingLabel={t("Uploading...")}
+                errorLabel={t("Try again")}
+                onClick={publish}
+              >
+                <Dynamic component={publishAction().icon} />
+                {publishAction().label}
+              </FeedbackButton>
+            </div>
           </div>
         </Card>
       </div>

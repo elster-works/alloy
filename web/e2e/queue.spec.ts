@@ -21,8 +21,11 @@ async function selectUpload(page: Page, file: string, title: string) {
 }
 
 async function choose(page: Page, option: "Create Link" | "Save as draft") {
-  await page.getByRole("button", { name: "More post options" }).click()
-  await page.getByRole("menuitem", { name: option }).click()
+  const privacy = option === "Create Link" ? "Unlisted" : "Private"
+  await page.getByRole("radio", { name: privacy, exact: true }).check()
+  await page.getByRole("button", { name: option, exact: true }).click()
+  // On a phone, a toast lands under the pointer, which would keep it open.
+  await page.mouse.move(0, 0)
 }
 
 const center = (page: Page) =>
@@ -358,9 +361,7 @@ test("a draft-only account saves drafts and gets no other action", async ({
   await expect(
     page.getByRole("button", { name: "Post", exact: true }),
   ).toHaveCount(0)
-  await expect(
-    page.getByRole("button", { name: "More post options" }),
-  ).toHaveCount(0)
+  await expect(page.getByRole("radio")).toHaveCount(0)
   await page.getByRole("textbox", { name: "Title" }).fill("Only a draft")
   const id = nextClipId(page)
   await page.getByRole("button", { name: "Save as draft" }).click()

@@ -246,7 +246,6 @@ test("show a usable invite only until the admin closes the dialog", async ({
 })
 
 async function addHashtag(page: Page) {
-  await page.getByRole("button", { name: "Add hashtag" }).click()
   const tag = page.getByRole("combobox", { name: "Add hashtag" })
   await tag.fill("#Final_Round!")
   await tag.press("Enter")
@@ -503,8 +502,8 @@ test("save a private video draft and reopen it in the editor", async ({
   page,
 }) => {
   await selectUpload(page, "video.mp4", "Practice draft")
-  await page.getByRole("button", { name: "More post options" }).click()
-  await page.getByRole("menuitem", { name: "Save as draft" }).click()
+  await page.getByRole("radio", { name: "Private", exact: true }).check()
+  await page.getByRole("button", { name: "Save as draft" }).click()
   await page.getByRole("button", { name: "Edit Practice draft" }).click()
   await expect(page.locator("video:visible")).toHaveJSProperty(
     "videoWidth",

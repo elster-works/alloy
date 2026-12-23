@@ -4,7 +4,7 @@ import { createMediaCache } from "./media-cache"
 import { mediaEvent, withLoadedVideo } from "./video-events"
 
 /** Frames sampled across the whole source. */
-const FRAME_COUNT = 14
+export const FRAME_COUNT = 14
 /** Rendered frame height; tiles are under 50 CSS px tall at 2x density. */
 const FRAME_HEIGHT_PX = 96
 /** Keep completed filmstrips bounded when a page visits many editors. */

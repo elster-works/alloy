@@ -26,8 +26,27 @@ interface PrivacyOption {
   icon: Component<IconProps>
 }
 
+// Labels are read on use: this module loads before the locale's catalog does.
 export const PRIVACY_BY_VALUE = {
-  public: { value: "public", label: t("Public"), icon: GlobeIcon },
-  unlisted: { value: "unlisted", label: t("Unlisted"), icon: Link2Icon },
-  private: { value: "private", label: t("Private"), icon: LockIcon },
+  public: {
+    value: "public",
+    get label() {
+      return t("Public")
+    },
+    icon: GlobeIcon,
+  },
+  unlisted: {
+    value: "unlisted",
+    get label() {
+      return t("Unlisted")
+    },
+    icon: Link2Icon,
+  },
+  private: {
+    value: "private",
+    get label() {
+      return t("Private")
+    },
+    icon: LockIcon,
+  },
 } satisfies Record<ClipPrivacy, PrivacyOption>

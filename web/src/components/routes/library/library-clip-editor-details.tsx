@@ -238,30 +238,32 @@ export function ClipEditorDetails(props: ClipDetailsProps) {
     props.deleting || saving() || visibilityPending()
 
   return (
-    <div class="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-4">
-      <ClipMetadataEditor
-        draft={props.metadata}
-        disabled={saving() || !props.canManage}
-      />
+    <>
+      <div class="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-4">
+        <ClipMetadataEditor
+          draft={props.metadata}
+          disabled={saving() || !props.canManage}
+        />
 
-      <Show when={actionError()}>
-        {(error) => (
-          <Callout tone="destructive" class="text-xs">
-            <CircleAlertIcon />
-            <span>{error()}</span>
-          </Callout>
-        )}
-      </Show>
+        <Show when={actionError()}>
+          {(error) => (
+            <Callout tone="destructive" class="text-xs">
+              <CircleAlertIcon />
+              <span>{error()}</span>
+            </Callout>
+          )}
+        </Show>
 
-      <ClipFileLocation
-        row={props.row}
-        onDelete={props.canDelete ? props.onRequestDelete : undefined}
-        deleting={props.deleting}
-        disabled={actionsDisabled()}
-      />
+        <ClipFileLocation
+          row={props.row}
+          onDelete={props.canDelete ? props.onRequestDelete : undefined}
+          deleting={props.deleting}
+          disabled={actionsDisabled()}
+        />
+      </div>
 
       <Show when={props.canManage}>
-        <div class="border-border mt-auto flex items-center justify-between gap-2 border-t pt-4">
+        <div class="border-border flex items-center justify-between gap-2 border-t p-4">
           <Button
             type="button"
             variant="ghost"
@@ -350,6 +352,6 @@ export function ClipEditorDetails(props: ClipDetailsProps) {
           </div>
         </div>
       </Show>
-    </div>
+    </>
   )
 }

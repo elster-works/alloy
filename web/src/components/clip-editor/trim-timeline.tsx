@@ -544,12 +544,15 @@ type Tile = { index: number; url: string; left: number }
  * to source time so they travel with a pan, and each shows the loaded frame
  * nearest its middle — a zoomed strip repeats frames rather than going blank.
  */
-function FilmstripTiles(props: {
+export function FilmstripTiles(props: {
   frames: FilmstripFrame[]
   viewStartMs: number
   viewEndMs: number
   pxPerMs: number
+  tileWidth?: number
+  height?: string
 }) {
+  const tileWidth = () => props.tileWidth ?? TILE_WIDTH_PX
   const tiles = createMemo(() => {
     const { frames, viewStartMs, viewEndMs, pxPerMs } = props
     let frame = frames[0]
@@ -557,7 +560,7 @@ function FilmstripTiles(props: {
     // Both samples and tile centers advance in time, so each frame is
     // visited once. Prefer the earlier sample at an exact midpoint.
     let cursor = 1
-    const tileMs = TILE_WIDTH_PX / pxPerMs
+    const tileMs = tileWidth() / pxPerMs
     const first = Math.floor(viewStartMs / tileMs)
     const last = Math.ceil(viewEndMs / tileMs)
     const result: Tile[] = []
@@ -591,8 +594,8 @@ function FilmstripTiles(props: {
               class="absolute top-0 object-cover"
               style={{
                 left: px(tile().left),
-                width: px(TILE_WIDTH_PX + 0.5),
-                height: px(FRAME_LANE_PX),
+                width: px(tileWidth() + 0.5),
+                height: props.height ?? px(FRAME_LANE_PX),
               }}
             />
           )}

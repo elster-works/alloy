@@ -198,7 +198,7 @@ export function ClipEditorStage(props: {
   const playerVolume = useExternalVideoVolume(props.playback.player)
   return (
     <section class="relative flex min-w-0 flex-col gap-3 lg:min-h-0">
-      <MediaStage aspectRatio={props.media.aspectRatio()}>
+      <MediaStage class="lg:bg-black" aspectRatio={props.media.aspectRatio()}>
         <Show
           when={props.media.playbackSrc()}
           fallback={<ClipEditorPreviewPlaceholder media={props.media} />}
@@ -297,7 +297,12 @@ function ClipEditorTrimControls(props: {
   return (
     <>
       <TrimTransportControls playback={props.playback} trailing={trailing()} />
-      <TrimBar waveform={props.media.waveform()} playback={props.playback} />
+      <TrimBar
+        src={props.media.playbackSrc()}
+        sourceKey={`clip:${props.clipId}:${props.media.mediaVersion()}:${props.media.playbackSrc()}`}
+        waveform={props.media.waveform()}
+        playback={props.playback}
+      />
     </>
   )
 }

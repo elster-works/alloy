@@ -1,7 +1,8 @@
-import { readFile } from "node:fs/promises"
+import { copyFile, readFile, appendFile, truncate } from "node:fs/promises"
 
 import { expect, test, type Page, type Request } from "@playwright/test"
 
+import type { GameRef } from "../src/api/schema.gen"
 import { fixturePath, mockPermissions, signIn } from "./helpers"
 
 // These run before funkbild.spec.ts on the same library, so every test puts
@@ -85,6 +86,84 @@ const option = (page: Page, name: string) =>
   page.getByRole("menuitem", { name, exact: true })
 const button = (page: Page, name: string) =>
   page.getByRole("button", { name, exact: true })
+const visibility = (page: Page, name: "Public" | "Unlisted" | "Private") =>
+  page.getByRole("radio", { name, exact: true })
+
+test("move and reset the desktop trim window", async ({ page }) => {
+  await page.setViewportSize({ width: 2100, height: 1040 })
+  await pickUpload(page, fixturePath("video.mp4"))
+  const slider = (name: string) => page.getByRole("slider", { name })
+  const move = slider("Move trim window")
+  await expect(
+    page.locator('img[src^="data:image/jpeg"]').first(),
+  ).toBeVisible()
+  await slider("Trim start").press("PageUp")
+  await move.press("ArrowLeft")
+  await expect(move).toHaveAttribute("aria-valuetext", /^0:00\.9 - /)
+  await expect(move).toBeFocused()
+  await expect(move).toHaveCSS("outline-style", "solid")
+  const box = await move.boundingBox()
+  if (!box) throw new Error("Missing trim window")
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(box.x, box.y + box.height / 2)
+  await page.mouse.up()
+  await expect(move).toHaveAttribute("aria-valuetext", /^0:00\.0 - 0:02\./)
+  await button(page, "Reset trim").click()
+  await expect(button(page, "Reset trim")).toBeHidden()
+})
+
+test("use the whole trim bar for frames when the library waveform fails", async ({
+  page,
+}) => {
+  await pickUpload(page, fixturePath("video.mp4"))
+  const title = "Frames without waveform"
+  await page.getByRole("textbox", { name: "Title" }).fill(title)
+  await visibility(page, "Private").check()
+  await button(page, "Save as draft").click()
+  await page.route("**/media/waveform?*", (route) => route.fulfill(unavailable))
+  await clipCard(page, title).click()
+  await expect(button(page, "Use frame as poster")).toBeVisible({
+    timeout: 30000,
+  })
+  const frame = page.locator('img[src^="data:image/jpeg"]').first()
+  await expect(frame).toHaveCSS("height", "80px")
+  await expect(page.getByText("Unavailable", { exact: true })).toBeHidden()
+  await removeUpload(page, title)
+})
+
+test("preview a large upload with audio peaks, volume and mute", async ({
+  page,
+}, testInfo) => {
+  // A sparse MP4 free box takes the file past the whole-file decode limit.
+  const path = testInfo.outputPath("large.mp4")
+  await copyFile(fixturePath("video.mp4"), path)
+  const padding = Buffer.alloc(8)
+  padding.write("free", 4)
+  await appendFile(path, padding)
+  await truncate(path, 513 * 1024 * 1024)
+  await pickUpload(page, path)
+  const video = page.locator("video:visible").first()
+  await page.getByRole("slider", { name: "Volume" }).press("ArrowDown")
+  await expect(video).toHaveJSProperty("volume", 0.9)
+  await button(page, "Mute").click()
+  await expect(video).toHaveJSProperty("muted", true)
+  await button(page, "Unmute").click()
+  await expect(video).toHaveJSProperty("muted", false)
+  await expect
+    .poll(() =>
+      page.locator("canvas").evaluateAll((canvases) =>
+        canvases.some((canvas) => {
+          if (!(canvas instanceof HTMLCanvasElement)) return false
+          const pixels = canvas
+            .getContext("2d")
+            ?.getImageData(0, Math.floor(canvas.height / 4), canvas.width, 1)
+          return pixels?.data.some((value) => value > 0)
+        }),
+      ),
+    )
+    .toBe(true)
+})
 
 test("repeat a failed Create Link without ever posting the clip", async ({
   page,
@@ -271,8 +350,8 @@ test("keep unsaved metadata while a phone trim processes and hide trim without w
   await pickUpload(page, fixturePath("video.mp4"))
   const title = page.getByRole("textbox", { name: "Title" })
   await title.fill("Ranked draft")
-  await button(page, "More post options").click()
-  await option(page, "Save as draft").click()
+  await visibility(page, "Private").check()
+  await button(page, "Save as draft").click()
   await page.setViewportSize({ width: 360, height: 740 })
   await clipCard(page, "Ranked draft").click()
   await expect(button(page, "Trim clip")).toBeVisible({ timeout: 30_000 })
@@ -352,8 +431,8 @@ test("cut a long file name to a title that can be posted", async ({ page }) => {
   await expect(button(page, "Post")).toBeDisabled()
   await page.getByPlaceholder("Add a description…").fill("")
 
-  await button(page, "More post options").click()
-  await option(page, "Save as draft").click()
+  await visibility(page, "Private").check()
+  await button(page, "Save as draft").click()
   await expect(clipCard(page, cut)).toBeVisible()
   await removeUpload(page, cut)
 })
@@ -377,6 +456,61 @@ test("a list read before an edit shows it after going back", async ({
   await sendElsewhere(page, "PATCH", `/clips/${clipId}`, {
     title: "Practice 5",
   })
+})
+
+test("a detected game is only the clip's once it is used", async ({ page }) => {
+  const clipId = await openEditor(page, "Practice 6")
+  const clip = await sendElsewhere(page, "GET", `/clips/${clipId}`)
+  const { gameRef }: { gameRef: GameRef } = await clip.json()
+  await page.route("**/api/v1/instance", async (route) => {
+    const response = await route.fetch()
+    const json = await response.json()
+    json.gameIdentificationEnabled = true
+    await route.fulfill({ response, json })
+  })
+  const suggest = (game: GameRef, confidence: number) => ({
+    name: game.name,
+    slug: game.slug,
+    confidence,
+    steamAppId: null,
+    game,
+    catalogMatch: null,
+  })
+  const other = { ...gameRef, id: "other", slug: "other", name: "Snowfall" }
+  await page.route("**/api/v1/games/identify", (route) =>
+    route.fulfill({
+      json: {
+        modelName: "test",
+        isOutOfDistribution: false,
+        items: [suggest(gameRef, 0.91), suggest(other, 0.06)],
+      },
+    }),
+  )
+  const uploads = recordUploads(page)
+  const suggested = button(page, "Suggested game: Avalanche, 91% match")
+  const save = async (title: string) => {
+    await page.getByRole("textbox", { name: "Title" }).fill(title)
+    await visibility(page, "Private").check()
+    await button(page, "Save as draft").click()
+    await expect(clipCard(page, title)).toBeVisible()
+    await removeUpload(page, title)
+  }
+
+  await pickUpload(page, fixturePath("shot.png"))
+  await expect(suggested).toBeVisible()
+  await save("Only suggested")
+
+  await pickUpload(page, fixturePath("shot.png"))
+  // The other matches are in the list, before anything is typed.
+  await suggested.click()
+  await expect(page.getByRole("option")).toHaveText([/Avalanche/, /Snowfall/])
+  await page.keyboard.press("Escape")
+  await page.getByRole("textbox", { name: "Title" }).click()
+  await button(page, "Use Avalanche").press("Enter")
+  await expect(button(page, "Avalanche")).toBeFocused()
+  await save("Suggestion used")
+
+  expect(uploads).toMatchObject([{ gameId: null }, { gameId: gameRef.id }])
 })
 
 test("picking a game leaves the focus on it", async ({ page }) => {
@@ -467,8 +601,8 @@ test("upload an unedited screenshot as the file that was picked", async ({
     (request) =>
       request.method() === "POST" && request.url().endsWith("/api/v1/clips"),
   )
-  await button(page, "More post options").click()
-  await option(page, "Save as draft").click()
+  await visibility(page, "Private").check()
+  await button(page, "Save as draft").click()
   expect((await create).postDataJSON()).toMatchObject({
     contentType: "image/jpeg",
     sizeBytes: buffer.length,
@@ -537,8 +671,8 @@ test("upload an image the server would refuse as a PNG of it", async ({
   ]
   for (const [index, file] of files.entries()) {
     await pickUpload(page, file)
-    await button(page, "More post options").click()
-    await option(page, "Save as draft").click()
+    await visibility(page, "Private").check()
+    await button(page, "Save as draft").click()
     const title = file.name.split(".")[0] ?? ""
     await expect(clipCard(page, title)).toBeVisible({ timeout: 20_000 })
     expect(uploads[index]).toMatchObject({ contentType: "image/png" })
@@ -600,8 +734,8 @@ test("repeat a failed draft upload as a draft", async ({ page }) => {
   await pickUpload(page, fixturePath("shot.png"))
   await page.getByRole("textbox", { name: "Title" }).fill("Flipped draft")
   await button(page, "Flip horizontal").click()
-  await button(page, "More post options").click()
-  await option(page, "Save as draft").click()
+  await visibility(page, "Private").check()
+  await button(page, "Save as draft").click()
   await expect(page.getByText("Could not export screenshot")).toBeVisible()
   await button(page, "Try again").click()
   await expect(clipCard(page, "Flipped draft")).toBeVisible()
@@ -614,8 +748,8 @@ test("retry the poster frame that failed, not the one on screen", async ({
 }) => {
   await pickUpload(page, fixturePath("video.mp4"))
   await page.getByRole("textbox", { name: "Title" }).fill("Poster draft")
-  await button(page, "More post options").click()
-  await option(page, "Save as draft").click()
+  await visibility(page, "Private").check()
+  await button(page, "Save as draft").click()
   await clipCard(page, "Poster draft").click()
   const poster = button(page, "Use frame as poster")
   await expect(poster).toBeVisible({ timeout: 30_000 })
