@@ -721,7 +721,7 @@ test("close a shared clip onto its game page, then step through history", async 
   if (!link) throw new Error("Missing screenshot permalink")
 
   // A link opened in a new tab: the permalink is its first and only entry,
-  // and the game page waits under the viewer.
+  // and the game page renders under the viewer.
   const [shared] = await Promise.all([
     visitor.context().waitForEvent("page"),
     visitor.evaluate((url) => window.open(url, "_blank", "noopener"), link),
@@ -735,11 +735,14 @@ test("close a shared clip onto its game page, then step through history", async 
   // The zoom controls show on hover.
   await screenshot.hover()
   await expect(dialog.getByRole("button", { name: "Zoom in" })).toBeVisible()
-  const page = shared.getByRole("main")
-  const victory = page.getByRole("link", {
-    name: "Open screenshot: Victory screen",
-  })
-  await expect(page.getByRole("link")).toHaveCount(0)
+  // The dialog hides the background from the accessibility tree.
+  const victory = shared
+    .getByRole("main", { includeHidden: true })
+    .getByRole("link", {
+      name: "Open screenshot: Victory screen",
+      includeHidden: true,
+    })
+  await expect(victory).toBeVisible()
 
   await shared.keyboard.press("Escape")
   await expect(dialog).toHaveCount(0)
@@ -755,6 +758,25 @@ test("close a shared clip onto its game page, then step through history", async 
   await shared.goForward()
   await expect(dialog).toBeVisible()
   await shared.close()
+})
+
+test("closing a direct clip link stays on its game with a previous page", async ({
+  visitor,
+}) => {
+  await visitor.goto("/screenshots")
+  const link = await visitor
+    .getByRole("link", { name: "Open screenshot: Opening round" })
+    .getAttribute("href")
+  if (!link) throw new Error("Missing screenshot permalink")
+  await visitor.goto(link)
+  await expect(visitor.getByRole("dialog")).toBeVisible()
+  await visitor
+    .getByRole("dialog")
+    .getByRole("button", { name: "Close", exact: true })
+    .click()
+  await expect(visitor).toHaveURL(link.replace(/\/clips\/[^/]+$/, ""))
+  await visitor.goBack()
+  await expect(visitor).toHaveURL(/\/screenshots$/)
 })
 
 test("close a shared clip that has only later history entries", async ({
@@ -774,14 +796,13 @@ test("close a shared clip that has only later history entries", async ({
     dialog.getByRole("img", { name: "Screenshot", exact: true }),
   ).toHaveJSProperty("naturalWidth", 96)
 
-  // Leave and come back: the permalink is the first entry with one ahead of
-  // it, so closing cannot go back and the address stays on the clip. The
-  // game page must show all the same.
+  // The first entry has a forward entry but no previous page.
   await shared.goto("/screenshots")
   await shared.goBack()
   await expect(dialog).toBeVisible()
   await shared.keyboard.press("Escape")
   await expect(dialog).toHaveCount(0)
+  await expect(shared).toHaveURL(/\/games\/[^/]+$/)
   await expect(
     shared
       .getByRole("main")

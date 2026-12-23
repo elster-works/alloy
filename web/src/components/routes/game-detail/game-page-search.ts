@@ -18,9 +18,9 @@ export function gameFeedFilter(
 
 /**
  * Route preload for `/games/:gameId`: starts the game, its creators, and the
- * first page of clips in parallel using `gameSlug` (no waterfall). At a clip
- * permalink it reads nothing: the page waits under the viewer until that
- * closes, and the navigation back to the game's address preloads it then.
+ * first page of clips in parallel using `gameSlug` (no waterfall). For clip
+ * links, leave these reads to the mounted page so hovering a clip only
+ * preloads the clip itself.
  */
 export function preloadGamePage(
   slug: string | undefined,

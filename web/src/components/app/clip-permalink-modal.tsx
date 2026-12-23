@@ -3,18 +3,12 @@ import { createMemo, createSignal } from "solid-js"
 
 import { ClipViewerDialog } from "@/components/clip/clip-viewer-dialog"
 import { clipHref, gameHref } from "@/lib/app-paths"
-import { goBackInBrowserHistory } from "@/lib/browser-url"
-import { useGamePageReveal } from "@/lib/game-page-reveal"
 
-/**
- * The viewer dialog for a clip permalink. `gameId` is the route's game scope
- * (its slug): closing without history to go back to lands on that game.
- */
+// A shared link can have unrelated browser history. Close onto its game.
 export function ClipPermalinkModal(props: { clipId: string; gameId: string }) {
   const navigate = useNavigate()
-  const revealGamePage = useGamePageReveal()
   // The dialog runs ahead of the route: it shows the next clip before the
-  // permalink navigation lands, and closes before the history entry pops. A
+  // permalink navigation lands, and closes before the route changes. A
   // new `clipId` from the route takes over again.
   const [ahead, setAhead] = createSignal<{
     route: string
@@ -27,10 +21,6 @@ export function ClipPermalinkModal(props: { clipId: string; gameId: string }) {
 
   const handleClose = () => {
     setAhead({ route: props.clipId, id: null })
-    // Going back can go nowhere (history.length counts the entries ahead
-    // too), and then the address stays on the clip with the viewer closed.
-    revealGamePage()
-    if (goBackInBrowserHistory()) return
     navigate(gameHref(props.gameId), { replace: true })
   }
 
