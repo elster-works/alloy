@@ -74,10 +74,7 @@ export function TrimHandles(props: {
           "after:absolute after:inset-y-0",
           "focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
           props.variant === "bar"
-            ? cn(
-                "z-20 w-2.5 after:-inset-x-1.5",
-                start ? "rounded-l-md" : "rounded-r-md",
-              )
+            ? "z-20 w-3 after:-inset-x-1.5"
             : cn(
                 "pointer-events-auto z-10 w-4 text-accent-foreground transition-[filter]",
                 start
