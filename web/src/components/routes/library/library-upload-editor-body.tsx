@@ -163,7 +163,7 @@ export function UploadEditorBody(props: UploadEditorBodyProps) {
             when={isImage()}
             fallback={
               <>
-                <MediaStage aspectRatio={aspectRatio()}>
+                <MediaStage class="lg:bg-black" aspectRatio={aspectRatio()}>
                   <VideoPlayer
                     src={props.previewUrl}
                     sourceIdentity={props.previewUrl}
@@ -184,7 +184,12 @@ export function UploadEditorBody(props: UploadEditorBodyProps) {
                   trailing={<EditorVolumeControl playerVolume={playerVolume} />}
                 />
 
-                <TrimBar waveform={waveform()} playback={playback} />
+                <TrimBar
+                  src={props.previewUrl}
+                  sourceKey={`upload:${props.previewUrl}`}
+                  waveform={waveform()}
+                  playback={playback}
+                />
               </>
             }
           >

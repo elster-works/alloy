@@ -238,7 +238,6 @@ export const MEDIA_MESSAGES = {
   Source: "Quelle",
   Square: "Quadratisch",
   "Square app tile": "Quadratische App-Kachel",
-  Stop: "Stoppen",
   "Suggested game: {name}, {percent}% match":
     "Vorgeschlagenes Spiel: {name}, {percent} % Übereinstimmung",
   Suggestion: "Vorschlag",
@@ -263,7 +262,6 @@ export const MEDIA_MESSAGES = {
     "Der Titel darf höchstens {max} Zeichen lang sein",
   "Trim clip": "Clip zuschneiden",
   "Trim end": "Ende abschneiden",
-  "Trim selection": "Zuschnitt-Auswahl",
   "Trim start": "Anfang abschneiden",
   "Trimmed to": "Zugeschnitten auf",
   "Try a different game or clear the filter.":

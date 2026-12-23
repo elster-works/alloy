@@ -89,6 +89,49 @@ const button = (page: Page, name: string) =>
 const visibility = (page: Page, name: "Public" | "Unlisted" | "Private") =>
   page.getByRole("radio", { name, exact: true })
 
+test("move and reset the desktop trim window", async ({ page }) => {
+  await page.setViewportSize({ width: 2100, height: 1040 })
+  await pickUpload(page, fixturePath("video.mp4"))
+  const slider = (name: string) => page.getByRole("slider", { name })
+  const move = slider("Move trim window")
+  await expect(
+    page.locator('img[src^="data:image/jpeg"]').first(),
+  ).toBeVisible()
+  await slider("Trim start").press("PageUp")
+  await move.press("ArrowLeft")
+  await expect(move).toHaveAttribute("aria-valuetext", /^0:00\.9 - /)
+  await expect(move).toBeFocused()
+  await expect(move).toHaveCSS("outline-style", "solid")
+  const box = await move.boundingBox()
+  if (!box) throw new Error("Missing trim window")
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(box.x, box.y + box.height / 2)
+  await page.mouse.up()
+  await expect(move).toHaveAttribute("aria-valuetext", /^0:00\.0 - 0:02\./)
+  await button(page, "Reset trim").click()
+  await expect(button(page, "Reset trim")).toBeHidden()
+})
+
+test("use the whole trim bar for frames when the library waveform fails", async ({
+  page,
+}) => {
+  await pickUpload(page, fixturePath("video.mp4"))
+  const title = "Frames without waveform"
+  await page.getByRole("textbox", { name: "Title" }).fill(title)
+  await visibility(page, "Private").check()
+  await button(page, "Save as draft").click()
+  await page.route("**/media/waveform?*", (route) => route.fulfill(unavailable))
+  await clipCard(page, title).click()
+  await expect(button(page, "Use frame as poster")).toBeVisible({
+    timeout: 30000,
+  })
+  const frame = page.locator('img[src^="data:image/jpeg"]').first()
+  await expect(frame).toHaveCSS("height", "80px")
+  await expect(page.getByText("Unavailable", { exact: true })).toBeHidden()
+  await removeUpload(page, title)
+})
+
 test("preview a large upload with audio peaks, volume and mute", async ({
   page,
 }, testInfo) => {
