@@ -63,7 +63,6 @@ func TestEnvDefaults(t *testing.T) {
 		"FUNKBILD_TRANSCODE_VIDEO_CODEC":           {"hevc", func(v Values) bool { return v.Transcoding.VideoCodec == CodecHEVC }},
 		"FUNKBILD_TRANSCODE_HARDWARE_ACCELERATION": {"vaapi", func(v Values) bool { return v.Transcoding.HardwareAcceleration == HWAccelVAAPI }},
 		"FUNKBILD_TRANSCODE_VAAPI_DEVICE":          {"/dev/dri/renderD129", func(v Values) bool { return v.Transcoding.VAAPIDevice == "/dev/dri/renderD129" }},
-		"FUNKBILD_TRANSCODE_QUALITY":               {"30", func(v Values) bool { return v.Transcoding.Quality == 30 }},
 		"FUNKBILD_TRANSCODE_AUDIO_BITRATE_KBPS":    {"192", func(v Values) bool { return v.Transcoding.AudioBitrateKbps == 192 }},
 		"FUNKBILD_TRANSCODE_TIERS": {`[{"height":720,"maxFps":30,"maxrateKbps":3000,"codec":"av1","og":true}]`, func(v Values) bool {
 			return reflect.DeepEqual(v.Transcoding.Tiers, []RenditionTier{{Height: 720, MaxFps: 30, MaxrateKbps: 3000, Codec: CodecAV1, OG: new(true)}})
@@ -123,7 +122,7 @@ func TestEnvDefaultsInvalid(t *testing.T) {
 		{map[string]string{"FUNKBILD_LOGIN_SPLASH_DARKEN_OPACITY": "1.5"}, "Invalid FUNKBILD_LOGIN_SPLASH_DARKEN_OPACITY"},
 		{map[string]string{"FUNKBILD_TRANSCODE_VIDEO_CODEC": "vp9"}, "Invalid FUNKBILD_TRANSCODE_VIDEO_CODEC"},
 		{map[string]string{"FUNKBILD_TRANSCODE_HARDWARE_ACCELERATION": "cuda"}, "Invalid FUNKBILD_TRANSCODE_HARDWARE_ACCELERATION"},
-		{map[string]string{"FUNKBILD_TRANSCODE_QUALITY": "60"}, "Invalid FUNKBILD_TRANSCODE_QUALITY"},
+		{map[string]string{"FUNKBILD_TRANSCODE_AUDIO_BITRATE_KBPS": "600"}, "Invalid FUNKBILD_TRANSCODE_AUDIO_BITRATE_KBPS"},
 		{map[string]string{"FUNKBILD_TRANSCODE_AUDIO_BITRATE_KBPS": "32"}, "Invalid FUNKBILD_TRANSCODE_AUDIO_BITRATE_KBPS"},
 		{map[string]string{"FUNKBILD_TRANSCODE_TIERS": "1080p"}, "Invalid FUNKBILD_TRANSCODE_TIERS: Expected a JSON array"},
 		{map[string]string{"FUNKBILD_TRANSCODE_TIERS": "[]"}, "Invalid FUNKBILD_TRANSCODE_TIERS: Expected 1 to 6 tiers"},
@@ -133,7 +132,7 @@ func TestEnvDefaultsInvalid(t *testing.T) {
 		{map[string]string{"FUNKBILD_TRANSCODE_TIERS": `[{"height":720,"maxFps":30,"maxrateKbps":3000,"og":true},{"height":480,"maxFps":30,"maxrateKbps":2000,"og":true}]`},
 			"Invalid FUNKBILD_TRANSCODE_TIERS: only one tier can be the link preview tier"},
 		{map[string]string{"FUNKBILD_OIDC_TOKEN_AUTH_METHOD": "private_key_jwt"}, "Invalid FUNKBILD_OIDC_TOKEN_AUTH_METHOD"},
-		{map[string]string{"FUNKBILD_OIDC_ISSUER_URL": "not a url"}, "Invalid FUNKBILD_OIDC_ISSUER_URL: Expected a URL"},
+		{map[string]string{"FUNKBILD_OIDC_ISSUER_URL": "not a url"}, "Invalid FUNKBILD_OIDC_ISSUER_URL: Expected an http or https URL"},
 		{map[string]string{"FUNKBILD_OIDC_DISPLAY_NAME": strings.Repeat("x", 65)}, "Invalid FUNKBILD_OIDC_DISPLAY_NAME"},
 		{map[string]string{"FUNKBILD_OIDC_AUTH_PARAMS": `["prompt"]`}, "Invalid FUNKBILD_OIDC_AUTH_PARAMS: Expected a JSON object"},
 		{map[string]string{"FUNKBILD_OIDC_AUTH_PARAMS": `{"prompt":null}`}, "Invalid FUNKBILD_OIDC_AUTH_PARAMS: Expected a string, number, or boolean for prompt"},

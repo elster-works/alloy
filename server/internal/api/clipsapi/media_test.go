@@ -1,9 +1,11 @@
 package clipsapi_test
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/elster-works/funkbild/server/internal/clips"
 	"github.com/elster-works/funkbild/server/internal/httpx"
@@ -120,6 +122,46 @@ func TestTrimClip(t *testing.T) {
 	spectest.CheckError(t, ownerClient.Do("POST", clipPath(missingID, "/trim"), trimBody(0, 2000)), "trimClip", 404, "not_found")
 	spectest.CheckError(t, ownerClient.Do("POST", clipPath("x", "/trim"), trimBody(0, 2000)), "trimClip", 400, "validation_failed")
 	spectest.CheckError(t, f.NewBrowser().Do("POST", clipPath(ready, "/trim"), trimBody(0, 2000)), "trimClip", 401, "unauthorized")
+}
+
+// TestReEncodeSupersededClip retries a failed clip after the same recording
+// was uploaded again and took over its dedup key.
+func TestReEncodeSupersededClip(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	owner, client := f.NewUser(testutil.UserOptions{})
+	const claimKey = `update clip set upload_dedup_key = 'rec-1', upload_dedup_content_type = 'video/mp4', upload_dedup_size_bytes = 10 where id = $1`
+	reEncode := func(id string) *testutil.Response { return client.Do("POST", clipPath(id, "/re-encode"), nil) }
+	seed := func(status string) string { return f.clip(clipSeed{Author: owner.ID, Status: status}) }
+
+	failed, replacement := seed(clips.StatusFailed), seed(clips.StatusReady)
+	f.Exec(claimKey, failed)
+	f.Exec(claimKey, replacement)
+	spectest.CheckError(t, reEncode(failed), "reEncodeClip", 409, "clip_superseded")
+	if got := testutil.Value[string](t, f.Pool, `select status || (encode_request_id is null) from clip where id = $1`, failed); got != "failedtrue" {
+		t.Fatalf("refused clip = %s", got)
+	}
+
+	// The replacement may also claim the key while the retry runs.
+	f.Exec(`update clip set status = 'failed' where id = $1`, replacement)
+	racing := seed(clips.StatusProcessing)
+	tx, err := f.Pool.Begin(ctx)
+	testutil.NoError(t, err)
+	defer tx.Rollback(context.WithoutCancel(ctx)) //nolint:errcheck
+	_, err = tx.Exec(ctx, claimKey, racing)
+	testutil.NoError(t, err)
+	result := make(chan *testutil.Response, 1)
+	go func() { result <- reEncode(failed) }()
+	testutil.Eventually(t, 10*time.Second, "the retry to wait for the key", func() (bool, string) {
+		return testutil.Value[bool](t, f.Pool, `select exists (select from pg_stat_activity
+			where datname = current_database() and wait_event_type = 'Lock')`), ""
+	})
+	testutil.NoError(t, tx.Commit(ctx))
+	spectest.CheckError(t, <-result, "reEncodeClip", 409, "clip_superseded")
+
+	// With the newer clip out of the way, the failed one can run again.
+	f.Exec(`update clip set status = 'failed' where id = $1`, racing)
+	spectest.Check(t, reEncode(failed).Expect(t, 200), "reEncodeClip")
 }
 
 func TestReEncodeClip(t *testing.T) {

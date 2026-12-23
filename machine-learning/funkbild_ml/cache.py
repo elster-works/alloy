@@ -17,11 +17,12 @@ from funkbild_ml.errors import (
     ModelDownloadingError,
     ModelNotFoundError,
     ModelUnavailableError,
+    summarize,
 )
 from funkbild_ml.models.game_classifier import GameClassifier, read_bundle_metadata
 from funkbild_ml.names import ModelRef, parse_model_name
 from funkbild_ml.schemas import ModelConfig
-from funkbild_ml.store import Clock, ModelStore
+from funkbild_ml.store import BundleFingerprint, Clock, ModelStore, bundle_fingerprint
 
 logger = logging.getLogger("funkbild_ml.cache")
 
@@ -43,13 +44,27 @@ class _CachedEntry:
     in_use: int = 0
 
 
+@dataclass(frozen=True)
+class _LoadFailure:
+    """Why a bundle did not load, and which files that is true of."""
+
+    fingerprint: BundleFingerprint
+    message: str
+
+
 class ModelCache:
-    """Loads models from the store on first use and unloads them when idle."""
+    """Loads models from the store on first use and unloads them when idle.
+
+    A bundle can be complete and well described and still hold a model ONNX
+    Runtime refuses. Only loading shows that, so the outcome of the last load
+    is kept for `prepare`, which does not load anything itself.
+    """
 
     def __init__(self, settings: Settings, *, clock: Clock = time.monotonic) -> None:
         self._settings = settings
         self._store = ModelStore(settings, clock=clock)
         self._entries: dict[str, _CachedEntry] = {}
+        self._load_failures: dict[str, _LoadFailure] = {}
         self._locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
         self._executor = ThreadPoolExecutor(
             max_workers=settings.machine_learning_request_threads,
@@ -112,7 +127,9 @@ class ModelCache:
     async def prepare(self, model_name: str) -> ModelStatus:
         """Report a model's state, starting its download if it is missing.
 
-        Never loads the model into memory.
+        Never loads the model into memory. "cached" therefore says that the
+        files are there, not that the model works. Once a load has failed, the
+        state is "failed" until the files change or a load succeeds.
         """
         ref = parse_model_name(model_name)
         entry = self._entries.get(ref.name)
@@ -121,6 +138,12 @@ class ModelCache:
         try:
             model_path = self._store.locate(ref)
             config, _labels = await asyncio.to_thread(read_bundle_metadata, model_path)
+            failure = self._load_failures.get(ref.name)
+            if failure is not None:
+                fingerprint = await asyncio.to_thread(bundle_fingerprint, model_path)
+                if failure.fingerprint == fingerprint:
+                    return ModelStatus(ref.name, "failed", error=failure.message)
+                self._load_failures.pop(ref.name, None)
         except ModelDownloadingError:
             return ModelStatus(ref.name, "downloading")
         except (ModelNotFoundError, ModelUnavailableError, InvalidBundleError) as exc:
@@ -182,15 +205,29 @@ class ModelCache:
                 return entry
 
             model_path = self._store.locate(ref)
+            # Taken before the load: files replaced while it runs are not the
+            # ones it failed on.
+            fingerprint = await asyncio.to_thread(bundle_fingerprint, model_path)
             loop = asyncio.get_running_loop()
-            classifier = await loop.run_in_executor(
-                self._executor,
-                lambda: GameClassifier(
-                    model_path,
-                    inter_op_threads=self._settings.machine_learning_model_inter_op_threads,
-                    intra_op_threads=self._settings.machine_learning_model_intra_op_threads,
-                ),
-            )
+            try:
+                classifier = await loop.run_in_executor(
+                    self._executor,
+                    lambda: GameClassifier(
+                        model_path,
+                        inter_op_threads=self._settings.machine_learning_model_inter_op_threads,
+                        intra_op_threads=self._settings.machine_learning_model_intra_op_threads,
+                    ),
+                )
+            except Exception as exc:
+                message = (
+                    str(exc)
+                    if isinstance(exc, InvalidBundleError)
+                    else f"Model '{model_name}' could not be loaded: {summarize(exc)}."
+                )
+                self._load_failures[model_name] = _LoadFailure(fingerprint, message)
+                logger.error("Cannot load model '%s': %s", model_name, message)
+                raise
+            self._load_failures.pop(model_name, None)
             entry = _CachedEntry(classifier, time.monotonic())
             self._entries[model_name] = entry
             logger.info(

@@ -41,7 +41,6 @@ export const COMMON_MESSAGES = {
   "Not set": "Nicht festgelegt",
   Open: "Öffnen",
   Optional: "Optional",
-  "Preparing…": "Wird vorbereitet…",
   Primary: "Primär",
   "Redirecting…": "Weiterleitung…",
   Reload: "Neu laden",

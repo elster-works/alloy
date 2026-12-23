@@ -10,6 +10,7 @@ import type {
   StorageQuotaRuleInput,
   UpdateAdminPermissionGroupRequest,
 } from "@/api/schema.gen"
+import { LimitedInput } from "@/components/form/limited-field"
 import {
   PermissionBadges,
   PermissionChecklist,
@@ -36,8 +37,12 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/ui/components/dropdown-menu"
-import { Field, FieldDescription, FieldLabel } from "@/ui/components/field"
-import { Input } from "@/ui/components/input"
+import {
+  Field,
+  FieldDescription,
+  FieldLabel,
+  FieldTitle,
+} from "@/ui/components/field"
 import { LoadingState } from "@/ui/components/loading-state"
 import {
   ResponsiveDialog,
@@ -49,6 +54,7 @@ import {
   ResponsiveDialogTitle,
 } from "@/ui/components/responsive-dialog"
 import { Switch } from "@/ui/components/switch"
+import { useDialogSession } from "@/ui/hooks/use-dialog-session"
 import { MoreVerticalIcon, PencilIcon, PlusIcon, Trash2Icon } from "@/ui/icons"
 
 import { adminLoadError } from "./admin-load-error"
@@ -190,10 +196,11 @@ function AdminGroupsContent() {
             open={true}
             group={group}
             onOpenChange={(next) => {
-              if (!next) setEditing(null)
+              // A save that lands late closes its own group's editor only.
+              if (!next)
+                setEditing((current) => (current === group ? null : current))
             }}
             onSaved={() => {
-              setEditing(null)
               revalidate(getAdminGroups.key)
               invalidateStorageUsage()
             }}
@@ -239,12 +246,40 @@ function canBeDefault(permissions: readonly Permission[]): boolean {
   )
 }
 
-function GroupEditorDialog(props: {
-  open: boolean
+interface GroupEditorProps {
+  /** The group to edit, or null to create one. */
   group: AdminPermissionGroup | null
-  onOpenChange: (open: boolean) => void
   onSaved: () => void
-}) {
+}
+
+function GroupEditorDialog(
+  props: GroupEditorProps & {
+    open: boolean
+    onOpenChange: (open: boolean) => void
+  },
+) {
+  const session = useDialogSession(
+    () => props.open,
+    () => props.onOpenChange(false),
+  )
+  return (
+    <ResponsiveDialog open={props.open} onOpenChange={props.onOpenChange}>
+      <ResponsiveDialogContent variant="secondary">
+        <Show when={session()} keyed>
+          {(opening) => (
+            <GroupEditorForm
+              group={props.group}
+              onSaved={() => props.onSaved()}
+              onClose={opening.close}
+            />
+          )}
+        </Show>
+      </ResponsiveDialogContent>
+    </ResponsiveDialog>
+  )
+}
+
+function GroupEditorForm(props: GroupEditorProps & { onClose: () => void }) {
   const isEdit = () => props.group !== null
   const isSystem = () => props.group?.isSystem === true
   const [slug, setSlug] = createSignal(props.group?.slug ?? "")
@@ -321,7 +356,7 @@ function GroupEditorDialog(props: {
         await api.createAdminGroup({ body })
       }
       props.onSaved()
-      props.onOpenChange(false)
+      props.onClose()
     } catch (cause) {
       setError(errorMessage(cause, t("Couldn't save permission group")))
     } finally {
@@ -330,139 +365,142 @@ function GroupEditorDialog(props: {
   }
 
   return (
-    <ResponsiveDialog open={props.open} onOpenChange={props.onOpenChange}>
-      <ResponsiveDialogContent variant="secondary">
-        <form onSubmit={(event) => void submit(event)}>
-          <ResponsiveDialogHeader>
-            <ResponsiveDialogTitle>
-              {isEdit()
-                ? t("Edit permission group")
-                : t("Create permission group")}
-            </ResponsiveDialogTitle>
-            <ResponsiveDialogDescription>
-              {props.group && props.group.memberCount > 0
-                ? tp(
-                    props.group.memberCount,
-                    "Changes apply to {count} member right away.",
-                    "Changes apply to {count} members right away.",
-                  )
-                : t("Members hold every permission checked here.")}
-            </ResponsiveDialogDescription>
-          </ResponsiveDialogHeader>
-          <ResponsiveDialogBody class="flex flex-col gap-4 md:my-3 md:max-h-[70vh] md:overflow-y-auto md:py-1">
-            <Field>
-              <FieldLabel for="group-name">{t("Name")}</FieldLabel>
-              <Input
-                id="group-name"
-                value={name()}
-                onInput={(event) => setName(event.currentTarget.value)}
-                maxlength={64}
-                disabled={busy()}
-                required
-              />
-            </Field>
-            <Show when={!isEdit()}>
-              <Field>
-                <FieldLabel for="group-slug">{t("Slug")}</FieldLabel>
-                <Input
-                  id="group-slug"
-                  value={slug()}
-                  onInput={(event) => setSlug(event.currentTarget.value)}
-                  placeholder={t("e.g. game-curators")}
-                  maxlength={64}
-                  disabled={busy()}
-                  required
-                />
-                <FieldDescription>
-                  {t(
-                    "Lowercase letters, digits, dashes and underscores. It can't be changed later.",
-                  )}
-                </FieldDescription>
-              </Field>
-            </Show>
-            <Show when={oidcEnabled()}>
-              <Field>
-                <FieldLabel for="group-oidc-claim">
-                  {t("Single sign-on group")}
-                </FieldLabel>
-                <Input
-                  id="group-oidc-claim"
-                  value={oidcClaim()}
-                  onInput={(event) => setOidcClaim(event.currentTarget.value)}
-                  maxlength={128}
-                  disabled={busy()}
-                />
-                <FieldDescription>
-                  {t(
-                    "The value in the provider's groups claim that puts someone in this group. Leave empty to match the slug.",
-                  )}
-                </FieldDescription>
-              </Field>
-            </Show>
-            <QuotaRuleField
-              id="group-quota"
-              label={t("Storage quota")}
-              inheritLabel={t("Inherit default")}
-              description={t(
-                "When a user belongs to multiple groups, the most generous quota applies.",
-              )}
-              mode={quotaMode()}
-              quotaGiB={quotaGiB()}
+    <form onSubmit={(event) => void submit(event)}>
+      <ResponsiveDialogHeader>
+        <ResponsiveDialogTitle>
+          {isEdit() ? t("Edit permission group") : t("Create permission group")}
+        </ResponsiveDialogTitle>
+        <ResponsiveDialogDescription>
+          {props.group && props.group.memberCount > 0
+            ? tp(
+                props.group.memberCount,
+                "Changes apply to {count} member right away.",
+                "Changes apply to {count} members right away.",
+              )
+            : t("Members hold every permission checked here.")}
+        </ResponsiveDialogDescription>
+      </ResponsiveDialogHeader>
+      <ResponsiveDialogBody class="flex flex-col gap-4 md:my-3 md:max-h-[70vh] md:overflow-y-auto md:py-1">
+        <Field>
+          <FieldLabel for="group-name">{t("Name")}</FieldLabel>
+          <LimitedInput
+            id="group-name"
+            value={name()}
+            onInput={(event) => setName(event.currentTarget.value)}
+            maxCharacters={64}
+            disabled={busy()}
+            required
+          />
+        </Field>
+        <Show when={!isEdit()}>
+          <Field>
+            <FieldLabel for="group-slug">{t("Slug")}</FieldLabel>
+            <LimitedInput
+              id="group-slug"
+              value={slug()}
+              onInput={(event) => setSlug(event.currentTarget.value)}
+              placeholder={t("e.g. game-curators")}
+              maxCharacters={64}
               disabled={busy()}
-              onModeChange={setQuotaMode}
-              onQuotaGiBChange={setQuotaGiB}
+              required
             />
-            <Field>
-              <FieldLabel>{t("Permissions")}</FieldLabel>
-              <PermissionChecklist
-                permissions={ALL_PERMISSIONS}
-                selected={permissions()}
-                onToggle={togglePerm}
-                disabled={busy()}
-                locked={lockedReason}
-              />
-            </Field>
-            <div class="flex items-center justify-between gap-3">
-              <div>
-                <p class="text-sm font-medium">{t("Default for new users")}</p>
-                <p class="text-foreground-muted mt-0.5 text-xs leading-relaxed">
-                  {canBeDefault(permissions())
-                    ? t("New accounts join every default group.")
-                    : t(
-                        "A group that manages users or the instance can't be a default.",
-                      )}
-                </p>
-              </div>
-              <Switch
-                checked={isDefault()}
-                onCheckedChange={setIsDefault}
-                disabled={busy() || !canBeDefault(permissions())}
-              />
-            </div>
-          </ResponsiveDialogBody>
-          {/* Outside the scrolling body, so it can't sit below the fold. */}
-          <Show when={error()}>
-            {(msg) => (
-              <div class="px-4 pb-3 md:px-6">
-                <Callout tone="destructive">{msg()}</Callout>
-              </div>
-            )}
-          </Show>
-          <ResponsiveDialogFooter>
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => props.onOpenChange(false)}
+            <FieldDescription>
+              {t(
+                "Lowercase letters, digits, dashes and underscores. It can't be changed later.",
+              )}
+            </FieldDescription>
+          </Field>
+        </Show>
+        <Show when={oidcEnabled()}>
+          <Field>
+            <FieldLabel for="group-oidc-claim">
+              {t("Single sign-on group")}
+            </FieldLabel>
+            <LimitedInput
+              id="group-oidc-claim"
+              value={oidcClaim()}
+              onInput={(event) => setOidcClaim(event.currentTarget.value)}
+              maxCharacters={128}
               disabled={busy()}
+            />
+            <FieldDescription>
+              {t(
+                "The value in the provider's groups claim that puts someone in this group. Leave empty to match the slug.",
+              )}
+            </FieldDescription>
+          </Field>
+        </Show>
+        <QuotaRuleField
+          id="group-quota"
+          label={t("Storage quota")}
+          inheritLabel={t("Inherit default")}
+          description={t(
+            "When a user belongs to multiple groups, the most generous quota applies.",
+          )}
+          mode={quotaMode()}
+          quotaGiB={quotaGiB()}
+          disabled={busy()}
+          onModeChange={setQuotaMode}
+          onQuotaGiBChange={setQuotaGiB}
+        />
+        <Field aria-labelledby="group-permissions-title">
+          <FieldTitle id="group-permissions-title">
+            {t("Permissions")}
+          </FieldTitle>
+          <PermissionChecklist
+            permissions={ALL_PERMISSIONS}
+            selected={permissions()}
+            onToggle={togglePerm}
+            disabled={busy()}
+            locked={lockedReason}
+          />
+        </Field>
+        <div class="flex items-center justify-between gap-3">
+          <div>
+            <label for="group-default" class="text-sm font-medium">
+              {t("Default for new users")}
+            </label>
+            <p
+              id="group-default-hint"
+              class="text-foreground-muted mt-0.5 text-xs leading-relaxed"
             >
-              {t("Cancel")}
-            </Button>
-            <Button type="submit" disabled={busy() || !name().trim()}>
-              {busy() ? t("Saving…") : t("Save")}
-            </Button>
-          </ResponsiveDialogFooter>
-        </form>
-      </ResponsiveDialogContent>
-    </ResponsiveDialog>
+              {canBeDefault(permissions())
+                ? t("New accounts join every default group.")
+                : t(
+                    "A group that manages users or the instance can't be a default.",
+                  )}
+            </p>
+          </div>
+          <Switch
+            id="group-default"
+            aria-describedby="group-default-hint"
+            checked={isDefault()}
+            onCheckedChange={setIsDefault}
+            disabled={busy() || !canBeDefault(permissions())}
+          />
+        </div>
+      </ResponsiveDialogBody>
+      {/* Outside the scrolling body, so it can't sit below the fold. */}
+      <Show when={error()}>
+        {(msg) => (
+          <div class="px-4 pb-3 md:px-6">
+            <Callout tone="destructive">{msg()}</Callout>
+          </div>
+        )}
+      </Show>
+      <ResponsiveDialogFooter>
+        <Button
+          type="button"
+          variant="ghost"
+          onClick={() => props.onClose()}
+          disabled={busy()}
+        >
+          {t("Cancel")}
+        </Button>
+        <Button type="submit" disabled={busy() || !name().trim()}>
+          {busy() ? t("Saving…") : t("Save")}
+        </Button>
+      </ResponsiveDialogFooter>
+    </form>
   )
 }

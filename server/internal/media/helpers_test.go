@@ -126,7 +126,7 @@ func decodePNG(t *testing.T, path string) image.Image {
 func probeImage(t *testing.T, tools *Tools, path string) (codec string, width, height int) {
 	t.Helper()
 	// Probe opens video only; images go to ffprobe with their own demuxer.
-	out, err := tools.probeInput(context.Background(), []string{path})
+	out, err := tools.probeInput(context.Background(), []string{path}, false)
 	if err != nil {
 		t.Fatalf("probe %s: %v", filepath.Base(path), err)
 	}

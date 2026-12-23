@@ -12,10 +12,11 @@ import type { Permission } from "@/api/schema.gen"
 import { AuthPageFrame } from "@/components/auth/auth-page-frame"
 import { t } from "@/i18n"
 import {
-  deviceRequestSearch,
+  deviceConsentHref,
   isConsentDocument,
   parseDeviceRequest,
 } from "@/lib/device-authorize"
+import { usePageTitle } from "@/lib/page-title"
 import {
   hasPermissionInList,
   isAdminPermission,
@@ -77,15 +78,17 @@ function ConsentPermissionRow(props: {
 
 export default function DeviceAuthorizePage() {
   const request = useRouteSearch(parseDeviceRequest)
+  const title = () => {
+    const name = request()?.device_name
+    return name ? t("Authorize {name}", { name }) : t("Authorize an app")
+  }
+  usePageTitle(title)
   // Signing in (including linking an account) can navigate here inside
   // a /login document. Reload only the sanitized handoff before showing it.
   if (!isConsentDocument && request()) {
     onSettled(() => {
       const params = request()
-      if (params)
-        window.location.replace(
-          "/device/authorize?" + deviceRequestSearch(params),
-        )
+      if (params) window.location.replace(deviceConsentHref(params))
     })
     return null
   }
@@ -168,12 +171,7 @@ export default function DeviceAuthorizePage() {
                   >
                     <div class="min-w-0">
                       <h1 class="text-foreground text-xl font-semibold tracking-tight break-words">
-                        <Show
-                          when={params().device_name}
-                          fallback={t("Authorize an app")}
-                        >
-                          {(name) => t("Authorize {name}", { name: name() })}
-                        </Show>
+                        {title()}
                       </h1>
                       <p class="text-foreground-muted mt-1 text-sm leading-relaxed text-pretty">
                         {t("Wants to access your account.")}

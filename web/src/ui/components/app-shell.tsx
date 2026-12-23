@@ -68,7 +68,7 @@ const scrollRegionClass = cn(
   "md:pb-[var(--app-scroll-bottom,var(--app-content-padding))]",
   // Clear the fixed mobile bottom-nav (hidden on md+) so the last row of
   // content isn't trapped behind it.
-  "max-md:pb-[calc(var(--bottomnav-h)+env(safe-area-inset-bottom)+var(--app-content-padding))]",
+  "max-md:pb-[calc(var(--bottomnav-h)+env(safe-area-inset-bottom)+var(--app-scroll-bottom,var(--app-content-padding)))]",
 )
 
 /**

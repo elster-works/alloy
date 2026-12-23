@@ -200,14 +200,14 @@ func (a *API) finishOAuthCallback(w http.ResponseWriter, r *http.Request, state,
 	callbackURL := payload.CallbackURL
 
 	if payload.Mode == oidc.ModeLink {
-		data, err := a.Sessions.Get(r)
+		data, err := a.Sessions.GetWeb(r)
 		if err != nil {
 			return "", err
 		}
 		if data == nil || !data.User.Active() || data.User.ID != payload.UserID {
 			return "", httpx.BadRequest(msgSignInAgainToLink)
 		}
-		if err := a.Identity.LinkOAuthAccount(ctx, data.User.ID, identityProfile); err != nil {
+		if err := a.Identity.LinkOAuthAccount(ctx, data.User.ID, data.Session.ID, identityProfile); err != nil {
 			return "", err
 		}
 		a.Log.Info("linked OIDC account", "user", data.User.ID)
@@ -257,7 +257,7 @@ func callbackErrorMessage(err error) string {
 
 // profileOf converts the provider profile into identity's stored form.
 func profileOf(p *oidc.Profile) identity.OAuthProfile {
-	out := identity.OAuthProfile{ProviderAccountID: p.ProviderAccountID, StorageQuotaBytes: p.StorageQuotaBytes}
+	out := identity.OAuthProfile{Issuer: p.Issuer, UIDClaim: p.UIDClaim, ProviderAccountID: p.ProviderAccountID}
 	switch p.StorageQuotaState {
 	case oidc.QuotaClaimLimit:
 		if p.StorageQuotaBytes != nil {
@@ -306,7 +306,7 @@ func (a *API) linkPendingOAuth(w http.ResponseWriter, r *http.Request) error {
 	token := a.cookies.OAuthPendingLink(r)
 	// Cleared before the attempt, so a failure also ends the pending link.
 	a.cookies.ClearOAuthPendingLink(w)
-	to, err := a.Identity.LinkPendingOAuth(r.Context(), token, auth.ViewerID(r))
+	to, err := a.Identity.LinkPendingOAuth(r.Context(), token, auth.ViewerID(r), auth.Viewer(r).Session.ID)
 	if err != nil {
 		return err
 	}
@@ -317,7 +317,7 @@ func (a *API) signUpPendingOAuth(w http.ResponseWriter, r *http.Request) error {
 	// A signed-in browser links the pending identity instead. A stale tab
 	// must not swap it into a new account, so refuse before using the record
 	// up.
-	data, err := a.Sessions.Get(r)
+	data, err := a.Sessions.GetWeb(r)
 	if err != nil {
 		return err
 	}

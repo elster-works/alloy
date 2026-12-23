@@ -49,7 +49,7 @@ func (c *Client) Exchange(ctx context.Context, cb Callback) (*Profile, error) {
 
 	raw := claims
 	if c.s.FetchUserInfo && tokens.accessToken != "" {
-		userInfo, err := c.userInfo(ctx, meta, tokens.accessToken, stringClaim(claims, "sub"))
+		userInfo, err := c.userInfo(ctx, meta, tokens.accessToken, claims["sub"].(string))
 		if err != nil {
 			return nil, err
 		}
@@ -61,7 +61,14 @@ func (c *Client) Exchange(ctx context.Context, cb Callback) (*Profile, error) {
 			raw[k] = v
 		}
 	}
-	return ProfileFromClaims(raw, c.s)
+	profile, err := ProfileFromClaims(raw, c.s)
+	if err != nil {
+		return nil, err
+	}
+	// Not from raw: the userinfo response may bring an iss of its own, which
+	// nothing has checked.
+	profile.Issuer = claims["iss"].(string)
+	return profile, nil
 }
 
 // validateCallback checks the authorization response parameters the way

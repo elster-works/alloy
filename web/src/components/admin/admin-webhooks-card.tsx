@@ -135,7 +135,7 @@ function AdminWebhookListRow(props: { webhook: AdminWebhookRow }) {
               class="mr-1.5"
               checked={enabled()}
               onCheckedChange={onToggle}
-              aria-label={t("Enabled")}
+              aria-label={t("Enable {name}", { name: props.webhook.name })}
             />
             <FeedbackButton
               type="button"

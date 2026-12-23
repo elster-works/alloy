@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/elster-works/funkbild/server/internal/games"
 	"github.com/elster-works/funkbild/server/internal/spectest"
 	"github.com/elster-works/funkbild/server/internal/testutil"
 )
@@ -20,6 +21,14 @@ func TestRoutesMatchSpec(t *testing.T) {
 	routes := x.app.Router.Routes()
 	spectest.AssertRoutesInSpec(t, routes)
 	spectest.AssertSpecCovered(t, routes)
+	for _, route := range routes {
+		if rest, ok := strings.CutPrefix(route.Path, "/games/"); ok {
+			segment, _, _ := strings.Cut(rest, "/")
+			if segment != "" && !strings.HasPrefix(segment, "{") && !games.IsReservedSlug(segment) {
+				t.Errorf("API route /games/%s is not in games.reservedSlugs", segment)
+			}
+		}
+	}
 }
 
 func TestServesThroughFullStack(t *testing.T) {

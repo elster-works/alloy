@@ -1,34 +1,87 @@
-import { api } from "@/api/client"
+import { api, isApiError } from "@/api/client"
+import { t } from "@/i18n"
 import { clientLogger } from "@/lib/client-log"
+import { ownClipCapabilities } from "@/lib/clip-capabilities"
+import { deleteClip, invalidateClipCaches } from "@/lib/clip-queries"
+import { dismissQueueClip } from "@/lib/clip-queue-dismissal-queries"
+import { hideQueueClip, queueClip } from "@/lib/clip-queue-stream"
+import { errorMessage } from "@/lib/error-message"
+import { isHttpNotFound } from "@/lib/http-not-found"
+import { toast } from "@/ui/lib/toast"
 
 import type { PublishPayload } from "./new-clip-helpers"
 
-export async function deleteUploadClipBestEffort(
-  clipId: string,
-  reason: string,
-): Promise<boolean> {
+/**
+ * Cancels an upload on the server and takes its row out of the queue. The
+ * server only removes a clip that is still pending. Anything saved meanwhile
+ * stays, and its row comes back with the reason.
+ */
+export async function discardUpload(clipId: string): Promise<void> {
+  const show = hideQueueClip(clipId)
   try {
-    await api.deleteClip({ path: { clipId } })
-    return true
+    await api.discardClipUpload({ path: { clipId } })
   } catch (cause) {
-    clientLogger.warn(
-      `[upload] Failed to delete clip ${clipId} after ${reason}.`,
-      cause,
-    )
-    return false
+    if (isHttpNotFound(cause)) return
+    if (!isApiError(cause, "clip_state_conflict")) {
+      show()
+      toast.error(errorMessage(cause, t("Couldn't cancel the upload")))
+      return
+    }
+    if (queueClip(clipId)?.status === "failed") {
+      // The server gave up on it first, so only its queue entry is left. An
+      // account that can't dismiss entries stops seeing it in this tab.
+      if (ownClipCapabilities().dismiss) await dismissQueueClip(clipId)
+      return
+    }
+    show()
+    toast.info(t("The upload had already finished, so the clip was kept."))
+    return
+  }
+  invalidateClipCaches()
+}
+
+/** The same cancel for uploads nobody is watching any more. */
+export async function discardUploadQuietly(clipId: string): Promise<void> {
+  try {
+    await api.discardClipUpload({ path: { clipId } })
+  } catch (cause) {
+    if (isHttpNotFound(cause) || isApiError(cause, "clip_state_conflict"))
+      return
+    clientLogger.warn(`[upload] Failed to discard clip ${clipId}.`, cause)
   }
 }
 
-export function reserveUpload(
-  clientClipId: string,
-  dedupKey: string,
-  payload: PublishPayload,
-) {
+/**
+ * Removes the failed clip a restarted upload replaced. Call it once the
+ * replacement is stored, so that nothing the failed clip might still hold is
+ * lost with it.
+ */
+export async function removeReplacedClip(clipId: string): Promise<void> {
+  const show = hideQueueClip(clipId)
+  const can = ownClipCapabilities()
+  if (queueClip(clipId)?.status !== "failed") {
+    show()
+    return
+  }
+  if (can.delete) {
+    try {
+      await deleteClip(clipId)
+    } catch (cause) {
+      show()
+      clientLogger.warn(`[upload] Failed to remove clip ${clipId}.`, cause)
+    }
+    return
+  }
+  if (can.dismiss) await dismissQueueClip(clipId)
+}
+
+export function reserveUpload(clipId: string, payload: PublishPayload) {
   const image = payload.contentType.startsWith("image/")
   return api.createClip({
     body: {
-      clientClipId,
-      dedupKey,
+      clientClipId: clipId,
+      // The same id and key resume an upload the server still holds.
+      dedupKey: `web:${clipId}`,
       contentType: payload.contentType,
       sizeBytes: payload.sizeBytes,
       title: payload.title,

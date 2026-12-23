@@ -3,7 +3,7 @@
 Funkbild transcodes uploaded videos with `ffmpeg` into a configurable quality
 ladder. All transcoding variables are listed in
 [`environment.md`](environment.md#transcoding) and can be overridden live under
-**Settings → Administration → Transcoding** (except `FUNKBILD_TRANSCODE_QUALITY`,
+**Settings → Administration → Transcoding** (except
 `FUNKBILD_TRANSCODE_CONCURRENCY`, `FUNKBILD_TRANSCODE_THREADS`, and
 `FUNKBILD_FFMPEG_PATH`, which are deploy-time only).
 
@@ -21,22 +21,44 @@ time and disk space on raw recordings you never publish.
 
 ## Default ladder and codecs
 
-Without overrides, Funkbild encodes H.264 (`libx264`) at CRF 22 with 128 kbps AAC
-audio across three tiers:
+Without overrides, Funkbild encodes H.264 (`libx264`) with 128 kbps AAC audio
+across three tiers:
 
-| Height | Max FPS | Max bitrate | OG embed |
-| ------ | ------- | ----------- | -------- |
-| 1080p  | 60      | 8000 kbps   | Yes      |
-| 720p   | 60      | 5000 kbps   | No       |
-| 480p   | 30      | 2500 kbps   | No       |
+| Height | Max FPS | Bitrate   | OG embed |
+| ------ | ------- | --------- | -------- |
+| 1080p  | 60      | 8000 kbps | Yes      |
+| 720p   | 60      | 5000 kbps | No       |
+| 480p   | 30      | 2500 kbps | No       |
 
 Tiers taller than the source clip are skipped so Funkbild never upscales. Each tier
 in `FUNKBILD_TRANSCODE_TIERS` accepts `height`, `maxFps`, `maxrateKbps`, and
 optional `codec` (`h264`, `hevc`, or `av1`), `og` (which tier serves embed/OG
 players), and `hdr`.
 
-`FUNKBILD_TRANSCODE_QUALITY` is a CRF-scale number (lower means higher quality and
-larger files), mapped onto each hardware encoder's equivalent rate-control mode.
+### Bitrate
+
+A tier's `maxrateKbps` is its only quality setting. Every encoder aims for that
+bitrate, so a minute of 1080p at 8000 kbps takes about 60 MB whichever hardware
+encodes it. Except for `libsvtav1`, which accepts only a target, it is also the
+limit over a few seconds.
+
+Hardware encoders are less exact, above all on clips of a few seconds. On an
+Intel Arc A380, most test clips came out within 10% of the target, and
+`av1_vaapi` up to a third above it.
+
+Trimming a clip also writes one H.264 file at the source's size and frame rate.
+Its bitrate follows from those. At 1080p60 it is about 19 Mbps, or down to half
+of that when the source itself has a low bitrate.
+
+### When clips are encoded again
+
+Funkbild keeps the renditions of existing clips until the ones they should have
+change. After you save new settings, it checks every clip in the background:
+
+- A new codec, audio bitrate, or tier bitrate, height, or frame rate re-encodes
+  the clips it applies to. A new 1440p tier leaves clips recorded in 1080p alone.
+- Another hardware encoder, or an update of Funkbild or `ffmpeg`, re-encodes
+  nothing. To redo one clip anyway, an admin can use **Re-encode** in its menu.
 
 ## Hardware acceleration
 
@@ -110,7 +132,7 @@ Funkbild detects PQ (`smpte2084`) and HLG (`arib-std-b67`) video sources:
   `zscale` and `tonemap` (your `ffmpeg` build must include both filters).
 - **Optional HDR renditions:** Set `"hdr": true` on a tier in
   `FUNKBILD_TRANSCODE_TIERS` to also encode a 10-bit HDR version alongside SDR at
-  the same bitrate cap. AV1 tiers encode HDR as 10-bit AV1; H.264 and HEVC tiers
+  the same bitrate. AV1 tiers encode HDR as 10-bit AV1; H.264 and HEVC tiers
   encode HDR as HEVC Main 10 (`hvc1`).
 - **Existing clips:** Turning on `"hdr": true` for the first time automatically
   probes older clips and rebuilds the ladder for HDR sources.

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/elster-works/funkbild/server/internal/auth"
 	"github.com/elster-works/funkbild/server/internal/httpx"
@@ -237,8 +238,7 @@ func optionalTrimmed(v *httpx.Validator, path string, field httpx.Optional[strin
 	return value
 }
 
-// checkLength counts UTF-16 code units, as the spec's maxLength does for the
-// web client.
+// checkLength counts code points, as the spec's maxLength does.
 func checkLength(v *httpx.Validator, path, value string, max int) {
-	v.Check(httpx.JSLength(value) <= max, path, "Must be at most "+strconv.Itoa(max)+" characters")
+	v.Check(utf8.RuneCountInString(value) <= max, path, "Must be at most "+strconv.Itoa(max)+" characters")
 }

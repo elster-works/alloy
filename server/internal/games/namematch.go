@@ -5,6 +5,8 @@ import (
 	"unicode"
 
 	"golang.org/x/text/unicode/norm"
+
+	"github.com/elster-works/funkbild/server/internal/db"
 )
 
 // uniqueLookupNames trims names, drops blank ones and de-duplicates them by
@@ -39,10 +41,34 @@ func exactNameKey(name string) string {
 // Strip marks first because Unicode normalization expands ™ into TM.
 var stripMarks = strings.NewReplacer("™", "", "®", "", "©", "")
 
+// nameKeyMaxChars keeps a stored key small enough for a btree index entry.
+const nameKeyMaxChars = 200
+
+// NameKey is the value of game.name_key for a game name, and of clip.game_key
+// for the game name stored on a clip. Write it wherever the name is written:
+// lookups find the row by it. Nil stays nil.
+func NameKey(name *string) *string {
+	if name == nil {
+		return nil
+	}
+	return new(storedNameKey(*name))
+}
+
+// storedNameKey is the start of the normalized name. Lookups compare the whole
+// name of the rows it selects.
+func storedNameKey(name string) string {
+	return db.CleanText(normalizedNameKey(name), nameKeyMaxChars)
+}
+
 // normalizedNameKey folds case and compatibility forms, and collapses
-// punctuation and whitespace so "DOOM: Eternal™" and "doom eternal" match.
+// punctuation and whitespace so "DOOM: Eternal™" and "doom eternal" match. A
+// name without any letter or digit has the key "", which matches nothing.
+//
+// Names that are equal but for case share their key, as lookups select rows by
+// it. Folding case first ensures that for letters whose compatibility form
+// depends on it.
 func normalizedNameKey(name string) string {
-	return nameWords(norm.NFKC.String(stripMarks.Replace(name)), false)
+	return nameWords(norm.NFKC.String(stripMarks.Replace(strings.ToLower(name))), false)
 }
 
 // normalizeSearchText ranks by ASCII words, ignoring accents and ™®©.

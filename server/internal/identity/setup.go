@@ -74,6 +74,13 @@ func (t setupToken) matches(value string) bool {
 	return subtle.ConstantTimeCompare(a[:], b[:]) == 1
 }
 
+// digest stands in for the token in the access cookie. An operator may pick
+// any token, but a cookie value drops bytes such as ";" and non-ASCII.
+func (t setupToken) digest() string {
+	sum := sha256.Sum256([]byte(t.value))
+	return hex.EncodeToString(sum[:])
+}
+
 // SetupRequired is true until the first admin exists. Setup is recorded in
 // the transaction that creates that admin, so it cannot open again later.
 func (s *Service) SetupRequired() bool { return !s.settings.SetupComplete() }
@@ -125,7 +132,7 @@ func (s *Service) HasSetupAccess(cookie string) bool {
 	if !s.setup.enforced {
 		return true
 	}
-	return cookie != "" && s.setup.matches(cookie)
+	return subtle.ConstantTimeCompare([]byte(cookie), []byte(s.setup.digest())) == 1
 }
 
 // VerifySetupToken checks a presented token (verifySetupToken), trimmed and
@@ -143,11 +150,11 @@ func (s *Service) VerifySetupToken(presented string) (SetupStatus, error) {
 }
 
 // SetupAccessCookieFor is the funkbild_setup_access cookie a verified token
-// sets: the token itself, HttpOnly, for an hour.
+// sets: the token's digest, HttpOnly, for an hour.
 func (s *Service) SetupAccessCookieFor(secure bool) *http.Cookie {
 	return &http.Cookie{
 		Name:     SetupAccessCookie,
-		Value:    s.setup.value,
+		Value:    s.setup.digest(),
 		Path:     setupAccessPath,
 		MaxAge:   int(setupAccessMaxAge / time.Second),
 		HttpOnly: true,

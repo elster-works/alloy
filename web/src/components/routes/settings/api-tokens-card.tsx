@@ -3,6 +3,7 @@ import { createMemo, createSignal, Errored, For, Loading, Show } from "solid-js"
 
 import { api, isApiError } from "@/api/client"
 import type { ApiTokenSummary, Permission } from "@/api/schema.gen"
+import { LimitedInput } from "@/components/form/limited-field"
 import {
   PermissionBadges,
   PermissionChecklist,
@@ -25,8 +26,12 @@ import { Button } from "@/ui/components/button"
 import { Callout } from "@/ui/components/callout"
 import { ConfirmDeleteDialog } from "@/ui/components/confirm-delete-dialog"
 import { FeedbackButton } from "@/ui/components/feedback-button"
-import { Field, FieldError, FieldLabel } from "@/ui/components/field"
-import { Input } from "@/ui/components/input"
+import {
+  Field,
+  FieldError,
+  FieldLabel,
+  FieldTitle,
+} from "@/ui/components/field"
 import { List, ListItem } from "@/ui/components/list"
 import {
   ResponsiveDialog,
@@ -276,10 +281,11 @@ function CreateTokenDialog(props: {
   }
 
   // The secret is shown once, so a stray click outside or Escape must not
-  // throw it away: only "Done" closes that screen.
+  // throw it away: only "Done" closes that screen. The same goes for a
+  // request under way, whose secret would otherwise go to a closed dialog.
   function handleOpenChange(next: boolean) {
     if (next) props.onOpenChange(true)
-    else if (!createdSecret()) close()
+    else if (!createdSecret() && !busy()) close()
   }
 
   // A token that never expires and can administer the server is the one
@@ -368,12 +374,12 @@ function CreateTokenDialog(props: {
               <ResponsiveDialogBody class="flex flex-col gap-4 md:my-3 md:max-h-[70vh] md:overflow-y-auto md:py-1">
                 <Field>
                   <FieldLabel for="api-token-name">{t("Name")}</FieldLabel>
-                  <Input
+                  <LimitedInput
                     id="api-token-name"
                     value={name()}
                     onInput={(event) => setName(event.currentTarget.value)}
                     placeholder={t("e.g. Upload script")}
-                    maxlength={64}
+                    maxCharacters={64}
                     disabled={busy()}
                     required
                   />
@@ -410,8 +416,10 @@ function CreateTokenDialog(props: {
                     </SelectContent>
                   </Select>
                 </Field>
-                <Field>
-                  <FieldLabel>{t("Permissions")}</FieldLabel>
+                <Field aria-labelledby="api-token-permissions-title">
+                  <FieldTitle id="api-token-permissions-title">
+                    {t("Permissions")}
+                  </FieldTitle>
                   <PermissionChecklist
                     permissions={props.availablePermissions}
                     selected={selected()}

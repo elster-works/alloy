@@ -8,7 +8,7 @@ import type {
   AdminGameAssetRole,
 } from "@/api/schema.gen"
 import { t } from "@/i18n"
-import { invalidateGameQueries } from "@/lib/game-queries"
+import { publishGameChange } from "@/lib/game-changes"
 
 export type AdminGameRow = AdminGame
 export type GameAssetRole = AdminGameAssetRole
@@ -73,12 +73,12 @@ export function newGamesFirst(games: AdminGameRow[]): AdminGameRow[] {
 }
 
 /**
- * Refetches the admin list and every public game read after a game was
- * created, edited or deleted.
+ * Refreshes the admin list and everything outside the admin pages that shows
+ * games, after one was created, edited (pass its new state) or deleted.
  */
-export function invalidateAdminGames(): void {
+export function invalidateAdminGames(edited?: AdminGameRow | null): void {
   revalidate(getAdminGames.key)
-  invalidateGameQueries()
+  publishGameChange(edited)
 }
 
 export function dateInputValue(releaseDate: string | null): string {

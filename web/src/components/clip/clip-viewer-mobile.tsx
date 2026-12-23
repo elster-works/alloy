@@ -38,6 +38,7 @@ import { useClipAccess } from "./use-clip-access"
 import { useClipRetry } from "./use-clip-retry"
 import { useClipShare } from "./use-clip-share"
 import { useVerticalPaging } from "./use-vertical-paging"
+import { useViewerFocus } from "./use-viewer-focus"
 
 const MOBILE_SWIPE_HINT_SEEN_KEY = "funkbild.mobileClipSwipeHintSeen"
 /** Hides landscape overlays while the player hides its own controls. */
@@ -89,7 +90,11 @@ function MobileClipViewerBody(props: ClipViewerBodyProps & { row: ClipRow }) {
     pageKey: () => props.row.id,
   })
 
-  let initialFocus: HTMLDivElement | undefined
+  let media: HTMLDivElement | undefined
+  const initialFocus = useViewerFocus(
+    () => props.row.id,
+    () => media,
+  )
 
   const isLandscape = useMediaQuery("(orientation: landscape)")
 
@@ -109,7 +114,7 @@ function MobileClipViewerBody(props: ClipViewerBodyProps & { row: ClipRow }) {
   return (
     <>
       <DialogViewportContent
-        initialFocus={() => initialFocus ?? null}
+        initialFocus={initialFocus}
         class="h-dvh w-dvw rounded-none border-0 shadow-none"
       >
         {/* UI SDK shows a popup only if it's in the document a tick after it's
@@ -147,7 +152,7 @@ function MobileClipViewerBody(props: ClipViewerBodyProps & { row: ClipRow }) {
                 isLandscape={isLandscape()}
                 media={
                   <div
-                    ref={(element) => (initialFocus = element)}
+                    ref={(element) => (media = element)}
                     tabindex={-1}
                     class="w-full outline-none"
                   >

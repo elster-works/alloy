@@ -112,7 +112,6 @@ func Settings(t config.Transcoding) media.Settings {
 		VideoCodec:           media.Codec(t.VideoCodec),
 		HardwareAcceleration: media.Acceleration(t.HardwareAcceleration),
 		VAAPIDevice:          t.VAAPIDevice,
-		Quality:              t.Quality,
 		AudioBitrateKbps:     t.AudioBitrateKbps,
 		Tiers:                make([]media.Tier, len(t.Tiers)),
 	}

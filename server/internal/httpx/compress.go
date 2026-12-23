@@ -13,7 +13,7 @@ import (
 const gzipMinBytes = 1024
 
 var (
-	gzipEncodingHeader = headerValue("gzip")
+	gzipEncodingHeader = headerValue(string(Gzip))
 	gzipWriterPool     = sync.Pool{
 		New: func() any {
 			// BestSpeed (level 1) cuts JSON/HTML wire size ~75% at a fraction of default CPU cost.
@@ -26,57 +26,92 @@ var (
 	}
 )
 
-// AcceptsGzip reports whether an Accept-Encoding header allows gzip
-// (skipping q=0 rejections). Zero allocations on the common path.
-func AcceptsGzip(header string) bool {
-	if header == "" {
-		return false
-	}
-	for len(header) > 0 {
-		var part string
-		part, header, _ = strings.Cut(header, ",")
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
-		}
-		enc, params, hasParams := strings.Cut(part, ";")
-		if !strings.EqualFold(strings.TrimSpace(enc), "gzip") {
-			continue
-		}
-		if !hasParams {
-			return true
-		}
-		if !qValueZero(params) {
-			return true
-		}
-	}
-	return false
-}
+// Encoding is a content coding the server can send. Its value is the token in
+// Accept-Encoding and Content-Encoding.
+type Encoding string
 
-func qValueZero(params string) bool {
-	for len(params) > 0 {
-		var item string
-		item, params, _ = strings.Cut(params, ";")
-		k, v, ok := strings.Cut(item, "=")
-		if !ok || !strings.EqualFold(strings.TrimSpace(k), "q") {
-			continue
-		}
-		v = strings.TrimSpace(v)
-		if v == "" {
-			return false
-		}
-		// Match 0, 0., 0.0, 0.00, 0.000
-		if v[0] != '0' {
-			return false
-		}
-		for i := 1; i < len(v); i++ {
-			if v[i] != '.' && v[i] != '0' {
-				return false
+const (
+	Identity Encoding = "identity"
+	Gzip     Encoding = "gzip"
+	Brotli   Encoding = "br"
+)
+
+// NegotiateEncoding picks the content coding of a response from the request's
+// Accept-Encoding fields: the one the client weights highest among available,
+// which lists the codings the response exists in besides identity, in the
+// server's order of preference. That order breaks ties.
+//
+// A client that names no weight for identity gets it only when nothing else is
+// acceptable. One that refuses it still does, rather than an error.
+func NegotiateEncoding(accept []string, available ...Encoding) Encoding {
+	if len(accept) == 0 || len(available) == 0 {
+		return Identity
+	}
+	const maxTracked = 4
+	var named [maxTracked]float64
+	var listed [maxTracked]bool
+	var identityWeight, wildcard float64
+	var identityListed bool
+	for _, field := range accept {
+		for field != "" {
+			var entry string
+			entry, field, _ = strings.Cut(field, ",")
+			token, params, _ := strings.Cut(entry, ";")
+			token = strings.TrimSpace(token)
+			switch {
+			case token == "":
+			case token == "*":
+				wildcard = max(wildcard, weightParam(params))
+			case strings.EqualFold(token, string(Identity)):
+				identityWeight, identityListed = max(identityWeight, weightParam(params)), true
+			default:
+				for i, coding := range available {
+					if i < maxTracked && strings.EqualFold(token, string(coding)) {
+						named[i], listed[i] = max(named[i], weightParam(params)), true
+					}
+				}
 			}
 		}
-		return true
 	}
-	return false
+	best := Identity
+	bestWeight := wildcard
+	if identityListed {
+		bestWeight = identityWeight
+	}
+	for i, coding := range available {
+		weight := wildcard
+		if i < maxTracked && listed[i] {
+			weight = named[i]
+		}
+		if weight > bestWeight || weight == bestWeight && weight > 0 && best == Identity {
+			best, bestWeight = coding, weight
+		}
+	}
+	return best
+}
+
+// weightParam reads the q parameter, which defaults to 1. An unreadable weight
+// is 0: no client fails on a response without a coding.
+func weightParam(params string) float64 {
+	for params != "" {
+		var param string
+		param, params, _ = strings.Cut(params, ";")
+		name, value, _ := strings.Cut(param, "=")
+		if !strings.EqualFold(strings.TrimSpace(name), "q") {
+			continue
+		}
+		weight, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+		if err != nil || !(weight >= 0 && weight <= 1) {
+			return 0
+		}
+		return weight
+	}
+	return 1
+}
+
+// requestAcceptsGzip decides whether a response built in memory is compressed.
+func requestAcceptsGzip(r *http.Request) bool {
+	return r.Method != http.MethodHead && NegotiateEncoding(r.Header["Accept-Encoding"], Gzip) == Gzip
 }
 
 type gzipAcceptor interface {
@@ -113,10 +148,10 @@ func appendVaryAcceptEncoding(header http.Header) {
 // accepts gzip, and Content-Encoding is unset. Compression happens before
 // WriteHeader so Content-Length stays exact and sendfile/ReaderFrom wrappers
 // are never needed.
-func writeBody(w http.ResponseWriter, status int, contentType []string, body []byte, allowGzip bool) {
+func writeBody(w http.ResponseWriter, status int, contentType []string, body []byte, allowGzip func() bool) {
 	header := w.Header()
 	header["Content-Type"] = contentType
-	if allowGzip && len(body) >= gzipMinBytes && len(header["Content-Encoding"]) == 0 {
+	if len(body) >= gzipMinBytes && len(header["Content-Encoding"]) == 0 && allowGzip() {
 		appendVaryAcceptEncoding(header)
 		buf := gzipBufferPool.Get().(*bytes.Buffer)
 		buf.Reset()
@@ -147,6 +182,5 @@ func writeBody(w http.ResponseWriter, status int, contentType []string, body []b
 // WriteCompressed writes a buffered response body, gzip-compressing it when r
 // accepts gzip and the body is large enough to benefit. Used by the app shell.
 func WriteCompressed(w http.ResponseWriter, r *http.Request, status int, contentType []string, body []byte) {
-	allowGzip := r.Method != http.MethodHead && AcceptsGzip(r.Header.Get("Accept-Encoding"))
-	writeBody(w, status, contentType, body, allowGzip)
+	writeBody(w, status, contentType, body, func() bool { return requestAcceptsGzip(r) })
 }

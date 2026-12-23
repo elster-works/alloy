@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto"
 import { once } from "node:events"
 import { createServer } from "node:http"
 
-import { expect, test as base, type Page } from "@playwright/test"
+import { expect, test as base } from "@playwright/test"
 
 import type {
   CreateClipResponse,
@@ -11,6 +11,7 @@ import type {
   Session,
   TokenStatus,
 } from "../src/api/schema.gen"
+import { deleteClipQuietly, mockPermissions, signIn } from "./helpers"
 
 // Minimal valid 1x1 transparent PNG for upload-draft E2E coverage.
 const SAMPLE_PNG = Buffer.from(
@@ -39,16 +40,6 @@ const test = base.extend<{ loopback: string }>({
     }
   },
 })
-
-async function signIn(page: Page) {
-  const value = process.env.FUNKBILD_E2E_SESSION
-  const url = process.env.FUNKBILD_E2E_URL
-  if (!value || !url) throw new Error("Missing browser fixtures")
-  await page.context().addCookies([
-    { name: "funkbild_session", value, httpOnly: true, url },
-    { name: "funkbild_is_authenticated", value: "true", url },
-  ])
-}
 
 function handoff(
   loopback: string,
@@ -96,6 +87,55 @@ test("device consent survives login and Cancel only sends the denial and state",
   await page.getByRole("button", { name: "Cancel" }).click()
   await expect(page).toHaveURL(
     redirectUri + "?error=access_denied&state=" + state,
+  )
+})
+
+test("the consent page's policy lets the browser reach an IPv4 callback", async ({
+  page,
+  loopback,
+}) => {
+  const violations: string[] = []
+  page.on("console", (message) => {
+    if (message.text().includes("Content Security Policy"))
+      violations.push(message.text())
+  })
+  const { path, redirectUri, state } = handoff(loopback, ["clips:read"])
+  await signIn(page)
+  const consent = await page.goto(path)
+  const policy = consent?.headers()["content-security-policy"] ?? ""
+  expect(policy).toContain("form-action 'self' http://127.0.0.1:*/callback")
+  expect(policy).not.toContain("[::1]")
+  await page.getByRole("button", { name: "Allow access" }).click()
+  await page.waitForURL(redirectUri + "?**")
+  expect(new URL(page.url()).searchParams.get("state")).toBe(state)
+  await expect(page.getByText("Return to your device")).toBeVisible()
+  expect(violations).toEqual([])
+})
+
+test("an IPv6 callback is refused before the user is asked", async ({
+  page,
+  request,
+}) => {
+  const { path } = handoff("http://[::1]:49153", ["clips:read"])
+  const refused = await request.get(path, { maxRedirects: 0 })
+  expect(refused.status()).toBe(400)
+  const { error } = await refused.json()
+  expect(error.code).toBe("validation_failed")
+  expect(error.details.issues).toEqual([
+    {
+      path: "redirect_uri",
+      message: expect.stringContaining("http://127.0.0.1:<port>/callback"),
+    },
+  ])
+
+  // The page checks the request itself when it is opened directly.
+  await signIn(page)
+  await page.goto(path.replace("/api/v1/auth", ""))
+  await expect(
+    page.getByText("This sign-in link is invalid. Start again from the app."),
+  ).toBeVisible()
+  await expect(page.getByRole("button", { name: "Allow access" })).toHaveCount(
+    0,
   )
 })
 
@@ -281,6 +321,7 @@ test("a clips:upload_draft device token is restricted to private resumable uploa
     headers,
   })
   expect(clipRes.status()).toBe(200)
+  await deleteClipQuietly(page, created.clipId)
 
   // Settings displays the permission badge and revoking invalidates the token.
   await page.goto("/settings/account")
@@ -415,14 +456,7 @@ test("an account without permissions can manage sign-in and check for restored a
   page,
 }) => {
   await signIn(page)
-  const session: Session = await (
-    await page.request.get("/api/v1/auth/session")
-  ).json()
-  await page.route("**/api/v1/auth/session", (route) =>
-    route.fulfill({
-      json: { ...session, user: { ...session.user, permissions: [] } },
-    }),
-  )
+  await mockPermissions(page, [])
   const feedRequests: string[] = []
   page.on("request", (request) => {
     if (request.url().includes("/api/v1/feed")) feedRequests.push(request.url())

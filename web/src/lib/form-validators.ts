@@ -4,6 +4,7 @@ import {
   USERNAME_MAX_LENGTH,
   USERNAME_MIN_LENGTH,
 } from "@/lib/contracts"
+import { codePointLength } from "@/lib/text-length"
 
 const USERNAME_DISALLOWED_RE = /[\p{Cc}\p{Cs}/\\]/u
 const DISPLAY_NAME_DISALLOWED_RE = /[\p{Cc}\p{Cs}]/u
@@ -12,7 +13,7 @@ const DISPLAY_NAME_DISALLOWED_RE = /[\p{Cc}\p{Cs}]/u
 export function validateDisplayName(value: string): string | undefined {
   const trimmed = value.trim()
 
-  if (trimmed.length > DISPLAY_NAME_MAX_LENGTH) {
+  if (codePointLength(trimmed) > DISPLAY_NAME_MAX_LENGTH) {
     return t("Display name can be at most {max} characters", {
       max: DISPLAY_NAME_MAX_LENGTH,
     })
@@ -32,7 +33,7 @@ export function validateUsername(value: string): string | undefined {
     return t("Username can't be empty")
   }
 
-  if (trimmed.length > USERNAME_MAX_LENGTH) {
+  if (codePointLength(trimmed) > USERNAME_MAX_LENGTH) {
     return t("Username can be at most {max} characters", {
       max: USERNAME_MAX_LENGTH,
     })

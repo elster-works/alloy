@@ -1,24 +1,27 @@
 import type { ComponentProps, JSX } from "@solidjs/web"
-import { omit, Show } from "solid-js"
+import { createEffect, createUniqueId, merge, omit, Show } from "solid-js"
 
+import { t } from "@/i18n"
+import { codePointLength } from "@/lib/text-length"
+import { FieldError } from "@/ui/components/field"
+import { Input } from "@/ui/components/input"
 import {
   InputGroup,
   InputGroupAddon,
   InputGroupInput,
 } from "@/ui/components/input-group"
+import { mergeRefs } from "@/ui/lib/merge-refs"
 import { cn } from "@/ui/lib/utils"
-
-type InputValue = ComponentProps<"input">["value"]
-
-function characterCount(value: InputValue) {
-  if (value == null || Array.isArray(value)) return 0
-  return String(value).length
-}
 
 function LimitCounter(props: { current: number; max: number }) {
   return (
     <span
-      class="text-foreground-muted text-xs font-semibold tabular-nums"
+      class={cn(
+        "text-xs font-semibold tabular-nums",
+        props.current > props.max
+          ? "text-destructive"
+          : "text-foreground-muted",
+      )}
       aria-hidden="true"
     >
       {props.current}/{props.max}
@@ -26,36 +29,76 @@ function LimitCounter(props: { current: number; max: number }) {
   )
 }
 
-function maxFromLength(maxlength: unknown) {
-  const max = typeof maxlength === "string" ? Number(maxlength) : maxlength
-  return typeof max === "number" && Number.isFinite(max) ? max : undefined
+type LimitedInputProps = Omit<
+  ComponentProps<typeof Input>,
+  "maxlength" | "value"
+> & {
+  value: string
+  /** Longest value the API accepts, in Unicode code points. */
+  maxCharacters?: number
+  /** Shows a live `current/max` counter. */
+  counter?: boolean
 }
 
-type LimitedInputProps = ComponentProps<typeof InputGroupInput>
-
 /**
- * A text input with a live `current/max` counter when it has a `maxlength`.
+ * A text input for a value with a length limit. The API counts Unicode code
+ * points; `maxlength` counts UTF-16 units, so it cuts emoji names the server
+ * takes. A longer value stays as typed, with the reason below the input, and
+ * keeps its form from submitting as `required` does. A form that saves
+ * without a native submit has to check the length itself.
+ *
  * Controlled like any input: pass `value` and write it back from `onInput`.
  */
 function LimitedInput(props: LimitedInputProps): JSX.Element {
-  const rest = omit(props, "class", "maxlength", "value")
-  const max = () => maxFromLength(props.maxlength)
+  const problemId = createUniqueId()
+  let input: HTMLInputElement | undefined
+  const length = () => codePointLength(props.value)
+  const problem = () =>
+    props.maxCharacters !== undefined && length() > props.maxCharacters
+      ? t("Use at most {count} characters.", { count: props.maxCharacters })
+      : null
+  createEffect(problem, (message) => input?.setCustomValidity(message ?? ""))
+
+  const rest = omit(props, "class", "ref", "maxCharacters", "counter")
+  const inputProps = merge(rest, {
+    ref: mergeRefs<HTMLInputElement>(
+      (element) => {
+        input = element
+      },
+      // Set once, as the element mounts.
+      (element) => mergeRefs(props.ref)(element),
+    ),
+    get "aria-invalid"() {
+      return problem() ? "true" : props["aria-invalid"]
+    },
+    get "aria-describedby"() {
+      return problem() ? problemId : props["aria-describedby"]
+    },
+  })
+
   return (
-    <InputGroup>
-      <InputGroupInput
-        value={props.value}
-        maxlength={props.maxlength}
-        class={cn("px-3", max() !== undefined && "pr-0", props.class)}
-        {...rest}
-      />
-      <Show when={max()}>
-        {(limit) => (
-          <InputGroupAddon align="inline-end" class="pointer-events-none pl-2">
-            <LimitCounter current={characterCount(props.value)} max={limit()} />
-          </InputGroupAddon>
+    <>
+      <Show
+        when={props.counter && props.maxCharacters}
+        fallback={<Input {...inputProps} class={props.class} />}
+      >
+        {(max) => (
+          <InputGroup>
+            <InputGroupInput
+              {...inputProps}
+              class={cn("px-3 pr-0", props.class)}
+            />
+            <InputGroupAddon
+              align="inline-end"
+              class="pointer-events-none pl-2"
+            >
+              <LimitCounter current={length()} max={max()} />
+            </InputGroupAddon>
+          </InputGroup>
         )}
       </Show>
-    </InputGroup>
+      <FieldError id={problemId}>{problem()}</FieldError>
+    </>
   )
 }
 

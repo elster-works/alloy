@@ -42,7 +42,7 @@ func JSON(w http.ResponseWriter, status int, v any) error {
 	} else if err := b.enc.Encode(v); err != nil {
 		return err
 	}
-	writeBody(w, status, jsonContentType, b.data, responseAcceptsGzip(w))
+	writeBody(w, status, jsonContentType, b.data, func() bool { return responseAcceptsGzip(w) })
 	return nil
 }
 
@@ -256,8 +256,8 @@ func MultipartReadError(err error) error {
 }
 
 // DecodeJSON reads a JSON request body into dst. The body must be a single
-// JSON value; unknown fields are ignored. Problems are 400s, an oversized
-// body a 413.
+// JSON value other than null; unknown fields are ignored. Problems are 400s,
+// an oversized body a 413.
 func DecodeJSON(r *http.Request, dst any) error {
 	if contentType := r.Header.Get("Content-Type"); contentType != "" {
 		mediaType, _, err := mime.ParseMediaType(contentType)
@@ -266,7 +266,17 @@ func DecodeJSON(r *http.Request, dst any) error {
 		}
 	}
 	dec := json.NewDecoder(r.Body)
-	if err := dec.Decode(dst); err != nil {
+	var raw json.RawMessage
+	err := dec.Decode(&raw)
+	if err == nil {
+		// encoding/json leaves dst alone for null, so a null body would read
+		// as an object without fields, which a PUT saves as every default.
+		if string(raw) == "null" {
+			return ValidationFailed("request body", Issue{Message: "Must not be null"})
+		}
+		err = json.Unmarshal(raw, dst)
+	}
+	if err != nil {
 		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			return PayloadTooLarge("Request body is too large")
 		}

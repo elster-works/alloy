@@ -140,7 +140,8 @@ func DownloadFilename(clipID, title string, sourceContentType *string) string {
 }
 
 // ContentDisposition builds an attachment header with an ASCII fallback name
-// (each run of other characters becomes "_") and the exact UTF-8 name.
+// (each run of other characters becomes "_") and the exact UTF-8 name in RFC
+// 8187 encoding.
 func ContentDisposition(filename string) string {
 	var ascii strings.Builder
 	inRun := false
@@ -156,5 +157,5 @@ func ContentDisposition(filename string) string {
 			inRun = true
 		}
 	}
-	return `attachment; filename="` + ascii.String() + `"; filename*=UTF-8''` + httpx.EncodeURIComponent(filename)
+	return `attachment; filename="` + ascii.String() + `"; filename*=UTF-8''` + httpx.EncodeExtValue(filename)
 }

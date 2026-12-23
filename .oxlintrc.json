@@ -136,6 +136,12 @@
       }
     },
     {
+      "files": ["web/src/**/*.test.ts"],
+      "rules": {
+        "import/extensions": "off"
+      }
+    },
+    {
       "files": ["web/**"],
       "rules": {
         "no-unassigned-vars": "off"

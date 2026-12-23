@@ -18,9 +18,17 @@ import {
   useWebUploadActionContext,
   UploadFlowProvider,
 } from "@/components/upload/upload-flow-controls"
-import { hasAnyPermission, hasPermission } from "@/lib/auth-access"
+import type { WebUploadAction } from "@/components/upload/web-upload-action"
+import { t } from "@/i18n"
+import { hasAnyPermission } from "@/lib/auth-access"
+import { ownClipCapabilities } from "@/lib/clip-capabilities"
 import { getClip } from "@/lib/clip-queries"
+import { errorMessage } from "@/lib/error-message"
+import { AppMain } from "@/ui/components/app-shell"
+import { Button } from "@/ui/components/button"
+import { Callout } from "@/ui/components/callout"
 import { useIsMobile } from "@/ui/hooks/use-mobile"
+import { CircleAlertIcon } from "@/ui/icons"
 import { animateWithMotionTokens } from "@/ui/lib/motion"
 
 /**
@@ -67,15 +75,9 @@ export function AppShellExtras(props: {
         <Loading fallback={null}>
           <UploadFlow />
         </Loading>
-        <Show
-          when={
-            !isMobile() &&
-            !props.editorOpen &&
-            hasPermission("clips:upload_draft")
-          }
-        >
+        <Show when={!props.editorOpen && ownClipCapabilities().upload}>
           <Loading fallback={null}>
-            <UploadCenter />
+            <UploadCenter compact={isMobile()} />
           </Loading>
         </Show>
       </Show>
@@ -96,7 +98,8 @@ export function useUploadEditorOpen(): Accessor<boolean> {
  * Hosts the page under the upload editor: renders the (lazy) editor before
  * the page while an upload is selected, keeps the page mounted but hidden
  * under it (so it keeps its scroll position and state), and fades the page
- * back in when the editor closes.
+ * back in when the editor closes. An editor that doesn't load or stops working
+ * offers another try and never leaves an empty page.
  */
 export function UploadEditorHost(props: { children: JSX.Element }) {
   const uploadAction = useWebUploadActionContext()
@@ -118,9 +121,9 @@ export function UploadEditorHost(props: { children: JSX.Element }) {
     <>
       {/* Before the page, so the skip link's #app-main lookup finds the
           editor while both exist. The pick waits for the editor's chunk, so
-          this boundary's fallback is not normally seen. */}
+          the page stays up until the editor can take its place. */}
       <Show when={editorOpen()}>
-        <Errored fallback={null}>
+        <Errored fallback={editorCrash(uploadAction)}>
           <Loading fallback={null}>
             <LibraryEditorPage uploadAction={uploadAction} />
           </Loading>
@@ -133,6 +136,32 @@ export function UploadEditorHost(props: { children: JSX.Element }) {
         {props.children}
       </div>
     </>
+  )
+}
+
+/** The editor's `<Errored>` fallback; kept outside the component so it isn't remade. */
+function editorCrash(uploadAction: WebUploadAction) {
+  return (error: () => unknown, reset: () => void) => (
+    <AppMain class="p-4 md:p-6">
+      <div class="mx-auto flex max-w-md flex-col gap-4 pt-10">
+        <Callout tone="destructive">
+          <CircleAlertIcon />
+          <span class="min-w-0 break-words">{errorMessage(error())}</span>
+        </Callout>
+        <div class="flex justify-end gap-2">
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => uploadAction.discard()}
+          >
+            {t("Discard")}
+          </Button>
+          <Button type="button" variant="primary" onClick={reset}>
+            {t("Retry")}
+          </Button>
+        </div>
+      </div>
+    </AppMain>
   )
 }
 

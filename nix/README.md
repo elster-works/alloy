@@ -38,11 +38,13 @@ call (`machine-learning`), and `.#mlDockerImage` is its container image.
 - `module-test.nix` holds the module's two checks. `nixos-module-eval`
   evaluates configurations: production-mode and HTTPS enforcement, including
   environment overrides, the default package, the sandbox and limits on the
-  unit, and what
+  unit, the database port as each side sees it, storage paths, and what
   `machineLearning` adds to the server and as a unit. `nixos-module-vm`
   boots the module in a VM, uploads a clip through the API and waits for its
   renditions, so the sandbox is exercised by the server, Postgres and
-  ffmpeg. It also gates the unit's `systemd-analyze security` exposure
+  ffmpeg. PostgreSQL listens on a port other than the default, and the storage
+  is partly in directories that do not exist yet. It also gates the unit's
+  `systemd-analyze security` exposure
   score, and runs a second, named instance next to the first (see below).
   Both run a classifier unit. One is offline and gets a bundle placed by
   hand; the other downloads the same bundle from an nginx that stands in for
@@ -59,6 +61,36 @@ The top-level `pnpmConfigHook` uses the pnpm executable in `nativeBuildInputs`.
 `fetchPnpmDeps` receives that same pinned package explicitly. Neither should
 select nixpkgs' default pnpm independently.
 
+## Database port
+
+The server, its database and the client variables in its unit (`PGHOST`,
+`PGPORT`) use one port, over a Unix socket as well as over TCP. With
+`database.enable`, set it as `database.port` or as
+`services.postgresql.settings.port`; the module applies it to both. Setting
+both to different values stops the evaluation.
+
+With `database.enable = false`, `database.port` is the port of the server you
+run. It follows `services.postgresql.settings.port` when `database.host` is
+the socket directory of this host's `services.postgresql`, and is `5432`
+otherwise.
+
+## Storage outside the state directory
+
+`storage.fs.clipsPath`, `thumbnailsPath` and `assetsPath` may be anywhere.
+Before each start, the unit creates those outside `stateDir` that are missing,
+with mode `0750` for the service user, and creates missing parents as root.
+Existing directories and their contents are left alone, so pre-existing
+directories must be writable by the service user.
+
+Declare the file system a path is on in `fileSystems`. The unit then waits for
+the mount and does not start without it, instead of storing files in the empty
+mount point. If a directory cannot be created, such as on a read-only share or
+below a directory that another user owns, the unit fails and its log names the
+path. Create that directory yourself.
+
+A `stateDir` outside `/var/lib` is not created. It must exist and belong to
+the service user.
+
 ## Second instance
 
 `lib.nixosModule { name = "funkbild-next"; }` returns the same module with its
@@ -68,7 +100,8 @@ The defaults do not follow the name, so a second instance must set its own
 `user` and `group`, `port`, `stateDir` (the storage paths follow it unless
 set), and `database.name` and `database.user`. With the local PostgreSQL,
 `database.user` must equal `user` and, for `ensureDBOwnership`,
-`database.name`; both instances must keep the same `database.host`.
+`database.name`; both instances must keep the same `database.host`, and
+follow one [port](#database-port).
 
 ```nix
 imports = [ (funkbild.lib.nixosModule { name = "funkbild-next"; }) ];

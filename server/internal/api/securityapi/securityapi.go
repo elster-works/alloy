@@ -6,7 +6,6 @@ package securityapi
 
 import (
 	"net/http"
-	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -56,7 +55,7 @@ func (a API) Register(r *httpx.Router) {
 	r.Handle("rotateMyRecoveryKey", "POST", "/me/recovery-key", a.rotateRecoveryKey, write)
 
 	r.Handle("listMyLinkedAccounts", "GET", "/me/accounts", a.listLinkedAccounts, read)
-	r.Handle("unlinkMyAccount", "DELETE", "/me/accounts/{accountId}", a.unlinkAccount, write)
+	r.Handle("unlinkMyAccount", "DELETE", "/me/accounts/{linkId}", httpx.WithUUID("linkId", a.unlinkAccount), write)
 }
 
 // Sessions.
@@ -102,7 +101,8 @@ func (a *API) getRecoveryKey(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *API) rotateRecoveryKey(w http.ResponseWriter, r *http.Request) error {
-	key, err := a.Identity.RotateRecoveryKey(r.Context(), auth.ViewerID(r))
+	viewer := auth.Viewer(r)
+	key, err := a.Identity.RotateRecoveryKey(r.Context(), viewer.User.ID, viewer.Session.ID)
 	return httpx.OKResult(w, key, err)
 }
 
@@ -113,10 +113,6 @@ func (a *API) listLinkedAccounts(w http.ResponseWriter, r *http.Request) error {
 	return httpx.OKResult(w, httpx.NewItems(accounts), err)
 }
 
-func (a *API) unlinkAccount(w http.ResponseWriter, r *http.Request) error {
-	accountID := strings.TrimSpace(r.PathValue("accountId"))
-	if accountID == "" {
-		return httpx.ValidationFailed("path parameters", httpx.Issue{Path: "accountId", Message: "Required"})
-	}
-	return httpx.NoContentResult(w, a.Identity.UnlinkOAuthAccount(r.Context(), auth.ViewerID(r), accountID))
+func (a *API) unlinkAccount(w http.ResponseWriter, r *http.Request, id string) error {
+	return httpx.NoContentResult(w, a.Identity.UnlinkOAuthAccount(r.Context(), auth.ViewerID(r), id))
 }

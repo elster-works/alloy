@@ -489,7 +489,7 @@ func TestInGame(t *testing.T) {
 	store := NewStore(pool)
 	author := testutil.CreateUser(t, pool, testutil.UserOptions{})
 	game := insertGame(t, pool, "Alpha", "alpha")
-	testutil.Exec(t, pool, `insert into game (steamgriddb_id, source, name, slug) values (4243, 'steamgriddb', 'Empty', 'empty')`)
+	testutil.Exec(t, pool, `insert into game (steamgriddb_id, source, name, name_key, slug) values (4243, 'steamgriddb', 'Empty', 'empty', 'empty')`)
 	inGame := insertClip(t, pool, seedClip{Author: author.ID, Title: "in", GameID: &game})
 	insertClip(t, pool, seedClip{Author: author.ID, Title: "none"})
 
@@ -815,7 +815,7 @@ func TestQueueSnapshot(t *testing.T) {
 	first := toJSONMap(t, snapshot[0])
 	if first["gameSlug"] != "g-slug" || first["hasThumb"] != true || first["thumbVersion"] != AssetVersion("thumb") ||
 		first["thumbBlurHash"] != nil || first["status"] != "pending" || first["mediaKind"] != "video" ||
-		first["renditionCount"] != float64(0) || len(first) != 20 {
+		first["renditionCount"] != float64(0) || first["privacy"] != "public" || len(first) != 21 {
 		t.Errorf("queue clip JSON = %v", first)
 	}
 

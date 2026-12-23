@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/elster-works/funkbild/server/internal/accounts"
 	"github.com/elster-works/funkbild/server/internal/auth"
@@ -79,7 +80,8 @@ func (a API) Register(r *httpx.Router) {
 	r.Handle("disableMe", http.MethodPost, "/me/disable", a.disableMe, httpx.Use(web))
 	r.Handle("reactivateMe", http.MethodPost, "/me/reactivate", a.reactivateMe, httpx.Use(webAny))
 	r.Handle("listMyClips", http.MethodGet, "/me/clips", a.listMyClips, httpx.Use(clipsRead))
-	r.Handle("deleteMyClips", http.MethodDelete, "/me/clips", a.deleteClips, httpx.Use(web))
+	r.Handle("deleteMyClips", http.MethodDelete, "/me/clips", a.deleteClips,
+		httpx.Use(a.Sessions.RequireWeb(auth.PermClipsDelete, auth.PermClipsModerate)))
 	r.Handle("downloadMyClipsArchive", http.MethodGet, "/me/clips/archive", a.downloadArchive,
 		httpx.Use(clipsRead, archives.Limit(auth.ViewerID)))
 	// Image bodies are bounded by the configurable role limit, which the
@@ -113,7 +115,7 @@ func (a *API) listMyClips(w http.ResponseWriter, r *http.Request) error {
 	}
 	searchText := strings.TrimSpace(q.Get("q"))
 	if q.Get("q") != "" {
-		if n := httpx.JSLength(searchText); n < 1 || n > 120 {
+		if n := utf8.RuneCountInString(searchText); n < 1 || n > 120 {
 			q.Add("q", "Must be 1 to 120 characters after trimming")
 		}
 	}
@@ -176,12 +178,12 @@ func (a *API) updateMe(w http.ResponseWriter, r *http.Request) error {
 	v.Check(!body.Username.Null, "username", "Expected string")
 	v.Check(!body.ClipAnnouncementsEnabled.Null, "clipAnnouncementsEnabled", "Expected boolean")
 	if username := body.Username.Ptr(); username != nil {
-		n := httpx.JSLength(*username)
+		n := utf8.RuneCountInString(*username)
 		v.Check(n >= identity.UsernameMinLength && n <= identity.UsernameMaxLength, "username",
 			fmt.Sprintf("Must be between %d and %d characters", identity.UsernameMinLength, identity.UsernameMaxLength))
 	}
 	if name := body.DisplayName.Ptr(); name != nil {
-		v.Check(httpx.JSLength(*name) <= identity.DisplayNameMaxLength, "displayName",
+		v.Check(utf8.RuneCountInString(*name) <= identity.DisplayNameMaxLength, "displayName",
 			fmt.Sprintf("Must be at most %d characters", identity.DisplayNameMaxLength))
 	}
 	if err := v.Err(); err != nil {
@@ -296,9 +298,6 @@ func (a *API) reactivateMe(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *API) deleteClips(w http.ResponseWriter, r *http.Request) error {
-	if !auth.EffectivePerms(r).HasAny(auth.PermClipsDelete, auth.PermClipsModerate) {
-		return httpx.Forbidden()
-	}
 	q := httpx.NewQuery(r)
 	limit := q.Limit(100, 100)
 	if err := q.Err(); err != nil {
@@ -312,10 +311,12 @@ func (a *API) downloadArchive(w http.ResponseWriter, r *http.Request) error {
 	filename := accounts.ArchiveFilename(time.Now().UTC().Format("2006-01-02"))
 	header := w.Header()
 	header.Set("Content-Type", "application/zip")
-	// The name is plain ASCII, so both forms carry it unchanged.
-	header.Set("Content-Disposition", `attachment; filename="`+filename+`"; filename*=UTF-8''`+filename)
+	header.Set("Content-Disposition", clips.ContentDisposition(filename))
 	header.Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
+	if r.Method == http.MethodHead {
+		return nil
+	}
 	// The status is out: from here a failure can only truncate the archive.
 	// Each write runs under the rolling write deadline, so a client that
 	// stops reading is cut off and the open source file released.

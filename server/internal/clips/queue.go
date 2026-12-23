@@ -23,7 +23,7 @@ const queueActive = `(c.status in ('pending', 'processing')
 // flight.
 const queueVisible = `(c.queue_dismissed_at is null or ` + queueActive + `)`
 
-const queueColumns = `c.id, c.media_kind, c.title, c.status,
+const queueColumns = `c.id, c.media_kind, c.title, c.privacy, c.status,
 	(c.encode_request_id is not null or c.encode_run_id is not null),
 	c.encode_progress, c.encode_stage, c.encode_tier, c.encode_tier_index, c.encode_tier_count,
 	c.failure_reason, coalesce(c.thumb_key, case when c.status = 'pending' then
@@ -34,7 +34,7 @@ const queueColumns = `c.id, c.media_kind, c.title, c.status,
 
 func decodeQueueClip(r *rowReader) QueueClip {
 	c := QueueClip{
-		ID: r.uuid(), MediaKind: r.text(), Title: r.text(), Status: r.text(),
+		ID: r.uuid(), MediaKind: r.text(), Title: r.text(), Privacy: r.text(), Status: r.text(),
 		EncodeActive: r.bool(), EncodeProgress: r.int4(), EncodeStage: r.textPtr(),
 		EncodeTier: r.textPtr(), EncodeTierIndex: r.int4Ptr(), EncodeTierCount: r.int4Ptr(),
 		FailureReason: r.textPtr(),

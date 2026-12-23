@@ -15,13 +15,21 @@ Register one confidential OIDC client with your identity provider:
 - **Token endpoint auth:** `client_secret_post` by default (switch to
   `client_secret_basic` with `FUNKBILD_OIDC_TOKEN_AUTH_METHOD` if your provider
   requires HTTP Basic auth)
-- **Scopes:** `openid profile` by default (`FUNKBILD_OIDC_SCOPES`)
+- **Scopes:** `openid profile` by default (`FUNKBILD_OIDC_SCOPES`). `openid` is
+  required
 
 Set `FUNKBILD_OIDC_ISSUER_URL` to your provider's issuer URL (or the full
 `.well-known/openid-configuration` URL). Funkbild discovers the authorization,
-token, and userinfo endpoints automatically. Only set `FUNKBILD_OIDC_AUTHORIZATION_URL`,
-`FUNKBILD_OIDC_TOKEN_URL`, or `FUNKBILD_OIDC_USERINFO_URL` for non-discovery OAuth2
-providers.
+token, and userinfo endpoints automatically.
+
+Every sign-in needs an ID token. Funkbild does not support plain OAuth 2.0
+providers, which send none.
+
+For an OpenID Connect provider without discovery, leave the issuer empty and set
+`FUNKBILD_OIDC_AUTHORIZATION_URL`, `FUNKBILD_OIDC_TOKEN_URL`, and
+`FUNKBILD_OIDC_USERINFO_URL` (unless `FUNKBILD_OIDC_FETCH_USERINFO=false`). Its ID
+tokens must be signed with `RS256`, and their `iss` claim must be the origin of
+the authorization URL, such as `https://id.example.com`.
 
 ## Claims
 
@@ -30,11 +38,15 @@ when `FUNKBILD_OIDC_FETCH_USERINFO=true`).
 
 | Purpose  | Default claim        | Override variable              | Format                                                           |
 | -------- | -------------------- | ------------------------------ | ---------------------------------------------------------------- |
-| User ID  | `sub`                | `FUNKBILD_OIDC_UID_CLAIM`      | Stable opaque string (falls back to `id` when `sub`)             |
+| User ID  | `sub`                | `FUNKBILD_OIDC_UID_CLAIM`      | Stable opaque string, compared exactly                           |
 | Username | `preferred_username` | `FUNKBILD_OIDC_USERNAME_CLAIM` | String; only synced on every login if manage is enabled          |
 | Avatar   | `picture`            | `FUNKBILD_OIDC_AVATAR_CLAIM`   | `http(s)` URL (fetched through SSRF guard)                       |
 | Groups   | `funkbild_groups`    | `FUNKBILD_OIDC_GROUPS_CLAIM`   | String or string array                                           |
 | Quota    | `funkbild_quota`     | `FUNKBILD_OIDC_QUOTA_CLAIM`    | Positive GiB number/string (e.g. `25`, `"2.5"`) or `"unlimited"` |
+
+Pick the user ID claim before anyone signs in and keep it. A link remembers the
+claim it was made with, so a change has the effects of
+[changing the provider](#changing-the-provider).
 
 If your provider hosts avatars on a private or loopback IP, set
 `FUNKBILD_OAUTH_AVATAR_ALLOW_PRIVATE_URLS=true`.
@@ -71,6 +83,43 @@ also matches `"user"` when no group explicitly claims `"user"`.
 
 To let new users create accounts automatically on their first OIDC sign-in, set
 `FUNKBILD_OIDC_ALLOW_SIGN_UP=true`.
+
+## Account links
+
+Funkbild links an account to the issuer of the ID token, the name of the user ID
+claim, and its value. A sign-in finds the account only when all three match
+exactly, because two providers may use the same user ID for different people.
+
+### Changing the provider
+
+When the configured issuer changes, links made at the old issuer stop working:
+
+- Their owners cannot sign in with them. If
+  `FUNKBILD_OIDC_ALLOW_SIGN_UP=true`, a sign-in at the new issuer creates a
+  second account.
+- The links no longer count as a sign-in method, and usernames, groups, and
+  quotas of accounts without another link are no longer managed by OIDC.
+- Funkbild keeps the links. They work again when the old issuer does.
+
+Users who can still sign in with a passkey link the new provider under
+**Settings → Account → Linked accounts**. If it is the same provider under a new
+address and its user IDs stayed the same, move all links at once:
+
+```sql
+UPDATE auth_account SET issuer = '<new issuer>'
+WHERE provider_id = 'oidc' AND issuer = '<old issuer>';
+```
+
+At least one admin must be able to sign in with the new settings. Otherwise the
+admin settings refuse the change, and the server refuses to start when the change
+comes from the environment. An admin with a passkey avoids both.
+
+Funkbild reads the issuer from the settings for these checks and does not contact
+the provider. Some settings do not show it: a discovery document on another host,
+an Entra ID tenant given by domain name, and Azure AD B2C. Funkbild still starts
+with them. It refuses to switch to such a provider, or to disable the passkeys
+that admins sign in with, unless an admin has another sign-in method that
+certainly works.
 
 ## Provider examples
 

@@ -5,7 +5,7 @@ import { onSettled } from "solid-js"
  * components listen. The house use is keeping live lists in step with a
  * write, without refetching them (see `createInfiniteList`'s `edits`):
  *
- *   // lib/clip-queries.ts
+ *   // lib/clip-edits.ts
  *   export const clipListEdits = createChannel<ListEdit<ClipRow>>()
  *   // after a like succeeds
  *   clipListEdits.emit({ id, patch: { viewerHasLiked: true, likeCount } })

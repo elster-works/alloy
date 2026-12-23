@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/elster-works/funkbild/server/internal/db"
 	"github.com/elster-works/funkbild/server/internal/httpx"
@@ -163,7 +164,7 @@ func (raw rawThemeInput) validate(where string) (ThemeInput, error) {
 	var out ThemeInput
 	if v.Check(raw.Name != nil, "name", "Required") {
 		out.Name = strings.TrimSpace(*raw.Name)
-		n := httpx.JSLength(out.Name)
+		n := utf8.RuneCountInString(out.Name)
 		v.Check(n >= 1 && n <= ThemeNameMaxLength, "name",
 			fmt.Sprintf("Must be between 1 and %d characters", ThemeNameMaxLength))
 	}
@@ -190,7 +191,7 @@ func (raw rawThemeInput) validate(where string) (ThemeInput, error) {
 			}
 			if v.Check(rv.Name.Set, path+".name", "Required") && !rv.Name.Null {
 				name := strings.TrimSpace(rv.Name.Value)
-				n := httpx.JSLength(name)
+				n := utf8.RuneCountInString(name)
 				v.Check(n >= 1 && n <= ThemeVariantNameMaxLength, path+".name",
 					fmt.Sprintf("Must be between 1 and %d characters", ThemeVariantNameMaxLength))
 				variant.Name = &name

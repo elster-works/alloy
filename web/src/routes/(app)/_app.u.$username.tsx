@@ -1,4 +1,4 @@
-import { useNavigate, type RouteProps } from "@solidjs/router"
+import { useLocation, useNavigate, type RouteProps } from "@solidjs/router"
 import type { JSX } from "@solidjs/web"
 import { createMemo, createSignal, Errored, Loading, Show } from "solid-js"
 
@@ -9,9 +9,13 @@ import {
 import { BlockedGate } from "@/components/routes/profile/blocked-gate"
 import { ProfileIdentity } from "@/components/routes/profile/profile-identity"
 import { ProfileIdentitySkeleton } from "@/components/routes/profile/profile-identity-skeleton"
-import { ProfileTabsNav } from "@/components/routes/profile/profile-tabs-nav"
+import {
+  activeProfileTabLabel,
+  ProfileTabsNav,
+} from "@/components/routes/profile/profile-tabs-nav"
 import { t } from "@/i18n"
 import { isHttpNotFound } from "@/lib/http-not-found"
+import { usePageTitle } from "@/lib/page-title"
 import {
   getUserProfile,
   getUserProfileViewer,
@@ -68,13 +72,18 @@ function ProfileLayoutBody(props: {
     const base = baseProfile()
     return { ...base, counts: relationship().counts ?? base.counts }
   })
+  const location = useLocation()
+  usePageTitle(
+    () =>
+      `${activeProfileTabLabel(location.pathname, props.username)} · ${profile().user.username}`,
+  )
   // Reset the reveal gate on navigation between profiles.
-  const [reveal, setReveal] = createSignal(() => ({
+  const [gate, setGate] = createSignal(() => ({
     username: props.username,
     revealed: false,
   }))
-  const revealed = () =>
-    reveal().username === props.username && reveal().revealed
+  const revealed = () => gate().username === props.username && gate().revealed
+  const reveal = () => setGate({ username: props.username, revealed: true })
   const gated = () => {
     const relation = viewer()
     return !!relation && !relation.isSelf && relation.isBlocked && !revealed()
@@ -89,9 +98,11 @@ function ProfileLayoutBody(props: {
         <ProfileIdentity
           profile={profile()}
           viewer={viewer()}
-          onViewerChange={(next) =>
+          onViewerChange={(next) => {
+            // Blocking from the open profile shouldn't cover it at once.
+            if (next.isBlocked) reveal()
             setProfileViewerInCache(props.username, next, relationship().counts)
-          }
+          }}
         />
 
         <div class="px-[var(--app-content-padding)]">
@@ -103,7 +114,7 @@ function ProfileLayoutBody(props: {
       <BlockedGate
         open={gated()}
         handle={props.username}
-        onReveal={() => setReveal({ username: props.username, revealed: true })}
+        onReveal={reveal}
         onCancel={() => navigate("/")}
       />
     </>

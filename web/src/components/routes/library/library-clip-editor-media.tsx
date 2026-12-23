@@ -1,5 +1,5 @@
 import type { JSX } from "@solidjs/web"
-import { createMemo, Show, type Accessor } from "solid-js"
+import { createMemo, createSignal, Show, type Accessor } from "solid-js"
 
 import { apiUrl } from "@/api/client"
 import {
@@ -302,6 +302,9 @@ function ClipEditorTrimControls(props: {
   )
 }
 
+// A seek lands on a frame near the requested time, not on it.
+const SAME_FRAME_MS = 100
+
 /**
  * Publishes the paused frame as the clip's poster — the server extracts it
  * from the stored source at the playhead's source-time position.
@@ -313,6 +316,21 @@ export function SetPosterButton(props: {
   compact?: boolean
 }) {
   const feedback = useActionFeedback()
+  const [requestedMs, setRequestedMs] = createSignal<number | null>(null)
+  // "Try again" is for the frame that failed. Away from it, the button is
+  // about the frame on screen again.
+  const failedMs = createMemo(() => {
+    const timeMs = requestedMs()
+    return feedback.feedback().state === "error" &&
+      timeMs !== null &&
+      Math.abs(props.playback.currentMs() - timeMs) <= SAME_FRAME_MS
+      ? timeMs
+      : null
+  })
+  const state = () => {
+    const current = feedback.feedback().state
+    return current === "error" && failedMs() === null ? "idle" : current
+  }
   const compact = () => props.compact ?? false
   // Compact mode lets the state icon stand in for the label on screen.
   const label = (text: string): JSX.Element =>
@@ -322,20 +340,21 @@ export function SetPosterButton(props: {
       type="button"
       variant="ghost"
       size={compact() ? "icon" : "sm"}
-      disabled={feedback.feedback().state === "pending"}
-      state={feedback.feedback().state}
+      disabled={state() === "pending"}
+      state={state()}
       pendingLabel={label(t("Updating…"))}
       successLabel={label(t("Poster updated"))}
       errorLabel={label(t("Try again"))}
       aria-label={compact() ? t("Use frame as poster") : undefined}
       title={
-        feedback.feedback().message ??
+        (state() === "error" ? feedback.feedback().message : null) ??
         (compact() ? t("Use frame as poster") : undefined)
       }
       onClick={() => {
         props.playback.player()?.pause()
         const clipId = props.clipId
-        const timeMs = Math.round(props.playback.getCurrentMs())
+        const timeMs = failedMs() ?? Math.round(props.playback.getCurrentMs())
+        setRequestedMs(timeMs)
         void feedback.run(async () => {
           await setClipPoster(clipId, timeMs)
         }, t("Couldn't update the poster"))

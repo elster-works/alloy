@@ -6,6 +6,7 @@ import (
 	"image/jpeg"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/elster-works/funkbild/server/internal/testutil"
 )
@@ -25,8 +26,8 @@ func TestPosterToneMapping(t *testing.T) {
 			src := filepath.Join(dir, "gray.mp4")
 			generate(t, tools, "-f", "lavfi", "-i", "color=gray:s=64x64:d=1", "-c:v", "libx264",
 				"-vf", "setparams=color_trc="+tc.transfer+":color_primaries="+tc.primaries+":colorspace="+tc.matrix, src)
-			at := int64(0)
-			poster, err := tools.ExtractPoster(context.Background(), src, dir, PosterOptions{DurationMs: 1000, AtMs: &at})
+			at := time.Duration(0)
+			poster, err := tools.ExtractPoster(context.Background(), src, dir, PosterOptions{At: &at})
 			testutil.NoError(t, err)
 			if poster == nil {
 				t.Fatal("missing poster")

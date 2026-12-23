@@ -1,6 +1,7 @@
 import type { JSX } from "@solidjs/web"
 import { Show } from "solid-js"
 
+import { usePageTitle } from "@/lib/page-title"
 import { FunkbildLogo } from "@/ui/components/funkbild-logo"
 import { HalftoneBackdrop } from "@/ui/components/halftone"
 import { cn } from "@/ui/lib/utils"
@@ -97,12 +98,17 @@ function SystemCard(props: { size?: SystemPageSize; children?: JSX.Element }) {
   )
 }
 
-/** What the card holds: a heading and description over one step or choice. */
+/**
+ * What the card holds: a heading and description over one step or choice. The
+ * heading also names the document.
+ */
 export function SystemStep(props: {
   title: string
   description?: string
   children?: JSX.Element
 }) {
+  usePageTitle(() => props.title)
+
   return (
     <>
       <div class="mb-5">

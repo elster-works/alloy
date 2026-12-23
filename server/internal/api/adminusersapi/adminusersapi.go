@@ -73,9 +73,8 @@ func (a *API) listUsers(w http.ResponseWriter, r *http.Request) error {
 
 func (a *API) userViewOptions() userViewOptions {
 	return userViewOptions{
-		oidcManagesGroups: a.Identity.OIDCManagesGroups(),
-		oidcManagesQuotas: a.Identity.OIDCManagesQuotas(),
-		defaultQuota:      a.Identity.DefaultStorageQuotaBytes(),
+		oidcManaged:  a.Identity.OIDCManaged,
+		defaultQuota: a.Identity.DefaultStorageQuotaBytes(),
 	}
 }
 

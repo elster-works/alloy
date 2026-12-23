@@ -213,22 +213,22 @@ func TestPatchKeepsOmittedFields(t *testing.T) {
 	}
 
 	// Transcoding: tiers replace the whole ladder; other fields stay.
-	if _, err := s.UpdateTranscoding(ctx, decode[TranscodingRequest](t, `{"quality":30}`), nil); err != nil {
+	if _, err := s.UpdateTranscoding(ctx, decode[TranscodingRequest](t, `{"audioBitrateKbps":192}`), nil); err != nil {
 		t.Fatal(err)
 	}
 	tc, err := s.UpdateTranscoding(ctx, decode[TranscodingRequest](t, `{"tiers":[{"height":720,"maxFps":60,"maxrateKbps":4000}],"vaapiDevice":"  "}`), nil)
 	testutil.NoError(t, err)
-	if tc.Transcoding.Quality != 30 || len(tc.Transcoding.Tiers) != 1 || tc.Transcoding.VAAPIDevice != DefaultVAAPIDevice {
+	if tc.Transcoding.AudioBitrateKbps != 192 || len(tc.Transcoding.Tiers) != 1 || tc.Transcoding.VAAPIDevice != DefaultVAAPIDevice {
 		t.Fatalf("transcoding = %+v", tc.Transcoding)
 	}
-	if got := f.row("transcoding"); got != `{"quality":30,"tiers":[{"height":720,"maxFps":60,"maxrateKbps":4000}]}` {
+	if got := f.row("transcoding"); got != `{"audioBitrateKbps":192,"tiers":[{"height":720,"maxFps":60,"maxrateKbps":4000}]}` {
 		t.Fatalf("row = %s", got)
 	}
 }
 
 func TestSavingDefaultRemovesOverride(t *testing.T) {
 	f := newFixture(t)
-	vars := map[string]string{"FUNKBILD_OPEN_REGISTRATIONS": "true", "FUNKBILD_TRANSCODE_QUALITY": "28"}
+	vars := map[string]string{"FUNKBILD_OPEN_REGISTRATIONS": "true", "FUNKBILD_TRANSCODE_AUDIO_BITRATE_KBPS": "160"}
 	s := f.load(vars)
 	ctx := context.Background()
 
@@ -247,18 +247,18 @@ func TestSavingDefaultRemovesOverride(t *testing.T) {
 		t.Fatalf("row = %s", f.row("auth"))
 	}
 
-	if _, err := s.UpdateTranscoding(ctx, decode[TranscodingRequest](t, `{"quality":30}`), nil); err != nil {
+	if _, err := s.UpdateTranscoding(ctx, decode[TranscodingRequest](t, `{"audioBitrateKbps":192}`), nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.UpdateTranscoding(ctx, decode[TranscodingRequest](t, `{"quality":28}`), nil); err != nil {
+	if _, err := s.UpdateTranscoding(ctx, decode[TranscodingRequest](t, `{"audioBitrateKbps":160}`), nil); err != nil {
 		t.Fatal(err)
 	}
 	if f.row("transcoding") != "" {
 		t.Fatalf("row = %s", f.row("transcoding"))
 	}
 	// So a later environment change takes effect.
-	s = f.load(map[string]string{"FUNKBILD_OPEN_REGISTRATIONS": "false", "FUNKBILD_TRANSCODE_QUALITY": "24"})
-	if s.OpenRegistrations() || s.Transcoding().Quality != 24 {
+	s = f.load(map[string]string{"FUNKBILD_OPEN_REGISTRATIONS": "false", "FUNKBILD_TRANSCODE_AUDIO_BITRATE_KBPS": "128"})
+	if s.OpenRegistrations() || s.Transcoding().AudioBitrateKbps != 128 {
 		t.Fatal("environment change did not apply")
 	}
 }
@@ -268,7 +268,7 @@ func TestLoadDropsStaleOverrides(t *testing.T) {
 	f.setRow("limits", `{"uploadTtlSec":1200,"defaultStorageQuotaBytes":5000}`)
 	f.setRow("uploadLimits", `{"avatarMaxBytes":1000}`)
 	// Fails validation: ignored at startup but kept for a later environment.
-	f.setRow("transcoding", `{"quality":5}`)
+	f.setRow("transcoding", `{"audioBitrateKbps":5}`)
 	// Not an object: treated as no overrides and removed.
 	f.setRow("auth", `"garbage"`)
 	f.setRow("oidcClientSecret", `"same-secret"`)
@@ -285,7 +285,7 @@ func TestLoadDropsStaleOverrides(t *testing.T) {
 	if got := f.row("uploadLimits"); got != "" {
 		t.Fatalf("uploadLimits row = %s", got)
 	}
-	if got := f.row("transcoding"); got != `{"quality":5}` {
+	if got := f.row("transcoding"); got != `{"audioBitrateKbps":5}` {
 		t.Fatalf("invalid row must be kept, got %s", got)
 	}
 	if got := f.row("auth"); got != "" {
@@ -294,8 +294,8 @@ func TestLoadDropsStaleOverrides(t *testing.T) {
 	if got := f.row("oidcClientSecret"); got != "" {
 		t.Fatalf("secret equal to env must be dropped, row = %s", got)
 	}
-	if s.Transcoding().Quality != 22 {
-		t.Fatalf("invalid saved transcoding must fall back to defaults, quality = %d", s.Transcoding().Quality)
+	if s.Transcoding().AudioBitrateKbps != 128 {
+		t.Fatalf("invalid saved transcoding must fall back to defaults, audio bitrate = %d", s.Transcoding().AudioBitrateKbps)
 	}
 	if !strings.Contains(f.logs.String(), "Ignoring the saved transcoding settings") {
 		t.Fatalf("missing log: %s", f.logs.String())
@@ -648,6 +648,42 @@ func TestOIDCValidationAndMerge(t *testing.T) {
 	}
 }
 
+// A save must not turn on a provider that can never complete a sign-in.
+func TestReplaceOIDCRefusesAProviderThatCannotSignIn(t *testing.T) {
+	f := newFixture(t)
+	s := f.load(nil)
+	manual := `"authorizationUrl":"https://a/auth","tokenUrl":"https://a/token"`
+	cases := []struct {
+		body string
+		want []string
+	}{
+		{`{"enabled":true,"clientId":"c","issuerUrl":"https://i","scopes":["profile","email"]}`, []string{"scopes"}},
+		{`{"enabled":true,"clientId":"c","issuerUrl":"https://i","scopes":["OpenID"]}`, []string{"scopes"}},
+		{`{"enabled":true,"clientId":"c","issuerUrl":"https://i","scopes":["profile openid"]}`, nil},
+		{`{"enabled":true,"clientId":"c","issuerUrl":"urn:idp"}`, []string{"issuerUrl"}},
+		{`{"enabled":true,"clientId":"c","issuerUrl":"https:///realm"}`, []string{"issuerUrl"}},
+		{`{"enabled":true,"clientId":"c","authorizationUrl":"ftp://a/auth","tokenUrl":"idp:token","userInfoUrl":"ldap://a"}`,
+			[]string{"authorizationUrl", "tokenUrl", "userInfoUrl"}},
+		{`{"enabled":true,"clientId":"c",` + manual + `,"userInfoUrl":"ldap://a","fetchUserInfo":false}`, []string{"userInfoUrl"}},
+		{`{"enabled":true,"clientId":"c","issuerUrl":"https://i","tokenUrl":"idp:token"}`, []string{"tokenUrl"}},
+		// A provider that is off may omit required fields, but any URL it sets must still be http(s).
+		{`{"clientId":"c","issuerUrl":"https://i","scopes":["profile"]}`, nil},
+		{`{"clientId":"c","issuerUrl":"urn:idp","scopes":["profile"]}`, []string{"issuerUrl"}},
+	}
+	for _, tc := range cases {
+		_, err := s.ReplaceOIDC(context.Background(), decode[OIDCRequest](t, tc.body), nil)
+		if tc.want == nil {
+			if err != nil {
+				t.Errorf("%s: %v", tc.body, err)
+			}
+			continue
+		}
+		if got := issuePaths(t, err); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: issues %v, want %v", tc.body, got, tc.want)
+		}
+	}
+}
+
 func TestLockoutChecks(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
@@ -683,7 +719,7 @@ func TestLockoutChecks(t *testing.T) {
 	if s.OIDC().Enabled || f.row("oidc") != "" || f.row("oidcClientSecret") != "" {
 		t.Fatal("refused oidc save was applied")
 	}
-	want := []SignInMethods{{PasskeyEnabled: true}, {PasskeyEnabled: true, OIDCUsable: true}}
+	want := []SignInMethods{{PasskeyEnabled: true}, {PasskeyEnabled: true, OIDCUsable: true, OIDCIssuerURL: "https://i", OIDCUIDClaim: "sub"}}
 	if !reflect.DeepEqual(seen, want) {
 		t.Fatalf("checks saw %+v", seen)
 	}
@@ -731,16 +767,15 @@ func TestTranscodingHook(t *testing.T) {
 	if !strings.Contains(f.row("mediaEncodeGeneration"), signature) {
 		t.Fatal("hook did not commit the active signature")
 	}
-	tier, quality := got.Clone(), got
+	tier := got.Clone()
 	tier.Tiers[0].MaxrateKbps++
-	quality.Quality++
-	if tier.MediaSignature() == signature || quality.MediaSignature() == signature {
-		t.Fatal("changing bitrate or quality must change the media signature")
+	if tier.MediaSignature() == signature {
+		t.Fatal("changing a tier's bitrate must change the media signature")
 	}
 
 	// A failing hook rolls back the whole save.
 	boom := errors.New("boom")
-	_, err := s.UpdateTranscoding(ctx, decode[TranscodingRequest](t, `{"quality":40}`), func(ctx context.Context, tx pgx.Tx, next Transcoding) error {
+	_, err := s.UpdateTranscoding(ctx, decode[TranscodingRequest](t, `{"audioBitrateKbps":192}`), func(ctx context.Context, tx pgx.Tx, next Transcoding) error {
 		if err := writeSetting(ctx, tx, "mediaEncodeGeneration", json.RawMessage(`{"signature":"rolled-back"}`)); err != nil {
 			return err
 		}
@@ -749,7 +784,7 @@ func TestTranscodingHook(t *testing.T) {
 	if !errors.Is(err, boom) {
 		t.Fatalf("err = %v", err)
 	}
-	if s.Transcoding().Quality != 22 || f.row("transcoding") != `{"videoCodec":"hevc"}` || strings.Contains(f.row("mediaEncodeGeneration"), "rolled-back") {
+	if s.Transcoding().AudioBitrateKbps != 128 || f.row("transcoding") != `{"videoCodec":"hevc"}` || strings.Contains(f.row("mediaEncodeGeneration"), "rolled-back") {
 		t.Fatal("failed hook did not roll back")
 	}
 
@@ -913,8 +948,8 @@ func TestConcurrentReadsDuringSaves(t *testing.T) {
 				}
 				tc := s.Transcoding()
 				// Every snapshot is internally consistent.
-				if tc.Quality != 22 && tc.Quality != 30 {
-					t.Errorf("torn read: quality %d", tc.Quality)
+				if tc.AudioBitrateKbps != 128 && tc.AudioBitrateKbps != 192 {
+					t.Errorf("torn read: audio bitrate %d", tc.AudioBitrateKbps)
 				}
 				tc.Tiers[0].Height++
 				_ = s.RequireAuthToBrowse()
@@ -932,11 +967,11 @@ func TestConcurrentReadsDuringSaves(t *testing.T) {
 	for i := range 4 {
 		writers.Go(func() {
 			for j := range 5 {
-				quality := 22
+				bitrate := 128
 				if (i+j)%2 == 0 {
-					quality = 30
+					bitrate = 192
 				}
-				req := TranscodingRequest{Quality: httpx.Optional[int]{Set: true, Value: quality}}
+				req := TranscodingRequest{AudioBitrateKbps: httpx.Optional[int]{Set: true, Value: bitrate}}
 				if _, err := s.UpdateTranscoding(ctx, req, nil); err != nil {
 					t.Error(err)
 				}

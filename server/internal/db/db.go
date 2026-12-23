@@ -119,6 +119,22 @@ func NullIfEmpty(s string) *string {
 	return &s
 }
 
+// CleanText makes text from outside the server storable, cut to max
+// characters. Postgres rejects NUL and invalid UTF-8, and such text often
+// describes a failure: if the write that records it fails too, the work is
+// retried as if nothing had happened.
+func CleanText(s string, max int) string {
+	s = strings.ReplaceAll(strings.ToValidUTF8(s, "\uFFFD"), "\x00", "")
+	count := 0
+	for i := range s {
+		if count == max {
+			return s[:i]
+		}
+		count++
+	}
+	return s
+}
+
 // CopyString saves a wire value before pgx reuses its buffer. The builder
 // only appends, so subsequent reads leave previously returned strings intact.
 func CopyString(dst *strings.Builder, value []byte) string {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -65,7 +66,7 @@ func (o *OIDC) normalizeAndValidate(is *issues) {
 		{"userInfoUrl", o.UserInfoURL},
 	} {
 		if field.value != "" {
-			is.check(isURI(field.value), field.path, "Expected a URL")
+			is.check(isHTTPURL(field.value), field.path, "Expected an http or https URL")
 		}
 	}
 	is.check(len(o.Scopes) >= 1 && len(o.Scopes) <= 32, "scopes", "Expected 1 to 32 scopes")
@@ -86,10 +87,21 @@ func (o *OIDC) normalizeAndValidate(is *issues) {
 		return
 	}
 	is.check(o.ClientID != "", "clientId", "Enter a client ID before enabling sign-in.")
-	hasEndpoints := o.IssuerURL != "" ||
-		(o.AuthorizationURL != "" && o.TokenURL != "" && (o.UserInfoURL != "" || !o.FetchUserInfo))
-	is.check(hasEndpoints, "issuerUrl",
-		"Provide an issuer URL, or an authorization URL and token URL plus a user info URL unless fetching user info is off.")
+	if !slices.ContainsFunc(*is, func(i httpx.Issue) bool { return i.Path == "issuerUrl" }) {
+		hasEndpoints := o.IssuerURL != "" ||
+			(o.AuthorizationURL != "" && o.TokenURL != "" && (o.UserInfoURL != "" || !o.FetchUserInfo))
+		is.check(hasEndpoints, "issuerUrl",
+			"Provide an issuer URL, or an authorization URL and token URL plus a user info URL unless fetching user info is off.")
+	}
+	is.check(o.requestsOpenID(), "scopes",
+		`Include the "openid" scope. Without it a provider sends no ID token, which sign-in needs.`)
+}
+
+func (o *OIDC) requestsOpenID() bool {
+	return slices.ContainsFunc(o.Scopes, func(scope string) bool {
+		// One entry may hold several scopes: they are joined with spaces.
+		return slices.Contains(strings.Fields(scope), "openid")
+	})
 }
 
 func (a *Appearance) normalizeAndValidate(is *issues) {
@@ -117,7 +129,6 @@ func (t *Transcoding) normalizeAndValidate(is *issues) {
 	is.check(isCodec(t.VideoCodec), "videoCodec", "Expected one of: h264, hevc, av1")
 	is.check(isHWAccel(t.HardwareAcceleration), "hardwareAcceleration",
 		"Expected one of: none, nvenc, qsv, vaapi, videotoolbox")
-	checkRange(is, "quality", int64(t.Quality), 10, 51)
 	checkRange(is, "audioBitrateKbps", int64(t.AudioBitrateKbps), 64, 320)
 	if len(t.Tiers) < 1 || len(t.Tiers) > 6 {
 		is.add("tiers", "Expected 1 to 6 tiers")
@@ -206,7 +217,15 @@ func isServiceURL(raw string) bool {
 		return false
 	}
 	u, err := url.Parse(raw)
-	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != "" && u.User == nil
+	return err == nil && u.User == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != ""
+}
+
+func isHTTPURL(raw string) bool {
+	if strings.ContainsAny(raw, " \t\r\n") {
+		return false
+	}
+	u, err := url.Parse(raw)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != ""
 }
 
 func checkRange(is *issues, path string, value, low, high int64) {
@@ -222,13 +241,4 @@ func checkLength(is *issues, path, value string, low, high int) {
 	case n < low || n > high:
 		is.add(path, "Must be "+strconv.Itoa(low)+" to "+strconv.Itoa(high)+" characters")
 	}
-}
-
-// isURI accepts an absolute URI: a scheme, then no whitespace.
-func isURI(raw string) bool {
-	if strings.ContainsAny(raw, " \t\r\n") {
-		return false
-	}
-	u, err := url.Parse(raw)
-	return err == nil && u.Scheme != "" && (u.Host != "" || u.Opaque != "" || u.Path != "")
 }

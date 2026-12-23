@@ -154,10 +154,14 @@ func TestVideoPipeline(t *testing.T) {
 			}
 		}
 
-		at := int64(99_999) // past the end: clamped to the last frame
-		late, err := tools.ExtractPoster(ctx, src, work, PosterOptions{DurationMs: probe.DurationMs, AtMs: &at})
+		// Past the end: the last frame.
+		frame, err := tools.PickFrame(ctx, FramePick{SourcePath: src, AtMs: 99_999})
+		if err != nil || frame == nil || frame.SourceMs != 2966 {
+			t.Fatalf("last frame %+v %v", frame, err)
+		}
+		late, err := tools.ExtractPoster(ctx, frame.Path, work, PosterOptions{At: &frame.At})
 		if err != nil || late == nil {
-			t.Fatalf("clamped poster %v %v", late, err)
+			t.Fatalf("last frame poster %v %v", late, err)
 		}
 	})
 

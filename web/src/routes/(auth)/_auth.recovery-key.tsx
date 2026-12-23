@@ -6,6 +6,7 @@ import type { NewRecoveryKey } from "@/api/schema.gen"
 import { RecoveryKeyDisplay } from "@/components/auth/recovery-key-display"
 import { SystemStep } from "@/components/layout/system-page"
 import { t } from "@/i18n"
+import { deviceHandoff } from "@/lib/device-authorize"
 import { errorMessage } from "@/lib/error-message"
 import { searchFlag, useRouteSearch } from "@/lib/route-search"
 import { currentUser } from "@/lib/session"
@@ -17,10 +18,16 @@ import { ArrowRightIcon, CircleAlertIcon, RefreshCcwIcon } from "@/ui/icons"
 interface RecoveryKeySearch {
   /** Continue to the welcome dialog, as a normal sign-up does. */
   welcome?: true
+  /** The device sign-in this sign-up started from, to return to. */
+  handoff?: string
 }
 
 function parseRecoveryKeySearch(search: SearchParams): RecoveryKeySearch {
-  return searchFlag(search.welcome) ? { welcome: true } : {}
+  const result: RecoveryKeySearch = {
+    handoff: deviceHandoff(search.redirect),
+  }
+  if (searchFlag(search.welcome)) result.welcome = true
+  return result
 }
 
 type FirstKey = { kind: "created"; key: NewRecoveryKey } | { kind: "exists" }
@@ -66,7 +73,9 @@ export default function RecoveryKeyPage() {
 
   const proceed = () => {
     forgetFirstKey()
-    navigate(search().welcome ? "/?welcome=true" : "/", { replace: true })
+    navigate(search().handoff ?? (search().welcome ? "/?welcome=true" : "/"), {
+      replace: true,
+    })
   }
 
   return (

@@ -10,10 +10,14 @@ import { TrimBar } from "@/components/clip-editor/trim-bar"
 import { useClipMetadataDraft } from "@/components/clip-editor/use-clip-metadata-draft"
 import {
   MIN_TRIM_MS,
+  type TrimRange,
   useTrimPlayback,
 } from "@/components/clip-editor/use-trim-playback"
 import { ClipMetadataEditor } from "@/components/clip/clip-metadata-editor"
-import { DEFAULT_SCREENSHOT_EDIT } from "@/components/media/screenshot-edit"
+import {
+  DEFAULT_SCREENSHOT_EDIT,
+  type ScreenshotEdit,
+} from "@/components/media/screenshot-edit"
 import { ScreenshotEditor } from "@/components/media/screenshot-editor"
 import {
   type SelectedFile,
@@ -26,8 +30,10 @@ import type {
 } from "@/components/upload/web-upload-action"
 import { VideoPlayer } from "@/components/video/video-player"
 import { t } from "@/i18n"
-import { CLIP_DESCRIPTION_MAX } from "@/lib/clip-fields"
+import { ownClipCapabilities } from "@/lib/clip-capabilities"
+import { CLIP_TITLE_MAX, type ClipMetadata } from "@/lib/clip-fields"
 import { useMediaWaveform } from "@/lib/media-waveform"
+import { truncateCodePoints } from "@/lib/text-length"
 import { Button } from "@/ui/components/button"
 import { Callout } from "@/ui/components/callout"
 import { Card } from "@/ui/components/card"
@@ -41,7 +47,6 @@ import { FeedbackButton } from "@/ui/components/feedback-button"
 import {
   ChevronUpIcon,
   CircleAlertIcon,
-  CopyIcon,
   Link2Icon,
   LockIcon,
   UploadIcon,
@@ -51,6 +56,13 @@ type UploadEditorBodyProps = {
   uploadAction: WebUploadAction
   selected: SelectedFile
   previewUrl: string
+}
+
+type UploadAttempt = {
+  privacy: ClipPrivacy
+  metadata: ClipMetadata
+  edit: ScreenshotEdit
+  trim: TrimRange
 }
 
 /**
@@ -73,7 +85,10 @@ export function UploadEditorBody(props: UploadEditorBodyProps) {
   const aspectRatio = () =>
     mediaAspectRatio(props.selected.width, props.selected.height)
   const metadata = useClipMetadataDraft(() => ({
-    title: stripExtension(props.selected.name),
+    title: truncateCodePoints(
+      stripExtension(props.selected.name).trim(),
+      CLIP_TITLE_MAX,
+    ),
     description: "",
     game: null,
     mentions: [],
@@ -81,28 +96,38 @@ export function UploadEditorBody(props: UploadEditorBodyProps) {
   }))
   const gameIdentification = useGameIdentification(
     () => props.selected,
-    () =>
-      metadata.game() === null &&
-      !props.uploadAction.publishing &&
-      !props.uploadAction.awaitingLinkCopy,
+    () => metadata.game() === null && !props.uploadAction.publishing,
   )
   const canPublish = () =>
     !props.uploadAction.publishing &&
-    !props.uploadAction.awaitingLinkCopy &&
-    !metadata.titleInvalid() &&
-    !metadata.descriptionInvalid() &&
+    !metadata.invalid() &&
     (isImage() || playback.rangeMs() >= MIN_TRIM_MS)
+  // What the last publish sent. Its failure stands until one of these
+  // changes, so "Try again" repeats the same upload with the same privacy.
+  const [attempt, setAttempt] = createSignal<UploadAttempt | null>(null)
+  const failedPrivacy = () => {
+    const last = attempt()
+    return props.uploadAction.error &&
+      last?.metadata === metadata.normalized() &&
+      last.edit === screenshotEdit() &&
+      last.trim === playback.trim()
+      ? last.privacy
+      : null
+  }
+  const error = () => (failedPrivacy() ? props.uploadAction.error : null)
   const feedbackState = () =>
-    props.uploadAction.publishing
-      ? "pending"
-      : props.uploadAction.error
-        ? "error"
-        : "idle"
+    props.uploadAction.publishing ? "pending" : error() ? "error" : "idle"
 
   const publish = (privacy: ClipPrivacy) => {
     if (!canPublish()) return
     const image = isImage()
     const trim = playback.trim()
+    setAttempt({
+      privacy,
+      metadata: metadata.normalized(),
+      edit: screenshotEdit(),
+      trim,
+    })
     const metadataInput: WebUploadMetadata = {
       ...metadata.normalized(),
       privacy,
@@ -158,24 +183,14 @@ export function UploadEditorBody(props: UploadEditorBodyProps) {
         >
           <ClipMetadataEditor
             draft={metadata}
-            disabled={
-              props.uploadAction.publishing ||
-              props.uploadAction.awaitingLinkCopy
-            }
+            disabled={props.uploadAction.publishing}
             gameIdentification={gameIdentification()}
           />
-          <Show when={metadata.descriptionInvalid()}>
-            <p class="text-destructive text-xs">
-              {t("Description can be at most {max} characters", {
-                max: CLIP_DESCRIPTION_MAX,
-              })}
-            </p>
-          </Show>
-          <Show when={props.uploadAction.error}>
-            {(error) => (
+          <Show when={error()}>
+            {(message) => (
               <Callout tone="destructive" class="text-xs">
                 <CircleAlertIcon />
-                <span>{error()}</span>
+                <span>{message()}</span>
               </Callout>
             )}
           </Show>
@@ -187,68 +202,67 @@ export function UploadEditorBody(props: UploadEditorBodyProps) {
               disabled={props.uploadAction.publishing}
               onClick={() => props.uploadAction.discard()}
             >
-              {props.uploadAction.awaitingLinkCopy ? t("Done") : t("Cancel")}
+              {t("Cancel")}
             </Button>
             <Show
-              when={props.uploadAction.awaitingLinkCopy}
+              when={ownClipCapabilities().publish}
               fallback={
-                <div class="flex items-center">
-                  <FeedbackButton
-                    type="button"
-                    variant="primary"
-                    disabled={!canPublish()}
-                    state={feedbackState()}
-                    pendingLabel={t("Uploading...")}
-                    errorLabel={t("Try again")}
-                    class="rounded-r-none"
-                    onClick={() => publish("public")}
-                  >
-                    <UploadIcon />
-                    {t("Post")}
-                  </FeedbackButton>
-                  <DropdownMenu>
-                    <DropdownMenuTrigger
-                      render={(triggerProps) => (
-                        <Button
-                          {...triggerProps}
-                          type="button"
-                          variant="primary"
-                          size="icon"
-                          disabled={!canPublish()}
-                          aria-label={t("More post options")}
-                          class="border-l-accent-hover size-9 rounded-l-none sm:size-8"
-                        />
-                      )}
-                    >
-                      <ChevronUpIcon />
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" side="top" class="w-52">
-                      <DropdownMenuItem onSelect={() => publish("unlisted")}>
-                        <Link2Icon class="size-4" />
-                        {t("Create Link")}
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onSelect={() => publish("private")}>
-                        <LockIcon class="size-4" />
-                        {t("Save as draft")}
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                </div>
+                <FeedbackButton
+                  type="button"
+                  variant="primary"
+                  disabled={!canPublish()}
+                  state={feedbackState()}
+                  pendingLabel={t("Uploading...")}
+                  errorLabel={t("Try again")}
+                  onClick={() => publish("private")}
+                >
+                  <LockIcon />
+                  {t("Save as draft")}
+                </FeedbackButton>
               }
             >
-              <FeedbackButton
-                type="button"
-                variant="primary"
-                state={feedbackState()}
-                pendingLabel={t("Copying…")}
-                errorLabel={t("Try again")}
-                onClick={() => {
-                  void props.uploadAction.retryLinkCopy()
-                }}
-              >
-                <CopyIcon />
-                {t("Copy link")}
-              </FeedbackButton>
+              <div class="flex items-center">
+                <FeedbackButton
+                  type="button"
+                  variant="primary"
+                  disabled={!canPublish()}
+                  state={feedbackState()}
+                  pendingLabel={t("Uploading...")}
+                  errorLabel={t("Try again")}
+                  class="rounded-r-none"
+                  onClick={() => publish(failedPrivacy() ?? "public")}
+                >
+                  <UploadIcon />
+                  {t("Post")}
+                </FeedbackButton>
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    render={(triggerProps) => (
+                      <Button
+                        {...triggerProps}
+                        type="button"
+                        variant="primary"
+                        size="icon"
+                        disabled={!canPublish()}
+                        aria-label={t("More post options")}
+                        class="border-l-accent-hover size-9 rounded-l-none sm:size-8"
+                      />
+                    )}
+                  >
+                    <ChevronUpIcon />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" side="top" class="w-52">
+                    <DropdownMenuItem onSelect={() => publish("unlisted")}>
+                      <Link2Icon class="size-4" />
+                      {t("Create Link")}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => publish("private")}>
+                      <LockIcon class="size-4" />
+                      {t("Save as draft")}
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
             </Show>
           </div>
         </Card>

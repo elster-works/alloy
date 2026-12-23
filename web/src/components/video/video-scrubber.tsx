@@ -3,11 +3,15 @@ import { createMemo, onSettled, Show } from "solid-js"
 
 import { t } from "@/i18n"
 import { formatMediaDurationMs } from "@/lib/media-time"
+import { handleSliderKey } from "@/lib/slider-keyboard"
 import { cn } from "@/ui/lib/utils"
 
 import type { ScrubHandlers } from "./video-player-scrub"
 
 type RailHandler<E extends Event> = JSX.EventHandler<HTMLDivElement, E>
+
+const SEEK_STEP_SECONDS = 5
+const SEEK_PAGE_STEP_SECONDS = 10
 
 export function VideoScrubber(props: {
   currentTime: number
@@ -99,19 +103,18 @@ export function VideoScrubber(props: {
   })
 
   const onKeyDown: RailHandler<KeyboardEvent> = (e) => {
-    if (e.key === "ArrowLeft") {
-      e.preventDefault()
-      props.onSeek(Math.max(0, props.currentTime - 5))
-    } else if (e.key === "ArrowRight") {
-      e.preventDefault()
-      props.onSeek(Math.min(props.duration, props.currentTime + 5))
-    } else if (e.key === "Home") {
-      e.preventDefault()
-      props.onSeek(0)
-    } else if (e.key === "End") {
-      e.preventDefault()
-      props.onSeek(props.duration)
-    }
+    if (props.duration <= 0) return
+    handleSliderKey(
+      e,
+      {
+        value: props.currentTime,
+        min: 0,
+        max: props.duration,
+        step: SEEK_STEP_SECONDS,
+        pageStep: SEEK_PAGE_STEP_SECONDS,
+      },
+      (next) => props.onSeek(next),
+    )
   }
 
   return (

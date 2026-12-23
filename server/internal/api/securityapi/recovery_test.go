@@ -1,7 +1,6 @@
 package securityapi_test
 
 import (
-	"net/url"
 	"testing"
 	"time"
 
@@ -72,7 +71,9 @@ func TestRecoveryKey(t *testing.T) {
 }
 
 type linkedAccount struct {
+	ID        string `json:"id"`
 	AccountID string `json:"accountId"`
+	Usable    bool   `json:"usable"`
 }
 
 func (m member) linkedAccounts(t *testing.T) []linkedAccount {
@@ -90,10 +91,17 @@ func TestListMyLinkedAccounts(t *testing.T) {
 	f.link(m.user.ID, "first")
 	f.link(m.user.ID, "second")
 	f.link(f.member().user.ID, "foreign")
+	identitytest.LinkFrom(t, f.Pool, m.user.ID, "https://old.example.com", "elsewhere")
 	// Listed while the provider is off.
-	got := m.linkedAccounts(t)
-	if len(got) != 2 || got[0].AccountID != "first" || got[1].AccountID != "second" {
-		t.Fatalf("accounts %+v", got)
+	for _, enabled := range []bool{false, true} {
+		f.settings.Update(func(s *identitytest.Values) { s.OIDC.Enabled = enabled })
+		got := m.linkedAccounts(t)
+		if len(got) != 3 || got[0].AccountID != "first" || got[1].AccountID != "second" || got[2].AccountID != "elsewhere" {
+			t.Fatalf("accounts %+v", got)
+		}
+		if got[0].Usable != enabled || got[1].Usable != enabled || got[2].Usable {
+			t.Fatalf("usable with the provider on: %t: %+v", enabled, got)
+		}
 	}
 	spectest.Check(t, f.Client.Get("/api/v1/me/accounts"), "listMyLinkedAccounts").ExpectError(t, 401, "unauthorized")
 }
@@ -102,34 +110,34 @@ func TestUnlinkMyAccount(t *testing.T) {
 	f := newFixture(t)
 	f.settings.Update(func(s *identitytest.Values) { s.OIDC.Enabled = true })
 	m := f.member()
-	accountID := "user|42 /x"
-	f.link(m.user.ID, accountID)
-	path := "/api/v1/me/accounts/" + url.PathEscape(accountID)
+	const accounts = "/api/v1/me/accounts/"
+	unknown := accounts + "00000000-0000-4000-8000-000000000000"
+	path := accounts + f.link(m.user.ID, "user|42 /x")
 
 	// The only sign-in method stays. The check runs before the existence
 	// check, so a user with no method is refused even for an unknown id.
 	spectest.Check(t, m.client.Do("DELETE", path, nil), "unlinkMyAccount").ExpectError(t, 400, "last_sign_in_method")
-	spectest.Check(t, f.member().client.Do("DELETE", "/api/v1/me/accounts/unknown", nil), "unlinkMyAccount").ExpectError(t, 400, "last_sign_in_method")
+	spectest.Check(t, f.member().client.Do("DELETE", unknown, nil), "unlinkMyAccount").ExpectError(t, 400, "last_sign_in_method")
 	// A passkey counts only while passkeys are on.
 	f.storedPasskey(m.user.ID)
 	f.settings.SetPasskeys(false)
 	spectest.Check(t, m.client.Do("DELETE", path, nil), "unlinkMyAccount").ExpectError(t, 400, "last_sign_in_method")
 	f.settings.SetPasskeys(true)
 
-	spectest.Check(t, m.client.Do("DELETE", "/api/v1/me/accounts/unknown", nil), "unlinkMyAccount").ExpectError(t, 404, "not_found")
-	spectest.Check(t, m.client.Do("DELETE", "/api/v1/me/accounts/%20%09", nil), "unlinkMyAccount").ExpectError(t, 400, "validation_failed")
+	spectest.Check(t, m.client.Do("DELETE", unknown, nil), "unlinkMyAccount").ExpectError(t, 404, "not_found")
+	spectest.Check(t, m.client.Do("DELETE", accounts+"user%7C42", nil), "unlinkMyAccount").ExpectIssue(t, "linkId")
 
-	// Surrounding whitespace is trimmed.
-	res := m.client.Do("DELETE", "/api/v1/me/accounts/"+url.PathEscape("  "+accountID+" "), nil)
-	spectest.Check(t, res.Expect(t, 204), "unlinkMyAccount")
-	if got := m.linkedAccounts(t); len(got) != 0 {
+	// The same subject at another issuer is another link.
+	elsewhere := identitytest.LinkFrom(t, f.Pool, m.user.ID, "https://old.example.com", "user|42 /x")
+	spectest.Check(t, m.client.Do("DELETE", path, nil).Expect(t, 204), "unlinkMyAccount")
+	if got := m.linkedAccounts(t); len(got) != 1 || got[0].ID != elsewhere {
 		t.Fatalf("accounts %+v", got)
 	}
 
 	// Another user's identity is not found and stays linked.
 	other := f.member()
-	f.link(other.user.ID, "theirs")
-	spectest.Check(t, m.client.Do("DELETE", "/api/v1/me/accounts/theirs", nil), "unlinkMyAccount").ExpectError(t, 404, "not_found")
+	theirs := accounts + f.link(other.user.ID, "theirs")
+	spectest.Check(t, m.client.Do("DELETE", theirs, nil), "unlinkMyAccount").ExpectError(t, 404, "not_found")
 	if got := other.linkedAccounts(t); len(got) != 1 {
 		t.Fatalf("other's accounts %+v", got)
 	}

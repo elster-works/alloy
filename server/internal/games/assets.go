@@ -125,9 +125,9 @@ func (a *Artwork) setAsset(role string, url, hash *string) {
 func (r *RefRow) saveCustom(ctx context.Context, tx pgx.Tx, now time.Time) error {
 	_, err := tx.Exec(ctx, `update game set source = 'custom', name = $2, slug = $3, release_date = $4,
 		hero_url = $5, hero_blur_hash = $6, grid_url = $7, grid_blur_hash = $8,
-		logo_url = $9, icon_url = $10, updated_at = $11 where id = $1`,
+		logo_url = $9, icon_url = $10, updated_at = $11, name_key = $12 where id = $1`,
 		r.ID, r.Name, r.Slug, r.ReleaseDate, r.HeroURL, r.HeroBlurHash,
-		r.GridURL, r.GridBlurHash, r.LogoURL, r.IconURL, now)
+		r.GridURL, r.GridBlurHash, r.LogoURL, r.IconURL, now, NameKey(r.Name))
 	return err
 }
 

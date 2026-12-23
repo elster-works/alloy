@@ -133,23 +133,24 @@ func TestAuthenticationOptionsShape(t *testing.T) {
 func TestPayloads(t *testing.T) {
 	username, userID := "zoe", "0190f3a4-0000-7000-8000-000000000000"
 	yes := true
-	in := RegistrationPayload{FirstAdmin: &yes, Username: &username, Context: testCtx}
+	in := RegistrationPayload{AccountID: &userID, FirstAdmin: &yes, Username: &username, Context: testCtx}
 	raw, _ := json.Marshal(in)
-	if string(raw) != `{"firstAdmin":true,"username":"zoe","webAuthnOrigin":"https://funkbild.example","webAuthnRpId":"funkbild.example"}` {
+	if string(raw) != `{"accountId":"`+userID+`","firstAdmin":true,"username":"zoe","webAuthnOrigin":"https://funkbild.example","webAuthnRpId":"funkbild.example"}` {
 		t.Fatalf("payload %s", raw)
 	}
 	out, err := ParseRegistrationPayload(raw)
-	if err != nil || *out.FirstAdmin != true || *out.Username != "zoe" || out.UserID != nil || out.Context != testCtx {
+	if err != nil || *out.AccountID != userID || *out.FirstAdmin != true || *out.Username != "zoe" || out.UserID != nil || out.Context != testCtx {
 		t.Fatalf("%+v %v", out, err)
 	}
 	// Registering with a passkey link uses the account and link IDs.
 	link := `{"userId":"` + userID + `","linkId":"l","webAuthnOrigin":"https://funkbild.example","webAuthnRpId":"funkbild.example"}`
 	out, err = ParseRegistrationPayload([]byte(link))
-	if err != nil || *out.UserID != userID || *out.LinkID != "l" {
+	if err != nil || *out.UserID != userID || *out.LinkID != "l" || out.AccountID != nil {
 		t.Fatalf("%+v %v", out, err)
 	}
 	for _, bad := range []string{`{}`, `{"webAuthnOrigin":"o"}`, `{"webAuthnOrigin":1,"webAuthnRpId":"r"}`,
-		`{"webAuthnOrigin":"o","webAuthnRpId":"r","userId":5}`, `{"webAuthnOrigin":"o","webAuthnRpId":"r","firstAdmin":"yes"}`,
+		`{"webAuthnOrigin":"o","webAuthnRpId":"r","userId":5}`, `{"webAuthnOrigin":"o","webAuthnRpId":"r","accountId":5}`,
+		`{"webAuthnOrigin":"o","webAuthnRpId":"r","firstAdmin":"yes"}`,
 		`{"webAuthnOrigin":"o","webAuthnRpId":"r","firstAdmin":null}`, `[]`, `null`} {
 		if _, err := ParseRegistrationPayload([]byte(bad)); !errors.Is(err, ErrInvalidChallengePayload) {
 			t.Fatalf("%s: %v", bad, err)

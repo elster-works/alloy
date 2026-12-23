@@ -7,6 +7,7 @@ import {
   Show,
 } from "solid-js"
 
+import { LimitedInput } from "@/components/form/limited-field"
 import { HexColorInput } from "@/components/routes/settings/hex-color-input"
 import { useThemeInspector } from "@/components/routes/settings/theme-inspector"
 import { message, t } from "@/i18n"
@@ -18,6 +19,7 @@ import {
   THEME_VARIANT_NAME_MAX_LENGTH,
 } from "@/lib/contracts"
 import { messageFromUnknown } from "@/lib/error-message"
+import { codePointLength, truncateCodePoints } from "@/lib/text-length"
 import { Button } from "@/ui/components/button"
 import {
   DropdownMenu,
@@ -145,6 +147,7 @@ export function ThemeEditor(props: {
   const [saving, setSaving] = createSignal(false)
   const [attempted, setAttempted] = createSignal(false)
   let nameInput: HTMLInputElement | undefined
+  let variantNameInput: HTMLInputElement | undefined
 
   // Flagged once a save was blocked, until the name is filled in.
   const nameMissing = createMemo(() => attempted() && !name().trim())
@@ -188,16 +191,26 @@ export function ThemeEditor(props: {
     if (saving()) return
     setAttempted(true)
     const trimmed = name().trim()
-    if (!trimmed) {
+    if (!trimmed || codePointLength(name()) > THEME_NAME_MAX_LENGTH) {
       setCollapsed(false)
       requestAnimationFrame(() => nameInput?.focus())
+      return
+    }
+    const longVariant = variants().findIndex(
+      (variant) =>
+        codePointLength(variant.name ?? "") > THEME_VARIANT_NAME_MAX_LENGTH,
+    )
+    if (longVariant >= 0) {
+      setCollapsed(false)
+      setSelectedIndex(longVariant)
+      requestAnimationFrame(() => variantNameInput?.focus())
       return
     }
     setSaving(true)
     try {
       const saved = await saveAccountTheme({
         id: props.seed.themeId ?? newCustomThemeId(),
-        name: trimmed.slice(0, THEME_NAME_MAX_LENGTH),
+        name: trimmed,
         variants: variants().map(({ id, name, appearance, colors }) => ({
           id,
           name: normalizeVariantName(name),
@@ -293,8 +306,8 @@ export function ThemeEditor(props: {
         appearance: source.appearance,
         colors: source.colors,
         name: copiedName
-          ? t("{theme} copy", { theme: copiedName }).slice(
-              0,
+          ? truncateCodePoints(
+              t("{theme} copy", { theme: copiedName }),
               THEME_VARIANT_NAME_MAX_LENGTH,
             )
           : null,
@@ -394,15 +407,17 @@ export function ThemeEditor(props: {
               <label for="theme-editor-name" class="text-sm font-medium">
                 {t("Theme name")}
               </label>
-              <Input
-                ref={(element) => (nameInput = element)}
-                id="theme-editor-name"
-                value={name()}
-                maxlength={THEME_NAME_MAX_LENGTH}
-                placeholder={t("e.g. Aurora")}
-                aria-invalid={nameMissing() ? "true" : undefined}
-                onInput={(event) => setName(event.currentTarget.value)}
-              />
+              <div class="flex flex-col gap-1.5">
+                <LimitedInput
+                  ref={(element) => (nameInput = element)}
+                  id="theme-editor-name"
+                  value={name()}
+                  maxCharacters={THEME_NAME_MAX_LENGTH}
+                  placeholder={t("e.g. Aurora")}
+                  aria-invalid={nameMissing() ? "true" : undefined}
+                  onInput={(event) => setName(event.currentTarget.value)}
+                />
+              </div>
               <span
                 id="theme-editor-variants"
                 class="self-start pt-1 text-sm font-medium"
@@ -472,18 +487,21 @@ export function ThemeEditor(props: {
               >
                 {t("Variant name")}
               </label>
-              <Input
-                id="theme-editor-variant-name"
-                value={selected().name ?? ""}
-                maxlength={THEME_VARIANT_NAME_MAX_LENGTH}
-                placeholder={customVariantLabel(variants(), {
-                  ...selected(),
-                  name: null,
-                })}
-                onInput={(event) =>
-                  updateSelected({ name: event.currentTarget.value })
-                }
-              />
+              <div class="flex flex-col gap-1.5">
+                <LimitedInput
+                  ref={(element) => (variantNameInput = element)}
+                  id="theme-editor-variant-name"
+                  value={selected().name ?? ""}
+                  maxCharacters={THEME_VARIANT_NAME_MAX_LENGTH}
+                  placeholder={customVariantLabel(variants(), {
+                    ...selected(),
+                    name: null,
+                  })}
+                  onInput={(event) =>
+                    updateSelected({ name: event.currentTarget.value })
+                  }
+                />
+              </div>
             </div>
 
             <div class="flex flex-col gap-3">

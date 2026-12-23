@@ -27,7 +27,7 @@ func TestCreateClip(t *testing.T) {
 	alice, c := f.NewUser(testutil.UserOptions{})
 	bob := testutil.CreateUser(t, f.Pool, testutil.UserOptions{})
 	gameID := testutil.Value[string](t, f.Pool,
-		`insert into game (source, name, slug) values ('custom', 'Test Game', 'test-game') returning id`,
+		`insert into game (source, name, name_key, slug) values ('custom', 'Test Game', 'test game', 'test-game') returning id`,
 	)
 
 	t.Run("video", func(t *testing.T) {

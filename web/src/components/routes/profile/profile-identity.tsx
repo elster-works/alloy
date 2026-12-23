@@ -3,6 +3,7 @@ import { createMemo, Show } from "solid-js"
 import type { ProfileViewer, UserProfile } from "@/api/schema.gen"
 import { ProfileActions } from "@/components/profile/profile-actions"
 import { t } from "@/i18n"
+import { hasPermission } from "@/lib/auth-access"
 import { PROFILE_PAGE_BANNER_HEIGHT_CLASS } from "@/lib/banner-layout"
 import { formatMonthYear } from "@/lib/date-format"
 import { userAvatar, UserBanner } from "@/lib/user-display"
@@ -20,9 +21,7 @@ export function ProfileIdentity(props: ProfileIdentityProps) {
   // Account settings are available from the avatar menu.
   const actionViewer = createMemo(() => {
     const viewer = props.viewer
-    if (!viewer || viewer.isSelf || !viewer.isBlocked || viewer.isBlockedBy) {
-      return null
-    }
+    if (!viewer || viewer.isSelf || !hasPermission("profile:write")) return null
     return viewer
   })
 

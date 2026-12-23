@@ -33,6 +33,15 @@ const TABS: ReadonlyArray<Tab> = [
   },
 ]
 
+/** The label of the tab that `pathname` shows of this user's profile. */
+export function activeProfileTabLabel(
+  pathname: string,
+  username: string,
+): string {
+  const active = activeProfileSegment(pathname, username)
+  return TABS.find((tab) => tab.segment === active)?.label ?? t("Posts")
+}
+
 function activeProfileSegment(pathname: string, username: string): TabSegment {
   const parsed = parseProfilePathname(pathname)
   if (!parsed || parsed.username !== username) return "all"

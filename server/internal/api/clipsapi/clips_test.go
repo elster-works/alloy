@@ -86,6 +86,35 @@ func TestGetClip(t *testing.T) {
 	}
 }
 
+// The three ways to say nothing about a description differ: leaving it out
+// keeps the text, null and a blank string clear it.
+func TestUpdateClipDescription(t *testing.T) {
+	f := newFixture(t)
+	owner := testutil.CreateUser(t, f.Pool, testutil.UserOptions{})
+	client := f.SignedIn(owner.ID)
+	id := f.clip(clipSeed{Author: owner.ID})
+	patch := func(body map[string]any) *string {
+		t.Helper()
+		res := client.Do("PATCH", clipPath(id), spectest.Request(t, "updateClip", body)).Expect(t, 200)
+		clip := testutil.ReadJSON[clips.Clip](t, spectest.Check(t, res, "updateClip"))
+		stored := testutil.Value[*string](t, f.Pool, `select description from clip where id = $1`, id)
+		if (clip.Description == nil) != (stored == nil) || stored != nil && *stored != *clip.Description {
+			t.Fatalf("answered %v, stored %v", clip.Description, stored)
+		}
+		return stored
+	}
+	const text = "keep me"
+	for name, clear := range map[string]any{"null": nil, "empty": "", "blank": " \n "} {
+		patch(map[string]any{"description": text})
+		if got := patch(map[string]any{"title": "Renamed"}); got == nil || *got != text {
+			t.Errorf("%s: leaving the description out changed it to %v", name, got)
+		}
+		if got := patch(map[string]any{"description": clear}); got != nil {
+			t.Errorf("%s: description is %q, want null", name, *got)
+		}
+	}
+}
+
 func TestUpdateClip(t *testing.T) {
 	f := newFixture(t)
 	owner, ownerClient := f.NewUser(testutil.UserOptions{})
@@ -100,7 +129,7 @@ func TestUpdateClip(t *testing.T) {
 	sub := f.hub.Subscribe(owner.ID)
 	defer sub.Close()
 
-	title := strings.Repeat("😀", 50) // 100 UTF-16 code units
+	title := strings.Repeat("😀", 98) // 100 code points with the two that are trimmed
 	body := map[string]any{
 		"title":            "\u0085" + title + "\u3000",
 		"description":      "  hello  ",
@@ -120,8 +149,8 @@ func TestUpdateClip(t *testing.T) {
 		t.Fatalf("event = %#v", e)
 	}
 
-	// "" clears the description, null detaches the game, and empty lists
-	// clear mentions and tags; other fields stay.
+	// A blank string clears the description, null detaches the game, and
+	// empty lists clear mentions and tags; other fields stay.
 	res = ownerClient.Do("PATCH", clipPath(id), map[string]any{
 		"description": "   ", "gameId": nil, "mentionedUserIds": []string{}, "tags": []string{},
 	}).Expect(t, 200)
@@ -176,7 +205,7 @@ func TestUpdateClip(t *testing.T) {
 
 	for name, body := range map[string]any{
 		"blank title":      map[string]any{"title": "   "},
-		"long title":       map[string]any{"title": title + "x"},
+		"long title":       map[string]any{"title": title + "xxx"},
 		"null title":       map[string]any{"title": nil},
 		"long description": map[string]any{"description": strings.Repeat("x", 2001)},
 		"bad game id":      map[string]any{"gameId": "nope"},

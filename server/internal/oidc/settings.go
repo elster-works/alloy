@@ -55,7 +55,7 @@ type Settings struct {
 
 	// IssuerURL is the issuer or the full URL of its discovery document.
 	// When set, the endpoints below are discovered and the explicit ones are
-	// ignored (except UserInfoURL for providers without the openid scope).
+	// ignored.
 	IssuerURL        string
 	AuthorizationURL string
 	TokenURL         string
@@ -81,17 +81,6 @@ type Settings struct {
 
 // scope is the space-joined scope parameter.
 func (s *Settings) scope() string { return strings.Join(s.Scopes, " ") }
-
-// usesOpenID reports whether the openid scope is requested, which decides
-// between the OpenID userinfo request and the plain OAuth one.
-func (s *Settings) usesOpenID() bool {
-	for _, scope := range strings.Fields(s.scope()) {
-		if scope == "openid" {
-			return true
-		}
-	}
-	return false
-}
 
 // providerKey identifies the settings that shape discovery and client
 // authentication. Changing any of them drops the discovered metadata; the

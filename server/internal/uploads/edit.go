@@ -35,6 +35,7 @@ func (s *Service) publishEdit(ctx context.Context, row *clips.Mutable, edit medi
 	}
 
 	var accepted, queued bool
+	var quotaErr *httpx.Error
 	swapCtx := context.WithoutCancel(ctx)
 	err := s.deps.Storage.WithReservedWrites(swapCtx, writes, attemptID, func() error {
 		if edit.image != nil {
@@ -46,17 +47,39 @@ func (s *Service) publishEdit(ctx context.Context, row *clips.Mutable, edit medi
 			return fmt.Errorf("store thumbnail: %w", err)
 		}
 		return db.Tx(swapCtx, s.deps.Pool, func(tx pgx.Tx) error {
-			// Lock only a still-editable clip. Concurrent posters must retire
-			// the most recent thumbnail, and a new encode lease wins the race.
+			// A new screenshot source counts against the owner's quota. The
+			// owner's row is locked before the clip's, as the ready commit
+			// does it.
+			var quota storage.QuotaState
+			if edit.image != nil {
+				var err error
+				quota, err = storage.LockedQuotaState(swapCtx, tx, row.AuthorID, s.deps.Config.Limits().DefaultStorageQuotaBytes)
+				if err != nil {
+					return err
+				}
+			}
+			// Lock only a still-editable clip that shows the media the edit
+			// was made from. Concurrent posters must retire the most recent
+			// thumbnail, and a new encode lease wins the race. A trim that
+			// came and went since changed the cut, so a frame picked before it
+			// may be one the clip no longer has.
 			var oldThumb string
-			err := tx.QueryRow(swapCtx, `select coalesce(thumb_key, '') from clip
+			var replacedBytes int64
+			err := tx.QueryRow(swapCtx, `select coalesce(thumb_key, ''), coalesce(source_size_bytes, 0) from clip
 				where id = $1 and author_id = $2 and source_key = $3
+				and cut_key is not distinct from $4
+				and trim_start_ms is not distinct from $5 and trim_end_ms is not distinct from $6
 				and status = 'ready' and encode_run_id is null for update`,
-				row.ID, row.AuthorID, *row.SourceKey).Scan(&oldThumb)
+				row.ID, row.AuthorID, *row.SourceKey, row.CutKey, row.TrimStartMs, row.TrimEndMs).
+				Scan(&oldThumb, &replacedBytes)
 			if err != nil && !db.IsNoRows(err) {
 				return fmt.Errorf("select clip: %w", err)
 			}
-			if err == nil {
+			if err == nil && edit.image != nil && quota.QuotaBytes != nil &&
+				storage.ReplacementWouldExceedQuota(*quota.QuotaBytes, quota.UsedBytes, edit.image.PNGBytes, replacedBytes) {
+				quotaErr = quotaExceeded(quota.UsedBytes, *quota.QuotaBytes)
+			}
+			if err == nil && quotaErr == nil {
 				accepted, err = edit.apply(swapCtx, tx, row.ID, thumbKey, sourceKey)
 				if err != nil {
 					return err
@@ -88,6 +111,9 @@ func (s *Service) publishEdit(ctx context.Context, row *clips.Mutable, edit medi
 	// Wake only after the write fence has been released.
 	if queued {
 		s.deps.Storage.Deletions.Wake()
+	}
+	if quotaErr != nil {
+		return nil, quotaErr
 	}
 	if !accepted {
 		if edit.image != nil {

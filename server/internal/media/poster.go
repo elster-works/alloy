@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"time"
 )
 
@@ -36,11 +35,14 @@ type Poster struct {
 // PosterOptions configures ExtractPoster.
 type PosterOptions struct {
 	DurationMs int64
-	// AtMs picks the frame; nil tries the automatic candidates.
-	AtMs *int64
+	// At is the container timestamp of the frame to grab, as PickFrame finds
+	// it; nil tries the automatic candidates.
+	At *time.Duration
+	// Probe reuses an existing ffprobe result for videoPath when available.
+	Probe *ProbeOutput
 }
 
-// ExtractPoster grabs a frame at the requested time, or from the automatic
+// ExtractPoster grabs the requested frame, or one of the automatic
 // candidates, and returns it as a JPEG with its BlurHash:
 //   - a candidate whose grab fails is skipped, since one seek can fail where
 //     another works, e.g. past the end of a video stream the audio outlasts;
@@ -68,13 +70,16 @@ func (t *Tools) ExtractPoster(ctx context.Context, videoPath, workDir string, op
 		return nil, err
 	}
 	defer release()
-	probe, err := t.probeInput(ctx, videoInput(videoPath))
-	if err != nil {
-		if Kind(err) == FailureExit && ctx.Err() == nil {
-			t.logger().Warn("poster probe failed", "path", videoPath, "reason", err.Error())
-			return nil, nil
+	probe := opts.Probe
+	if probe == nil {
+		probe, err = t.probeInput(ctx, videoInput(videoPath), false)
+		if err != nil {
+			if Kind(err) == FailureExit && ctx.Err() == nil {
+				t.logger().Warn("poster probe failed", "path", videoPath, "reason", err.Error())
+				return nil, nil
+			}
+			return nil, err
 		}
-		return nil, err
 	}
 	filter := posterFilter(probe)
 	var blank *posterFrame
@@ -85,8 +90,8 @@ func (t *Tools) ExtractPoster(ctx context.Context, videoPath, workDir string, op
 		}
 	}()
 candidates:
-	for i, seekMs := range posterCandidateTimes(opts) {
-		frame, err := t.grabPosterFrame(ctx, videoPath, workDir, filter, i, seekMs)
+	for i, seek := range posterSeeks(opts, probe) {
+		frame, err := t.grabPosterFrame(ctx, videoPath, workDir, filter, i, seek)
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
@@ -131,33 +136,37 @@ candidates:
 	return nil, nil
 }
 
-// posterCandidateTimes lists the seek times to try, in milliseconds.
-func posterCandidateTimes(opts PosterOptions) []int64 {
-	duration := float64(opts.DurationMs)
-	if opts.AtMs != nil {
-		return uniqueClampedTimes([]float64{float64(*opts.AtMs)}, duration)
+// posterSeeks lists the seek times to try, counted from the container's start
+// time like ffmpeg's -ss.
+func posterSeeks(opts PosterOptions, probe *ProbeOutput) []time.Duration {
+	if opts.At != nil {
+		// A seek yields the first frame at or after it. Stop just short of the
+		// frame, or rounding its timestamp up would land on the next one.
+		return []time.Duration{max(0, *opts.At-micros(probe.StartTime)-100*time.Microsecond)}
 	}
 	// The opening frame first: it is the frame playback reveals, so any
 	// later candidate makes the thumbnail and the starting picture two
 	// different images. The rest are fallbacks for clips that open on a
 	// blank frame.
+	duration := float64(opts.DurationMs)
 	return uniqueClampedTimes([]float64{0, 100, math.Min(1000, duration-100), duration * 0.1, duration * 0.5}, duration)
 }
 
-func uniqueClampedTimes(times []float64, duration float64) []int64 {
+// uniqueClampedTimes keeps millisecond times inside the video.
+func uniqueClampedTimes(times []float64, duration float64) []time.Duration {
 	maxMs := math.Max(0, duration-50)
-	var out []int64
+	var out []time.Duration
 	for _, t := range times {
 		if math.IsNaN(t) || math.IsInf(t, 0) {
 			continue
 		}
-		clamped := int64(math.Round(math.Min(math.Max(0, t), maxMs)))
+		clamped := time.Duration(math.Round(math.Min(math.Max(0, t), maxMs))) * time.Millisecond
 		if !slices.Contains(out, clamped) {
 			out = append(out, clamped)
 		}
 	}
 	if len(out) == 0 {
-		return []int64{0}
+		return []time.Duration{0}
 	}
 	return out
 }
@@ -193,7 +202,7 @@ func posterFilter(probe *ProbeOutput) string {
 // writes the poster JPEG plus the two small samples the blank check and the
 // BlurHash need. It returns nil when ffmpeg exits cleanly without a frame,
 // as it does for a seek past the last frame.
-func (t *Tools) grabPosterFrame(ctx context.Context, videoPath, workDir, filter string, index int, seekMs int64) (*posterFrame, error) {
+func (t *Tools) grabPosterFrame(ctx context.Context, videoPath, workDir, filter string, index int, seek time.Duration) (*posterFrame, error) {
 	base := filepath.Join(workDir, fmt.Sprintf("poster-%d", index))
 	jpegPath, uniformPath, blurPath := base+".jpg", base+".uniform.pam", base+".blur.pam"
 	cleanupSamples := func() {
@@ -208,7 +217,7 @@ func (t *Tools) grabPosterFrame(ctx context.Context, videoPath, workDir, filter 
 	args := []string{
 		// -ss before -i uses the fast keyframe seek, which is reliable even
 		// for large high-bitrate sources.
-		"-ss", strconv.FormatFloat(float64(seekMs)/1000, 'f', 3, 64),
+		"-ss", microsArg(seek.Microseconds()),
 	}
 	args = append(args, videoInput(videoPath)...)
 	args = append(args,

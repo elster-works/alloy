@@ -6,7 +6,8 @@
 // FUNKBILD_* environment variable when it is set, then the value an admin saved
 // in the instance_setting table. Only saved values that differ from the
 // first two layers (the "defaults") are stored, so saving a default hands
-// the setting back to the environment.
+// the setting back to the environment. The OIDC auth params have no third
+// layer: only the environment sets them.
 //
 // Reads go through *Store, which keeps the resolved settings in an immutable
 // snapshot behind an atomic pointer: a read is a pointer load and a copy, with
@@ -155,15 +156,13 @@ func (t RenditionTier) IsOG() bool { return t.OG != nil && *t.OG }
 
 // Transcoding is how the media pipeline encodes new clips. Every tier at or
 // below the source's height encodes; taller tiers are skipped. VideoCodec is
-// the default codec of every tier; a tier may override it. Quality is a
-// CRF-scale value (lower is better) mapped to the matching rate-control knob
-// of hardware encoders. Audio is always stereo AAC; only its bitrate is
-// configurable.
+// the default codec of every tier; a tier may override it. A tier's bitrate is
+// its only rate setting, whatever encoder runs. Audio is always stereo AAC;
+// only its bitrate is configurable.
 type Transcoding struct {
 	VideoCodec           string          `json:"videoCodec"`
 	HardwareAcceleration string          `json:"hardwareAcceleration"`
 	VAAPIDevice          string          `json:"vaapiDevice"`
-	Quality              int             `json:"quality"`
 	AudioBitrateKbps     int             `json:"audioBitrateKbps"`
 	Tiers                []RenditionTier `json:"tiers"`
 }
@@ -336,7 +335,6 @@ func builtinValues() Values {
 			VideoCodec:           CodecH264,
 			HardwareAcceleration: HWAccelNone,
 			VAAPIDevice:          DefaultVAAPIDevice,
-			Quality:              22,
 			AudioBitrateKbps:     128,
 			Tiers: []RenditionTier{
 				{Height: 1080, MaxFps: 60, MaxrateKbps: 8000, OG: &og},

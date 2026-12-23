@@ -29,7 +29,7 @@ changes alone.
   Bun), and Go from `nix develop`. Prefer root scripts; run web-only scripts
   with `pnpm --filter @funkbild/web <script>`.
 - TypeScript changes: run `pnpm verify` (formatting, lint, catalog check,
-  typecheck).
+  typecheck, unit tests).
 - Go changes (`server/`, inside `nix develop` so Postgres is running): run
   `gofmt -l .` (must list nothing), `go vet ./...`, and `go test ./...` (tests
   skip without a database).

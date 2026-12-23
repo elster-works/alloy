@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -52,7 +53,7 @@ func (r *MetadataInput) Validate(v *httpx.Validator, create bool) Metadata {
 		out.Privacy = new(PrivacyPublic)
 	}
 	checkLength := func(path, value string, max int) {
-		if httpx.JSLength(value) > max {
+		if utf8.RuneCountInString(value) > max {
 			v.Add(path, fmt.Sprintf("Must be at most %d characters", max))
 		}
 	}

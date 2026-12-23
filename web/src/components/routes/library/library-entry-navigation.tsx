@@ -1,6 +1,7 @@
 import { useNavigate } from "@solidjs/router"
 import { createEffect, createMemo, Show, type Accessor } from "solid-js"
 
+import { isPageKeyPress } from "@/components/video/video-keyboard"
 import { t } from "@/i18n"
 import { type ClipRow, warmClipDetailCache } from "@/lib/clip-queries"
 import {
@@ -39,7 +40,9 @@ export function libraryClipHref(clipId: string, search: LibrarySearch): string {
 export function useLibraryEntryNavigation(clipId: Accessor<string>) {
   const navigate = useNavigate()
   const search = useLibrarySearch()
-  const { list, rows: entries } = useLibraryEntries(search)
+  const { list, rows: entries } = useLibraryEntries(search, {
+    keepOnFailure: true,
+  })
   const index = createMemo(() =>
     entries().findIndex((row) => row.id === clipId()),
   )
@@ -158,16 +161,9 @@ export function useLibraryEditorShortcuts(options: {
    */
   hasUnsavedEdits: Accessor<boolean>
   onDelete: () => void
-  togglePlayback: () => void
 }) {
   useEventListener(window, "keydown", (event) => {
-    if (event.defaultPrevented || isEditableTarget(event)) return
-    if (event.key === " ") {
-      event.preventDefault()
-      options.togglePlayback()
-      return
-    }
-    if (options.hasUnsavedEdits()) return
+    if (!isPageKeyPress(event) || options.hasUnsavedEdits()) return
     if (event.key === "Delete") {
       event.preventDefault()
       options.onDelete()
@@ -184,14 +180,4 @@ export function useLibraryEditorShortcuts(options: {
       options.navigation.moveTo(target)
     }
   })
-}
-
-function isEditableTarget(event: KeyboardEvent): boolean {
-  const target = event.target
-  return (
-    target instanceof HTMLElement &&
-    (target.matches("input,textarea,button") ||
-      target.isContentEditable ||
-      target.closest('[role="slider"], [role="dialog"]') !== null)
-  )
 }

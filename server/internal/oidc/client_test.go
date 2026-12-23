@@ -255,6 +255,11 @@ func TestExchangeRejections(t *testing.T) {
 			stage: StageIDToken, message: msgClaim,
 		},
 		{
+			name:  "empty subject",
+			setup: func(cfg *idpConfig) { cfg.idClaims = map[string]any{"sub": ""} },
+			stage: StageIDToken, message: msgInvalid,
+		},
+		{
 			name:  "missing nonce",
 			setup: func(cfg *idpConfig) { cfg.idClaims = map[string]any{"nonce": nil} },
 			stage: StageIDToken, message: msgInvalid,
@@ -660,7 +665,7 @@ func TestExplicitEndpoints(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Exchange: %v", err)
 	}
-	if p.ProviderAccountID != "user-1" {
+	if p.ProviderAccountID != "user-1" || p.Issuer != idp.issuer() {
 		t.Fatalf("profile = %+v", p)
 	}
 

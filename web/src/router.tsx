@@ -18,7 +18,6 @@ import {
   browseGate,
   redirectSignedIn,
   redirectSignedInUnlessLinking,
-  redirectSignedInUnlessShowingRecoveredKey,
   requirePasskeys,
   requireLibrary,
   requireSetupPending,
@@ -250,14 +249,9 @@ const routes = defineRoutes([
         component: page(() => import("./routes/(auth)/_auth.enroll")),
       },
       {
-        // The signed-in redirect waits while the page shows the key a
-        // recovery just made (the recovery signs the visitor in).
         path: "/recover",
         info: {
-          guard: allGuards(
-            redirectSignedInUnlessShowingRecoveredKey,
-            requirePasskeys("/login"),
-          ),
+          guard: allGuards(redirectSignedIn, requirePasskeys("/login")),
         },
         component: page(() => import("./routes/(auth)/_auth.recover")),
       },

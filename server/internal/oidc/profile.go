@@ -23,8 +23,12 @@ const (
 
 // Profile is what a sign-in learns about the provider identity.
 type Profile struct {
-	// ProviderAccountID is the stable id from the UID claim (falling back to
-	// "id" when the UID claim is "sub", for OAuth providers without OIDC).
+	// Issuer is the ID token's validated issuer. ProviderAccountID names a
+	// person only together with it and UIDClaim.
+	Issuer string
+	// UIDClaim names the claim that ProviderAccountID holds, exactly as the
+	// provider sent it.
+	UIDClaim          string
 	ProviderAccountID string
 	// UsernameHint is the trimmed username claim, or "".
 	UsernameHint string
@@ -43,17 +47,17 @@ const gib = 1 << 30
 
 // ProfileFromClaims builds the profile from the ID token claims merged with
 // the userinfo response (userinfo wins), using the configured claim names.
+// The caller sets the issuer, which must come from the ID token alone.
 func ProfileFromClaims(claims map[string]any, s Settings) (*Profile, error) {
 	uidClaim := orDefault(s.UIDClaim, DefaultUIDClaim)
-	id := stringClaim(claims, uidClaim)
-	if id == "" && uidClaim == "sub" {
-		id = stringClaim(claims, "id")
-	}
-	if id == "" {
+	// Trimming could turn two subjects into one, so only a blank is refused.
+	id, _ := claims[uidClaim].(string)
+	if strings.TrimSpace(id) == "" {
 		return nil, failf(StageProfile, msgMissingSubject, "claim %q is missing or empty", uidClaim)
 	}
 	quotaState, quotaBytes := quotaFromClaim(claims, orDefault(s.QuotaClaim, DefaultQuotaClaim))
 	return &Profile{
+		UIDClaim:          uidClaim,
 		ProviderAccountID: id,
 		UsernameHint:      stringClaim(claims, orDefault(s.UsernameClaim, DefaultUsernameClaim)),
 		AvatarURL:         httpURLClaim(claims, orDefault(s.AvatarClaim, DefaultAvatarClaim)),

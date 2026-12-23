@@ -18,6 +18,12 @@
 # turn a request down while it has no model, without hanging or restarting,
 # and classify once it has one. The server that is pointed at a classifier
 # must report game identification as configured.
+#
+# PostgreSQL listens on a port of its own, which both instances reach through
+# the socket. The first instance keeps its storage outside the state directory:
+# the clips in a missing directory of a file system that is mounted late, the
+# thumbnails in a missing directory on the root disk, and the assets in a mount
+# that already holds a file. The second keeps the default layout.
 {
   nixpkgs,
   pkgs,
@@ -95,6 +101,70 @@ let
   accelerated =
     (server { accelerationDevices = [ "/dev/dri/renderD128" ]; })
     .systemd.services.funkbild-server.serviceConfig;
+
+  # The port as the service, its client tools and the local PostgreSQL see it.
+  databasePort =
+    config:
+    let
+      environment = config.systemd.services.funkbild-server.environment;
+    in
+    {
+      url = environment.DATABASE_URL;
+      client = environment.PGPORT;
+      postgres = config.services.postgresql.settings.port;
+    };
+  # An instance with a database, next to a PostgreSQL configured on the host.
+  databaseHost =
+    database: postgresql:
+    evaluateModules [
+      funkbildModule
+      {
+        services = {
+          inherit postgresql;
+          funkbild-server = {
+            enable = true;
+            package = stubPackage;
+            publicServerUrl = "https://funkbild.example";
+            inherit database;
+          };
+        };
+      }
+    ];
+  onSocket = port: {
+    url = "postgresql://funkbild@localhost:${toString port}/funkbild?host=/run/postgresql";
+    client = toString port;
+    postgres = port;
+  };
+  twoInstances = evaluateModules [
+    funkbildModule
+    funkbildNextModule
+    {
+      services.funkbild-server = {
+        enable = true;
+        publicServerUrl = "https://funkbild.example";
+        database.port = 5433;
+      };
+      services.funkbild-next = {
+        enable = true;
+        user = "funkbild-next";
+        group = "funkbild-next";
+        port = 2553;
+        stateDir = "/var/lib/funkbild-next";
+        publicServerUrl = "https://next.funkbild.example";
+        database.name = "funkbild-next";
+        database.user = "funkbild-next";
+      };
+    }
+  ];
+
+  externalStorage =
+    (server {
+      storage.fs = {
+        clipsPath = "/srv/clips";
+        thumbnailsPath = "/srv/thumbnails";
+      };
+    }).systemd;
+  externalStorageUnit = externalStorage.services.funkbild-server;
 
   # Game identification is off unless asked for. A URL alone points the
   # server at a classifier that runs elsewhere; enable adds the local unit,
@@ -181,6 +251,89 @@ let
       && limited.TasksMax == 256
       && limited.MemoryHigh == "1G"
       && limited.MemoryMax == "2G";
+
+    databasePortDefault = databasePort (databaseHost { } { }) == onSocket 5432;
+    databasePortReachesPostgres = databasePort (databaseHost { port = 5433; } { }) == onSocket 5433;
+    databasePortFollowsPostgres =
+      databasePort (databaseHost { } { settings.port = 5434; }) == onSocket 5434;
+    databasePortFollowsForcedPostgresPort =
+      databasePort (databaseHost { port = 5433; } { settings.port = lib.mkForce 5434; }) == onSocket 5434;
+    databasePortOverTcp =
+      databasePort (
+        databaseHost {
+          host = "127.0.0.1";
+          port = 5433;
+        } { }
+      ) == {
+        url = "postgresql://funkbild@127.0.0.1:5433/funkbild";
+        client = "5433";
+        postgres = 5433;
+      };
+    databasePortConflictRejected =
+      !(builtins.tryEval
+        (databaseHost { port = 5433; } { settings.port = 5434; }).services.postgresql.settings.port
+      ).success;
+    # Independently managed, by the NixOS module on this host or elsewhere.
+    databasePortFollowsUnmanagedPostgres =
+      databasePort (
+        databaseHost { enable = false; } {
+          enable = true;
+          settings.port = 5435;
+        }
+      ) == onSocket 5435;
+    databasePortOfAnotherServer =
+      databasePort (
+        databaseHost {
+          enable = false;
+          host = "/run/other-postgres";
+          port = 5436;
+        } { enable = true; }
+      ) == {
+        url = "postgresql://funkbild@localhost:5436/funkbild?host=/run/other-postgres";
+        client = "5436";
+        postgres = 5432;
+      };
+    databasePortOfRemoteServerIgnoresLocalOne =
+      (databasePort (
+        databaseHost
+          {
+            enable = false;
+            host = "db.example";
+          }
+          {
+            enable = true;
+            settings.port = 5435;
+          }
+      )).url == "postgresql://funkbild@db.example:5432/funkbild";
+    databasePortSharedByInstances =
+      twoInstances.services.postgresql.settings.port == 5433
+      && twoInstances.systemd.services.funkbild-next.environment.PGPORT == "5433"
+      &&
+        twoInstances.systemd.services.funkbild-next.environment.DATABASE_URL
+        == "postgresql://funkbild-next@localhost:5433/funkbild-next?host=/run/postgresql";
+
+    # The state directory is systemd's to create. Everything else gets a
+    # creation step and a dependency on its mount.
+    storageUnderStateNeedsNoCreation =
+      !(unit ? ExecStartPre)
+      && unit.ReadWritePaths == [ ]
+      &&
+        (server { }).systemd.services.funkbild-server.unitConfig.RequiresMountsFor == [
+          "/var/lib/funkbild"
+          "/var/lib/funkbild/storage/clips"
+          "/var/lib/funkbild/storage/thumbnails"
+          "/var/lib/funkbild/storage/assets"
+        ];
+    externalStorageIsCreated =
+      lib.length externalStorageUnit.serviceConfig.ExecStartPre == 1
+      && lib.hasPrefix "+" (lib.head externalStorageUnit.serviceConfig.ExecStartPre)
+      &&
+        externalStorageUnit.serviceConfig.ReadWritePaths == [
+          "-/srv/clips"
+          "-/srv/thumbnails"
+        ]
+      && builtins.elem "/srv/clips" externalStorageUnit.unitConfig.RequiresMountsFor
+      && builtins.elem "/srv/thumbnails" externalStorageUnit.unitConfig.RequiresMountsFor;
 
     mlOffByDefault =
       !(mlOff.funkbild-server.environment ? FUNKBILD_ML_URL)
@@ -332,11 +485,13 @@ let
   nextStateDir = "/var/lib/funkbild-next";
 
   # The classifier's default model as its repository on the Hub: the files at
-  # <repository>/resolve/main. The bundle is the three-class one the
-  # classifier's tests use.
+  # <repository>/resolve/<commit>. The bundle is the three-class one the
+  # classifier's tests use. The branch holds only the file its commit is looked
+  # up through, so a download that keeps following the branch fails.
   mlPackage = self.packages.${system}.funkbild.machine-learning;
   mlDefaultModel = "elster-works/funkbild-game-classifier-v1";
-  mlBundle = "${mlHub}/${mlDefaultModel}/resolve/main";
+  mlCommit = "0123456789abcdef0123456789abcdef01234567";
+  mlBundle = "${mlHub}/${mlDefaultModel}/resolve/${mlCommit}";
   mlHub =
     pkgs.runCommand "funkbild-ml-test-hub"
       {
@@ -350,9 +505,15 @@ let
       ''
         cd ${mlPackage.src}
         python -c 'import sys; from pathlib import Path; from tests.helpers import write_bundle; write_bundle(Path(sys.argv[1]), sys.argv[2])' \
-          "$out/${mlDefaultModel}/resolve/main" ${mlDefaultModel}
+          "$out/${mlDefaultModel}/resolve/${mlCommit}" ${mlDefaultModel}
+        install -Dm644 -t "$out/${mlDefaultModel}/resolve/main" \
+          "$out/${mlDefaultModel}/resolve/${mlCommit}/model_config.json"
       '';
   mlHubPort = 8080;
+  databaseTestPort = 5433;
+  clipsPath = "/mnt/nas/funkbild/clips";
+  thumbnailsPath = "/srv/funkbild/media/thumbnails";
+  assetsPath = "/mnt/assets";
   # The highest exposure the server and classifier units may report, in the
   # tenths --threshold takes (systemd-analyze shows 0.0 for fully sandboxed
   # to 10.0 for not at all). Lower it when the sandbox tightens.
@@ -383,7 +544,25 @@ in
       virtualisation = {
         memorySize = 3072;
         cores = 2;
+        fileSystems = {
+          # Mounted with the network file systems, after systemd-tmpfiles ran.
+          "/mnt/nas" = {
+            device = "nas";
+            fsType = "tmpfs";
+            options = [ "_netdev" ];
+          };
+          ${assetsPath} = {
+            device = "assets";
+            fsType = "tmpfs";
+            options = [ "mode=0755" ];
+          };
+        };
       };
+      # An existing operator-owned storage mount and a file it already held.
+      systemd.tmpfiles.rules = [
+        "d ${assetsPath} 0750 funkbild funkbild - -"
+        "f ${assetsPath}/kept 0600 root root - before"
+      ];
 
       services.funkbild-server = {
         enable = true;
@@ -391,6 +570,8 @@ in
         tasksMax = 512;
         memoryHigh = "1G";
         memoryMax = "1536M";
+        database.port = databaseTestPort;
+        storage.fs = { inherit clipsPath thumbnailsPath assetsPath; };
         # A classifier in offline mode, for a bundle the test places by
         # hand. `url = null` keeps this instance from using it.
         machineLearning = {
@@ -411,11 +592,6 @@ in
         group = "funkbild-next";
         port = 2553;
         stateDir = nextStateDir;
-        storage.fs = {
-          clipsPath = "${nextStateDir}/media/clips";
-          thumbnailsPath = "${nextStateDir}/media/thumbnails";
-          assetsPath = "${nextStateDir}/media/assets";
-        };
         database = {
           name = "funkbild-next";
           user = "funkbild-next";
@@ -443,7 +619,7 @@ in
           ];
           root = mlHub;
           extraConfig = ''
-            add_header X-Repo-Commit 0123456789abcdef0123456789abcdef01234567 always;
+            add_header X-Repo-Commit ${mlCommit} always;
             add_header X-Error-Code EntryNotFound always;
           '';
         };
@@ -479,9 +655,30 @@ in
               shell = machine.succeed(f"curl --fail --silent --location http://127.0.0.1:{port}/")
               assert 'id="boot-splash"' in shell and "/assets/" in shell, shell
           # Each instance migrated its own database and writes its own state.
-          machine.succeed("runuser -u postgres -- psql -v ON_ERROR_STOP=1 -d funkbild-next -c 'select 1 from \"user\" limit 1'")
+          machine.succeed("runuser -u postgres -- psql -p ${toString databaseTestPort} -v ON_ERROR_STOP=1 -d funkbild-next -c 'select 1 from \"user\" limit 1'")
           machine.succeed("test \"$(stat -c %U ${nextStateDir})\" = funkbild-next")
           machine.succeed("test \"$(stat -c %U /var/lib/funkbild)\" = funkbild")
+          for directory in ["clips", "thumbnails", "assets"]:
+              machine.succeed(f"test -d ${nextStateDir}/storage/{directory}")
+
+      with subtest("database port"):
+          machine.succeed("test -S /run/postgresql/.s.PGSQL.${toString databaseTestPort}")
+          machine.fail("test -e /run/postgresql/.s.PGSQL.5432")
+
+      with subtest("storage outside the state directory"):
+          # Both missing directories were created, one of them on the file
+          # system that was mounted after the boot's tmpfiles run.
+          for path in ["${clipsPath}", "${thumbnailsPath}", "${assetsPath}"]:
+              owner = machine.succeed(f"stat -c '%U:%G %a' {path}").strip()
+              assert owner == "funkbild:funkbild 750", f"{path} is {owner}"
+          machine.succeed("test \"$(stat -f -c %T ${clipsPath})\" = tmpfs")
+          for parent in ["/mnt/nas/funkbild", "/srv/funkbild", "/srv/funkbild/media"]:
+              owner = machine.succeed(f"stat -c '%U:%G %a' {parent}").strip()
+              assert owner == "root:root 755", f"{parent} is {owner}"
+          # The existing mount keeps its content as it was.
+          kept = machine.succeed("stat -c '%U:%G %a' ${assetsPath}/kept").strip()
+          assert kept == "root:root 600", kept
+          machine.succeed("test \"$(cat ${assetsPath}/kept)\" = before")
 
       # The first instance's classifier is offline, the second's downloads
       # from the stand-in Hub.
@@ -588,7 +785,7 @@ in
         insert into auth_session (token_hash, user_id, expires_at, last_seen_at)
         select '{token_hash}', id, now() + interval '1 day', now() from u;
       """
-      machine.succeed(f"echo {shlex.quote(seed)} | runuser -u postgres -- psql -v ON_ERROR_STOP=1 funkbild")
+      machine.succeed(f"echo {shlex.quote(seed)} | runuser -u postgres -- psql -p ${toString databaseTestPort} -v ON_ERROR_STOP=1 funkbild")
 
       headers = (
           f"--header 'Cookie: funkbild_session={token}' "
@@ -634,11 +831,39 @@ in
           clip = json.loads(call("GET", f"/clips/{clip_id}"))
           print(json.dumps(clip, indent=2))
           assert clip["renditions"], f"no renditions: {clip}"
+          for path in ["${clipsPath}", "${thumbnailsPath}"]:
+              machine.succeed(f"find {path} -type f -size +0 | grep -q .")
+
+      with subtest("storage directory lost or out of reach"):
+          # A later start replaces a directory that went missing, and leaves
+          # one that is there as it is.
+          machine.succeed("systemctl stop funkbild-server.service")
+          machine.succeed("rm -r ${thumbnailsPath} && chmod 0770 ${clipsPath}")
+          machine.succeed("systemctl start funkbild-server.service")
+          machine.wait_until_succeeds("curl --fail --silent http://127.0.0.1:2552/health", timeout=120)
+          machine.succeed("test \"$(stat -c '%U:%G %a' ${thumbnailsPath})\" = 'funkbild:funkbild 750'")
+          machine.succeed("test \"$(stat -c %a ${clipsPath})\" = 770")
+
+          # Another user now owns a directory on the way and could point the
+          # path anywhere. The unit asks for the directory instead.
+          machine.succeed("systemctl stop funkbild-server.service")
+          machine.succeed("rm -r ${thumbnailsPath} && chown nobody /srv/funkbild")
+          machine.fail("systemctl start funkbild-server.service")
+          machine.succeed("systemctl stop funkbild-server.service")
+          machine.succeed(
+              "journalctl -u funkbild-server.service --no-pager "
+              "| grep -F 'The storage directory ${thumbnailsPath} does not exist and could not be created.'"
+          )
+          machine.fail("test -e ${thumbnailsPath}")
+          machine.succeed("chown root /srv/funkbild")
+          machine.succeed("systemctl start funkbild-server.service")
+          machine.wait_until_succeeds("curl --fail --silent http://127.0.0.1:2552/health", timeout=120)
 
       with subtest("model download"):
           with machine.nested("waiting for the download"):
               retry(lambda _: classifies(3004), timeout_seconds=300)
           machine.succeed("find /var/cache/funkbild-next-ml/models/ -name model.onnx -size +0 | grep -q .")
+          machine.succeed("grep -r --include=download.json -F ${mlCommit} /var/cache/funkbild-next-ml/models/")
           # The model is kept: after a restart the unit needs no Hub.
           machine.succeed("systemctl stop nginx.service")
           machine.succeed("systemctl restart funkbild-next-ml.service")

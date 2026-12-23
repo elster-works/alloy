@@ -142,7 +142,7 @@ func VideoOf(c *Clip, origin string) *Video {
 }
 
 // BroadlyDecodable reports whether an RFC 6381 codec list plays everywhere:
-// H.264 video, optionally with AAC-LC audio.
+// 8-bit 4:2:0 H.264 video, optionally with AAC-LC audio.
 func BroadlyDecodable(codecs string) bool {
 	if codecs == "" {
 		return false
@@ -150,7 +150,10 @@ func BroadlyDecodable(codecs string) bool {
 	for i, part := range strings.Split(codecs, ",") {
 		part = strings.ToLower(strings.TrimSpace(part))
 		if i == 0 {
-			if !strings.HasPrefix(part, "avc1.") {
+			// The first byte after the dot is the profile: Baseline, Main or
+			// High. The others (High 10, 4:2:2, 4:4:4) need decoders most
+			// devices lack.
+			if !strings.HasPrefix(part, "avc1.42") && !strings.HasPrefix(part, "avc1.4d") && !strings.HasPrefix(part, "avc1.64") {
 				return false
 			}
 		} else if !strings.HasPrefix(part, "mp4a.40.") {

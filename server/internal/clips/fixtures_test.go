@@ -6,6 +6,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/elster-works/funkbild/server/internal/games"
 	"github.com/elster-works/funkbild/server/internal/testutil"
 )
 
@@ -82,15 +83,19 @@ func insertClip(t testing.TB, pool *pgxpool.Pool, c seedClip) string {
 	if c.MediaKind == MediaVideo {
 		durationMs = new(int32(30000))
 	}
+	var gameKey *string
+	if c.GameID != nil && c.Game != nil {
+		gameKey = games.NameKey(c.Game)
+	}
 	return testutil.Value[string](t, pool, `
-		insert into clip (author_id, title, privacy, status, media_kind, game_id, game, view_count,
+		insert into clip (author_id, title, privacy, status, media_kind, game_id, game, game_key, view_count,
 			published_at, created_at, updated_at, source_key, source_content_type, cut_key, cut_codecs,
 			source_codecs, thumb_key, thumb_blur_hash, waveform_key, queue_dismissed_at, encode_run_id,
 			width, height, duration_ms, source_size_bytes)
-		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $11, $12, $13, $14, $15, $16, $17, $18,
-			$19, $20, $21, $22, $23, 1234)
+		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11, $12, $13, $14, $15, $16, $17, $18, $19,
+			$20, $21, $22, $23, $24, 1234)
 		returning id`,
-		c.Author, c.Title, c.Privacy, c.Status, c.MediaKind, c.GameID, c.Game, c.ViewCount,
+		c.Author, c.Title, c.Privacy, c.Status, c.MediaKind, c.GameID, c.Game, gameKey, c.ViewCount,
 		published, created, c.SourceKey, c.ContentType, c.CutKey, c.CutCodecs,
 		c.Codecs, c.ThumbKey, c.BlurHash, c.Waveform, dismissed, runID,
 		c.Width, c.Height, durationMs,
@@ -100,10 +105,10 @@ func insertClip(t testing.TB, pool *pgxpool.Pool, c seedClip) string {
 func insertGame(t testing.TB, pool *pgxpool.Pool, name, slug string) string {
 	t.Helper()
 	return testutil.Value[string](t, pool, `
-		insert into game (steamgriddb_id, source, name, slug, hero_url, hero_blur_hash, grid_url)
-		values (4242, 'steamgriddb', $1, $2, 'https://cdn.example/hero.png', 'not-a-blurhash',
+		insert into game (steamgriddb_id, source, name, name_key, slug, hero_url, hero_blur_hash, grid_url)
+		values (4242, 'steamgriddb', $1, $2, $3, 'https://cdn.example/hero.png', 'not-a-blurhash',
 			'https://cdn.example/grid.png')
-		returning id`, name, slug)
+		returning id`, name, *games.NameKey(&name), slug)
 }
 
 func insertRendition(t testing.TB, pool *pgxpool.Pool, clipID, name string, height, width, fps int, og bool, codecs string) {

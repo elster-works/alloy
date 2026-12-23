@@ -7,9 +7,6 @@ import (
 	"io"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
-	"github.com/elster-works/funkbild/server/internal/db"
 	"github.com/elster-works/funkbild/server/internal/httpx"
 	"github.com/elster-works/funkbild/server/internal/storage"
 )
@@ -229,24 +226,4 @@ func (s *Service) persistCompletedUpload(ctx context.Context, ticketID string) e
 		return errors.New("completed upload ownership changed")
 	}
 	return nil
-}
-
-// CancelUpload deletes the open ticket and queues its staged parts for
-// deletion. The clip row is left pending.
-func (s *Service) CancelUpload(ctx context.Context, clipID, viewerID string) error {
-	return s.withClipUploadTicket(ctx, clipID, viewerID, false, lookupUnused, func(ticket *Ticket) error {
-		var queued int
-		err := db.Tx(ctx, s.deps.Pool, func(tx pgx.Tx) error {
-			var err error
-			queued, err = deleteUploadTicketWithStorageIntent(ctx, tx, ticket.ID, "upload cancelled")
-			return err
-		})
-		if err != nil {
-			return err
-		}
-		if queued > 0 {
-			s.deps.Storage.Deletions.Wake()
-		}
-		return nil
-	})
 }

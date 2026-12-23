@@ -1,6 +1,7 @@
 package adminapi_test
 
 import (
+	"encoding/json"
 	"net/http"
 	"testing"
 
@@ -77,6 +78,33 @@ func TestReplaceAdminLimits(t *testing.T) {
 	}
 	spectest.Check(t, f.admin.Do(http.MethodPut, "/api/v1/admin/config/limits",
 		map[string]any{"uploadTtlSec": 10}), op).ExpectIssue(t, "uploadTtlSec")
+}
+
+// null has no fields either, and a replace fills every missing field with its
+// default.
+func TestReplaceLimitsRefusesNull(t *testing.T) {
+	f := newFixture(t)
+	adminConfig(t, f.admin.Do(http.MethodPut, "/api/v1/admin/config/limits",
+		map[string]any{"defaultStorageQuotaBytes": 1 << 30, "uploadTtlSec": 600}), "replaceAdminLimits")
+	adminConfig(t, f.admin.Do(http.MethodPut, "/api/v1/admin/config/upload-limits",
+		map[string]any{"avatarMaxBytes": 2048}), "replaceAdminUploadLimits")
+
+	for op, path := range map[string]string{
+		"replaceAdminLimits":       "/api/v1/admin/config/limits",
+		"replaceAdminUploadLimits": "/api/v1/admin/config/upload-limits",
+	} {
+		spectest.CheckError(t, f.admin.Do(http.MethodPut, path, json.RawMessage(" null ")), op, http.StatusBadRequest, "validation_failed")
+	}
+	cfg := adminConfig(t, f.admin.Get("/api/v1/admin/config"), "getAdminConfig")
+	if q := cfg.Limits.DefaultStorageQuotaBytes; q == nil || *q != 1<<30 || cfg.Limits.UploadTTLSec != 600 || cfg.UploadLimits.AvatarMaxBytes != 2048 {
+		t.Errorf("a null body changed the limits: %+v, %+v", cfg.Limits, cfg.UploadLimits)
+	}
+
+	// {} is how a client asks for the defaults.
+	cfg = adminConfig(t, f.admin.Do(http.MethodPut, "/api/v1/admin/config/limits", map[string]any{}), "replaceAdminLimits")
+	if cfg.Limits.DefaultStorageQuotaBytes != nil || cfg.Limits.UploadTTLSec == 600 {
+		t.Errorf("limits after {}: %+v", cfg.Limits)
+	}
 }
 
 func TestUpdateAdminAuthConfig(t *testing.T) {
@@ -179,9 +207,9 @@ func TestUpdateAdminTranscodingConfig(t *testing.T) {
 	path := "/api/v1/admin/config/transcoding"
 
 	cfg := adminConfig(t, f.admin.Do(http.MethodPatch, path,
-		spectest.Request(t, op, map[string]any{"quality": 30})), op)
-	if cfg.Transcoding.Quality != 30 || f.hookRuns.Load() != 1 {
-		t.Errorf("quality %d, hook runs %d", cfg.Transcoding.Quality, f.hookRuns.Load())
+		spectest.Request(t, op, map[string]any{"audioBitrateKbps": 192})), op)
+	if cfg.Transcoding.AudioBitrateKbps != 192 || f.hookRuns.Load() != 1 {
+		t.Errorf("transcoding %+v, hook runs %d", cfg.Transcoding, f.hookRuns.Load())
 	}
 
 	spectest.Check(t, f.admin.Do(http.MethodPatch, path, map[string]any{"videoCodec": "mpeg2"}), op).ExpectIssue(t, "videoCodec")

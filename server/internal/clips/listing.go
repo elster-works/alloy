@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 	"unicode"
-	"unicode/utf16"
 
 	"github.com/elster-works/funkbild/server/internal/cursor"
 	"github.com/elster-works/funkbild/server/internal/db"
@@ -91,7 +90,7 @@ func HasTag(w *Where, tag string) {
 	w.And("exists (select 1 from clip_tag t where t.clip_id = c.id and t.tag = " + w.Arg(normalized) + ")")
 }
 
-// TagMaxLength is the longest a hashtag may be, in UTF-16 code units, after
+// TagMaxLength is the longest a hashtag may be, in code points, after
 // sanitizing.
 const TagMaxLength = 50
 
@@ -104,21 +103,17 @@ const TagsMax = 10
 func SanitizeTag(value string) string {
 	value = strings.TrimLeft(value, "#")
 	var b strings.Builder
-	units := 0
+	length := 0
 	for _, r := range strings.ToLower(strings.Map(func(r rune) rune {
 		if r == '_' || unicode.IsLetter(r) || unicode.IsNumber(r) {
 			return r
 		}
 		return -1
 	}, value)) {
-		n := utf16.RuneLen(r)
-		if n < 0 {
-			n = 1
-		}
-		if units+n > TagMaxLength {
+		if length == TagMaxLength {
 			break
 		}
-		units += n
+		length++
 		b.WriteRune(r)
 	}
 	return b.String()

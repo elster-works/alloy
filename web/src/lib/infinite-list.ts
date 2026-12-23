@@ -8,10 +8,14 @@ interface Page<Item> {
   nextCursor?: string | null
 }
 
-/** An in-place change to whatever lists hold the item with this id. */
+/**
+ * An in-place change to whatever lists hold the item with this id, or to
+ * every loaded item that `update` returns a patch for (null leaves it).
+ */
 export type ListEdit<Item> =
   | { id: string; patch: Partial<Item> }
   | { id: string; remove: true }
+  | { update: (item: Item) => Partial<Item> | null }
 
 interface InfiniteListOptions<Item> {
   /**
@@ -187,9 +191,24 @@ export function createInfiniteList<Item>(
     })
   }
 
+  const updateAll = (change: (item: Item) => Partial<Item> | null) => {
+    const changed: [string, Partial<Item>][] = []
+    for (const item of settled(items) ?? []) {
+      const next = change(item)
+      if (next) changed.push([options.id(item), next])
+    }
+    if (changed.length === 0) return
+    edit((patches) => {
+      for (const [id, next] of changed) {
+        patches.set(id, { ...patches.get(id), ...next })
+      }
+    })
+  }
+
   if (options.edits) {
     useChannel(options.edits, (event) => {
-      if ("remove" in event) remove(event.id)
+      if ("update" in event) updateAll(event.update)
+      else if ("remove" in event) remove(event.id)
       else patch(event.id, event.patch)
     })
   }

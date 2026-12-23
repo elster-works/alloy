@@ -18,6 +18,22 @@ const WEB_BUILD_CHECK_INTERVAL_MS = 15 * 60_000
  */
 const WEB_BUILD_FOCUS_CHECK_MIN_GAP_MS = 5 * 60_000
 
+let reloadHolds = 0
+
+/**
+ * Keeps a missing chunk from reloading the page while it holds something a
+ * reload would lose, such as a file picked for upload. The reload is offered
+ * instead. Call the returned function once it is safe again.
+ */
+export function holdDeploymentReload(): () => void {
+  let held = true
+  reloadHolds += 1
+  return () => {
+    if (held) reloadHolds -= 1
+    held = false
+  }
+}
+
 /**
  * A missing chunk can leave the tab unusable after an upgrade. Recover
  * once per build on a preload failure. On a routine check, offer a reload
@@ -65,6 +81,9 @@ async function checkForDeployment(
   loadedAssetSignature: string,
   mode: "recover" | "notify",
 ): Promise<void> {
+  // Capture an active reload hold before the async fetch so releasing it
+  // while the check is in flight cannot force-reload the page unexpectedly.
+  const heldAtStart = reloadHolds > 0
   const latestAssetSignature = await fetchLatestAssetSignature().catch(
     (cause: unknown) => {
       clientLogger.warn(
@@ -75,21 +94,19 @@ async function checkForDeployment(
     },
   )
 
-  const lastHandled =
-    mode === "notify"
-      ? notifiedAssetSignature
-      : readSessionStorageItem(RELOADED_ASSET_SIGNATURE_KEY)
-  if (
-    !latestAssetSignature ||
-    latestAssetSignature === loadedAssetSignature ||
-    latestAssetSignature === lastHandled
-  )
+  if (!latestAssetSignature || latestAssetSignature === loadedAssetSignature)
     return
 
-  if (mode === "notify") {
+  if (mode === "notify" || heldAtStart || reloadHolds > 0) {
+    // One routine notice per build is enough. After a missing chunk only the
+    // reload helps, so offer it each time.
+    if (mode === "notify" && latestAssetSignature === notifiedAssetSignature)
+      return
     notifiedAssetSignature = latestAssetSignature
     showWebBuildUpdateNotice(latestAssetSignature)
   } else if (
+    latestAssetSignature !==
+      readSessionStorageItem(RELOADED_ASSET_SIGNATURE_KEY) &&
     writeSessionStorageItem(RELOADED_ASSET_SIGNATURE_KEY, latestAssetSignature)
   ) {
     // Without durable per-tab state, a broken build could cause a reload loop.

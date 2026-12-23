@@ -152,8 +152,9 @@ runs the classifier alongside the server; see
 Configure webhooks under **Settings → Administration → Webhooks**. Each public
 clip is announced once per webhook when first encoded or made public; admins can
 reannounce from a clip's menu, and authors can opt out under **Settings →
-Account**. Deliveries retry up to five times, honor `Retry-After`, and wait
-while paused.
+Account**. Deliveries retry up to five times and wait while paused. A rate limit
+or `Retry-After` from an endpoint holds all deliveries to that webhook, and only
+those, until it ends or the webhook's URL changes.
 
 Discord and Fluxer webhooks receive the clip URL as message content for an
 embedded preview. Generic webhooks receive a JSON `POST`
@@ -185,7 +186,8 @@ alongside Vite at <http://localhost:5173>.
 pnpm fmt           # format everything except Go
 pnpm lint          # type-aware linting and i18n catalog check
 pnpm typecheck     # check TypeScript packages
-pnpm verify        # format check, lint, and typecheck
+pnpm test:unit     # web app unit tests
+pnpm verify        # format check, lint, typecheck, and unit tests
 ```
 
 Server checks (run from `server/`):

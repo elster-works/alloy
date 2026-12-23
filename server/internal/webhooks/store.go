@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -107,16 +108,17 @@ type UpdateInput struct {
 }
 
 // Update edits a webhook: ErrNotFound for an unknown id, *InvalidURLError
-// for a URL that breaks the existing provider's rules. Re-enabling a paused
-// webhook wakes the worker so the held queue goes out now rather than at the
-// next reconciliation scan.
+// for a URL that breaks the existing provider's rules. Another URL is another
+// endpoint, so it ends the previous one's rate-limit pause. That and
+// re-enabling a paused webhook wake the worker, so the held queue goes out now
+// rather than at the next reconciliation scan.
 func (s *Service) Update(ctx context.Context, id string, in UpdateInput) (Webhook, error) {
-	var resumed bool
+	var release bool
 	w, err := db.TxValue(ctx, s.pool, func(tx pgx.Tx) (Webhook, error) {
-		var provider string
+		var provider, url string
 		var enabled bool
-		if err := tx.QueryRow(ctx, `select provider, enabled from webhook where id = $1 for update`, id).
-			Scan(&provider, &enabled); err != nil {
+		if err := tx.QueryRow(ctx, `select provider, url, enabled from webhook where id = $1 for update`, id).
+			Scan(&provider, &url, &enabled); err != nil {
 			return Webhook{}, loadError(id, err)
 		}
 		if in.URL != nil {
@@ -124,17 +126,19 @@ func (s *Service) Update(ctx context.Context, id string, in UpdateInput) (Webhoo
 				return Webhook{}, &InvalidURLError{problem}
 			}
 		}
-		resumed = in.Enabled != nil && *in.Enabled && !enabled
+		moved := in.URL != nil && *in.URL != url
+		release = moved || in.Enabled != nil && *in.Enabled && !enabled
 		updated, err := scanWebhook(tx.QueryRow(ctx, `
 			update webhook set
 				name = coalesce($2, name),
 				url = coalesce($3, url),
 				secret = case when $4::text is null then secret else nullif($4, '') end,
 				enabled = coalesce($5, enabled),
+				deliver_after = case when $7 then null else deliver_after end,
 				updated_at = $6
 			where id = $1
 			returning `+webhookColumns,
-			id, in.Name, in.URL, in.Secret, in.Enabled, s.now()))
+			id, in.Name, in.URL, in.Secret, in.Enabled, s.now(), moved))
 		if err != nil {
 			return Webhook{}, fmt.Errorf("update webhook %s: %w", id, err)
 		}
@@ -143,7 +147,7 @@ func (s *Service) Update(ctx context.Context, id string, in UpdateInput) (Webhoo
 	if err != nil {
 		return Webhook{}, err
 	}
-	if resumed {
+	if release {
 		s.worker.Wake()
 	}
 	return w, nil
@@ -163,19 +167,28 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 }
 
 // Test sends one test message to a webhook, enabled or not, and returns the
-// outcome, or ErrNotFound.
+// outcome, or ErrNotFound. While the endpoint's rate limit lasts it sends
+// nothing and reports that instead.
 //
 // It deliberately does not touch webhook_delivery or the webhook's delivery
 // status: a test is not an announcement, and recording one would consume
-// nothing and prove nothing about which clips have been sent.
+// nothing and prove nothing about which clips have been sent. A rate limit is
+// the exception, because it applies to the queued deliveries as well.
 func (s *Service) Test(ctx context.Context, id string) (Result, error) {
 	var target Target
-	if err := s.pool.QueryRow(ctx, `select provider, url, coalesce(secret, '') from webhook where id = $1`, id).
-		Scan(&target.Provider, &target.URL, &target.Secret); err != nil {
+	var deliverAfter *time.Time
+	if err := s.pool.QueryRow(ctx, `select provider, url, coalesce(secret, ''), deliver_after from webhook where id = $1`, id).
+		Scan(&target.Provider, &target.URL, &target.Secret, &deliverAfter); err != nil {
 		return Result{}, loadError(id, err)
 	}
+	if deliverAfter != nil {
+		if wait := deliverAfter.Sub(s.now()); wait > 0 {
+			return Result{Error: fmt.Sprintf("Not sent: the endpoint's rate limit lasts another %d s",
+				int(math.Ceil(wait.Seconds())))}, nil
+		}
+	}
 	deliveryID := httpx.NewUUID()
-	return s.sender.Send(ctx, target, Message{
+	result := s.sender.Send(ctx, target, Message{
 		DeliveryID: deliveryID,
 		Event:      EventTest,
 		Content:    TestMessageContent,
@@ -184,5 +197,24 @@ func (s *Service) Test(ctx context.Context, id string) (Result, error) {
 			DeliveryID: deliveryID,
 			Timestamp:  httpx.Time(s.now()),
 		},
-	}), nil
+	})
+	if hold := result.hold(retryBackoff); hold > 0 {
+		// The admin still gets the outcome when this fails: a delivery that
+		// goes out too early learns the limit for itself.
+		if err := holdDeliveries(context.WithoutCancel(ctx), s.pool, id, target.URL, s.now().Add(hold)); err != nil {
+			s.log.Warn("could not store the rate limit of a test delivery", "webhook", id, "err", err)
+		}
+	}
+	return result, nil
+}
+
+// holdDeliveries keeps every delivery to a webhook back until the given time,
+// unless an admin has changed the URL since that endpoint asked for it.
+func holdDeliveries(ctx context.Context, q db.Querier, id, url string, until time.Time) error {
+	if _, err := q.Exec(ctx, `
+		update webhook set deliver_after = greatest(deliver_after, $3)
+		where id = $1 and url = $2`, id, url, until); err != nil {
+		return fmt.Errorf("hold deliveries of webhook %s: %w", id, err)
+	}
+	return nil
 }

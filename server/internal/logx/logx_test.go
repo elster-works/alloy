@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -99,15 +97,6 @@ func TestManyAttrsSpill(t *testing.T) {
 	}
 }
 
-func BenchmarkAccessLine(b *testing.B) {
-	h := NewWriter(io.Discard, true).With("scope", "http").Handler()
-	record := accessRecord()
-	b.ReportAllocs()
-	for b.Loop() {
-		h.Handle(b.Context(), record) //nolint:errcheck
-	}
-}
-
 func TestBufferedOutput(t *testing.T) {
 	var out, errOut bytes.Buffer
 	o := &output{out: &out, errOut: &errOut, buffered: true}
@@ -160,33 +149,5 @@ func TestBufferedOutput(t *testing.T) {
 	o.mu.Unlock()
 	if pending != 0 {
 		t.Errorf("%d bytes still pending after a full buffer", pending)
-	}
-}
-
-// BenchmarkAccessLog writes access lines to a real file from every core, as
-// the server does under load, buffered (as New does) and unbuffered.
-func BenchmarkAccessLog(b *testing.B) {
-	for _, buffered := range []bool{false, true} {
-		name := "unbuffered"
-		if buffered {
-			name = "buffered"
-		}
-		b.Run(name, func(b *testing.B) {
-			f, err := os.Create(b.TempDir() + "/log")
-			if err != nil {
-				b.Fatal(err)
-			}
-			defer f.Close()
-			log := slog.New(&handler{json: true, out: &output{out: f, errOut: f, buffered: buffered}})
-			h := log.With("scope", "http").Handler()
-			record := accessRecord()
-			b.ReportAllocs()
-			b.RunParallel(func(pb *testing.PB) {
-				for pb.Next() {
-					h.Handle(b.Context(), record) //nolint:errcheck
-				}
-			})
-			Flush(log)
-		})
 	}
 }

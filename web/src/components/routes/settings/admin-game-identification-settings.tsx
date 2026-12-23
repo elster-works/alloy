@@ -24,6 +24,7 @@ import { t, tp } from "@/i18n"
 import { formatCalendarDate } from "@/lib/date-format"
 import { errorMessage } from "@/lib/error-message"
 import { getInstanceInfo } from "@/lib/instance-queries"
+import { codePointLength } from "@/lib/text-length"
 import { usePolling } from "@/lib/use-polling"
 import { Callout } from "@/ui/components/callout"
 import { Input } from "@/ui/components/input"
@@ -99,7 +100,7 @@ function modelError(value: string): string | null {
     /^huggingface\.co\//i.test(model)
   )
     return t("Enter the repository as owner/name, not its web address.")
-  if (model.length > MODEL_MAX_LENGTH)
+  if (codePointLength(model) > MODEL_MAX_LENGTH)
     return t("Use at most {count} characters.", { count: MODEL_MAX_LENGTH })
   if (!MODEL_PATTERN.test(model))
     return t("Use owner/name[@revision] or a local model name.")
@@ -245,7 +246,6 @@ export function GameIdentificationSettingsContent(props: {
                     autocomplete="off"
                     autocapitalize="off"
                     spellcheck={false}
-                    maxlength={MODEL_MAX_LENGTH}
                     value={draft().model}
                     placeholder={defaults().model}
                     disabled={saving()}
@@ -361,7 +361,16 @@ function classifierBadge(
           ? t("funkbild-ml {version}", { version: status.serviceVersion })
           : t("Ready"),
         variant: "accent",
-        tooltip: readyDetail(status),
+        tooltip: modelDetail(status),
+      }
+    case "cached":
+      return {
+        label: t("Not loaded"),
+        variant: "default",
+        tooltip: t(
+          "{details}. On disk, not in memory. It loads when the next upload needs it.",
+          { details: modelDetail(status) },
+        ),
       }
     case "downloading":
       return {
@@ -448,7 +457,7 @@ function ClassifierStatusAlert(props: {
   )
 }
 
-function readyDetail(status: GameIdentificationStatus): string {
+function modelDetail(status: GameIdentificationStatus): string {
   const info = status.modelInfo
   if (!info) return status.model
   const games = tp(info.classes, "{count} game", "{count} games")

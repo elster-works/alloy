@@ -11,7 +11,7 @@ import (
 )
 
 func profile(sub string, hint *string) OAuthProfile {
-	return OAuthProfile{ProviderAccountID: sub, UsernameHint: hint, AvatarURL: new("https://idp.example/a.png")}
+	return OAuthProfile{Issuer: identitytest.Issuer, UIDClaim: "sub", ProviderAccountID: sub, UsernameHint: hint, AvatarURL: new("https://idp.example/a.png")}
 }
 
 func TestOAuthFindOrCreate(t *testing.T) {
@@ -63,11 +63,11 @@ func TestOAuthFindOrCreate(t *testing.T) {
 	}
 
 	// The owner links it; the record is used up.
-	callback, err := f.svc.LinkPendingOAuth(f.ctx, res.PendingToken, existing.ID)
+	callback, err := f.svc.LinkPendingOAuth(f.ctx, res.PendingToken, existing.ID, testutil.WebSession(t, f.pool, existing.ID))
 	if err != nil || callback != "http://localhost:2552/clips?x=1" {
 		t.Fatalf("link pending: %q, %v", callback, err)
 	}
-	_, err = f.svc.LinkPendingOAuth(f.ctx, res.PendingToken, existing.ID)
+	_, err = f.svc.LinkPendingOAuth(f.ctx, res.PendingToken, existing.ID, testutil.WebSession(t, f.pool, existing.ID))
 	expectCode(t, "link pending twice", err, "bad_request")
 	res, err = f.svc.OAuthSignIn(f.ctx, request(), "/", profile("sub-ex", new("existing")))
 	if err != nil || res.Kind != OAuthMatched || res.UserID != existing.ID {
@@ -75,12 +75,12 @@ func TestOAuthFindOrCreate(t *testing.T) {
 	}
 
 	// An identity linked to one user cannot be linked to another.
-	err = f.svc.LinkOAuthAccount(f.ctx, existing.ID, profile("sub-new", nil))
+	err = f.svc.LinkOAuthAccount(f.ctx, existing.ID, testutil.WebSession(t, f.pool, existing.ID), profile("sub-new", nil))
 	if errCode(err) != "bad_request" || !strings.Contains(err.Error(), "already linked") {
 		t.Fatalf("link conflict: %v", err)
 	}
 	// Linking the same identity again to its own user is a refresh.
-	if err := f.svc.LinkOAuthAccount(f.ctx, existing.ID, profile("sub-ex", new("existing"))); err != nil {
+	if err := f.svc.LinkOAuthAccount(f.ctx, existing.ID, testutil.WebSession(t, f.pool, existing.ID), profile("sub-ex", new("existing"))); err != nil {
 		t.Fatalf("relink: %v", err)
 	}
 
@@ -110,8 +110,76 @@ func TestOAuthFindOrCreate(t *testing.T) {
 	}
 	res, _ = f.svc.OAuthSignIn(f.ctx, request(), "/", profile("sub-fourth", new("existing")))
 	f.settings.Update(func(s *identitytest.Values) { s.OIDC.Enabled = false })
-	_, err = f.svc.LinkPendingOAuth(f.ctx, res.PendingToken, existing.ID)
+	_, err = f.svc.LinkPendingOAuth(f.ctx, res.PendingToken, existing.ID, testutil.WebSession(t, f.pool, existing.ID))
 	expectCode(t, "link with SSO off", err, "oauth_disabled")
+}
+
+// A subject names a person only at its issuer, and only as the provider wrote
+// it.
+func TestOAuthIdentityIsIssuerAndSubject(t *testing.T) {
+	f := newFixture(t)
+	f.settings.Update(func(s *identitytest.Values) { s.OIDC.Enabled = true })
+	owner := f.user(testutil.UserOptions{})
+	f.link(owner.ID, "1000")
+	signIn := func(issuer, subject string) *OAuthSignInResult {
+		t.Helper()
+		p := profile(subject, nil)
+		p.Issuer = issuer
+		res, err := f.svc.OAuthSignIn(f.ctx, request(), "/", p)
+		testutil.NoError(t, err)
+		return res
+	}
+
+	if res := signIn(identitytest.Issuer, "1000"); res.Kind != OAuthMatched || res.UserID != owner.ID {
+		t.Fatalf("the linked identity: %+v", res)
+	}
+	seen := map[string]bool{owner.ID: true}
+	for _, id := range []struct{ issuer, subject string }{
+		{"https://other.example.com", "1000"},
+		{identitytest.Issuer + "/", "1000"},
+		{identitytest.Issuer, " 1000"},
+		{identitytest.Issuer, "1000 "},
+	} {
+		res := signIn(id.issuer, id.subject)
+		if res.Kind != OAuthCreated || seen[res.UserID] {
+			t.Fatalf("%q at %q signed in to an existing account: %+v", id.subject, id.issuer, res)
+		}
+		seen[res.UserID] = true
+		if again := signIn(id.issuer, id.subject); again.UserID != res.UserID {
+			t.Fatalf("%q at %q came back as %+v", id.subject, id.issuer, again)
+		}
+	}
+
+	p := profile("1000", nil)
+	p.Issuer = ""
+	_, err := f.svc.OAuthSignIn(f.ctx, request(), "/", p)
+	expectCode(t, "no issuer", err, "bad_request")
+}
+
+// Only links the configured provider can sign in hand a profile to it.
+func TestOIDCManagedFollowsTheProvider(t *testing.T) {
+	f := newFixture(t)
+	f.settings.Update(func(s *identitytest.Values) {
+		s.OIDC.Enabled = true
+		s.OIDC.ManageUsernames, s.OIDC.ManageGroups, s.OIDC.ManageQuotas = true, true, true
+	})
+	linked := f.user(testutil.UserOptions{})
+	f.link(linked.ID, "sub-1")
+	elsewhere := f.user(testutil.UserOptions{})
+	identitytest.LinkFrom(t, f.pool, elsewhere.ID, "https://old.example.com", "sub-2")
+
+	managed, err := f.svc.OIDCManaged(f.ctx, linked.ID, elsewhere.ID)
+	want := OIDCManagedProfile{Username: true, Groups: true, Quota: true}
+	if err != nil || len(managed) != 1 || managed[linked.ID] != want {
+		t.Fatalf("managed: %+v, %v", managed, err)
+	}
+	expectCode(t, "rename a managed user", f.svc.assertUsernameEditable(f.ctx, linked.ID, "renamed"), "username_managed")
+	expectCode(t, "rename a user of the old provider", f.svc.assertUsernameEditable(f.ctx, elsewhere.ID, "renamed"), "")
+
+	f.settings.Update(func(s *identitytest.Values) { s.Secret = "" })
+	if managed, err := f.svc.OIDCManaged(f.ctx, linked.ID); err != nil || len(managed) != 0 {
+		t.Fatalf("managed without a usable provider: %+v, %v", managed, err)
+	}
 }
 
 func TestOAuthGroupSync(t *testing.T) {
@@ -224,18 +292,21 @@ func TestOAuthFirstAdmin(t *testing.T) {
 func TestPendingLinkPayload(t *testing.T) {
 	raw, err := json.Marshal(pendingLinkPayload{
 		CallbackURL: "https://a.example/x", Profile: &OAuthProfile{
-			ProviderAccountID: "sub", Groups: []string{"admin"}, StorageQuotaBytes: new(int64(1 << 30)), UsernameHint: new("bob"),
+			Issuer: "https://idp.example.com", UIDClaim: "sub", ProviderAccountID: "sub", Groups: []string{"admin"}, StorageQuota: new(storage.LimitQuotaRule(1 << 30)), UsernameHint: new("bob"),
 		},
 	})
 	testutil.NoError(t, err)
 	callback, p := pendingLinkFromPayload(raw)
-	if callback != "https://a.example/x" || p == nil || p.ProviderAccountID != "sub" || len(p.Groups) != 1 || p.Groups[0] != "admin" ||
-		*p.StorageQuotaBytes != 1<<30 || *p.UsernameHint != "bob" || p.AvatarURL != nil {
+	if callback != "https://a.example/x" || p == nil || p.Issuer != "https://idp.example.com" || p.ProviderAccountID != "sub" || len(p.Groups) != 1 || p.Groups[0] != "admin" ||
+		*p.StorageQuota.Bytes != 1<<30 || *p.UsernameHint != "bob" || p.AvatarURL != nil {
 		t.Fatalf("pending payload: %q %+v", callback, p)
 	}
 	for _, bad := range []string{
-		`{}`, `{"profile":{"providerAccountId":"s"}}`, `{"callbackURL":"x"}`, `{"callbackURL":"x","profile":{"providerAccountId":""}}`,
-		`[]`,
+		`{}`, `[]`, `{"callbackURL":"x"}`,
+		`{"profile":{"issuer":"https://idp.example.com","providerAccountId":"s"}}`,
+		`{"callbackURL":"x","profile":{"issuer":"https://idp.example.com","providerAccountId":""}}`,
+		// An identity without its issuer could be anyone's.
+		`{"callbackURL":"x","profile":{"providerAccountId":"s"}}`,
 	} {
 		if _, p := pendingLinkFromPayload(json.RawMessage(bad)); p != nil {
 			t.Errorf("payload %s accepted", bad)

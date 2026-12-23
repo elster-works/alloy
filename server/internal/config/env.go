@@ -63,7 +63,6 @@ var envSettings = []envSetting{
 	{"FUNKBILD_TRANSCODE_VIDEO_CODEC", SectionTranscoding, "videoCodec", text(func(v *Values) *string { return &v.Transcoding.VideoCodec })},
 	{"FUNKBILD_TRANSCODE_HARDWARE_ACCELERATION", SectionTranscoding, "hardwareAcceleration", text(func(v *Values) *string { return &v.Transcoding.HardwareAcceleration })},
 	{"FUNKBILD_TRANSCODE_VAAPI_DEVICE", SectionTranscoding, "vaapiDevice", text(func(v *Values) *string { return &v.Transcoding.VAAPIDevice })},
-	{"FUNKBILD_TRANSCODE_QUALITY", SectionTranscoding, "quality", integer(func(v *Values) *int { return &v.Transcoding.Quality })},
 	{"FUNKBILD_TRANSCODE_AUDIO_BITRATE_KBPS", SectionTranscoding, "audioBitrateKbps", integer(func(v *Values) *int { return &v.Transcoding.AudioBitrateKbps })},
 	{"FUNKBILD_TRANSCODE_TIERS", SectionTranscoding, "tiers", func(v *Values, raw string) error {
 		var tiers []RenditionTier

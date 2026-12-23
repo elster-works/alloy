@@ -27,6 +27,7 @@ var GenericErrorCodes = map[int][]string{
 	416: {"range_not_satisfiable"},
 	429: {"rate_limited"},
 	500: {"internal"},
+	501: {"not_implemented"},
 	502: {"upstream_error"},
 	503: {"upstream_unavailable"},
 	507: {"insufficient_storage"},
@@ -73,6 +74,19 @@ func (s *Spec) ReplyProblems(operationID string, r Reply) []string {
 	if err != nil {
 		add("%v", err)
 		return problems
+	}
+
+	headers, err := s.responseHeaders(op, key)
+	if err != nil {
+		add("%v", err)
+	}
+	for _, name := range sortedKeys(headers) {
+		if headers[name] && r.Header.Get(name) == "" {
+			add("no %s header", name)
+		}
+	}
+	if _, declared := headers["Www-Authenticate"]; !declared && r.Header.Get("WWW-Authenticate") != "" {
+		add("WWW-Authenticate %q is not declared", r.Header.Get("WWW-Authenticate"))
 	}
 
 	head := strings.EqualFold(r.Method, http.MethodHead)
@@ -192,6 +206,33 @@ func (s *Spec) responseContent(op *Operation, key string) (string, map[string]ma
 		}
 	}
 	return ptr, content, nil
+}
+
+// responseHeaders lists the headers the response of op for key declares, by
+// canonical name, and whether each is required.
+func (s *Spec) responseHeaders(op *Operation, key string) (map[string]bool, error) {
+	ptr := op.ptr + "/responses/" + escape(key)
+	raw, err := s.lookup("#" + ptr)
+	if err != nil {
+		return nil, err
+	}
+	_, resolved, err := s.deref(ptr, raw)
+	if err != nil {
+		return nil, err
+	}
+	response, _ := resolved.(map[string]any)
+	declared, _ := response["headers"].(map[string]any)
+	out := make(map[string]bool, len(declared))
+	for name, entry := range declared {
+		_, header, err := s.deref(ptr+"/headers/"+escape(name), entry)
+		if err != nil {
+			return nil, err
+		}
+		object, _ := header.(map[string]any)
+		required, _ := object["required"].(bool)
+		out[http.CanonicalHeaderKey(name)] = required
+	}
+	return out, nil
 }
 
 // matchMediaType returns the declared media type range that covers

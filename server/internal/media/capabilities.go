@@ -155,11 +155,7 @@ func parseFFmpegEncoders(output string) map[string]bool {
 // functionalProbeArgs encodes one frame of a black test pattern with the
 // settings' encoder and discards it.
 func functionalProbeArgs(s Settings) ([]string, error) {
-	maxrate := 0
-	if s.HardwareAcceleration == AccelVAAPI {
-		maxrate = 1000
-	}
-	video, err := encoderVideoArgs(s, "", maxrate, false)
+	video, err := encoderVideoArgs(s, "", 1000, false)
 	if err != nil {
 		return nil, err
 	}

@@ -9,7 +9,7 @@ import { query, revalidate } from "@solidjs/router"
  *   setQueryValue(getClip, [clipId], row)
  *   cachedQueryValue(getClip, clipId) // Clip | undefined
  *
- * Lists change in place through `clipListEdits` (clip-queries.ts), which
+ * Lists change in place through `clipListEdits` (clip-edits.ts), which
  * every mounted `createInfiniteList` of clips listens to; a detail read is
  * replaced with `setQueryValue`.
  */

@@ -3,6 +3,7 @@ import { action, createSignal, For, Show } from "solid-js"
 
 import { api } from "@/api/client"
 import type { WebhookProvider } from "@/api/schema.gen"
+import { LimitedInput } from "@/components/form/limited-field"
 import { t } from "@/i18n"
 import { WEBHOOK_PROVIDERS } from "@/lib/contracts"
 import { errorMessage } from "@/lib/error-message"
@@ -31,6 +32,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/ui/components/select"
+import { useDialogSession } from "@/ui/hooks/use-dialog-session"
 import { PlusIcon } from "@/ui/icons"
 
 import { AdminDialogFooter } from "./admin-dialog-footer"
@@ -43,6 +45,7 @@ import {
 
 export function CreateWebhookDialog() {
   const [open, setOpen] = createSignal(false)
+  const session = useDialogSession(open, () => setOpen(false))
 
   return (
     <ResponsiveDialog open={open()} onOpenChange={setOpen}>
@@ -63,7 +66,9 @@ export function CreateWebhookDialog() {
             )}
           </ResponsiveDialogDescription>
         </ResponsiveDialogHeader>
-        <WebhookForm initialName="" onSaved={() => setOpen(false)} />
+        <Show when={session()} keyed>
+          {(opening) => <WebhookForm initialName="" onSaved={opening.close} />}
+        </Show>
       </ResponsiveDialogContent>
     </ResponsiveDialog>
   )
@@ -74,6 +79,10 @@ export function EditWebhookDialog(props: {
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
+  const session = useDialogSession(
+    () => props.open,
+    () => props.onOpenChange(false),
+  )
   return (
     <ResponsiveDialog open={props.open} onOpenChange={props.onOpenChange}>
       <ResponsiveDialogContent>
@@ -84,13 +93,12 @@ export function EditWebhookDialog(props: {
             {props.webhook.url}
           </ResponsiveDialogDescription>
         </ResponsiveDialogHeader>
-        {/* A saved name reseeds the draft. */}
-        <Show when={props.webhook.name} keyed>
-          {(name) => (
+        <Show when={session()} keyed>
+          {(opening) => (
             <WebhookForm
-              initialName={name}
+              initialName={props.webhook.name}
               webhook={props.webhook}
-              onSaved={() => props.onOpenChange(false)}
+              onSaved={opening.close}
             />
           )}
         </Show>
@@ -160,14 +168,14 @@ function WebhookForm(props: {
       <ResponsiveDialogBody class="flex flex-col gap-4">
         <Field>
           <FieldLabel for={`${prefix()}-name`}>{t("Name")}</FieldLabel>
-          <Input
+          <LimitedInput
             id={`${prefix()}-name`}
             value={form.values.name}
             onInput={(event) =>
               form.setValue("name", event.currentTarget.value)
             }
             placeholder={props.webhook ? undefined : t("e.g. #clips")}
-            maxlength={80}
+            maxCharacters={80}
             required
           />
         </Field>
@@ -226,7 +234,7 @@ function WebhookForm(props: {
             <FieldLabel for={`${prefix()}-secret`}>
               {t("Signing secret")}
             </FieldLabel>
-            <Input
+            <LimitedInput
               id={`${prefix()}-secret`}
               value={form.values.secret}
               onInput={(event) =>
@@ -234,7 +242,7 @@ function WebhookForm(props: {
               }
               type="password"
               autocomplete="off"
-              maxlength={200}
+              maxCharacters={200}
             />
             <FieldDescription>
               {props.webhook?.secretSet

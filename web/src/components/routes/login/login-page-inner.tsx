@@ -5,7 +5,9 @@ import type { PublicAuthConfig } from "@/api/schema.gen"
 import { SignInReactivationPrompt } from "@/components/auth/reactivate-account-prompt"
 import { t } from "@/i18n"
 import { canOidcSignUp, canSignUp } from "@/lib/auth-access"
+import { deviceHandoff } from "@/lib/device-authorize"
 import { passkeysSupported } from "@/lib/passkey-support"
+import { searchHref } from "@/lib/route-search"
 import { currentSession } from "@/lib/session"
 
 import { OAuthSignIn } from "./oauth-sign-in"
@@ -48,6 +50,9 @@ export function LoginForm(props: {
     }
     return t("Sign in to your account to continue.")
   }
+
+  const otherPage = (path: string) =>
+    searchHref(path, { redirect: deviceHandoff(props.redirectTo) })
 
   const showDefaultFooter = () =>
     props.footer === undefined &&
@@ -100,7 +105,7 @@ export function LoginForm(props: {
         <div class="mt-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[13px]">
           <Show when={canSignUp(props.config)}>
             <a
-              href="/sign-up"
+              href={otherPage("/sign-up")}
               class="text-foreground hover:text-accent font-medium underline-offset-4 hover:underline"
             >
               {t("Create account")}
@@ -108,7 +113,7 @@ export function LoginForm(props: {
           </Show>
           <Show when={showPasskeySignIn()}>
             <a
-              href="/recover"
+              href={otherPage("/recover")}
               class="text-foreground-muted hover:text-foreground underline-offset-4 hover:underline"
             >
               {t("Lost your passkey?")}

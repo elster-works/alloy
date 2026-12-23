@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -18,14 +20,21 @@ import (
 func TestPasskeyStore(t *testing.T) {
 	f := newFixture(t)
 	user := f.user(testutil.UserOptions{})
+	handle := webauthn.UserHandle(user.ID)
 	c := identitytest.Credential(t)
 	c.Counter = 1<<32 - 1
-	created, err := f.svc.AddPasskey(f.ctx, user.ID, c, new("  Laptop  "))
+	created, err := f.svc.AddPasskey(f.ctx, user.ID, testutil.WebSession(t, f.pool, user.ID), c, new("  Laptop  "))
 	if err != nil || created.Name == nil || *created.Name != "Laptop" || created.DeviceType != "multiDevice" {
 		t.Fatalf("add: %+v, %v", created, err)
 	}
-	_, err = f.svc.AddPasskey(f.ctx, user.ID, identitytest.Credential(t), new(strings.Repeat("n", 65)))
+	_, err = f.svc.AddPasskey(f.ctx, user.ID, testutil.WebSession(t, f.pool, user.ID), identitytest.Credential(t), new(strings.Repeat("n", 65)))
 	expectCode(t, "long name", err, "validation_failed")
+	// The limit is 64 code points, whatever they take in UTF-16.
+	if name, err := NormalizePasskeyName(new(strings.Repeat("😀", 64))); err != nil || *name != strings.Repeat("😀", 64) {
+		t.Fatalf("64 emoji: %v", err)
+	}
+	_, err = NormalizePasskeyName(new(strings.Repeat("😀", 65)))
+	expectCode(t, "65 emoji", err, "validation_failed")
 
 	// Store keys as base64url and transports as a comma-separated list.
 	var publicKey, transports, aaguid string
@@ -35,30 +44,30 @@ func TestPasskeyStore(t *testing.T) {
 		t.Fatalf("stored public_key %q, transports %q, aaguid %q", publicKey, transports, aaguid)
 	}
 
-	stored, err := f.svc.FindPasskeyByCredentialID(f.ctx, c.CredentialID)
+	stored, err := f.svc.FindPasskey(f.ctx, c.CredentialID, handle)
 	if err != nil || stored == nil || stored.UserID != user.ID || stored.Counter != int64(c.Counter) || !bytes.Equal(stored.PublicKey, c.PublicKey) ||
 		stored.Transports == nil || *stored.Transports != transports {
 		t.Fatalf("find: %+v, %v", stored, err)
 	}
-	if missing, err := f.svc.FindPasskeyByCredentialID(f.ctx, "nope"); err != nil || missing != nil {
+	if missing, err := f.svc.FindPasskey(f.ctx, "nope", handle); err != nil || missing != nil {
 		t.Fatalf("find unknown: %+v, %v", missing, err)
 	}
-	testutil.NoError(t, f.svc.RecordPasskeyUse(f.ctx, stored.ID, 7))
-	// Older rows can contain trailing base64url padding.
-	testutil.Exec(t, f.pool, `update user_passkey set public_key = public_key || '=' where id = $1`, created.ID)
-	stored, err = f.svc.FindPasskeyByCredentialID(f.ctx, c.CredentialID)
+	if recorded, err := f.svc.RecordPasskeyUse(f.ctx, stored.ID, 7); err != nil || !recorded {
+		t.Fatalf("record use: %v, %v", recorded, err)
+	}
+	stored, err = f.svc.FindPasskey(f.ctx, c.CredentialID, handle)
 	testutil.NoError(t, err)
 	if stored.Counter != 7 || !bytes.Equal(stored.PublicKey, c.PublicKey) {
-		t.Fatalf("padded key after use: %+v", stored)
+		t.Fatalf("after use: %+v", stored)
 	}
 
 	// A credential can omit both optional metadata fields.
 	bare := identitytest.Credential(t)
 	bare.Transports, bare.AAGUID, bare.Counter = nil, "", 3
-	if _, err := f.svc.AddPasskey(f.ctx, user.ID, bare, nil); err != nil {
+	if _, err := f.svc.AddPasskey(f.ctx, user.ID, testutil.WebSession(t, f.pool, user.ID), bare, nil); err != nil {
 		t.Fatal(err)
 	}
-	found, err := f.svc.FindPasskeyByCredentialID(f.ctx, bare.CredentialID)
+	found, err := f.svc.FindPasskey(f.ctx, bare.CredentialID, handle)
 	if err != nil || found == nil || !bytes.Equal(found.PublicKey, bare.PublicKey) || found.Transports != nil || found.Counter != 3 {
 		t.Fatalf("credential without metadata: %+v, %v", found, err)
 	}
@@ -80,8 +89,74 @@ func TestPasskeyStore(t *testing.T) {
 		t.Fatalf("credentials: %d, %v", len(all), err)
 	}
 	testutil.Exec(t, f.pool, `update user_passkey set public_key = 'not base64!' where id = $1`, created.ID)
-	if _, err := f.svc.FindPasskeyByCredentialID(f.ctx, c.CredentialID); err == nil {
+	if _, err := f.svc.FindPasskey(f.ctx, c.CredentialID, handle); err == nil {
 		t.Fatal("accepted a corrupt stored public key")
+	}
+}
+
+// Cookies cannot carry every byte an operator may put into the token.
+func TestSetupTokenSurvivesTheCookie(t *testing.T) {
+	pool := testutil.DB(t)
+	settings := identitytest.NewSettings(pool)
+	settings.Update(func(s *identitytest.Values) { s.SetupComplete = false })
+	for _, token := range []string{
+		"0123456789abcdef0123456789abcdef",
+		`semicolon; comma, "quotes" and back\slash`,
+		"Schlüssel für die Einrichtung 鍵🔑",
+		"control \x01 and \x7f, newline \n, tab \t, end",
+		"not UTF-8 \xff\xfe, padded to thirty-two bytes",
+	} {
+		svc := New(Options{
+			Pool: pool, Settings: settings, Sessions: testutil.Sessions(pool),
+			PublicServerURL: "https://funkbild.example", Production: true, SetupToken: token,
+		})
+		status, err := svc.VerifySetupToken(token)
+		if err != nil || status.TokenRequired {
+			t.Fatalf("token %q: %+v, %v", token, status, err)
+		}
+		rec := httptest.NewRecorder()
+		http.SetCookie(rec, svc.SetupAccessCookieFor(true))
+		r := httptest.NewRequest(http.MethodPost, "/", nil)
+		for _, cookie := range rec.Result().Cookies() {
+			r.AddCookie(cookie)
+		}
+		cookie, err := r.Cookie(SetupAccessCookie)
+		if err != nil || !svc.HasSetupAccess(cookie.Value) {
+			t.Errorf("token %q: no setup access after the cookie round trip: %v", token, err)
+		}
+	}
+}
+
+func TestPasskeyUserHandle(t *testing.T) {
+	f := newFixture(t)
+	user := f.user(testutil.UserOptions{})
+	handle, foreign := webauthn.UserHandle(user.ID), webauthn.UserHandle(f.user(testutil.UserOptions{}).ID)
+	find := func(c webauthn.Registration, handle string) *StoredPasskey {
+		t.Helper()
+		p, err := f.svc.FindPasskey(f.ctx, c.CredentialID, handle)
+		testutil.NoError(t, err)
+		return p
+	}
+
+	// A passkey is tied to the account's handle.
+	c := identitytest.Credential(t)
+	_, err := f.svc.AddPasskey(f.ctx, user.ID, testutil.WebSession(t, f.pool, user.ID), c, nil)
+	testutil.NoError(t, err)
+	if find(c, foreign) != nil {
+		t.Fatal("found a passkey under another account's handle")
+	}
+	p := find(c, handle)
+	if p == nil {
+		t.Fatal("did not find passkey under the account's handle")
+	}
+	recorded, err := f.svc.RecordPasskeyUse(f.ctx, p.ID, 1)
+	if err != nil || !recorded {
+		t.Fatalf("record use: %v, %v", recorded, err)
+	}
+	testutil.Exec(t, f.pool, `delete from user_passkey where id = $1`, p.ID)
+	recorded, err = f.svc.RecordPasskeyUse(f.ctx, p.ID, 2)
+	if err != nil || recorded {
+		t.Fatalf("record use on deleted passkey: %v, %v", recorded, err)
 	}
 }
 
@@ -281,6 +356,10 @@ func TestSetupOnce(t *testing.T) {
 	expectCode(t, "verify after setup", err, "conflict")
 	if err := svc.CheckSignInConfig(ctx); err != nil {
 		t.Fatalf("startup check: %v", err)
+	}
+
+	if svc.HasSetupAccess(svc.setup.value) {
+		t.Error("the token itself passed as an access cookie")
 	}
 
 	// A development server on a loopback URL skips the token.

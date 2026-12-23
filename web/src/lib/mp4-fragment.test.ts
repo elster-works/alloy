@@ -5,35 +5,19 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, before, describe, it } from "node:test"
 
-import { createServer, type ViteDevServer } from "vite"
-
 import type * as Mp4FragmentModule from "@/lib/mp4-fragment"
 
-const srcDir = join(import.meta.dirname, "..")
+import { createTestVite, type TestVite } from "./test-vite.ts"
 
-let server: ViteDevServer
+let vite: TestVite
 let mp4: typeof Mp4FragmentModule
 
 before(async () => {
-  server = await createServer({
-    root: join(srcDir, ".."),
-    configFile: false,
-    logLevel: "silent",
-    optimizeDeps: { noDiscovery: true },
-    resolve: {
-      alias: { "@": srcDir },
-    },
-    server: { middlewareMode: true, ws: false },
-  })
-  // SAFETY: ssrLoadModule returns the evaluated module namespace for this exact file.
-  mp4 = (await server.ssrLoadModule(
-    join(srcDir, "lib/mp4-fragment.ts"),
-  )) as typeof Mp4FragmentModule
+  vite = await createTestVite()
+  mp4 = await vite.load<typeof Mp4FragmentModule>("@/lib/mp4-fragment.ts")
 })
 
-after(async () => {
-  await server.close()
-})
+after(() => vite.close())
 
 function writeAscii(target: Uint8Array, offset: number, text: string): void {
   for (let i = 0; i < text.length; i++) {
@@ -404,6 +388,29 @@ describe("parseMp4VideoTrack and fMP4 builders", () => {
       assert.ok(track, `expected track for ${expected}`)
       assert.equal(track.codec, expected)
       assert.equal(track.mimeType, `video/mp4; codecs="${expected}"`)
+    }
+  })
+
+  // The server's media tests read the same files, so both sides name a codec
+  // alike.
+  it("agrees with the server on the codec strings of real files", () => {
+    const dir = join(
+      import.meta.dirname,
+      "../../../server/internal/media/testdata/codecs",
+    )
+    // SAFETY: the fixture is a flat map of file names to codec strings.
+    const expected = JSON.parse(
+      readFileSync(join(dir, "expected.json"), "utf8"),
+    ) as Record<string, string>
+    for (const [name, codec] of Object.entries(expected)) {
+      const file = new Uint8Array(readFileSync(join(dir, name)))
+      const moov = mp4.locateMoov(file)
+      assert.ok(moov.status === "ready", name)
+      const track = mp4.parseMp4VideoTrack(
+        file.subarray(moov.moovStart, moov.moovEnd),
+        { moovEndOffset: moov.moovEnd },
+      )
+      assert.equal(track?.codec, codec, name)
     }
   })
 

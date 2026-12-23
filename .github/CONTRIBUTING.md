@@ -58,6 +58,7 @@ Don't hand-format. Run the root commands:
 pnpm fmt        # format
 pnpm lint       # lint (type-aware; no-console is an error)
 pnpm typecheck  # tsc --noEmit in the web app and the lint rules
+pnpm test:unit  # web app unit tests
 ```
 
 Go is formatted with gofmt. Run the server's checks from `server/`, inside the
@@ -75,7 +76,7 @@ See [the server README](../server/README.md) for Go test setup.
 
 ## Submitting a PR
 
-1. Run `pnpm verify` for formatting, lint and type checking. For
+1. Run `pnpm verify` for formatting, lint, type checking and unit tests. For
    server changes, also run the Go checks above.
 2. Open the PR against `main` and fill in the pull request template, including
    how you verified the change.
@@ -83,7 +84,8 @@ See [the server README](../server/README.md) for Go test setup.
    release notes, or `changelog:skip` when it needs no release note. A
    maintainer adds it if you can't.
 4. CI audits dependencies, checks formatting, lint, types and the generated
-   API client, and runs browser tests against the built app. The server job
+   API client, runs the unit tests, and runs browser tests against the built
+   app. The server job
    runs gofmt, `go vet`, a build, and `go test` against Postgres. Changes
    that touch the server, the API spec, the web app, the classifier runtime,
    Nix files, the lockfile, or the root manifests also

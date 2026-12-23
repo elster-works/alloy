@@ -9,45 +9,67 @@ import {
 import { apiUrl, retryAfterSeconds } from "@/api/client"
 import type { QueueClip, QueueEvent } from "@/api/schema.gen"
 
-import {
-  clipEncodeFields,
-  clipListEdits,
-  invalidateClipCaches,
-} from "./clip-queries"
+import { clipListEdits } from "./clip-edits"
+import { clipEncodeFields, invalidateClipCaches } from "./clip-queries"
 import { type ContractJsonValue, isObjectRecord } from "./contracts"
 import { currentUser, recheckSession } from "./session"
 
 // Shared by the signed-in user's upload center and clip lists. Keep one
 // connection until the last consumer unmounts or the user changes.
-// Null until the first snapshot of the current connection's user arrives.
-const [queue, setQueue] = createSignal<QueueClip[] | null>(null, {
+//
+// Several events and actions can arrive in one tick, before a signal write is
+// readable. Keep the latest state here and publish what readers may see.
+let rows: QueueClip[] = []
+/** Clips a server action is taking out of the queue; see `hideQueueClip`. */
+const hidden = new Set<string>()
+const [visible, setVisible] = createSignal<QueueClip[]>([], {
   ownedWrite: true,
 })
 const [consumers, setConsumers] = createSignal(0, { ownedWrite: true })
+
+function publish() {
+  setVisible(
+    hidden.size === 0 ? rows : rows.filter((row) => !hidden.has(row.id)),
+  )
+}
+
+function setQueue(next: QueueClip[]) {
+  rows = next
+  publish()
+}
 
 /**
  * The queue, newest first (the server's order). Empty before the first
  * snapshot and while signed out.
  */
 export function uploadQueue(): QueueClip[] {
-  return queue() ?? []
+  return visible()
 }
 
-/** Changes the local copy of the queue (optimistic removal after a cancel). */
+/** The latest state of a clip in the queue, whether or not it is hidden. */
+export function queueClip(clipId: string): QueueClip | undefined {
+  return rows.find((row) => row.id === clipId)
+}
+
+/** Changes the local copy of the queue after a server action succeeded. */
 export function updateUploadQueue(
   update: (rows: QueueClip[]) => QueueClip[],
 ): void {
-  setQueue((rows) => (rows ? update(rows) : rows))
+  setQueue(update(rows))
 }
 
-/** Drops a clip from the local queue at once, e.g. after cancelling it. */
-export function removeUploadQueueClip(clipId: string): void {
-  updateUploadQueue((rows) => withoutClip(rows, clipId))
-}
-
-function withoutClip(rows: QueueClip[], id: string) {
-  const remaining = rows.filter((row) => row.id !== id)
-  return remaining.length === rows.length ? rows : remaining
+/**
+ * Takes a clip out of sight while the server removes it from the queue. Call
+ * the returned function when the server refuses: the clip comes back in the
+ * state it has by then. Otherwise it stays hidden for as long as the server
+ * lists it.
+ */
+export function hideQueueClip(clipId: string): () => void {
+  hidden.add(clipId)
+  publish()
+  return () => {
+    if (hidden.delete(clipId)) publish()
+  }
 }
 
 /**
@@ -65,6 +87,7 @@ function isQueueClip(value: unknown): value is QueueClip {
   return (
     isObjectRecord(value) &&
     typeof value.id === "string" &&
+    typeof value.privacy === "string" &&
     typeof value.status === "string" &&
     typeof value.encodeActive === "boolean" &&
     typeof value.encodeProgress === "number"
@@ -118,13 +141,15 @@ function syncQueueClip(
 function onEvent(name: string, payload: string) {
   const event = parseEvent(name, payload)
   if (!event) return
-  const rows = uploadQueue()
   if (Array.isArray(event)) {
     const previous = new Map(rows.map((row) => [row.id, row]))
     let completed = false
     for (const row of event) {
       if (syncQueueClip(previous.get(row.id), row)) completed = true
     }
+    // A hidden clip the server no longer lists is gone for good.
+    const listed = new Set(event.map((row) => row.id))
+    for (const id of hidden) if (!listed.has(id)) hidden.delete(id)
     setQueue(event)
     if (completed) invalidateClipCaches()
     return
@@ -140,16 +165,14 @@ function onEvent(name: string, payload: string) {
       break
     case "progress": {
       const { encodeProgress } = event
-      setQueue(
-        previous && previous.encodeProgress !== encodeProgress
-          ? rows.with(index, { ...previous, encodeProgress })
-          : rows,
-      )
+      if (previous && previous.encodeProgress !== encodeProgress)
+        setQueue(rows.with(index, { ...previous, encodeProgress }))
       clipListEdits.emit({ id, patch: { encodeProgress } })
       break
     }
     case "remove":
-      setQueue(previous ? withoutClip(rows, id) : rows)
+      hidden.delete(id)
+      if (previous) setQueue(rows.filter((row) => row.id !== id))
       // A dismissed clip also leaves the queue when re-encoding finishes.
       if (previous) invalidateClipCaches()
   }
@@ -288,7 +311,8 @@ createRoot(() => {
     return () => {
       disconnect()
       // The next connection (or user) starts from its own snapshot.
-      setQueue(null)
+      hidden.clear()
+      setQueue([])
     }
   })
 })

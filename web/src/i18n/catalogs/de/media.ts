@@ -6,6 +6,7 @@ export const MEDIA_MESSAGES = {
   "1 linked clip": "1 verknüpfter Clip",
   AV1: "AV1",
   "Add a description…": "Beschreibung hinzufügen…",
+  "Add at most {max} hashtags": "Füge höchstens {max} Hashtags hinzu",
   "Add game": "Spiel hinzufügen",
   "Add hashtag...": "Hashtag hinzufügen...",
   "All games": "Alle Spiele",
@@ -42,6 +43,11 @@ export const MEDIA_MESSAGES = {
   "Copying…": "Wird kopiert…",
   "Could not export screenshot": "Screenshot konnte nicht exportiert werden",
   "Couldn't add game": "Spiel konnte nicht hinzugefügt werden",
+  "Couldn't cancel the upload": "Upload konnte nicht abgebrochen werden",
+  "Couldn't confirm the result for {count} clip":
+    "Ergebnis für {count} Clip konnte nicht bestätigt werden",
+  "Couldn't confirm the result for {count} clips":
+    "Ergebnis für {count} Clips konnte nicht bestätigt werden",
   "Couldn't copy link": "Link konnte nicht kopiert werden",
   "Couldn't create game": "Spiel konnte nicht erstellt werden",
   "Couldn't crop image": "Bild konnte nicht zugeschnitten werden",
@@ -75,6 +81,7 @@ export const MEDIA_MESSAGES = {
   "Couldn't update {count} clip": "{count} Clip konnte nicht geändert werden",
   "Couldn't update {count} clips":
     "{count} Clips konnten nicht geändert werden",
+  'Couldn\'t upload "{title}"': "„{title}“ konnte nicht hochgeladen werden",
   Cover: "Cover",
   "Create Link": "Link erstellen",
   "Create custom games and manage their artwork.":
@@ -92,6 +99,7 @@ export const MEDIA_MESSAGES = {
   "Description can be at most {max} characters":
     "Die Beschreibung darf höchstens {max} Zeichen lang sein",
   "Detecting game…": "Spiel wird erkannt…",
+  Discard: "Verwerfen",
   "Download clips": "Clips herunterladen",
   Downloading: "Wird heruntergeladen",
   "Drag image to reposition crop":
@@ -100,6 +108,7 @@ export const MEDIA_MESSAGES = {
   "Edit cover": "Cover bearbeiten",
   "Edit icon": "Symbol bearbeiten",
   "Edit {title}": "{title} bearbeiten",
+  "Enter a title": "Gib einen Titel ein",
   "Exit fullscreen": "Vollbild beenden",
   Failed: "Fehlgeschlagen",
   "File Location": "Dateispeicherort",
@@ -193,13 +202,14 @@ export const MEDIA_MESSAGES = {
   "Previous month": "Vorheriger Monat",
   "Previous slide": "Vorherige Folie",
   Processing: "Wird verarbeitet",
+  "Processing failed": "Verarbeitung fehlgeschlagen",
   "Processing…": "Wird verarbeitet…",
-  Published: "Veröffentlicht",
   Recent: "Aktuell",
   Redo: "Wiederholen",
   "Redo (Ctrl+Shift+Z)": "Wiederholen (Strg+Umschalt+Z)",
   "Remove #{tag}": "#{tag} entfernen",
   "Remove from queue": "Aus Warteschlange entfernen",
+  "Remove game": "Spiel entfernen",
   "Reset trim": "Zuschnitt zurücksetzen",
   Retry: "Wiederholen",
   "Rotate left": "Nach links drehen",
@@ -236,8 +246,14 @@ export const MEDIA_MESSAGES = {
   "Suggested game: {name}, {percent}% match":
     "Vorgeschlagenes Spiel: {name}, {percent} % Übereinstimmung",
   "Swipe to navigate": "Zum Navigieren wischen",
+  "Tag at most {max} people": "Markiere höchstens {max} Personen",
   "The browser could not decode this video.":
     "Der Browser konnte dieses Video nicht dekodieren.",
+  "The clip link changed": "Der Clip-Link hat sich geändert",
+  "The upload had already finished, so the clip was kept.":
+    "Der Upload war schon fertig, deshalb bleibt der Clip erhalten.",
+  "The upload had to start over. A link you copied before no longer works.":
+    "Der Upload musste neu beginnen. Ein vorher kopierter Link funktioniert nicht mehr.",
   "They will be removed from the server. This can't be undone.":
     "Sie werden vom Server entfernt. Das kann nicht rückgängig gemacht werden.",
   "This clip is no longer available.": "Dieser Clip ist nicht mehr verfügbar.",
@@ -245,6 +261,8 @@ export const MEDIA_MESSAGES = {
   "This video source is not supported by the browser.":
     "Diese Videoquelle wird vom Browser nicht unterstützt.",
   Title: "Titel",
+  "Title can be at most {max} characters":
+    "Der Titel darf höchstens {max} Zeichen lang sein",
   "Trim clip": "Clip zuschneiden",
   "Trim end": "Ende abschneiden",
   "Trim selection": "Zuschnitt-Auswahl",
@@ -271,8 +289,6 @@ export const MEDIA_MESSAGES = {
   "Upload center: {label}": "Upload-Center: {label}",
   "Upload failed": "Upload fehlgeschlagen",
   "Upload media": "Medien hochladen",
-  "Upload started, but the clip link couldn't be copied.":
-    "Upload gestartet, aber der Clip-Link konnte nicht kopiert werden.",
   Uploaded: "Hochgeladen",
   Uploading: "Wird hochgeladen",
   "Uploading...": "Wird hochgeladen...",
@@ -285,10 +301,9 @@ export const MEDIA_MESSAGES = {
   "Video playback failed.": "Die Videowiedergabe ist fehlgeschlagen.",
   "Video player": "Videoplayer",
   Visibility: "Sichtbarkeit",
-  "Visibility updated, but couldn't copy the link":
-    "Sichtbarkeit aktualisiert, aber der Link konnte nicht kopiert werden",
   Volume: "Lautstärke",
   "Wide page header": "Breiter Seitenkopf",
+  "Your clip link is ready": "Dein Clip-Link ist bereit",
   "Your library is empty": "Deine Bibliothek ist leer",
   "Zip archive of your original files.":
     "ZIP-Archiv mit deinen Originaldateien.",

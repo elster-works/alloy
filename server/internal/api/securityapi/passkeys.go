@@ -85,7 +85,7 @@ func (a *API) createPasskey(w http.ResponseWriter, r *http.Request) error {
 		return httpx.BadRequest("Invalid passkey registration request.").WithCode("invalid_passkey_registration")
 	}
 
-	created, err := a.Identity.AddPasskey(ctx, userID, credential, name)
+	created, err := a.Identity.AddPasskey(ctx, userID, auth.Viewer(r).Session.ID, credential, name)
 	if err != nil {
 		return err
 	}

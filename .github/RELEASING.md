@@ -14,18 +14,22 @@ Dispatch the **publish** workflow from the Actions tab (it only runs on
 `main`). Pick a `bump` of `patch`, `minor`, or `major`, or set an exact
 `version` override. The workflow then:
 
-1. Prepares the version commit locally on `main`. When resuming an unpublished
+1. Reads the published releases and chooses the version. If they cannot be
+   read, the run fails rather than treating a version as unpublished.
+2. Prepares the version commit locally on `main`. When resuming an unpublished
    tag, it checks out the existing tagged commit.
-2. Checks formatting, lint, types and the generated API client. It runs Go vet,
-   the server tests against PostgreSQL, and the Chromium workflows against the
-   production web build on that same commit.
-3. For a new tag, pushes the verified commit and tag `vX.Y.Z` atomically.
+3. Checks formatting, lint, types and the generated API client. It runs the
+   unit tests, Go vet, the server tests against PostgreSQL, and the Chromium
+   workflows against the production web build on that same commit.
+4. For a new tag, pushes the verified commit and tag `vX.Y.Z` atomically.
    If `main` moved ahead during testing, the push fails and the next dispatch
    tests the new head.
-4. Builds and pushes the server and classifier container images tagged with the
+5. Builds and pushes the server and classifier container images tagged with the
    release version, then publishes the GitHub Release with categorized generated
    notes.
-5. Moves the `latest` container image tags to the new release.
+6. Makes a stable release the latest one on GitHub and moves the `latest`
+   container image tags to it, unless a newer stable version is already
+   published.
 
 ## Release candidates
 
@@ -58,9 +62,8 @@ last release's version), so it is not a pinned or reproducible reference.
 Docs-only merges do not rebuild it. Pin `X.Y.Z` (or an image digest) for
 anything you want to stay put.
 
-If a publish run fails after the `image` job, `X.Y.Z` can exist while
-`latest` and the GitHub Release do not. Dispatching **publish** again converges
-as described under [Recovery](#recovery).
+Images built from a clean checkout name their commit in the
+`org.opencontainers.image.revision` label.
 
 ## Changelog policy
 
@@ -74,7 +77,7 @@ notes' "Full Changelog" comparison.
 ## Version policy
 
 The checked-in version in `package.json` is the source of truth and always
-matches the newest release tag. The publish workflow is the only thing that
+matches the latest release tag. The publish workflow is the only thing that
 bumps it. The server reports it in `GET /api/v1/instance`, the web app shows
 it in its settings, and the Nix packages of the server and the web app and
 the container image tag use it.
@@ -88,8 +91,11 @@ it:
   unchanged. Fix `main` and dispatch again.
 - A run fails after the release commit and tag were pushed: dispatch again.
   Preflight detects that the checked-in version has no published release and
-  rebuilds it from the exact tagged commit instead of bumping again.
-- A release was published with bad notes: delete the release (keep or delete
-  the tag), then dispatch again.
+  finishes it from the exact tagged commit instead of bumping again.
+- The run stopped because the releases could not be read: nothing was changed.
+  Dispatch again once GitHub answers.
+- A release was published with bad notes: delete the release and keep the tag,
+  then dispatch again.
 - Only `promote` failed: the release is published, so dispatching again would
-  cut the next release. Re-run the failed job from the workflow run instead.
+  cut the next release. Re-run the failed job from the workflow run instead. It
+  leaves `latest` alone if a newer stable version was published meanwhile.

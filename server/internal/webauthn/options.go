@@ -24,6 +24,7 @@ const (
 	DiscoverableIdentifier   = "discoverable"
 	ceremonyTimeoutMillis    = 60000
 	challengeBytes           = 32
+	userHandleMaxBytes       = 64 // the WebAuthn limit
 	publicKeyCredentialType  = "public-key"
 	userVerificationRequired = "required"
 )
@@ -49,7 +50,7 @@ type RelyingParty struct {
 }
 
 type UserEntity struct {
-	// ID is base64url (no padding) of the UTF-8 user id.
+	// ID is the UserHandle.
 	ID          string `json:"id"`
 	Name        string `json:"name"`
 	DisplayName string `json:"displayName"`
@@ -89,7 +90,7 @@ type AuthenticationOptions struct {
 }
 
 // User is the account a registration is for. Sign-up passes the id the
-// account will get (or any stable id) and the requested username.
+// account will get and the requested username.
 type User struct {
 	ID       string
 	Username string
@@ -101,6 +102,10 @@ type ExistingCredential struct {
 	ID         string
 	Transports *string
 }
+
+// UserHandle is the WebAuthn user handle of an account: base64url (no
+// padding) of the UTF-8 user id.
+func UserHandle(userID string) string { return encodeBase64URL([]byte(userID)) }
 
 // NewChallenge returns a fresh random challenge: 32 bytes, base64url.
 func NewChallenge() string {
@@ -132,7 +137,7 @@ func NewRegistrationOptions(ctx Context, user User, existing []ExistingCredentia
 		Challenge: NewChallenge(),
 		RP:        RelyingParty{Name: RPName, ID: ctx.RPID},
 		User: UserEntity{
-			ID:          encodeBase64URL([]byte(user.ID)),
+			ID:          UserHandle(user.ID),
 			Name:        user.Username,
 			DisplayName: user.Username,
 		},
@@ -178,10 +183,12 @@ func ParseStoredTransports(column *string) *[]string {
 }
 
 // RegistrationPayload is the auth_challenge payload of a registration.
-// Sign-up carries Username, with FirstAdmin during setup or the LinkID of an
-// invite. Adding a passkey to an account carries UserID, with the LinkID of
-// the account's passkey link or the RecoveryHash of its recovery key.
+// Sign-up carries Username and the AccountID the account will get, with
+// FirstAdmin during setup or the LinkID of an invite. Adding a passkey to an
+// account carries UserID, with the LinkID of the account's passkey link or the
+// RecoveryHash of its recovery key.
 type RegistrationPayload struct {
+	AccountID    *string `json:"accountId,omitempty"`
 	FirstAdmin   *bool   `json:"firstAdmin,omitempty"`
 	LinkID       *string `json:"linkId,omitempty"`
 	RecoveryHash *string `json:"recoveryHash,omitempty"`
@@ -199,7 +206,7 @@ func ParseRegistrationPayload(payload []byte) (RegistrationPayload, error) {
 	}
 	out.Context = ctx
 	for name, dst := range map[string]**string{
-		"linkId": &out.LinkID, "recoveryHash": &out.RecoveryHash,
+		"accountId": &out.AccountID, "linkId": &out.LinkID, "recoveryHash": &out.RecoveryHash,
 		"userId": &out.UserID, "username": &out.Username,
 	} {
 		raw, ok := members[name]

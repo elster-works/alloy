@@ -29,6 +29,8 @@ type Error struct {
 	Details any
 	// RetryAfterSec sets the Retry-After header when positive.
 	RetryAfterSec int
+	// Challenge sets the WWW-Authenticate header when not empty.
+	Challenge string
 	// Cause is logged, never sent.
 	Cause error
 }
@@ -54,6 +56,13 @@ func (e *Error) WithCode(code string) *Error {
 func (e *Error) WithDetails(details any) *Error {
 	out := *e
 	out.Details = details
+	return &out
+}
+
+// WithChallenge returns a copy that tells the client how to authenticate.
+func (e *Error) WithChallenge(challenge string) *Error {
+	out := *e
+	out.Challenge = challenge
 	return &out
 }
 
@@ -114,6 +123,10 @@ func TooManyRequests(retryAfterSec int) *Error {
 	e := NewError(http.StatusTooManyRequests, "rate_limited", "Too many requests")
 	e.RetryAfterSec = retryAfterSec
 	return e
+}
+
+func NotImplemented(message string) *Error {
+	return NewError(http.StatusNotImplemented, "not_implemented", message)
 }
 
 func InsufficientStorage(message string) *Error {
@@ -184,9 +197,9 @@ func clientGone(err error) bool {
 		errors.Is(err, os.ErrDeadlineExceeded) || errors.Is(err, ErrStreamStopped)
 }
 
-// WriteError renders err. An error that is not an *Error, or any 5xx, is
-// logged with the request's id; a 500's message carries that id so a user can
-// quote it.
+// WriteError renders err. An error that is not an *Error, or any 5xx but 501,
+// which only says what the caller asked for, is logged with the request's id; a
+// 500's message carries that id so a user can quote it.
 func WriteError(w http.ResponseWriter, r *http.Request, err error) {
 	// A handler that fails after its response started cannot send another
 	// one; writing it anyway only corrupts the response on the wire. A
@@ -227,7 +240,7 @@ func WriteError(w http.ResponseWriter, r *http.Request, err error) {
 	}
 
 	requestID := RequestID(r.Context())
-	if apiErr.Status >= 500 {
+	if apiErr.Status >= 500 && apiErr.Status != http.StatusNotImplemented {
 		logger(r.Context()).Error("unhandled request error", "err", err)
 		if apiErr.Code == "internal" && requestID != "" {
 			apiErr = &Error{
@@ -240,6 +253,9 @@ func WriteError(w http.ResponseWriter, r *http.Request, err error) {
 
 	if apiErr.RetryAfterSec > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(apiErr.RetryAfterSec))
+	}
+	if apiErr.Challenge != "" {
+		w.Header().Set("WWW-Authenticate", apiErr.Challenge)
 	}
 	body := errorBody{Error: errorPayload{
 		Code:    apiErr.Code,

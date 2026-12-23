@@ -15,7 +15,7 @@ const (
 	TrimInvalid TrimKind = iota
 	// TrimFull: the range covers the whole clip, so nothing is cut.
 	TrimFull
-	// TrimPartial: cut to [StartMs, EndMs].
+	// TrimPartial: cut to [StartMs, EndMs).
 	TrimPartial
 )
 
@@ -48,13 +48,16 @@ func ResolveTrimRange(startMs, endMs, durationMs int64) TrimRange {
 	return TrimRange{Kind: TrimPartial, StartMs: start, EndMs: end}
 }
 
-// TrimShowsFrame reports whether a clip cut to [startMs, endMs] (trimmed
+// TrimShowsFrame reports whether a clip cut to [startMs, endMs) (trimmed
 // false: untrimmed, durationMs long) still shows the source frame at timeMs.
-// An owner-picked poster stays only while this holds; the poster route
-// clamps picks into the same bounds.
+// The frame that starts at endMs is the first one the cut leaves out. An
+// owner-picked poster stays only while this holds; the poster route picks
+// frames from the same range.
 func TrimShowsFrame(trimmed bool, startMs, endMs, timeMs, durationMs int64) bool {
 	if !trimmed {
-		startMs, endMs = 0, durationMs
+		// Nothing is left out, and a last frame without a duration starts
+		// where the video ends.
+		return timeMs >= 0 && timeMs <= durationMs
 	}
-	return timeMs >= startMs && timeMs <= endMs
+	return timeMs >= startMs && timeMs < endMs
 }

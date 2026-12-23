@@ -75,7 +75,7 @@ func TestRecoveryRoundTrip(t *testing.T) {
 	if err != nil || status.CreatedAt != nil {
 		t.Fatalf("status before: %+v, %v", status, err)
 	}
-	key, err := f.svc.RotateRecoveryKey(f.ctx, user.ID)
+	key, err := f.svc.RotateRecoveryKey(f.ctx, user.ID, testutil.WebSession(t, f.pool, user.ID))
 	if err != nil || !recoveryKeyFormat.MatchString(key.RecoveryKey) {
 		t.Fatalf("rotate: %+v, %v", key, err)
 	}
@@ -139,6 +139,6 @@ func TestRecoveryRoundTrip(t *testing.T) {
 	f.settings.SetPasskeys(false)
 	_, err = f.svc.StartRecovery(f.ctx, "recoverer", newKey.RecoveryKey)
 	expectCode(t, "passkeys off", err, "passkeys_disabled")
-	_, err = f.svc.RotateRecoveryKey(f.ctx, user.ID)
+	_, err = f.svc.RotateRecoveryKey(f.ctx, user.ID, testutil.WebSession(t, f.pool, user.ID))
 	expectCode(t, "rotate with passkeys off", err, "passkeys_disabled")
 }

@@ -102,7 +102,7 @@ Configure these four things on your proxy:
 3. **Request buffering:** Disable request buffering for upload routes if your
    proxy buffers whole bodies to disk before forwarding.
 4. **SSE buffering:** Disable response buffering so the Server-Sent Events clip
-   queue stream (`/api/v1/clips/queue/stream`) delivers live upload and
+   queue stream (`/api/v1/me/clip-queue/events`) delivers live upload and
    transcoding progress without stalling.
 
 ### Caddy
@@ -149,3 +149,27 @@ Traefik streams responses (including SSE) when response flushing is enabled and
 imposes no body size cap unless a `buffering` middleware adds one. Forward
 requests to port `2552` over HTTP with TLS terminated at the entrypoint, and add
 Traefik's container/host IP or subnet to `FUNKBILD_TRUSTED_PROXIES`.
+
+## Trusted origins
+
+`TRUSTED_ORIGINS` lets pages on other origins call the API from the browser. You
+do not need it for the web app Funkbild serves itself.
+
+| The page's origin                                                                                       | May read | May change data |
+| ------------------------------------------------------------------------------------------------------- | -------- | --------------- |
+| Trusted, same site as `PUBLIC_SERVER_URL` (`https://tools.example.com` and `https://clips.example.com`) | Yes      | Yes             |
+| Trusted, another site (`https://tools.example.org` and `https://clips.example.com`)                     | Yes      | No              |
+| Not trusted                                                                                             | No       | No              |
+
+Two origins are on the same site when they share the scheme and the registrable
+domain (`example.com`). Subdomains and ports do not matter, so
+`http://localhost:5173` and `http://localhost:2552` are on the same site, while
+`http://127.0.0.1:5173` and `http://localhost:2552` are not.
+
+This limit cannot be turned off. Browsers do not send the session cookie
+(`SameSite=Lax`) with requests from another site, so such a page also reads only
+what an anonymous visitor sees. A write from there, and the browser's preflight
+for it, answers `403 forbidden` with a message that says so. To write from a
+server, a script or a native app, use a
+[personal API token or device session](permissions.md#device-sessions-and-personal-api-tokens);
+the restriction applies only to browsers.

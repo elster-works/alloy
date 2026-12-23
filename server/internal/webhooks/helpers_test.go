@@ -108,14 +108,15 @@ func seedClip(t *testing.T, pool *pgxpool.Pool, seed clipSeed) clipFixture {
 		testutil.Exec(t, pool, `update "user" set clip_announcements_enabled = false where id = $1`, author.ID)
 	}
 	f := clipFixture{AuthorID: author.ID, AuthorUsername: author.Username}
-	var gameID, gameName *string
+	var gameID, gameName, gameKey *string
 	if !seed.noGame {
 		f.GameSlug = "deep-rock-" + strings.ToLower(httpx.NewUUID()[:8])
 		id := testutil.Value[string](t, pool, `
-			insert into game (source, name, slug) values ('custom', 'Deep Rock', $1)
+			insert into game (source, name, name_key, slug) values ('custom', 'Deep Rock', 'deep rock', $1)
 			returning id`, f.GameSlug)
 		name := "Deep Rock"
-		gameID, gameName = &id, &name
+		key := "deep rock"
+		gameID, gameName, gameKey = &id, &name, &key
 	}
 	var thumb *string
 	if !seed.noThumb {
@@ -124,12 +125,12 @@ func seedClip(t *testing.T, pool *pgxpool.Pool, seed clipSeed) clipFixture {
 	}
 	published := time.Date(2026, 2, 28, 10, 0, 0, 0, time.UTC)
 	testutil.NoError(t, pool.QueryRow(ctx, `
-		insert into clip (author_id, title, description, privacy, status, media_kind, game_id, game,
+		insert into clip (author_id, title, description, privacy, status, media_kind, game_id, game, game_key,
 			published_at, thumb_key, duration_ms, source_key, source_content_type, width, height)
-		values ($1, 'Triple kill', 'so clean', $2, $3, 'video', $4, $5, $6, $7, 30500,
+		values ($1, 'Triple kill', 'so clean', $2, $3, 'video', $4, $5, $6, $7, $8, 30500,
 			'clips/source.mp4', 'video/mp4', 1920, 1080)
 		returning id`,
-		author.ID, seed.privacy, seed.status, gameID, gameName, published, thumb).Scan(&f.ID))
+		author.ID, seed.privacy, seed.status, gameID, gameName, gameKey, published, thumb).Scan(&f.ID))
 	testutil.Exec(t, pool, `
 		insert into clip_rendition (clip_id, name, is_og, height, width, fps, storage_key, codecs, size_bytes)
 		values ($1, '1080p60', false, 1080, 1920, 60, 'r/1080.mp4', 'avc1.640028', 10),
@@ -181,15 +182,16 @@ type webhookState struct {
 	LastDeliveryStatus  *int
 	LastDeliveryError   *string
 	ConsecutiveFailures int
+	DeliverAfter        *time.Time
 }
 
 func stateOf(t *testing.T, pool *pgxpool.Pool, webhookID string) webhookState {
 	t.Helper()
 	var s webhookState
 	testutil.NoError(t, pool.QueryRow(context.Background(), `
-		select last_delivery_at, last_delivery_status, last_delivery_error, consecutive_failures
+		select last_delivery_at, last_delivery_status, last_delivery_error, consecutive_failures, deliver_after
 		from webhook where id = $1`, webhookID).Scan(
-		&s.LastDeliveryAt, &s.LastDeliveryStatus, &s.LastDeliveryError, &s.ConsecutiveFailures))
+		&s.LastDeliveryAt, &s.LastDeliveryStatus, &s.LastDeliveryError, &s.ConsecutiveFailures, &s.DeliverAfter))
 	return s
 }
 

@@ -4,8 +4,8 @@ import "sync"
 
 // Activity is a per-clip gate shared with the media worker. Part writes
 // hold it shared so they can stream in parallel. Initiate, completion,
-// cancellation, finalize, fail, expiry cleanup and clip deletion hold it
-// exclusively. Clip ids are lowercase (from the database or a validated
+// cancellation, discard, finalize, fail, expiry cleanup and clip deletion
+// hold it exclusively. Clip ids are lowercase (from the database or a validated
 // request), so the map keys on them as given.
 type Activity struct {
 	mu    sync.Mutex

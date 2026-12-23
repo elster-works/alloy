@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/elster-works/funkbild/server/internal/games"
 	"github.com/elster-works/funkbild/server/internal/httpx"
@@ -81,7 +82,7 @@ func (b *updateGameRequest) validate() (games.UpdateInput, error) {
 		if value != nil {
 			path := role + "Url"
 			switch {
-			case httpx.JSLength(*value) > assetURLMaxLength:
+			case utf8.RuneCountInString(*value) > assetURLMaxLength:
 				v.Add(path, "Must be at most "+strconv.Itoa(assetURLMaxLength)+" characters")
 			case !httpURLPrefix.MatchString(*value) || !isAbsoluteHTTPURL(*value):
 				v.Add(path, "Expected an http(s) URL")
@@ -99,7 +100,7 @@ func (b *updateGameRequest) validate() (games.UpdateInput, error) {
 func checkTrimmed(v *httpx.Validator, path, raw string, max int) string {
 	value := strings.TrimSpace(raw)
 	v.Check(value != "", path, "Must not be empty")
-	v.Check(httpx.JSLength(value) <= max, path, "Must be at most "+strconv.Itoa(max)+" characters")
+	v.Check(utf8.RuneCountInString(value) <= max, path, "Must be at most "+strconv.Itoa(max)+" characters")
 	return value
 }
 

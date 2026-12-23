@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import threading
@@ -225,12 +226,15 @@ class FakeHub:
     """Stands in for `huggingface_hub.hf_hub_download`. Nothing here uses the network.
 
     `repos` maps a repository id, or `id@revision`, to a directory whose files
-    the repository holds. While `error` is set every call raises it. Clearing
-    `gate` blocks calls for `block_on` until it is set again.
+    the repository holds at that revision. Each directory is one commit, which
+    can be asked for by `commit()` too, also after its name points elsewhere.
+    While `error` is set every call raises it. Clearing `gate` blocks calls for
+    `block_on` until it is set again.
     """
 
     def __init__(self) -> None:
         self.repos: dict[str, Path] = {}
+        self._commits: dict[str, Path] = {}
         self.calls: list[tuple[str, str]] = []
         self.error: Exception | None = None
         self.block_on = "model.onnx"
@@ -241,13 +245,20 @@ class FakeHub:
     def downloads_of(self, filename: str) -> int:
         return sum(1 for _name, called in self.calls if called == filename)
 
+    def commit(self, name: str) -> str:
+        """The commit a repository id, or `id@revision`, points at now."""
+        source = self.repos[name]
+        commit = hashlib.sha1(str(source).encode()).hexdigest()
+        self._commits[f"{name.partition('@')[0]}@{commit}"] = source
+        return commit
+
     def hf_hub_download(
         self,
         repo_id: str,
         filename: str,
         *,
         revision: str | None = None,
-        local_dir: str | Path,
+        cache_dir: str | Path,
         **_unused: Any,
     ) -> str:
         name = f"{repo_id}@{revision}" if revision else repo_id
@@ -260,12 +271,22 @@ class FakeHub:
             raise self.error
         if repo_id not in {known.partition("@")[0] for known in self.repos}:
             raise hub_error(hf_errors.RepositoryNotFoundError, "404 Client Error.")
-        if name not in self.repos:
+        if name in self.repos:
+            commit = self.commit(name)
+        elif name in self._commits:
+            commit = str(revision)
+        else:
             raise hub_error(hf_errors.RevisionNotFoundError, "404 Client Error.")
-        source = self.repos[name] / filename
+        source = self._commits[f"{repo_id}@{commit}"] / filename
         if not source.is_file():
             raise hub_error(hf_errors.RemoteEntryNotFoundError, "404 Client Error.")
-        destination = Path(local_dir) / filename
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, destination)
-        return str(destination)
+        # huggingface-hub's cache layout: the file goes to `blobs`, and the
+        # commit's snapshot links to it.
+        storage = Path(cache_dir) / f"models--{repo_id.replace('/', '--')}"
+        blob = storage / "blobs" / hashlib.sha1(source.read_bytes()).hexdigest()
+        pointer = storage / "snapshots" / commit / filename
+        blob.parent.mkdir(parents=True, exist_ok=True)
+        pointer.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, blob)
+        pointer.symlink_to(Path("../../blobs") / blob.name)
+        return str(pointer)

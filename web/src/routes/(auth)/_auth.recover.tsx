@@ -1,4 +1,4 @@
-import { useNavigate } from "@solidjs/router"
+import { useBeforeLeave, useNavigate } from "@solidjs/router"
 import { createSignal, onSettled, Show } from "solid-js"
 
 import { isApiError } from "@/api/client"
@@ -10,11 +10,14 @@ import { SystemStep } from "@/components/layout/system-page"
 import { message, t } from "@/i18n"
 import { recoverAccount } from "@/lib/auth-client"
 import { toastAuthAttemptFailure } from "@/lib/auth-flow"
-import { setShowingRecoveredKey } from "@/lib/auth-guards"
+import { holdSignedInRedirect } from "@/lib/auth-guards"
 import { AUTH_ERROR_CODES } from "@/lib/contracts"
+import { deviceHandoff } from "@/lib/device-authorize"
 import { createForm } from "@/lib/form"
 import { passkeysSupported } from "@/lib/passkey-support"
+import { searchHref, useRouteSearch } from "@/lib/route-search"
 import { Button } from "@/ui/components/button"
+import { useBeforeUnload } from "@/ui/hooks/use-event-listener"
 import { ArrowRightIcon } from "@/ui/icons"
 
 /**
@@ -25,11 +28,13 @@ import { ArrowRightIcon } from "@/ui/icons"
  */
 export default function RecoverPage() {
   const navigate = useNavigate()
+  // The device sign-in this recovery started from, to return to.
+  const handoff = useRouteSearch((search) => deviceHandoff(search.redirect))
   const [recovery, setRecovery] = createSignal<AccountRecovery | null>(null)
   const [reactivationRequired, setReactivationRequired] = createSignal(false)
 
   // Leaving the page by any way drops the flag, so the guard works again.
-  onSettled(() => () => setShowingRecoveredKey(false))
+  onSettled(() => () => holdSignedInRedirect(false))
 
   return (
     <Show
@@ -44,7 +49,7 @@ export default function RecoverPage() {
                 "Getting back in creates a new passkey. Open this page in a browser that supports them.",
               )}
             >
-              <BackToSignIn />
+              <BackToSignIn handoff={handoff()} />
             </SystemStep>
           }
         >
@@ -57,10 +62,11 @@ export default function RecoverPage() {
             <RecoverForm
               onRecovered={setRecovery}
               onReactivationRequired={() => setReactivationRequired(true)}
+              handoff={handoff()}
             />
-            <BackToSignIn />
             <SignInReactivationPrompt
               open={reactivationRequired()}
+              redirectTo={handoff()}
               onDismiss={() => setReactivationRequired(false)}
             />
           </SystemStep>
@@ -86,8 +92,8 @@ export default function RecoverPage() {
               class="w-full"
               onClick={() => {
                 // Leave first, then let the guard work again.
-                navigate("/", { replace: true })
-                setShowingRecoveredKey(false)
+                navigate(handoff() ?? "/", { replace: true })
+                holdSignedInRedirect(false)
               }}
             >
               {t("I've saved it")}
@@ -103,6 +109,7 @@ export default function RecoverPage() {
 function RecoverForm(props: {
   onRecovered: (recovery: AccountRecovery) => void
   onReactivationRequired: () => void
+  handoff?: string
 }) {
   const form = createForm({
     defaultValues: { username: "", recoveryKey: "" },
@@ -119,7 +126,7 @@ function RecoverForm(props: {
     onSubmit: async (values) => {
       // The recovery signs in before it returns the new key; keep the page
       // up through that.
-      setShowingRecoveredKey(true)
+      holdSignedInRedirect(true)
       try {
         // The server ignores case, spaces and hyphens in the key.
         const result = await recoverAccount({
@@ -128,7 +135,7 @@ function RecoverForm(props: {
         })
         props.onRecovered(result)
       } catch (cause) {
-        setShowingRecoveredKey(false)
+        holdSignedInRedirect(false)
         if (isApiError(cause, AUTH_ERROR_CODES.accountReactivationRequired)) {
           props.onReactivationRequired()
           return
@@ -142,23 +149,35 @@ function RecoverForm(props: {
     },
   })
 
+  // The answer holds the new recovery key. Whoever leaves before it arrives
+  // never sees that key, and the old one no longer works.
+  useBeforeUnload(() => form.isSubmitting())
+  useBeforeLeave((event) => {
+    if (form.isSubmitting()) event.preventDefault()
+  })
+
   return (
-    <PasskeyForm form={form} submit={t("Create passkey and sign in")}>
-      <PasskeyField form={form} name="username" />
-      <PasskeyField
-        form={form}
-        name="recoveryKey"
-        placeholder="XXXX-XXXX-XXXX-XXXX-…"
-      />
-    </PasskeyForm>
+    <>
+      <PasskeyForm form={form} submit={t("Create passkey and sign in")}>
+        <PasskeyField form={form} name="username" />
+        <PasskeyField
+          form={form}
+          name="recoveryKey"
+          placeholder="XXXX-XXXX-XXXX-XXXX-…"
+        />
+      </PasskeyForm>
+      <div class={form.isSubmitting() ? "invisible" : undefined}>
+        <BackToSignIn handoff={props.handoff} />
+      </div>
+    </>
   )
 }
 
-function BackToSignIn() {
+function BackToSignIn(props: { handoff?: string }) {
   return (
     <p class="mt-5 text-[13px]">
       <a
-        href="/login"
+        href={searchHref("/login", { redirect: props.handoff })}
         class="text-foreground-muted hover:text-foreground underline-offset-4 hover:underline"
       >
         {t("Back to sign in")}

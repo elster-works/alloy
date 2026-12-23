@@ -16,6 +16,7 @@ import {
 import { message, t } from "@/i18n"
 import { hasPermission } from "@/lib/auth-access"
 import { fieldValues } from "@/lib/field-values"
+import { codePointLength } from "@/lib/text-length"
 import { Button } from "@/ui/components/button"
 import { Callout } from "@/ui/components/callout"
 import { SettingRows } from "@/ui/components/setting-row"
@@ -23,6 +24,7 @@ import { ChevronDownIcon, InfoIcon } from "@/ui/icons"
 
 import { CallbackUrlRow, TextRow } from "./admin-oidc-fields"
 
+const DISPLAY_NAME_MAX_LENGTH = 64
 const TOKEN_AUTH_METHODS = [
   "client_secret_post",
   "client_secret_basic",
@@ -138,6 +140,10 @@ export function OidcSettings(props: { config: AdminConfig }) {
   const [advancedOpen, setAdvancedOpen] = createSignal(false)
   const { values: draft, setValue: setField } = createAdminForm({
     draft: (config) => draftFromConfig(config.oidc, config.defaults.oidc),
+    validate: (value) =>
+      codePointLength(value.displayName) > DISPLAY_NAME_MAX_LENGTH
+        ? t("Fix the invalid settings before saving.")
+        : null,
     save: (value) =>
       api.replaceAdminOidcConfig({ body: patchFromDraft(value) }),
     authConfigChanged: true,
@@ -209,7 +215,7 @@ export function OidcSettings(props: { config: AdminConfig }) {
             hint={t("Shown on the button as Continue with {name}.", {
               name: draft().displayName.trim() || defaults().displayName,
             })}
-            maxlength={64}
+            maxCharacters={DISPLAY_NAME_MAX_LENGTH}
           />
           <TextRow
             {...textField("issuerUrl")}
@@ -219,7 +225,9 @@ export function OidcSettings(props: { config: AdminConfig }) {
                 ? t(
                     "Set by FUNKBILD_OIDC_ISSUER_URL. Unset it to use manual endpoints instead.",
                   )
-                : t("Provider issuer or discovery document URL.")
+                : t(
+                    "Provider issuer or discovery document URL. Changing the issuer breaks existing links.",
+                  )
             }
             type="url"
             wide
@@ -242,7 +250,7 @@ export function OidcSettings(props: { config: AdminConfig }) {
         id="single-sign-on-advanced"
         title={t("Advanced")}
         hint={t(
-          "Manual endpoints (only without discovery) and OIDC claim mappings.",
+          "Manual endpoints for OpenID Connect providers without discovery, and claim mappings.",
         )}
         action={
           <Button
@@ -272,7 +280,7 @@ export function OidcSettings(props: { config: AdminConfig }) {
             <TextRow
               id="oidc-scopes"
               title={t("Scopes")}
-              hint={t("Separate scopes with spaces.")}
+              hint={t("Separate scopes with spaces. openid is required.")}
               value={draft().scopes}
               placeholder={defaults().scopes.join(" ")}
               onChange={(scopes) => setField("scopes", scopes)}

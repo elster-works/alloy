@@ -38,6 +38,9 @@ export const ACCOUNT_MESSAGES = {
   "Avatar imported from {provider}": "Avatar von {provider} importiert",
   "Back to sign in": "Zurück zur Anmeldung",
   Banner: "Banner",
+  Block: "Blockieren",
+  "Block @{handle}?": "@{handle} blockieren?",
+  "Blocking…": "Wird blockiert…",
   "Browse clips, library, and downloads.":
     "Clips, Mediathek und Downloads ansehen.",
   "Choose a name, expiration, and the exact permissions this token may use.":
@@ -54,6 +57,7 @@ export const ACCOUNT_MESSAGES = {
   "Copy this token now. For your security, it will not be shown again.":
     "Kopiere dieses Token jetzt. Zu deiner Sicherheit wird es nicht erneut angezeigt.",
   "Copy token": "Token kopieren",
+  "Couldn't block user": "Nutzer konnte nicht blockiert werden",
   "Couldn't copy the recovery key":
     "Wiederherstellungsschlüssel konnte nicht kopiert werden",
   "Couldn't copy token": "Token konnte nicht kopiert werden",
@@ -351,6 +355,8 @@ export const ACCOUNT_MESSAGES = {
   "Wants to access your account.": "Möchte auf dein Konto zugreifen.",
   "You already have a recovery key":
     "Du hast schon einen Wiederherstellungsschlüssel",
+  "You can no longer find each other when tagging people, and their profile opens behind a warning. You both still see each other's clips and profiles.":
+    "Ihr findet euch beim Markieren nicht mehr, und vor dem Profil erscheint eine Warnung. Eure Clips und Profile seht ihr weiterhin.",
   "You can revoke access anytime in account settings.":
     "Du kannst den Zugriff jederzeit in den Kontoeinstellungen widerrufen.",
   "You may need another sign-in method to access your account.":

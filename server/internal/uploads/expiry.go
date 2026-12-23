@@ -114,7 +114,7 @@ func (w *expiryWorker) runOne(ctx context.Context) (work.RunResult, error) {
 }
 
 func (w *expiryWorker) processCandidate(ctx context.Context, c expiryCandidate) error {
-	// Skip a superseded candidate without stopping its media worker.
+	// Skip a superseded candidate without waiting for its upload activity.
 	due, err := w.s.pendingUploadStillDue(ctx, c.id, c.deadline)
 	if err != nil || !due || ctx.Err() != nil {
 		return err
@@ -129,10 +129,10 @@ const pendingCleanupSQL = `status = 'pending' and upload_cleanup_at = $2 and upl
 // cleanupPendingUploadCandidate cleans a pending upload whose deadline
 // passed, first recovering a complete object whose storage commit outran
 // its adoption in the database. Storage IO happens outside any transaction;
-// both ownership gates stay held, and the adoption repeats the exact
-// deadline predicate.
+// the activity gate stays held, and the adoption repeats the exact deadline
+// predicate.
 func (s *Service) cleanupPendingUploadCandidate(ctx context.Context, clipID string, deadline time.Time, uploadTTLSec int) error {
-	return s.withClipLocks(ctx, clipID, func() error {
+	return s.deps.Activity.Exclusive(clipID, func() error {
 		due, err := s.pendingUploadStillDue(ctx, clipID, deadline)
 		if err != nil || !due {
 			return err

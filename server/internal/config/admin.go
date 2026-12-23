@@ -96,8 +96,26 @@ func adminSettings(values Values, source SecretSource) AdminSettings {
 type SignInMethods struct {
 	PasskeyEnabled bool
 	// OIDCUsable is true when the provider is enabled and has a client
-	// secret.
-	OIDCUsable bool
+	// secret. The fields below are only set then; they decide which linked
+	// identities the provider can sign in.
+	OIDCUsable           bool
+	OIDCIssuerURL        string
+	OIDCAuthorizationURL string
+	// OIDCUIDClaim names the claim that identifies a person. A link made with
+	// another one never matches.
+	OIDCUIDClaim string
+}
+
+// NewSignInMethods describes sign-in with these settings.
+func NewSignInMethods(passkeyEnabled, oidcUsable bool, provider OIDC) SignInMethods {
+	methods := SignInMethods{PasskeyEnabled: passkeyEnabled}
+	if oidcUsable {
+		methods.OIDCUsable = true
+		methods.OIDCIssuerURL = provider.IssuerURL
+		methods.OIDCAuthorizationURL = provider.AuthorizationURL
+		methods.OIDCUIDClaim = provider.UIDClaim
+	}
+	return methods
 }
 
 // LockoutCheck vets the sign-in state a sign-in settings or OIDC save would
@@ -107,7 +125,7 @@ type SignInMethods struct {
 // (or any error, which aborts the save and is returned as is).
 //
 // The caller holds the admin-access lock around the whole save so the check
-// cannot interleave with role and status changes. The check may read the
+// cannot interleave with group and status changes. The check may read the
 // store but must not save config.
 type LockoutCheck func(ctx context.Context, next SignInMethods) error
 
@@ -127,7 +145,7 @@ func SignInMethodRequired() *httpx.Error {
 // AdminSignInMethodRequired is the 409 a LockoutCheck returns when no active
 // admin would keep a usable sign-in method.
 func AdminSignInMethodRequired() *httpx.Error {
-	return httpx.Conflict("Keep at least one active admin sign-in method before disabling passkeys or single sign-on.").
+	return httpx.Conflict("Keep at least one active admin who can sign in with a passkey or an account linked at the provider.").
 		WithCode("admin_sign_in_method_required")
 }
 
@@ -244,7 +262,7 @@ func (s *Store) UpdateAuth(ctx context.Context, req AuthRequest, lockout Lockout
 	if err := checkRequest(&next, is); err != nil {
 		return AdminConfig{}, err
 	}
-	methods := SignInMethods{PasskeyEnabled: next.PasskeyEnabled, OIDCUsable: s.OIDCUsable()}
+	methods := NewSignInMethods(next.PasskeyEnabled, s.OIDCUsable(), s.OIDC())
 	if err := s.checkSignIn(ctx, methods, lockout); err != nil {
 		return AdminConfig{}, err
 	}
@@ -295,8 +313,8 @@ func (s *Store) ReplaceOIDC(ctx context.Context, req OIDCRequest, lockout Lockou
 	take(&is, "clientId", req.ClientID, &next.ClientID)
 	// A URL sent as "" is invalid, even though unset URLs are stored as "".
 	takeURL := func(path string, field httpx.Optional[string], dst *string) {
-		if field.Set && !field.Null && !isURI(field.Value) {
-			is.add(path, "Expected a URL")
+		if field.Set && !field.Null && field.Value == "" {
+			is.add(path, "Expected an http or https URL")
 			return
 		}
 		take(&is, path, field, dst)
@@ -324,10 +342,8 @@ func (s *Store) ReplaceOIDC(ctx context.Context, req OIDCRequest, lockout Lockou
 	}
 
 	saved := s.savedSecretAfter(req.ClientSecret)
-	methods := SignInMethods{
-		PasskeyEnabled: s.PasskeyEnabled(),
-		OIDCUsable:     next.Enabled && (saved != "" || s.envSecret != ""),
-	}
+	usable := next.Enabled && (saved != "" || s.envSecret != "")
+	methods := NewSignInMethods(s.PasskeyEnabled(), usable, next)
 	if err := s.checkSignIn(ctx, methods, lockout); err != nil {
 		return AdminConfig{}, err
 	}
@@ -390,7 +406,6 @@ type TranscodingRequest struct {
 	HardwareAcceleration httpx.Optional[string] `json:"hardwareAcceleration"`
 	// VAAPIDevice is trimmed; blank becomes the default render node.
 	VAAPIDevice      httpx.Optional[string] `json:"vaapiDevice"`
-	Quality          httpx.Optional[int]    `json:"quality"`
 	AudioBitrateKbps httpx.Optional[int]    `json:"audioBitrateKbps"`
 	// Tiers replaces the whole ladder; arrays never merge.
 	Tiers httpx.Optional[[]RenditionTier] `json:"tiers"`
@@ -409,7 +424,6 @@ func (s *Store) UpdateTranscoding(ctx context.Context, req TranscodingRequest, h
 	take(&is, "videoCodec", req.VideoCodec, &next.VideoCodec)
 	take(&is, "hardwareAcceleration", req.HardwareAcceleration, &next.HardwareAcceleration)
 	take(&is, "vaapiDevice", req.VAAPIDevice, &next.VAAPIDevice)
-	take(&is, "quality", req.Quality, &next.Quality)
 	take(&is, "audioBitrateKbps", req.AudioBitrateKbps, &next.AudioBitrateKbps)
 	take(&is, "tiers", req.Tiers, &next.Tiers)
 	// The request owns its slice; the snapshot must not share it.

@@ -4,9 +4,11 @@ import type { ClipPrivacy, GameRef, UserSummary } from "@/api/schema.gen"
 import { t } from "@/i18n"
 import { GlobeIcon, type IconProps, Link2Icon, LockIcon } from "@/ui/icons"
 
-// The server's limits (api/openapi.yaml, UpdateClipRequest).
+// The server's limits (api/openapi.yaml, UpdateClipRequest). Text counts in
+// Unicode code points, which an input's `maxlength` does not.
 export const CLIP_TITLE_MAX = 100
 export const CLIP_DESCRIPTION_MAX = 2000
+export const CLIP_MENTIONS_MAX = 50
 
 /** Fields shared by the library editor and new uploads. Tags are bare names. */
 export interface ClipMetadata {

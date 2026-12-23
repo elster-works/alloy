@@ -13,8 +13,9 @@ Run from the repository root, inside the Nix dev shell (`nix develop`):
 pnpm --filter @funkbild/web dev        # http://localhost:5173, proxies /api
 pnpm --filter @funkbild/web build      # writes web/dist
 pnpm --filter @funkbild/web typecheck
+pnpm --filter @funkbild/web test:unit  # src/lib/*.test.ts
 pnpm --filter @funkbild/web gen:api    # after api/openapi.yaml changes
-pnpm verify                         # format, lint, typecheck
+pnpm verify                         # format, lint, typecheck, unit tests
 pnpm test:e2e                       # production build and Chromium workflows
 ```
 
@@ -112,6 +113,10 @@ export default function GamePage(props: RouteProps<"/games/:gameId">) {
 - Data preloading: give a route `preload: ({ params }) => void
   getGame(params.gameId)` with the same `query` the page reads; hover and
   focus on links run it too (`intentPreload`).
+- Titles: every route names the document with `usePageTitle(() => ...)` from
+  `@/lib/page-title`, translated text or the name of what it shows.
+  `SystemStep` does it with its heading. Overlays pass their layer (`"clip"`,
+  `"settings"`) and null while closed, which brings the page's title back.
 - Settings opens over the current page with `useOpenSettings(page)`. The
   address bar shows `/settings/<page>` while the page underneath stays
   mounted (`settingsHistory` in `@/lib/settings-location`); Back closes it.
@@ -277,10 +282,17 @@ Every mounted list holding that item applies the change.
 export const clipListEdits = createChannel<ListEdit<ClipRow>>()
 clipListEdits.emit({ id, patch: { viewerHasLiked: true, likeCount } })
 clipListEdits.emit({ id, remove: true })
+// Something the items carry changed: patch every item it returns one for.
+clipListEdits.emit({
+  update: (clip) => (clip.gameRef?.id === game.id ? { gameRef: game } : null),
+})
 ```
 
 Revalidate a detail query after a write; revalidate a list's key only when
-membership or order changed (it resets to page one).
+membership or order changed (it resets to page one). Writes that change
+which clips exist or where they count go through the functions in
+`@/lib/clip-queries` and `publishGameChange` in `@/lib/game-changes`, which
+refresh every count and list together.
 
 **Polling and focus.** Nothing refetches when the tab regains focus; the
 `query` cache reuses a value while it is read and for a few seconds after.
@@ -316,6 +328,14 @@ const form = createForm({
 
 Errors show once a field was changed or left, or a submit was tried;
 `form.submitError()` holds what `onSubmit` threw.
+
+A form in a dialog starts over on every opening: keep its state in a
+component rendered under `<Show when={session()} keyed>`, with `session` from
+`useDialogSession` (`@/ui/hooks/use-dialog-session`).
+
+The API counts text limits in Unicode code points, while `maxlength` counts
+UTF-16 units. Use `LimitedInput` with `maxCharacters` for a limited name, and
+`codePointLength` from `@/lib/text-length` in validators.
 
 ## Text
 

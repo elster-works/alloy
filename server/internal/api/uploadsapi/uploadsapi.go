@@ -1,6 +1,6 @@
 // Package uploadsapi serves the clip upload lifecycle of the clips tag:
-// createClip, the part/complete/cancel protocol, finalize, fail, and the two
-// in-request media edits (screenshot replacement and poster pick).
+// createClip, the part/complete protocol, finalize, discard, fail, and
+// the two in-request media edits (screenshot replacement and poster pick).
 package uploadsapi
 
 import (
@@ -36,8 +36,8 @@ func (a API) Register(r *httpx.Router) {
 		httpx.Use(requireUpload), httpx.MaxBody(storage.UploadPartSize+1))
 	r.Handle("completeClipUpload", "POST", "/clips/{clipId}/upload/complete", httpx.WithUUID("clipId", a.completeUpload), httpx.Use(requireUpload))
 	r.Handle("getClipUploadStatus", "GET", "/clips/{clipId}/upload", httpx.WithUUID("clipId", a.getUploadStatus), httpx.Use(requireUpload))
-	r.Handle("cancelClipUpload", "DELETE", "/clips/{clipId}/upload", httpx.WithUUID("clipId", a.cancelUpload), httpx.Use(requireUpload))
 	r.Handle("finalizeClip", "POST", "/clips/{clipId}/finalize", httpx.WithUUID("clipId", a.finalize), httpx.Use(requireUpload))
+	r.Handle("discardClipUpload", "POST", "/clips/{clipId}/discard", httpx.WithUUID("clipId", a.discard), httpx.Use(requireUpload))
 	r.Handle("failClipUpload", "POST", "/clips/{clipId}/fail", httpx.WithUUID("clipId", a.fail), httpx.Use(requireUpload))
 	// The screenshot limit is an admin setting, so the body is bounded at
 	// request time by the handler rather than by a fixed route limit.
@@ -84,13 +84,13 @@ func (a *API) getUploadStatus(w http.ResponseWriter, r *http.Request, clipID str
 	return httpx.OKResult(w, status, err)
 }
 
-func (a *API) cancelUpload(w http.ResponseWriter, r *http.Request, clipID string) error {
-	return httpx.NoContentResult(w, a.Uploads.CancelUpload(r.Context(), clipID, auth.ViewerID(r)))
-}
-
 func (a *API) finalize(w http.ResponseWriter, r *http.Request, clipID string) error {
 	clip, err := a.Uploads.Finalize(r.Context(), clipID, auth.EffectiveUser(r))
 	return httpx.OKResult(w, clip, err)
+}
+
+func (a *API) discard(w http.ResponseWriter, r *http.Request, clipID string) error {
+	return httpx.NoContentResult(w, a.Uploads.Discard(r.Context(), clipID, auth.EffectiveUser(r)))
 }
 
 func (a *API) fail(w http.ResponseWriter, r *http.Request, clipID string) error {

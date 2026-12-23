@@ -33,7 +33,7 @@ type rangedFile struct {
 	unavailable string
 }
 
-// A HEAD response uses the same range and cache logic without opening the file.
+// A HEAD response needs the file's size and type, not its bytes.
 func openMedia(r *http.Request, store *storage.Store, key string) (*storage.Object, error) {
 	if r.Method != http.MethodHead {
 		return store.Open(key)
@@ -52,8 +52,9 @@ func closeMedia(obj *storage.Object) {
 }
 
 // serveRanged answers GET or HEAD for a stored clip file, in the order the
-// spec gives: If-None-Match (weak, before the file is opened), then a single
-// Range honoured only under a matching If-Range, then the body.
+// spec gives: If-None-Match (weak, before the file is opened), then on a GET a
+// single Range honoured only under a matching If-Range, then the body. Range
+// has no meaning for HEAD (RFC 9110 §14.2), which describes the whole file.
 func serveRanged(w http.ResponseWriter, r *http.Request, f rangedFile) error {
 	if httpx.IfNoneMatch(r, f.etag) {
 		// Stat, not open: a revalidation needs only the modification time
@@ -79,7 +80,7 @@ func serveRanged(w http.ResponseWriter, r *http.Request, f rangedFile) error {
 	setMediaHeaders(header, f, lastModified)
 	size := obj.Size
 	rangeHeader := r.Header.Get("Range")
-	if rangeHeader != "" && rangeHonoured(r.Header.Get("If-Range"), f.etag, lastModified) {
+	if r.Method == http.MethodGet && rangeHeader != "" && rangeHonoured(r.Header.Get("If-Range"), f.etag, lastModified) {
 		start, end, kind := parseRange(rangeHeader, size)
 		switch kind {
 		case rangeUnsatisfiable:
@@ -92,9 +93,6 @@ func serveRanged(w http.ResponseWriter, r *http.Request, f rangedFile) error {
 				strconv.FormatInt(end, 10) + "/" + strconv.FormatInt(size, 10))
 			header["Content-Length"] = headerValue(strconv.FormatInt(length, 10))
 			w.WriteHeader(http.StatusPartialContent)
-			if r.Method == http.MethodHead {
-				return nil
-			}
 			if start > 0 {
 				if _, err := obj.File.Seek(start, io.SeekStart); err != nil {
 					return nil // headers are out; nothing useful to send
@@ -165,13 +163,13 @@ const (
 	rangeSatisfiable
 )
 
-// parseRange reads `bytes=A-B`, `bytes=A-` or `bytes=-N` (trimmed, matched
-// exactly) into inclusive offsets. Any other form is ignored. Numbers too
-// large for int64 saturate: a huge start is unsatisfiable, a huge end
-// clamps, a huge suffix is the whole file.
+// parseRange reads `bytes=A-B`, `bytes=A-` or `bytes=-N` into inclusive
+// offsets. Case does not matter in the unit. Any other form is ignored.
+// Numbers too large for int64 saturate: a huge start is unsatisfiable, a huge
+// end clamps, a huge suffix is the whole file.
 func parseRange(header string, size int64) (start, end int64, kind rangeKind) {
-	spec, ok := strings.CutPrefix(strings.TrimSpace(header), "bytes=")
-	if !ok {
+	unit, spec, ok := strings.Cut(strings.TrimSpace(header), "=")
+	if !ok || !strings.EqualFold(unit, "bytes") {
 		return 0, 0, rangeNone
 	}
 	startText, endText, ok := strings.Cut(spec, "-")

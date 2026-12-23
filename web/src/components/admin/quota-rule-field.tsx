@@ -38,7 +38,9 @@ export function QuotaRuleField(props: {
 
   return (
     <Field>
-      <FieldLabel for={`${props.id}-mode`}>{props.label}</FieldLabel>
+      <FieldLabel id={`${props.id}-label`} for={`${props.id}-mode`}>
+        {props.label}
+      </FieldLabel>
       <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
         <Select
           value={props.mode}
@@ -66,6 +68,9 @@ export function QuotaRuleField(props: {
           <div class="flex flex-1 items-center gap-2">
             <Input
               id={`${props.id}-gib`}
+              // The field's label belongs to the select. The amount is named
+              // by it and the unit beside the number.
+              aria-labelledby={`${props.id}-label ${props.id}-unit`}
               type="number"
               inputmode="decimal"
               min={0}
@@ -78,7 +83,10 @@ export function QuotaRuleField(props: {
                 props.onQuotaGiBChange(event.currentTarget.value)
               }
             />
-            <span class="text-foreground-muted shrink-0 text-sm">
+            <span
+              id={`${props.id}-unit`}
+              class="text-foreground-muted shrink-0 text-sm"
+            >
               {t("GiB")}
             </span>
           </div>

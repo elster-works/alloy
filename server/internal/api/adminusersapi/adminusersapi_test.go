@@ -185,7 +185,8 @@ func TestListAdminUsers(t *testing.T) {
 	f.Exec(`update "user" set status = 'disabled', disabled_at = now(), admin_suspended_at = now() where id = $1`, tied[1])
 	f.clip(alice, "ready", 100)
 	f.clip(alice, "processing", 20)
-	f.clip(alice, "failed", 7) // neither counted nor stored
+	f.clip(alice, "failed", 7)                                                                                                        // neither counted nor stored
+	f.Exec(`insert into clip (author_id, title, status, source_size_bytes, source_key) values ($1, 'clip', 'failed', 5, 'k')`, alice) // stored
 
 	var want []string
 	rows, err := f.Pool.Query(f.ctx, `select id::text from "user" order by created_at desc, id desc`)
@@ -214,7 +215,7 @@ func TestListAdminUsers(t *testing.T) {
 		for _, u := range page.Items {
 			got = append(got, u.ID)
 			if u.ID == alice {
-				if u.ClipCount != 2 || u.StorageUsedBytes != 120 || u.Image == nil ||
+				if u.ClipCount != 2 || u.StorageUsedBytes != 125 || u.Image == nil ||
 					u.StorageQuotaBytes == nil || *u.StorageQuotaBytes != 1000 || u.Status != "active" {
 					t.Fatalf("alice = %+v", u)
 				}
@@ -846,8 +847,14 @@ func TestGroupStorageQuotasAndPrecedence(t *testing.T) {
 		t.Fatalf("inherit from vip = %+v", u)
 	}
 
-	// Linking an OIDC account sets quotaManaged while manageQuotas is on.
-	f.Exec(`insert into auth_account (user_id, provider_id, provider_account_id) values ($1, 'oidc', 'sub-linked')`, f.userID)
+	// Linking an OIDC account of the provider sets quotaManaged while
+	// manageQuotas is on; one of another issuer never syncs.
+	identitytest.LinkFrom(t, f.Pool, f.userID, "https://old.example.com", "sub-linked")
+	f.patch(f.admin, f.userID, map[string]any{"groupIds": []string{large.ID}}).Expect(t, 200).JSON(t, &u)
+	if u.QuotaManaged {
+		t.Fatalf("user of another provider = %+v", u)
+	}
+	identitytest.Link(t, f.Pool, f.userID, "sub-linked")
 	f.patch(f.admin, f.userID, map[string]any{"groupIds": []string{large.ID}}).Expect(t, 200).JSON(t, &u)
 	if !u.QuotaManaged || u.StorageQuotaBytes == nil || *u.StorageQuotaBytes != 8000 {
 		t.Fatalf("linked user = %+v", u)

@@ -13,7 +13,7 @@ import {
 } from "@/lib/player-volume"
 import { useEventListener } from "@/ui/hooks/use-event-listener"
 
-import type { VideoKeyCommand } from "./video-player-shell"
+import type { VideoKeyCommand } from "./video-keyboard"
 import type { PlayerStore } from "./video-player-store"
 import type { VideoPlayerProps } from "./video-player-types"
 

@@ -4,12 +4,14 @@ import { createMemo, createSignal, For, Show, type Accessor } from "solid-js"
 import type { ClipPrivacy } from "@/api/schema.gen"
 import { useOwnClipAccess } from "@/components/clip/use-clip-access"
 import { t, tp } from "@/i18n"
+import type { ClipBatchOutcome } from "@/lib/clip-batches"
 import { PRIVACY_BY_VALUE } from "@/lib/clip-fields"
 import {
   type ClipRow,
   batchDeleteClips,
   batchUpdateClips,
 } from "@/lib/clip-queries"
+import { errorMessage } from "@/lib/error-message"
 import { Button } from "@/ui/components/button"
 import { ConfirmActionDialog } from "@/ui/components/confirm-action-dialog"
 import {
@@ -38,6 +40,8 @@ export interface LibrarySelection {
   /** Turns picking on without a pick yet, from the toolbar's Select. */
   setPicking: (on: boolean) => void
   toggle: (id: string) => void
+  /** Takes clips a bulk action is done with out of the selection. */
+  drop: (ids: readonly string[]) => void
   selectAll: () => void
   clear: () => void
 }
@@ -66,6 +70,13 @@ export function useLibrarySelection(
       return next
     })
   }
+  const drop = (dropped: readonly string[]) => {
+    setPicked((previous) => {
+      const next = new Set(previous)
+      for (const id of dropped) next.delete(id)
+      return next
+    })
+  }
   const selecting = () => access.canManage() && (picking() || ids().size > 0)
   const clear = () => {
     setPicked(new Set<string>())
@@ -84,6 +95,7 @@ export function useLibrarySelection(
     selecting,
     setPicking,
     toggle,
+    drop,
     selectAll: () => setPicked(new Set(rows().map((row) => row.id))),
     clear,
   }
@@ -156,74 +168,91 @@ const BAR_LABEL_CLASS = "max-sm:sr-only"
 /** Phones drop the dividers between actions to fit the row. */
 const BAR_DIVIDER_CLASS = "bg-border mx-1 h-5 w-px max-sm:hidden"
 
+/** Says how many clips changed, how many did not, and why it stopped. */
+function reportOutcome(
+  action: ClipPrivacy | "delete",
+  outcome: ClipBatchOutcome,
+) {
+  const done = outcome.done.length
+  const failed = outcome.failed.length
+  const unknown = outcome.unknown.length
+  const succeeded =
+    action === "delete"
+      ? tp(done, "{count} clip deleted", "{count} clips deleted")
+      : tp(
+          done,
+          "{count} clip set to {visibility}",
+          "{count} clips set to {visibility}",
+          { visibility: PRIVACY_BY_VALUE[action].label },
+        )
+  if (failed + unknown === 0) {
+    toast.success(succeeded)
+    return
+  }
+  const problems: string[] = []
+  if (failed > 0) {
+    problems.push(
+      action === "delete"
+        ? tp(
+            failed,
+            "Couldn't delete {count} clip",
+            "Couldn't delete {count} clips",
+          )
+        : tp(
+            failed,
+            "Couldn't update {count} clip",
+            "Couldn't update {count} clips",
+          ),
+    )
+  }
+  if (unknown > 0) {
+    problems.push(
+      tp(
+        unknown,
+        "Couldn't confirm the result for {count} clip",
+        "Couldn't confirm the result for {count} clips",
+      ),
+    )
+  }
+  const [problem, ...details] = problems
+  if (done > 0) details.push(succeeded)
+  if (outcome.error !== null) details.push(errorMessage(outcome.error))
+  toast.error(problem, { description: details.join(" · ") || undefined })
+}
+
 /** Bulk actions for the picked clips, floating over the bottom of the grid. */
 export function LibrarySelectionBar(props: {
   selection: LibrarySelection
   total: number
 }) {
   const [confirmOpen, setConfirmOpen] = createSignal(false)
-  const [busy, setBusy] = createSignal(false)
+  // How many clips the running action started with. The selection shrinks
+  // as its batches finish.
+  const [running, setRunning] = createSignal<number | null>(null)
+  const busy = () => running() !== null
   const count = () => props.selection.ids().size
 
-  // Keep the selection on partial failure so the remaining visible clips
-  // can be retried.
+  // Finished clips leave the selection batch by batch. What stays selected
+  // still needs the action, so running it again only repeats that.
   const apply = async (action: ClipPrivacy | "delete") => {
     const ids = Array.from(props.selection.ids())
-    if (ids.length === 0) return
-    setBusy(true)
-    let failed = 0
-    let succeeded = 0
-    try {
-      if (action === "delete") {
-        const result = await batchDeleteClips(ids)
-        succeeded = result.deletedIds.length
-        failed = result.failed.length
-      } else {
-        const result = await batchUpdateClips(ids, { privacy: action })
-        succeeded = result.updatedIds.length
-        failed = result.failed.length
-      }
-    } catch {
-      failed = ids.length
-    } finally {
-      setBusy(false)
-      if (action === "delete") setConfirmOpen(false)
-    }
-    if (failed) {
-      toast.error(
-        action === "delete"
-          ? tp(
-              failed,
-              "Couldn't delete {count} clip",
-              "Couldn't delete {count} clips",
-            )
-          : tp(
-              failed,
-              "Couldn't update {count} clip",
-              "Couldn't update {count} clips",
-            ),
-      )
-      return
-    }
-    toast.success(
+    if (busy() || ids.length === 0) return
+    setRunning(ids.length)
+    const outcome =
       action === "delete"
-        ? tp(succeeded, "{count} clip deleted", "{count} clips deleted")
-        : tp(
-            succeeded,
-            "{count} clip set to {visibility}",
-            "{count} clips set to {visibility}",
-            {
-              visibility: PRIVACY_BY_VALUE[action].label,
-            },
-          ),
-    )
-    props.selection.clear()
+        ? await batchDeleteClips(ids, props.selection.drop)
+        : await batchUpdateClips(ids, action, props.selection.drop)
+    setRunning(null)
+    if (action === "delete") setConfirmOpen(false)
+    reportOutcome(action, outcome)
+    if (outcome.done.length === ids.length) props.selection.setPicking(false)
   }
 
   return (
     <Show when={props.selection.selecting()}>
       <div
         role="toolbar"
+        data-slot="selection-bar"
         aria-label={t("Selected clips")}
         class={cn(
           "absolute bottom-6 left-1/2 z-40 flex -translate-x-1/2 items-center gap-1 rounded-xl border p-1.5 pl-4",
@@ -306,7 +335,11 @@ export function LibrarySelectionBar(props: {
         confirmVariant="destructive"
         open={confirmOpen() && props.selection.access.canDelete()}
         onOpenChange={setConfirmOpen}
-        title={tp(count(), "Delete {count} clip?", "Delete {count} clips?")}
+        title={tp(
+          running() ?? count(),
+          "Delete {count} clip?",
+          "Delete {count} clips?",
+        )}
         description={t(
           "They will be removed from the server. This can't be undone.",
         )}

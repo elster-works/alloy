@@ -362,7 +362,12 @@ export type UserThemeList = {
 }
 
 /**
- * The client's literal IPv4 (`127.0.0.1`) or IPv6 (`[::1]`) loopback callback with port 1024–65535 and no query, fragment or credentials.
+ * The client's loopback callback, `http://127.0.0.1:<port>/callback` with
+ * a port from 1024 to 65535 and no query, fragment or credentials. The
+ * host must be the IPv4 address. `http://[::1]:<port>/callback` and
+ * `localhost` answer `400 validation_failed`: the browser enforces the
+ * consent page's Content-Security-Policy, which cannot name an IPv6
+ * address.
  */
 export type DeviceCallback = string
 
@@ -515,6 +520,7 @@ export type LinkedAccount = {
   id: string
   accountId: string
   accountLabel: string | null
+  usable: boolean
   createdAt: string
 }
 
@@ -553,7 +559,7 @@ export type DeleteMyClipsResponse = {
 /**
  * `public`: listed in feeds, search and profiles, and readable by
  * anyone. `unlisted`: never listed, but readable by anyone with the
- * id. `private`: only the author and admins.
+ * id. `private`: only the author and viewers with `clips:moderate`.
  */
 export type ClipPrivacy = "public" | "unlisted" | "private"
 
@@ -600,7 +606,7 @@ export type EncodeStage = "downloading" | "processing" | "encoding" | "finalizin
 /**
  * How to send a clip's source upload: `PUT` numbered parts of
  * `chunkSizeBytes` to `/clips/{clipId}/upload/parts/{n}`, then `POST`
- * `/clips/{clipId}/upload/complete`. `DELETE /clips/{clipId}/upload`
+ * `/clips/{clipId}/upload/complete`. `POST /clips/{clipId}/discard`
  * cancels.
  */
 export type UploadTicket = {
@@ -791,6 +797,7 @@ export type QueueClip = {
   id: string
   mediaKind: MediaKind
   title: string
+  privacy: ClipPrivacy
   status: ClipStatus
   encodeActive: boolean
   encodeProgress: number
@@ -1430,7 +1437,7 @@ export type UpdateAdminGameIdentificationConfigRequest = {
  * Whether upload-time game suggestions can work right now. See `getAdminGameIdentificationStatus` for the states.
  */
 export type GameIdentificationStatus = {
-  state: "disabled" | "unconfigured" | "unreachable" | "downloading" | "ready" | "failed"
+  state: "disabled" | "unconfigured" | "unreachable" | "downloading" | "cached" | "ready" | "failed"
   model: string
   serviceVersion: string | null
   message: string | null
@@ -1530,16 +1537,14 @@ export type RenditionTierConfig = {
 }
 
 /**
- * How the media pipeline encodes clips. `quality` is a CRF-scale value
- * (lower is better) mapped to the matching rate-control setting of
- * hardware encoders. Audio is always stereo AAC; only its bitrate is
- * configurable.
+ * How the media pipeline encodes clips. Each tier's bitrate sets the
+ * size and quality of its renditions, with every encoder. Audio is
+ * always stereo AAC; only its bitrate is configurable.
  */
 export type TranscodingConfig = {
   videoCodec: VideoCodec
   hardwareAcceleration: HardwareAcceleration
   vaapiDevice: string
-  quality: number
   audioBitrateKbps: number
   tiers: RenditionTierConfig[]
 }
@@ -1637,7 +1642,6 @@ export type UpdateAdminTranscodingConfigRequest = {
   videoCodec?: VideoCodec
   hardwareAcceleration?: HardwareAcceleration
   vaapiDevice?: string
-  quality?: number
   audioBitrateKbps?: number
   tiers?: RenditionTierConfig[]
 }
@@ -1894,10 +1898,10 @@ export interface Operations {
     body: LinkMyAccountRequest
     response: RedirectUrl
   }
-  /** Unlink an OIDC account — `DELETE /me/accounts/{accountId}` */
+  /** Unlink an OIDC account — `DELETE /me/accounts/{linkId}` */
   unlinkMyAccount: {
     path: {
-      accountId: string
+      linkId: string
     }
     response: void
   }
@@ -2017,13 +2021,6 @@ export interface Operations {
     }
     response: ClipUploadStatus
   }
-  /** Cancel the source upload — `DELETE /clips/{clipId}/upload` */
-  cancelClipUpload: {
-    path: {
-      clipId: string
-    }
-    response: void
-  }
   /** Finish the upload and start processing — `POST /clips/{clipId}/finalize` */
   finalizeClip: {
     path: {
@@ -2033,6 +2030,13 @@ export interface Operations {
   }
   /** Mark the upload as failed — `POST /clips/{clipId}/fail` */
   failClipUpload: {
+    path: {
+      clipId: string
+    }
+    response: void
+  }
+  /** Cancel an upload and remove its clip — `POST /clips/{clipId}/discard` */
+  discardClipUpload: {
     path: {
       clipId: string
     }
@@ -2181,7 +2185,7 @@ export interface Operations {
   getOEmbed: {
     query: {
       url: string
-      format?: "json"
+      format?: string
       maxwidth?: number
       maxheight?: number
     }
@@ -2410,7 +2414,7 @@ export interface Operations {
     }
     response: AdminUserPage
   }
-  /** Change a user's role, status or storage quota — `PATCH /admin/users/{userId}` */
+  /** Change a user's permission groups, status or storage quota — `PATCH /admin/users/{userId}` */
   updateAdminUser: {
     path: {
       userId: string
@@ -2624,7 +2628,7 @@ export const OPERATIONS: Readonly<
   rotateMyRecoveryKey: ["POST", "/me/recovery-key"],
   listMyLinkedAccounts: ["GET", "/me/accounts"],
   linkMyAccount: ["POST", "/me/accounts/link"],
-  unlinkMyAccount: ["DELETE", "/me/accounts/{accountId}"],
+  unlinkMyAccount: ["DELETE", "/me/accounts/{linkId}"],
   getMyStorage: ["GET", "/me/storage"],
   disableMe: ["POST", "/me/disable"],
   reactivateMe: ["POST", "/me/reactivate"],
@@ -2644,9 +2648,9 @@ export const OPERATIONS: Readonly<
   uploadClipPart: ["PUT", "/clips/{clipId}/upload/parts/{partNumber}"],
   completeClipUpload: ["POST", "/clips/{clipId}/upload/complete"],
   getClipUploadStatus: ["GET", "/clips/{clipId}/upload"],
-  cancelClipUpload: ["DELETE", "/clips/{clipId}/upload"],
   finalizeClip: ["POST", "/clips/{clipId}/finalize"],
   failClipUpload: ["POST", "/clips/{clipId}/fail"],
+  discardClipUpload: ["POST", "/clips/{clipId}/discard"],
   replaceClipImage: ["PUT", "/clips/{clipId}/image"],
   setClipPoster: ["POST", "/clips/{clipId}/poster"],
   trimClip: ["POST", "/clips/{clipId}/trim"],

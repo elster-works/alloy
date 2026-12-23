@@ -130,42 +130,6 @@ func TestCompleteClipUpload(t *testing.T) {
 	check(complete(c, late), http.StatusGone, "")
 }
 
-func TestCancelClipUpload(t *testing.T) {
-	t.Parallel()
-	f := setup(t)
-	_, c := f.NewUser(testutil.UserOptions{})
-	_, bob := f.NewUser(testutil.UserOptions{})
-	cancel := func(client *testutil.Client, id string) *testutil.Response {
-		return client.Do("DELETE", "/api/v1/clips/"+id+"/upload", nil)
-	}
-
-	data := bytes.Repeat([]byte{7}, 1000)
-	id := createOK(t, c, videoBody(int64(len(data))))
-	putPart(c, id, 1, data).Expect(t, http.StatusNoContent)
-	if files := testutil.FilesUnder(t, f.storage.Clips.Root(), "uploads/"+id); len(files) != 1 {
-		t.Fatalf("staged files = %v", files)
-	}
-	spectest.Check(t, cancel(f.Client, id).Expect(t, http.StatusUnauthorized), "cancelClipUpload")
-	spectest.Check(t, cancel(bob, id).Expect(t, http.StatusNotFound), "cancelClipUpload")
-	spectest.Check(t, cancel(c, id).Expect(t, http.StatusNoContent), "cancelClipUpload")
-	if f.ticket(id) != nil {
-		t.Fatal("ticket survives")
-	}
-	if f.clipStatus(id) != "pending" {
-		t.Fatalf("clip status = %s", f.clipStatus(id))
-	}
-	// The aborted upload leaves no file once its deletion runs.
-	f.waitDeletions()
-	if files := testutil.FilesUnder(t, f.storage.Clips.Root(), "uploads"); len(files) != 0 {
-		t.Fatalf("files left: %v", files)
-	}
-	spectest.Check(t, cancel(c, id).Expect(t, http.StatusNotFound), "cancelClipUpload")
-
-	// A used ticket is no longer open.
-	done := uploadSmall(t, c, []byte("abc"))
-	spectest.Check(t, cancel(c, done).Expect(t, http.StatusGone), "cancelClipUpload")
-}
-
 func TestGetClipUploadStatusAndIdempotentCreate(t *testing.T) {
 	t.Parallel()
 	f := setup(t)

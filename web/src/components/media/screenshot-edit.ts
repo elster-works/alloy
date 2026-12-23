@@ -114,6 +114,16 @@ export function isFullScreenshotCrop(crop: ScreenshotEdit["crop"]): boolean {
   return crop.x === 0 && crop.y === 0 && crop.width === 1 && crop.height === 1
 }
 
+/** Whether an edit leaves the image as it is, so exporting it is pointless. */
+export function isNeutralScreenshotEdit(edit: ScreenshotEdit): boolean {
+  return (
+    edit.rotation % 360 === 0 &&
+    !edit.flipX &&
+    !edit.flipY &&
+    isFullScreenshotCrop(edit.crop)
+  )
+}
+
 /** Return whether a pointer can move an existing crop at this position. */
 export function canMoveScreenshotCropAt(
   crop: ScreenshotEdit["crop"],

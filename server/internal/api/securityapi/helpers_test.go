@@ -81,14 +81,14 @@ func (f *fixture) sessionID(cookie *http.Cookie) string {
 // storedPasskey adds a passkey through the domain, without a ceremony.
 func (f *fixture) storedPasskey(userID string) identity.Passkey {
 	f.T.Helper()
-	p, err := f.identity.AddPasskey(f.ctx, userID, identitytest.Credential(f.T), nil)
+	p, err := f.identity.AddPasskey(f.ctx, userID, testutil.WebSession(f.T, f.Pool, userID), identitytest.Credential(f.T), nil)
 	testutil.NoError(f.T, err)
 	return p
 }
 
-func (f *fixture) link(userID, providerAccountID string) {
+func (f *fixture) link(userID, providerAccountID string) string {
 	f.T.Helper()
-	identitytest.Link(f.T, f.Pool, userID, providerAccountID)
+	return identitytest.Link(f.T, f.Pool, userID, providerAccountID)
 }
 
 func platformResponse(a *testutil.Authenticator, opts *webauthn.RegistrationOptions) map[string]any {

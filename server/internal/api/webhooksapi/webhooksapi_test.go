@@ -116,6 +116,12 @@ func TestCreateAdminWebhook(t *testing.T) {
 	})
 	spectest.Check(t, res.Expect(t, 400), "createAdminWebhook")
 
+	// The limit counts code points.
+	named := create(t, f, map[string]any{"name": strings.Repeat("😀", 80), "provider": "generic", "url": f.endpoint.URL, "enabled": false})
+	if named.Name != strings.Repeat("😀", 80) {
+		t.Fatalf("name %q", named.Name)
+	}
+
 	big := `{"name":"x","provider":"generic","url":"http://a","secret":"` + strings.Repeat("a", 1<<20) + `"}`
 	res = f.admin.Do("POST", "/api/v1/admin/webhooks", strings.NewReader(big), "Content-Type", "application/json")
 	spectest.Check(t, res.Expect(t, 413), "createAdminWebhook")

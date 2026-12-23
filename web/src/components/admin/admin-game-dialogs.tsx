@@ -1,7 +1,9 @@
+import { useLocation, useNavigate } from "@solidjs/router"
 import { action, createMemo, createSignal, Show } from "solid-js"
 
 import { api } from "@/api/client"
 import type { UpdateAdminGameRequest } from "@/api/schema.gen"
+import { LimitedInput } from "@/components/form/limited-field"
 import { t } from "@/i18n"
 import { errorMessage } from "@/lib/error-message"
 import { createForm } from "@/lib/form"
@@ -9,7 +11,6 @@ import { retryRateLimited } from "@/lib/retry-rate-limited"
 import { Button } from "@/ui/components/button"
 import { DatePicker } from "@/ui/components/date-picker"
 import { Field, FieldError, FieldLabel } from "@/ui/components/field"
-import { Input } from "@/ui/components/input"
 import {
   ResponsiveDialog,
   ResponsiveDialogBody,
@@ -19,6 +20,7 @@ import {
   ResponsiveDialogTitle,
   ResponsiveDialogTrigger,
 } from "@/ui/components/responsive-dialog"
+import { useDialogSession } from "@/ui/hooks/use-dialog-session"
 import { PencilIcon, PlusIcon } from "@/ui/icons"
 import { cn } from "@/ui/lib/utils"
 
@@ -38,6 +40,7 @@ type GameValues = { name: string; slug: string; releaseDate: string }
 
 export function GameDialog(props: { game?: AdminGameRow }) {
   const [open, setOpen] = createSignal(false)
+  const session = useDialogSession(open, () => setOpen(false))
 
   return (
     <ResponsiveDialog open={open()} onOpenChange={setOpen}>
@@ -62,7 +65,9 @@ export function GameDialog(props: { game?: AdminGameRow }) {
         )}
       />
       <ResponsiveDialogContent class="md:max-w-[640px]">
-        <GameDraft game={props.game} onSaved={() => setOpen(false)} />
+        <Show when={session()} keyed>
+          {(opening) => <GameDraft game={props.game} onSaved={opening.close} />}
+        </Show>
       </ResponsiveDialogContent>
     </ResponsiveDialog>
   )
@@ -90,6 +95,8 @@ function GameDraft(props: GameFormProps) {
 }
 
 function GameForm(props: GameFormProps & { initial: GameValues }) {
+  const location = useLocation()
+  const navigate = useNavigate()
   const [savedGame, setSavedGame] = createSignal<AdminGameRow | null>(null)
   const game = () => savedGame() ?? props.game
   const artwork = createGameArtwork()
@@ -149,28 +156,43 @@ function GameForm(props: GameFormProps & { initial: GameValues }) {
   // Commit each successful step immediately. If an upload fails, retry only
   // what remains. An action would roll back the earlier steps on failure.
   async function updateGame(gameId: string) {
+    const slug = game()?.slug
     const { files, urls } = artwork.changes()
     const patch = { ...details() }
     for (const [role, url] of urls) patch[GAME_ASSET_URL[role]] = url
+    let saved: AdminGameRow | null = null
     try {
       if (Object.keys(patch).length) {
-        setSavedGame(
-          await retryRateLimited(() =>
-            api.updateAdminGame({ path: { gameId }, body: patch }),
-          ),
+        saved = await retryRateLimited(() =>
+          api.updateAdminGame({ path: { gameId }, body: patch }),
         )
+        setSavedGame(saved)
         for (const [role] of urls) artwork.stage(role, null)
       }
       for (const [role, file] of files) {
-        setSavedGame(
-          await retryRateLimited(() =>
-            api.replaceAdminGameAsset({ path: { gameId, role }, body: file }),
-          ),
+        saved = await retryRateLimited(() =>
+          api.replaceAdminGameAsset({ path: { gameId, role }, body: file }),
         )
+        setSavedGame(saved)
         artwork.stage(role, null)
       }
     } finally {
-      invalidateAdminGames()
+      if (saved && slug && saved.slug !== slug) {
+        const prefix = `/games/${encodeURIComponent(slug)}`
+        const { pathname, search, hash, state } = location
+        if (pathname === prefix || pathname.startsWith(`${prefix}/`)) {
+          const next = `/games/${encodeURIComponent(saved.slug)}${pathname.slice(prefix.length)}`
+          navigate(next + search + hash, {
+            // Keeps settings open over the page (see `settingsOverPage`).
+            state: state ? { ...state } : undefined,
+            replace: true,
+            scroll: false,
+            resolve: false,
+          })
+        }
+      }
+      // The last step that worked, which is the edited game on success too.
+      invalidateAdminGames(saved)
     }
   }
 
@@ -202,26 +224,26 @@ function GameForm(props: GameFormProps & { initial: GameValues }) {
         <div class="grid grid-cols-2 gap-3 md:grid-cols-[1.4fr_1fr_1fr]">
           <Field class={cn("col-span-2", props.game && "md:col-span-1")}>
             <FieldLabel for={`${idPrefix()}-name`}>{t("Name")}</FieldLabel>
-            <Input
+            <LimitedInput
               id={`${idPrefix()}-name`}
               value={form.values.name}
               onInput={(event) =>
                 form.setValue("name", event.currentTarget.value)
               }
-              maxlength={120}
+              maxCharacters={120}
               required
             />
           </Field>
           <Show when={props.game}>
             <Field>
               <FieldLabel for={`${idPrefix()}-slug`}>{t("Slug")}</FieldLabel>
-              <Input
+              <LimitedInput
                 id={`${idPrefix()}-slug`}
                 value={form.values.slug}
                 onInput={(event) =>
                   form.setValue("slug", event.currentTarget.value)
                 }
-                maxlength={64}
+                maxCharacters={64}
                 required
                 autocapitalize="none"
                 spellcheck={false}

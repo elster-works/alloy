@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -15,8 +16,7 @@ import (
 	"github.com/elster-works/funkbild/server/internal/webauthn"
 )
 
-// PasskeyNameMaxLength bounds a passkey's display name, in UTF-16 code
-// units.
+// PasskeyNameMaxLength bounds a passkey's display name, in code points.
 const PasskeyNameMaxLength = 64
 
 // StoredPasskey is a user_passkey row as WebAuthn needs it: to exclude a
@@ -53,7 +53,7 @@ func NormalizePasskeyName(name *string) (*string, error) {
 		return nil, nil
 	}
 	trimmed := strings.TrimSpace(*name)
-	if httpx.JSLength(trimmed) > PasskeyNameMaxLength {
+	if utf8.RuneCountInString(trimmed) > PasskeyNameMaxLength {
 		return nil, httpx.ValidationFailed("request body", httpx.Issue{
 			Path:    "name",
 			Message: fmt.Sprintf("Must be at most %d characters", PasskeyNameMaxLength),
@@ -80,8 +80,7 @@ func scanStoredPasskey(row pgx.Row) (StoredPasskey, error) {
 	if err != nil {
 		return p, err
 	}
-	// Older rows may include trailing base64url padding.
-	p.PublicKey, err = base64.RawURLEncoding.DecodeString(strings.TrimRight(publicKey, "="))
+	p.PublicKey, err = base64.RawURLEncoding.DecodeString(publicKey)
 	if err != nil {
 		return p, fmt.Errorf("passkey %s: public key: %w", p.ID, err)
 	}
@@ -97,28 +96,33 @@ func (s *Service) PasskeyCredentials(ctx context.Context, userID string) ([]weba
 	}, `select `+storedPasskeyColumns+` from user_passkey where user_id = $1`, userID)
 }
 
-// FindPasskeyByCredentialID returns the passkey a sign-in assertion names,
-// or nil ("Passkey is not registered.").
-func (s *Service) FindPasskeyByCredentialID(ctx context.Context, credentialID string) (*StoredPasskey, error) {
+// FindPasskey returns the passkey a sign-in assertion names by credential id
+// and user handle, or nil ("Passkey is not registered.").
+func (s *Service) FindPasskey(ctx context.Context, credentialID, userHandle string) (*StoredPasskey, error) {
 	p, err := scanStoredPasskey(s.pool.QueryRow(ctx,
-		`select `+storedPasskeyColumns+` from user_passkey where credential_id = $1 limit 1`, credentialID))
+		`select `+storedPasskeyColumns+` from user_passkey where credential_id = $1`,
+		credentialID))
 	if db.IsNoRows(err) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	if webauthn.UserHandle(p.UserID) != userHandle {
+		return nil, nil
+	}
 	return &p, nil
 }
 
 // RecordPasskeyUse stores the authenticator's new signature counter after a
-// verified sign-in.
-func (s *Service) RecordPasskeyUse(ctx context.Context, passkeyID string, counter int64) error {
-	now := s.now()
-	_, err := s.pool.Exec(ctx,
-		`update user_passkey set counter = $2, last_used_at = $3, updated_at = $3 where id = $1`,
-		passkeyID, counter, now)
-	return err
+// verified sign-in. False means the passkey was removed since FindPasskey,
+// which must stop the sign-in.
+func (s *Service) RecordPasskeyUse(ctx context.Context, passkeyID string, counter int64) (bool, error) {
+	tag, err := s.pool.Exec(ctx,
+		`update user_passkey set counter = $2, last_used_at = $3, updated_at = $3
+		 where id = $1`,
+		passkeyID, counter, s.now())
+	return tag.RowsAffected() > 0, err
 }
 
 func insertPasskey(ctx context.Context, q db.Querier, userID string, c webauthn.Registration, name *string) (Passkey, error) {
@@ -133,13 +137,19 @@ func insertPasskey(ctx context.Context, q db.Querier, userID string, c webauthn.
 
 // AddPasskey stores a passkey the signed-in user registered
 // (createMyPasskey). name is normalized as NormalizePasskeyName does.
-// Whether passkeys are enabled is not checked.
-func (s *Service) AddPasskey(ctx context.Context, userID string, credential webauthn.Registration, name *string) (Passkey, error) {
+// sessionID is the browser session that adds it. Whether passkeys are enabled
+// is not checked.
+func (s *Service) AddPasskey(ctx context.Context, userID, sessionID string, credential webauthn.Registration, name *string) (Passkey, error) {
 	name, err := NormalizePasskeyName(name)
 	if err != nil {
 		return Passkey{}, err
 	}
-	return insertPasskey(ctx, s.pool, userID, credential, name)
+	var created Passkey
+	err = s.credentialTx(ctx, userID, sessionID, func(tx pgx.Tx) (err error) {
+		created, err = insertPasskey(ctx, tx, userID, credential, name)
+		return err
+	})
+	return created, err
 }
 
 // RenamePasskey sets the name of one of the user's passkeys
@@ -169,11 +179,13 @@ func (s *Service) PasskeySignUpOpen() bool {
 	return s.settings.OpenRegistrations() && s.settings.PasskeyEnabled()
 }
 
-// SignUpPlan is what startPasskeySignUp decided: the normalized username,
-// whether the account becomes the first admin, and the invite that admits
-// it while registrations are closed. The handler stores it in the
+// SignUpPlan is what startPasskeySignUp decided: the id reserved for the
+// account, which its first passkey carries as user handle, the normalized
+// username, whether the account becomes the first admin, and the invite that
+// admits it while registrations are closed. The handler stores it in the
 // registration challenge and passes it back to CreatePasskeyAccount.
 type SignUpPlan struct {
+	UserID     string
 	Username   string
 	FirstAdmin bool
 	// InviteID is the invite's challenge id, or "".
@@ -193,7 +205,7 @@ type SignUpPlan struct {
 // Then the username is normalized (400 invalid_username). Availability is
 // checked when the account is created.
 func (s *Service) PrepareSignUp(ctx context.Context, username, inviteToken string, setupAccess bool) (SignUpPlan, error) {
-	var plan SignUpPlan
+	plan := SignUpPlan{UserID: httpx.NewUUID()}
 	switch {
 	case s.SetupRequired():
 		// With single sign-on configured, the provider names the admin.
@@ -242,7 +254,7 @@ func (s *Service) PrepareSignUp(ctx context.Context, username, inviteToken strin
 // The handler then creates the session with Sessions.Create.
 func (s *Service) CreatePasskeyAccount(ctx context.Context, plan SignUpPlan, credential webauthn.Registration) (*auth.User, error) {
 	create := func(tx pgx.Tx) (*auth.User, error) {
-		user, err := s.createUser(ctx, tx, plan.Username, plan.FirstAdmin)
+		user, err := s.createUser(ctx, tx, plan.UserID, plan.Username, plan.FirstAdmin)
 		if err != nil {
 			return nil, err
 		}

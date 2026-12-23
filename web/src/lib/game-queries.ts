@@ -1,4 +1,4 @@
-import { query, revalidate } from "@solidjs/router"
+import { query } from "@solidjs/router"
 
 import { api } from "@/api/client"
 import type {
@@ -62,11 +62,6 @@ export const getGamesList = query(async (): Promise<GameListItem[]> => {
   } while (cursor)
   return games
 }, `${queryPrefix.games}list`)
-
-/** Refetches every game read (after an upload or a clip's game changed). */
-export function invalidateGameQueries(): void {
-  revalidate(queryPrefix.games)
-}
 
 /** One game with its clip count across all media. 404 rejects. */
 export const getGame = query(

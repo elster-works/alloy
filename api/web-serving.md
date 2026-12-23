@@ -70,13 +70,9 @@ the API under `/api/v1/assets/users/...` and `/api/v1/assets/games/...`).
   `.svg`, `.txt` or `.webmanifest`:
   - Always add `Vary: Accept-Encoding`, appended to any existing `Vary`,
     even when the uncompressed file is sent.
-  - Parse `Accept-Encoding` as a comma list. Each entry is lower-cased and
-    split at `;`. An entry with `q=0` is refused; any other `q` counts as
-    accepted, and q-values do not rank. `*` is not expanded.
-  - If `br` is accepted and `<file>.br` exists, send it with
-    `Content-Encoding: br`. Otherwise, if `gzip` is accepted and
-    `<file>.gz` exists, send that with `Content-Encoding: gzip`. Otherwise
-    send the plain file.
+  - Send `<file>.br` with `Content-Encoding: br`, `<file>.gz` with
+    `Content-Encoding: gzip`, or the plain file, as `Accept-Encoding` ranks
+    those that exist (see "Content codings" below).
   - `Content-Length` is the size of the file actually sent.
   - The web build writes `.br` and `.gz` only for files of at least
     1024 bytes, and only when the compressed form is smaller. `index.html`
@@ -84,6 +80,19 @@ the API under `/api/v1/assets/users/...` and `/api/v1/assets/games/...`).
 - `HEAD` sends the same headers without a body.
 - A `.br` or `.gz` file next to a precompressible file is only a variant of
   it: a direct request for `/assets/x.js.br` gets the plain-text 404.
+
+**Content codings.** Precompressed files and the responses the server compresses
+itself (the app shell and API JSON of at least 1024 bytes, `gzip` only) read
+`Accept-Encoding` the same way (RFC 9110 §12.5.3):
+
+- The coding with the highest `q` among those available wins. `q` defaults to
+  1, and `br` wins a tie over `gzip`, which wins one over no coding.
+- `q=0` refuses a coding. A `q` that is not a number from 0 to 1 does too.
+- `*` gives its `q` to every coding the header does not name.
+- `identity` (no coding) ranks only by its own `q` or that of `*`. When the
+  header gives it none, any accepted coding beats it. It is also what remains
+  when nothing else is accepted, even if the header refuses it: there is no
+  `406`.
 
 ## 3. Fixed static files
 
@@ -317,7 +326,10 @@ static files, media, `/health`, errors and 404s:
   `Access-Control-Allow-Credentials: true`; any other origin gets neither.
   `OPTIONS` preflights from a trusted origin get
   `Access-Control-Allow-Methods: GET,HEAD,PUT,POST,DELETE,PATCH` and echo
-  `Access-Control-Request-Headers` as `Access-Control-Allow-Headers`.
+  `Access-Control-Request-Headers` as `Access-Control-Allow-Headers`. A
+  trusted origin on another site (`Sec-Fetch-Site: cross-site`) may only read:
+  its preflights allow `GET,HEAD`, and a preflight for a write gets the
+  `403 forbidden` error the write itself would get.
   Every response carries `Vary: Origin`, whether or not the request has an
   `Origin` header: public media is cacheable, so a shared cache must not
   reuse a response made without `Origin` for a trusted cross-origin request.

@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/elster-works/funkbild/server/internal/auth"
@@ -106,8 +108,22 @@ func TestSessionsAndMiddleware(t *testing.T) {
 	if err != nil || revoked != 1 {
 		t.Fatalf("delete others: %v, %d", err, revoked)
 	}
-	active, err := sessions.IsActive(ctx, list[0].ID)
-	if err != nil || !active {
-		t.Fatalf("kept session inactive: %v", err)
+	if !testutil.Value[bool](t, pool, `select exists(select 1 from auth_session where id = $1)`, list[0].ID) {
+		t.Fatal("DeleteOthers ended the kept session")
+	}
+}
+
+// A header holds any byte from 0x80 up, so a browser's name need not be UTF-8.
+func TestSessionStoresAnyUserAgent(t *testing.T) {
+	pool := testutil.DB(t)
+	sessions := testutil.Sessions(pool)
+	user := testutil.CreateUser(t, pool, testutil.UserOptions{})
+	r := httptest.NewRequest("POST", "/", nil)
+	r.Header.Set("User-Agent", "K\xfcche/1 "+strings.Repeat("ü", 600))
+	_, data, err := sessions.Create(t.Context(), r, user.ID)
+	testutil.NoError(t, err)
+	want := "K\uFFFDche/1 " + strings.Repeat("ü", 512-8)
+	if got := testutil.Value[string](t, pool, `select user_agent from auth_session where id = $1`, data.Session.ID); got != want {
+		t.Fatalf("user agent %q", got)
 	}
 }

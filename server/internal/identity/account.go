@@ -106,14 +106,15 @@ func writeAccountState(ctx context.Context, tx pgx.Tx, userID string, state Acco
 
 // DisableUser disables an account, as its owner or an administrator. It
 // refuses with LastAdminSignIn when the account is an active admin and no
-// other active admin keeps a usable sign-in method. found is false when the
-// account does not exist. Sessions are left alone. DisableSelf ends them.
+// other active admin keeps a usable sign-in method. Every session and API
+// token of the account ends in the same transaction. found is false when the
+// account does not exist.
 func (s *Service) DisableUser(ctx context.Context, userID string, source DisableSource) (disabledAt time.Time, found bool, err error) {
 	return s.disable(ctx, userID, source, false)
 }
 
 // BeginDeletion disables the account, records the irreversible deletion
-// request and revokes every session under the same user row lock as sign-in.
+// request and ends every session and API token, as DisableUser does.
 func (s *Service) BeginDeletion(ctx context.Context, userID string, source DisableSource) (bool, error) {
 	_, found, err := s.disable(ctx, userID, source, true)
 	return found, err
@@ -145,23 +146,24 @@ func (s *Service) disable(ctx context.Context, userID string, source DisableSour
 		if err := writeAccountState(ctx, tx, userID, next, now); err != nil {
 			return err
 		}
-		if !deleting {
-			return nil
-		}
-		if !row.Deleting {
+		if deleting && !row.Deleting {
 			if _, err := tx.Exec(ctx, `update "user" set deletion_requested_at = $2 where id = $1`, userID, now); err != nil {
 				return err
 			}
 		}
+		// Sign-in and token creation lock the same row, so neither can add a
+		// credential that outlives this.
 		return auth.DeleteAllForUser(ctx, tx, userID)
 	})
-	if err == nil && found {
+	// Without looking at err: a commit may go through although its answer was
+	// lost.
+	if found {
 		s.InvalidateUserSessions(userID)
 	}
 	return disabledAt, found, err
 }
 
-// DisableSelf is disableMe: the owner disables their account, then every
+// DisableSelf is disableMe: the owner disables their account and every
 // session of it ends, the current one included. The handler clears the
 // session cookies and answers {disabledAt}.
 func (s *Service) DisableSelf(ctx context.Context, userID string) (time.Time, error) {
@@ -172,10 +174,6 @@ func (s *Service) DisableSelf(ctx context.Context, userID string) (time.Time, er
 	if !found {
 		disabledAt = s.now()
 	}
-	if err := auth.DeleteAllForUser(ctx, s.pool, userID); err != nil {
-		return time.Time{}, err
-	}
-	s.InvalidateUserSessions(userID)
 	return disabledAt, nil
 }
 
@@ -226,8 +224,8 @@ func (s *Service) CanManageUser(ctx context.Context, actorPerms auth.PermSet, ta
 // changes in one transaction with the account row locked, under the
 // admin-access lock. Demoting or disabling an active full admin is refused
 // with LastAdminSignIn unless another active full admin keeps a usable sign-in
-// method. Disabling is a suspension, and every session of the user ends
-// after the commit. found is false when the account does not exist.
+// method. Disabling is a suspension, and every session and API token of the
+// user ends with it. found is false when the account does not exist.
 //
 // During deletion, other changes may proceed but reactivation must fail.
 func (s *Service) UpdateUserAsAdmin(ctx context.Context, userID string, patch AdminUserPatch) (found bool, err error) {
@@ -329,17 +327,15 @@ func (s *Service) UpdateUserAsAdmin(ctx context.Context, userID string, patch Ad
 				return err
 			}
 		}
+		if disabling {
+			return auth.DeleteAllForUser(ctx, tx, userID)
+		}
 		return nil
 	})
-	if err != nil || !found {
-		return found, err
+	if found || err != nil {
+		s.InvalidateUserSessions(userID)
 	}
-	s.InvalidateUserSessions(userID)
-	// A disabled account must not keep live sessions.
-	if disabling {
-		return true, auth.DeleteAllForUser(ctx, s.pool, userID)
-	}
-	return true, nil
+	return found, err
 }
 
 func deletionPending() *httpx.Error {
@@ -405,7 +401,7 @@ func (s *Service) ReactivateMe(ctx context.Context, userID string) error {
 // by its groups and the instance default) and assigns either the admin group
 // (when firstAdmin) or the default group(s). The caller adds its sign-in
 // method in the same transaction.
-func (s *Service) createUser(ctx context.Context, tx pgx.Tx, username string, firstAdmin bool) (*auth.User, error) {
+func (s *Service) createUser(ctx context.Context, tx pgx.Tx, id, username string, firstAdmin bool) (*auth.User, error) {
 	username, err := NormalizeUsername(username)
 	if err != nil {
 		return nil, err
@@ -415,9 +411,9 @@ func (s *Service) createUser(ctx context.Context, tx pgx.Tx, username string, fi
 	}
 	var user auth.User
 	err = tx.QueryRow(ctx,
-		`insert into "user" as u (username) values ($1)
+		`insert into "user" as u (id, username) values ($1, $2)
 		 returning `+auth.UserColumns,
-		username,
+		id, username,
 	).Scan(auth.UserScanTargets(&user)...)
 	if db.IsUniqueViolation(err, "user_username_lower_unique") {
 		return nil, UsernameTaken()
@@ -514,8 +510,8 @@ func (s *Service) UpdateProfile(ctx context.Context, userID string, patch Profil
 }
 
 func (s *Service) assertUsernameEditable(ctx context.Context, userID, username string) error {
-	managed, err := s.oidcManagesUsername(ctx, userID)
-	if err != nil || !managed {
+	managed, err := s.OIDCManaged(ctx, userID)
+	if err != nil || !managed[userID].Username {
 		return err
 	}
 	var current string

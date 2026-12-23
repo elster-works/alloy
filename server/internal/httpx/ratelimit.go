@@ -95,7 +95,7 @@ func (l *RateLimiter) allowInfo(key string) (ok bool, remaining, resetSec int) {
 // key(r). An empty key (for example, an unknown client address) is not
 // limited. Several routes may share one limiter to share its buckets.
 func (l *RateLimiter) Limit(key func(r *http.Request) string) Middleware {
-	return func(next HandlerFunc) HandlerFunc {
+	return Middleware{Wrap: func(next HandlerFunc) HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) error {
 			if k := key(r); k != "" {
 				ok, remaining, resetSec := l.allowInfo(k)
@@ -112,5 +112,5 @@ func (l *RateLimiter) Limit(key func(r *http.Request) string) Middleware {
 			}
 			return next(w, r)
 		}
-	}
+	}}
 }

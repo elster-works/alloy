@@ -3,6 +3,7 @@ import { createSignal, type Accessor } from "solid-js"
 import {
   DEFAULT_SCREENSHOT_EDIT,
   exportScreenshot,
+  isNeutralScreenshotEdit,
   type ScreenshotEdit,
 } from "@/components/media/screenshot-edit"
 import { ScreenshotEditor } from "@/components/media/screenshot-editor"
@@ -49,8 +50,7 @@ export function useLibraryScreenshotEdit(options: {
       ? errorMessage(current.cause, t("Couldn't save changes"))
       : null
   }
-  const changed = () =>
-    JSON.stringify(edit()) !== JSON.stringify(DEFAULT_SCREENSHOT_EDIT)
+  const changed = () => !isNeutralScreenshotEdit(edit())
 
   const save = async (): Promise<boolean> => {
     const version = sourceVersion()

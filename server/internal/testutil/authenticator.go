@@ -17,7 +17,10 @@ type Authenticator struct {
 	origin       string
 	key          *ecdsa.PrivateKey
 	CredentialID []byte
-	counter      uint32
+	// UserHandle is options.user.id of the last registration, which Assert
+	// returns. An authenticator keeps one per passkey.
+	UserHandle string
+	counter    uint32
 }
 
 // NewAuthenticator creates a fresh credential for a page on origin.
@@ -120,6 +123,9 @@ type Ceremony struct {
 		RP        struct {
 			ID string `json:"id"`
 		} `json:"rp"`
+		User struct {
+			ID string `json:"id"`
+		} `json:"user"`
 		ExcludeCredentials []struct {
 			ID string `json:"id"`
 		} `json:"excludeCredentials"`
@@ -139,6 +145,7 @@ func ReadCeremony(t testing.TB, res *Response) Ceremony {
 
 // Register answers registration options.
 func (a *Authenticator) Register(c Ceremony) map[string]any {
+	a.UserHandle = c.Options.User.ID
 	return map[string]any{
 		"challengeId": c.ChallengeID,
 		"response":    a.RegistrationResponse(c.Options.RP.ID, c.Options.Challenge),
@@ -178,7 +185,7 @@ func (a *Authenticator) Assert(t testing.TB, c Ceremony) map[string]any {
 				"clientDataJSON":    b64(clientJSON),
 				"authenticatorData": b64(authData),
 				"signature":         b64(sig),
-				"userHandle":        b64([]byte("user")),
+				"userHandle":        a.UserHandle,
 			},
 		},
 	}

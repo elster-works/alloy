@@ -1,9 +1,11 @@
 import type { JSX } from "@solidjs/web"
 import { children, Show } from "solid-js"
 
+import { isPageKeyPress } from "@/components/video/video-keyboard"
 import { t } from "@/i18n"
 import { formatTrimMs } from "@/lib/media-time"
 import { Button } from "@/ui/components/button"
+import { useEventListener } from "@/ui/hooks/use-event-listener"
 import { PauseIcon, PlayIcon, RotateCcwIcon, SquareIcon } from "@/ui/icons"
 import { cn } from "@/ui/lib/utils"
 
@@ -18,6 +20,13 @@ export function TrimTransportControls(props: {
   const trailing = children(() => props.trailing)
   const playLabel = () =>
     props.playback.playing() ? t("Pause (Space)") : t("Play (Space)")
+  // The key the button names works from anywhere on the page, but never takes
+  // Space from a control or a dialog that has focus.
+  useEventListener(window, "keydown", (event) => {
+    if (event.key !== " " || !isPageKeyPress(event)) return
+    event.preventDefault()
+    props.playback.togglePlayback()
+  })
   return (
     <div class="flex items-center gap-2">
       <div class="flex items-center gap-1">

@@ -10,6 +10,8 @@ interface UploadQueueSummary {
   items: QueueItem[]
   activeCount: number
   failedCount: number
+  /** Whether something is running or failed in a way the user can act on. */
+  unsettled: boolean
   label: string
   /**
    * Mean progress (0-100) of the active jobs that report a number, or null
@@ -29,9 +31,10 @@ export function useUploadQueueSummary(): Accessor<UploadQueueSummary | null> {
     if (queue.length === 0) return null
 
     const active = queue.filter(
-      (item) => item.status !== "failed" && item.status !== "published",
+      (item) => item.status !== "failed" && item.status !== "finished",
     )
-    const failedCount = queue.filter((item) => item.status === "failed").length
+    const failed = queue.filter((item) => item.status === "failed")
+    const failedCount = failed.length
     const measured = active
       .map((item) => item.progress)
       .filter((value) => value !== null)
@@ -40,6 +43,9 @@ export function useUploadQueueSummary(): Accessor<UploadQueueSummary | null> {
       items: queue,
       activeCount: active.length,
       failedCount,
+      unsettled:
+        active.length > 0 ||
+        failed.some((item) => item.onRetry || item.onDismiss || item.onDelete),
       label: summaryLabel(active, failedCount),
       progress:
         measured.length > 0

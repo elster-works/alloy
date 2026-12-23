@@ -15,10 +15,6 @@ const (
 	// requestTimeout bounds each provider request, headers and body
 	// (openid-client's default of 30 seconds).
 	requestTimeout = 30 * time.Second
-	// plainUserInfoTimeout bounds the userinfo request of providers without
-	// the openid scope: a provider that stalls mid-response must not pin the
-	// sign-in request forever.
-	plainUserInfoTimeout = 10 * time.Second
 	// maxResponseBytes bounds every provider response body. Discovery
 	// documents, key sets, token and userinfo responses are a few KiB.
 	maxResponseBytes = 1 << 20

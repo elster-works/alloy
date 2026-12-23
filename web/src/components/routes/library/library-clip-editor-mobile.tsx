@@ -66,8 +66,10 @@ const STAGE_MAX_HEIGHT = "56dvh"
  * views, so the player keeps its frame and position.
  */
 export function MobileClipEditor(props: MobileClipEditorProps) {
-  const [trimming, setTrimming] = createSignal(false)
-  const trimView = () => trimming() && props.canTrim
+  // The playback the trim view was opened for. New media brings its own, so
+  // the view closes instead of returning on footage it wasn't opened for.
+  const [trimming, setTrimming] = createSignal<TrimPlayback | null>(null)
+  const trimView = () => trimming() === props.playback && props.canTrim
   let section: HTMLElement | undefined
   // Covering the header and navigation must also take them out of reach for
   // keyboards and screen readers, or they still drop the unsaved cut.
@@ -100,12 +102,16 @@ export function MobileClipEditor(props: MobileClipEditorProps) {
             when={props.media.playbackSrc()}
             fallback={<ClipEditorPreviewPlaceholder media={props.media} />}
           >
-            <MobileClipVideo
-              row={props.details.row}
-              media={props.media}
-              playback={props.playback}
-              trimming={trimView()}
-            />
+            <Show when={props.playback} keyed>
+              {(playback) => (
+                <MobileClipVideo
+                  row={props.details.row}
+                  media={props.media}
+                  playback={playback}
+                  trimming={trimView()}
+                />
+              )}
+            </Show>
           </Show>
           {/* Navigating to the next entry would drop unsaved handles. */}
           <Show when={!trimView()}>
@@ -129,7 +135,7 @@ export function MobileClipEditor(props: MobileClipEditorProps) {
                 class="w-full"
                 onClick={() => {
                   props.playback.player()?.pause()
-                  setTrimming(true)
+                  setTrimming(props.playback)
                 }}
               >
                 <ScissorsIcon />
@@ -156,7 +162,7 @@ export function MobileClipEditor(props: MobileClipEditorProps) {
             // shows "Saving…") and on failure, so the unsaved handles remain
             // editable; the error shows above the commit row.
             void props.details.onSaveMedia().then((saved) => {
-              if (saved) setTrimming(false)
+              if (saved) setTrimming(null)
             })
           }}
           onCancel={() => {
@@ -167,7 +173,7 @@ export function MobileClipEditor(props: MobileClipEditorProps) {
             }
             props.playback.setTrim(restored)
             props.playback.setCurrentMs(restored.startMs)
-            setTrimming(false)
+            setTrimming(null)
           }}
         />
       </Show>

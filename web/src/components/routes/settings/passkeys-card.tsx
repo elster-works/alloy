@@ -204,7 +204,8 @@ function PasskeyNameDialog(props: {
                 id={fieldId()}
                 type="text"
                 value={name()}
-                maxlength={64}
+                maxCharacters={64}
+                counter
                 placeholder={t("e.g. Laptop, YubiKey")}
                 onInput={(e) => setName(e.currentTarget.value)}
                 disabled={pending()}

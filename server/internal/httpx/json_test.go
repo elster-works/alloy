@@ -166,10 +166,23 @@ func TestJSONAppenderError(t *testing.T) {
 	}
 }
 
+// A session-sized body: a handful of strings, nullables and timestamps.
+type sessionBody struct {
+	ID          string  `json:"id"`
+	Username    string  `json:"username"`
+	DisplayName *string `json:"displayName"`
+	Image       *string `json:"image"`
+	Role        string  `json:"role"`
+	CreatedAt   Time    `json:"createdAt"`
+	UpdatedAt   Time    `json:"updatedAt"`
+	ExpiresAt   Time    `json:"expiresAt"`
+	LastSeenAt  *Time   `json:"lastSeenAt"`
+}
+
 func TestJSONReflectedUnchanged(t *testing.T) {
 	name := "<b>&"
 	now := Time(time.Date(2026, 1, 31, 12, 0, 0, 123e6, time.UTC))
-	body := benchBody{ID: "x", Username: "u\u2029", DisplayName: &name, CreatedAt: now, LastSeenAt: &now}
+	body := sessionBody{ID: "x", Username: "u\u2029", DisplayName: &name, CreatedAt: now, LastSeenAt: &now}
 	rec := httptest.NewRecorder()
 	if err := OK(rec, body); err != nil {
 		t.Fatal(err)
@@ -189,13 +202,4 @@ func mustAppend(t *testing.T, v any) []byte {
 		t.Fatal(err)
 	}
 	return out
-}
-
-func BenchmarkAppendJSONString(b *testing.B) {
-	s := "A perfectly ordinary clip title, with nothing to escape at all"
-	buf := make([]byte, 0, 256)
-	b.SetBytes(int64(len(s)))
-	for b.Loop() {
-		buf = AppendJSONString(buf[:0], s)
-	}
 }

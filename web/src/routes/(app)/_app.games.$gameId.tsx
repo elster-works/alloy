@@ -17,6 +17,7 @@ import { GAME_BANNER_HEIGHT_CLASS } from "@/lib/banner-layout"
 import { GamePageRevealContext } from "@/lib/game-page-reveal"
 import { parseGameSearch } from "@/lib/game-search"
 import { isHttpNotFound } from "@/lib/http-not-found"
+import { usePageTitle } from "@/lib/page-title"
 import { useRouteSearch } from "@/lib/route-search"
 import { AppMain } from "@/ui/components/app-shell"
 import { Spinner } from "@/ui/components/spinner"
@@ -34,37 +35,29 @@ import { cn } from "@/ui/lib/utils"
  */
 export default function GameDetailPage(props: RouteProps<"/games/:gameId">) {
   const search = useRouteSearch(parseGameSearch)
-  const onClip = useMatch(() => "/games/:gameId/clips/:clipId")
-  // The game whose viewer closed while the address stayed on its clip. It
-  // holds for that visit only: another game forgets it, so a later clip
-  // address of this game waits again.
-  const [revealed, setRevealed] = createSignal<string | null>(null)
-  createEffect(
-    () => props.params.gameId,
-    () => {
-      setRevealed(null)
-    },
-    { defer: true },
-  )
-  // The game whose page shows, or null while it waits under the viewer.
+  const clipMatch = useMatch(() => "/games/:gameId/clips/:clipId")
+  const gameSlug = () => props.params.gameId
+  // The clip permalink whose viewer was closed while the URL stayed on it.
+  // Keyed by clip id so renaming the game underneath does not hide the page.
+  const [revealedClip, setRevealedClip] = createSignal<string | null>(null)
   const shownGame = createMemo<string | null>((shown) => {
-    const game = props.params.gameId
-    return !onClip() || shown === game || revealed() === game ? game : null
+    const game = gameSlug()
+    const clipId = clipMatch()?.params.clipId
+    return !clipId || shown === game || revealedClip() === clipId ? game : null
   })
 
   return (
     <>
       <Show when={shownGame() !== null} fallback={<AppMain />}>
-        <Errored fallback={gameFailure(() => props.params.gameId)}>
+        <Errored fallback={gameFailure(gameSlug)}>
           <Loading fallback={<GameLoading />}>
-            <GameDetailPageInner
-              gameId={props.params.gameId}
-              search={search()}
-            />
+            <GameDetailPageInner gameId={gameSlug()} search={search()} />
           </Loading>
         </Errored>
       </Show>
-      <GamePageRevealContext value={() => setRevealed(props.params.gameId)}>
+      <GamePageRevealContext
+        value={() => setRevealedClip(clipMatch()?.params.clipId ?? null)}
+      >
         {props.children}
       </GamePageRevealContext>
     </>
@@ -80,14 +73,7 @@ function gameFailure(gameId: () => string) {
     <ResetOnChange on={gameId()} reset={reset}>
       <Show
         when={isHttpNotFound(error())}
-        fallback={
-          <AppMain class="!px-0 !pt-0">
-            <LoadErrorState
-              title={t("Couldn't load this game")}
-              onRetry={() => reset()}
-            />
-          </AppMain>
-        }
+        fallback={<GameLoadFailed onRetry={() => reset()} />}
       >
         <GameNotFound />
       </Show>
@@ -120,6 +106,19 @@ function GameLoading() {
       >
         <Spinner class="size-6" />
       </div>
+    </AppMain>
+  )
+}
+
+function GameLoadFailed(props: { onRetry: () => void }) {
+  usePageTitle(() => t("Couldn't load this game"))
+
+  return (
+    <AppMain class="!px-0 !pt-0">
+      <LoadErrorState
+        title={t("Couldn't load this game")}
+        onRetry={props.onRetry}
+      />
     </AppMain>
   )
 }

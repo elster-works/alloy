@@ -3,6 +3,7 @@ package authapi
 import (
 	"context"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -12,8 +13,47 @@ import (
 	"github.com/elster-works/funkbild/server/internal/identity"
 	"github.com/elster-works/funkbild/server/internal/identity/identitytest"
 	"github.com/elster-works/funkbild/server/internal/logx"
+	"github.com/elster-works/funkbild/server/internal/spectest"
 	"github.com/elster-works/funkbild/server/internal/testutil"
 )
+
+// getSession answers for the browser and /auth/token for the token, whatever
+// else the request carries.
+func TestSessionReadsPerCredential(t *testing.T) {
+	f := newFixture(t)
+	person := f.user(testutil.UserOptions{})
+	other := f.user(testutil.UserOptions{})
+	const path = "/api/v1/auth/session"
+	for kind, token := range map[string]string{
+		"device":    testutil.DeviceToken(t, f.Pool, other.ID, auth.PermClipsRead),
+		"API token": testutil.APIToken(t, f.Pool, other.ID, auth.PermClipsRead),
+		"unknown":   "no-such-token",
+	} {
+		authorization := []string{"Authorization", "Bearer " + token}
+		both := f.SignedIn(person.ID)
+		var session struct{ User struct{ ID string } }
+		res := spectest.Check(t, both.Get(path, authorization...).Expect(t, 200), "getSession")
+		res.JSON(t, &session)
+		if session.User.ID != person.ID || res.Cookie(auth.SessionCookie) == nil {
+			t.Errorf("%s beside a cookie: %s, cookies %v", kind, res.Body, res.Cookies())
+		}
+		res = spectest.Check(t, f.Client.NewBrowser().Get(path, authorization...).Expect(t, 200), "getSession")
+		if strings.TrimSpace(string(res.Body)) != "null" || len(res.Cookies()) != 0 {
+			t.Errorf("%s alone: %s, cookies %v", kind, res.Body, res.Cookies())
+		}
+
+		res = spectest.Check(t, both.Get(tokenStatusPath, authorization...), "getCurrentToken")
+		if kind == "unknown" {
+			res.Expect(t, 401)
+			continue
+		}
+		var status tokenStatus
+		res.Expect(t, 200).JSON(t, &status)
+		if status.User.ID != other.ID {
+			t.Errorf("%s: /auth/token answers for %s", kind, status.User.ID)
+		}
+	}
+}
 
 func TestGetSession(t *testing.T) {
 	f := newFixture(t)
@@ -160,7 +200,7 @@ func TestBearerAuth(t *testing.T) {
 
 	// Personal API tokens authenticate /auth/token and can self-revoke.
 	perms, _ := auth.ParsePermSet([]string{auth.PermClipsRead})
-	pat, _, err := f.sessions.CreateAPIToken(f.ctx, user.ID, "CI script", perms, nil)
+	pat, _, err := f.sessions.CreateAPIToken(f.ctx, user.ID, testutil.WebSession(t, f.Pool, user.ID), "CI script", perms, nil)
 	testutil.NoError(t, err)
 	asPAT := *f.Client
 	asPAT.Header = http.Header{"Authorization": {"Bearer " + pat}}

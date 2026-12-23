@@ -46,29 +46,3 @@ func TestSessionRowMatchesScan(t *testing.T) {
 		}
 	}
 }
-
-func BenchmarkSessionRow(b *testing.B) {
-	pool := testutil.DB(b)
-	user := testutil.CreateUser(b, pool, testutil.UserOptions{DisplayName: "Bench"})
-	cookie := testutil.SessionCookie(b, pool, user.ID)
-	query := auth.SessionLookupSQL
-	hash := auth.HashToken(cookie.Value)
-	b.Run("decode", func(b *testing.B) {
-		b.ReportAllocs()
-		for b.Loop() {
-			var d auth.SessionData
-			if err := pool.QueryRow(b.Context(), query, hash).Scan(auth.SessionRowScanner(&d)); err != nil {
-				b.Fatal(err)
-			}
-		}
-	})
-	b.Run("pgxscan", func(b *testing.B) {
-		b.ReportAllocs()
-		for b.Loop() {
-			var d auth.SessionData
-			if err := auth.SessionRowScanSlow(&d, pool.QueryRow(b.Context(), query, hash).Scan); err != nil {
-				b.Fatal(err)
-			}
-		}
-	})
-}

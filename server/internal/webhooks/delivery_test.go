@@ -384,39 +384,269 @@ func TestRetryAfterTimeoutThenSuccess(t *testing.T) {
 	}
 }
 
-func TestRetryAfterHoldsWholeQueue(t *testing.T) {
+func TestRateLimitHoldsWholeQueue(t *testing.T) {
 	f := queueDelivery(t, 0, "")
-	second := seedClip(t, f.pool, clipSeed{})
-	claim(t, f.Service, second.ID, "")
-
 	header := func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Retry-After", "120")
 		w.WriteHeader(429)
 	}
 	// The body cannot request less than a second or more than 15 minutes.
-	// Even the last failed attempt must hold the other queued delivery.
+	// Even the last failed attempt must hold the other queued deliveries.
 	for attempt := 1; attempt <= MaxAttempts; attempt++ {
 		delay := time.Second
 		switch attempt {
 		case 1:
 			f.rc.setRespond(header)
 			delay = 120 * time.Second
+		case 2:
+			// A limit without a wait lasts as long as the attempt's backoff.
+			f.rc.setRespond(respondStatus(429, "slow down"))
+			delay = 60 * time.Second
 		case MaxAttempts:
 			f.rc.setRespond(respondStatus(429, `{"retry_after":3600}`))
 			delay = 15 * time.Minute
 		default:
 			f.rc.setRespond(respondStatus(429, `{"retry_after":0.25,"global":false}`))
 		}
-		runOnce(t, f.Service)
+		if res := runOnce(t, f.Service); !res.Worked {
+			t.Fatalf("attempt %d did not run: %+v", attempt, res)
+		}
 		want := f.clock.Now().Add(delay)
+		if st := stateOf(t, f.pool, f.hookID); st.DeliverAfter == nil || !st.DeliverAfter.Equal(want) {
+			t.Fatalf("attempt %d: webhook held until %v, want %v", attempt, st.DeliverAfter, want)
+		}
+		// A clip published during the pause waits like the older ones.
+		later := seedClip(t, f.pool, clipSeed{})
+		if n := claim(t, f.Service, later.ID, ""); n != 1 {
+			t.Fatalf("attempt %d: claimed %d deliveries, want one", attempt, n)
+		}
 		rows := deliveries(t, f.pool, f.hookID)
-		if len(rows) != 2 || rows[0].Attempts != attempt || rows[1].Attempts != 0 || !rows[1].NextAttemptAt.Equal(want) {
-			t.Fatalf("attempt %d: queue not held until %v: %+v", attempt, want, rows)
+		if len(rows) != attempt+1 || rows[0].Attempts != attempt {
+			t.Fatalf("attempt %d: deliveries %+v", attempt, rows)
+		}
+		for _, row := range rows[1:] {
+			if row.Attempts != 0 {
+				t.Fatalf("attempt %d: a younger delivery overtook the oldest: %+v", attempt, rows)
+			}
 		}
 		if res := runOnce(t, f.Service); res.Worked || !res.NextRunAt.Equal(want) {
 			t.Fatalf("attempt %d: expected next run at %v, got %+v", attempt, want, res)
 		}
 		f.clock.Advance(delay)
+	}
+	if d := deliveries(t, f.pool, f.hookID)[0]; d.Status != "failed" {
+		t.Fatalf("first delivery after %d attempts: %+v", MaxAttempts, d)
+	}
+	f.rc.setRespond(respondStatus(204, ""))
+	for range MaxAttempts {
+		runOnce(t, f.Service)
+	}
+	for _, d := range deliveries(t, f.pool, f.hookID)[1:] {
+		if d.Status != "succeeded" || d.Attempts != 1 {
+			t.Fatalf("delivery after the pause: %+v", d)
+		}
+	}
+}
+
+func TestRateLimitLeavesOtherDestinationsAlone(t *testing.T) {
+	f := queueDelivery(t, 0, "")
+	f.rc.setRespond(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Retry-After", "600")
+		w.WriteHeader(429)
+	})
+	runOnce(t, f.Service)
+
+	other := newReceiver(t)
+	otherID := insertWebhook(t, f.pool, ProviderGeneric, other.URL, "", true)
+	clip := seedClip(t, f.pool, clipSeed{})
+	if n := claim(t, f.Service, clip.ID, ""); n != 2 {
+		t.Fatalf("claimed %d deliveries, want 2", n)
+	}
+	if res := runOnce(t, f.Service); !res.Worked {
+		t.Fatalf("the other destination waits too: %+v", res)
+	}
+	if d := onlyDelivery(t, f.pool, otherID); d.Status != "succeeded" || len(f.rc.got()) != 1 {
+		t.Fatalf("other destination %+v, limited one got %d requests", d, len(f.rc.got()))
+	}
+	if res := runOnce(t, f.Service); res.Worked || !res.NextRunAt.Equal(f.clock.Now().Add(10*time.Minute)) {
+		t.Fatalf("limited destination: %+v", res)
+	}
+
+	// Saving the same URL keeps the pause; another endpoint starts afresh.
+	url := f.rc.URL
+	_, err := f.Update(t.Context(), f.hookID, UpdateInput{URL: &url})
+	testutil.NoError(t, err)
+	if st := stateOf(t, f.pool, f.hookID); st.DeliverAfter == nil {
+		t.Fatal("an unchanged URL ended the pause")
+	}
+	moved := other.URL + "/moved"
+	_, err = f.Update(t.Context(), f.hookID, UpdateInput{URL: &moved})
+	testutil.NoError(t, err)
+	if st := stateOf(t, f.pool, f.hookID); st.DeliverAfter != nil {
+		t.Fatalf("a new URL is still held until %v", st.DeliverAfter)
+	}
+	for range 2 {
+		runOnce(t, f.Service)
+	}
+	for _, d := range deliveries(t, f.pool, f.hookID) {
+		if d.Status != "succeeded" {
+			t.Fatalf("delivery to the new URL: %+v", d)
+		}
+	}
+}
+
+// The pause belongs to the endpoint that asked for it, not to the one an admin
+// switched to while the request was out.
+func TestRateLimitOfReplacedURLIsIgnored(t *testing.T) {
+	f := queueDelivery(t, 0, "")
+	moved := f.rc.URL + "/moved"
+	f.rc.setRespond(func(w http.ResponseWriter, _ *http.Request) {
+		if _, err := f.Update(context.Background(), f.hookID, UpdateInput{URL: &moved}); err != nil {
+			t.Error(err)
+		}
+		w.Header().Set("Retry-After", "600")
+		w.WriteHeader(429)
+	})
+	runOnce(t, f.Service)
+	f.rc.setRespond(respondStatus(204, ""))
+	if res := runOnce(t, f.Service); !res.Worked {
+		t.Fatalf("the new URL inherited the pause: %+v", res)
+	}
+	if d := onlyDelivery(t, f.pool, f.hookID); d.Status != "succeeded" || d.Attempts != 2 || f.rc.last(t).Path != "/moved" {
+		t.Fatalf("delivery %+v to %s", d, f.rc.last(t).Path)
+	}
+}
+
+func TestTestDeliveryRespectsRateLimit(t *testing.T) {
+	f := queueDelivery(t, 0, "")
+	f.rc.setRespond(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Retry-After", "90")
+		w.WriteHeader(429)
+	})
+	res, err := f.Test(t.Context(), f.hookID)
+	if err != nil || res.OK || res.Status != 429 {
+		t.Fatalf("limited test: %+v, %v", res, err)
+	}
+	// The announcements queued behind it wait as well.
+	want := f.clock.Now().Add(90 * time.Second)
+	if run := runOnce(t, f.Service); run.Worked || !run.NextRunAt.Equal(want) {
+		t.Fatalf("queue after a limited test: %+v, want next run at %v", run, want)
+	}
+	f.clock.Advance(30 * time.Second)
+	res, err = f.Test(t.Context(), f.hookID)
+	if err != nil || res.OK || res.StatusPtr() != nil || !strings.Contains(res.Error, "another 60 s") {
+		t.Fatalf("test during the pause: %+v, %v", res, err)
+	}
+	if n := len(f.rc.got()); n != 1 {
+		t.Fatalf("endpoint got %d requests during its pause, want 1", n)
+	}
+	f.clock.Advance(time.Minute)
+	f.rc.setRespond(respondStatus(204, ""))
+	if res, err = f.Test(t.Context(), f.hookID); err != nil || !res.OK {
+		t.Fatalf("test after the pause: %+v, %v", res, err)
+	}
+}
+
+// Postgres text holds neither NUL nor invalid UTF-8, and an endpoint can answer
+// with both.
+func TestBinaryErrorIsRecorded(t *testing.T) {
+	f := queueDelivery(t, 0, "")
+	f.rc.setRespond(respondStatus(502, "\x00bad\xff\xfe"+strings.Repeat("ü", 300)))
+	other := newReceiver(t)
+	otherID := insertWebhook(t, f.pool, ProviderGeneric, other.URL, "", true)
+	claim(t, f.Service, f.clipID, "")
+
+	for range 2 {
+		if res := runOnce(t, f.Service); !res.Worked {
+			t.Fatalf("worker is stuck: %+v", res)
+		}
+	}
+	want := "502: bad\uFFFD" + strings.Repeat("ü", 196)
+	if d := onlyDelivery(t, f.pool, f.hookID); d.Status != "pending" || d.Attempts != 1 || deref(d.Error) != want {
+		t.Fatalf("delivery %+v (error %q)", d, deref(d.Error))
+	}
+	if st := stateOf(t, f.pool, f.hookID); deref(st.LastDeliveryError) != want {
+		t.Fatalf("webhook error %q", deref(st.LastDeliveryError))
+	}
+	if d := onlyDelivery(t, f.pool, otherID); d.Status != "succeeded" {
+		t.Fatalf("other destination %+v", d)
+	}
+}
+
+// Whatever keeps Postgres from storing an outcome, the message is out: the
+// worker retries recording it without sending the request again.
+func TestUnrecordedDeliveryRetriesWithoutResending(t *testing.T) {
+	f := queueDelivery(t, 0, "")
+	f.rc.setRespond(respondStatus(200, ""))
+	testutil.Exec(t, f.pool, `alter table webhook_delivery add constraint refuse
+		check (webhook_id <> '`+f.hookID+`' or status = 'pending') not valid`)
+
+	sentAt := f.clock.Now()
+	if res := runOnce(t, f.Service); res.Worked || !res.NextRunAt.Equal(sentAt.Add(retryBackoff)) {
+		t.Fatalf("first recording failure: %+v", res)
+	}
+	if len(f.rc.got()) != 1 {
+		t.Fatalf("requests = %d, want 1", len(f.rc.got()))
+	}
+	f.clock.Advance(retryBackoff)
+	if res := runOnce(t, f.Service); res.Worked || !res.NextRunAt.Equal(sentAt.Add(2*retryBackoff)) {
+		t.Fatalf("second recording failure: %+v", res)
+	}
+
+	testutil.Exec(t, f.pool, `alter table webhook_delivery drop constraint refuse`)
+	f.clock.Advance(retryBackoff)
+	if res := runOnce(t, f.Service); res.Worked || !res.NextRunAt.IsZero() {
+		t.Fatalf("after recording: %+v", res)
+	}
+	d := onlyDelivery(t, f.pool, f.hookID)
+	if d.Status != "succeeded" || d.Attempts != 1 || !d.DeliveredAt.Equal(sentAt) {
+		t.Fatalf("recorded delivery %+v", d)
+	}
+	if n := len(f.rc.got()); n != 1 {
+		t.Fatalf("endpoint got %d requests, want 1", n)
+	}
+}
+
+// The reconciliation scan runs once a minute, so only a timer set to the end of
+// the pause delivers this soon.
+func TestWorkerWakesWhenRateLimitEnds(t *testing.T) {
+	pool := testutil.DB(t)
+	s := newTestService(t, pool, nil, 0)
+	rc := newReceiver(t)
+	times := make(chan time.Time, 8)
+	var limited atomic.Bool
+	rc.setRespond(func(w http.ResponseWriter, _ *http.Request) {
+		times <- time.Now()
+		if limited.CompareAndSwap(false, true) {
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(429)
+		}
+	})
+	hook := insertWebhook(t, pool, ProviderGeneric, rc.URL, "", true)
+	next := func() time.Time {
+		t.Helper()
+		select {
+		case at := <-times:
+			return at
+		case <-time.After(10 * time.Second):
+			t.Fatal("no delivery")
+			return time.Time{}
+		}
+	}
+	s.WakeClaimedClipPublishedDeliveries(claim(t, s, seedClip(t, pool, clipSeed{}).ID, ""))
+	s.Start()
+	first := next()
+	s.WakeClaimedClipPublishedDeliveries(claim(t, s, seedClip(t, pool, clipSeed{}).ID, ""))
+	for range 2 {
+		if gap := next().Sub(first); gap < 900*time.Millisecond {
+			t.Fatalf("delivered %v into a one-second pause", gap)
+		}
+	}
+	s.Stop()
+	for _, d := range deliveries(t, pool, hook) {
+		if d.Status != "succeeded" {
+			t.Fatalf("delivery %+v", d)
+		}
 	}
 }
 

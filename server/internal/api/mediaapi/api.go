@@ -33,15 +33,16 @@ type API struct {
 func (a API) Register(r *httpx.Router) {
 	a.origin = linkpreview.Origin(a.PublicServerURL)
 	gate := httpx.Use(a.Sessions.BrowseGate(a.Config.RequireAuthToBrowse))
+	optional := httpx.Use(a.Sessions.Optional())
 
 	// Playback, renditions and thumbnails stay reachable anonymously while
 	// sign-in is required to browse: shared links and the login backdrop
 	// load them.
-	r.Handle("getClipSource", "GET", "/clips/{clipId}/media/source", httpx.WithUUID("clipId", a.getClipSource))
+	r.Handle("getClipSource", "GET", "/clips/{clipId}/media/source", httpx.WithUUID("clipId", a.getClipSource), optional)
 	r.Handle("getClipOriginal", "GET", "/clips/{clipId}/media/original", a.editorAsset((*clips.Media).Original, "orig", "Source unavailable"), gate)
 	r.Handle("getClipWaveform", "GET", "/clips/{clipId}/media/waveform", a.editorAsset((*clips.Media).Waveform, "wfm", "Waveform unavailable"), gate)
-	r.Handle("getClipRendition", "GET", "/clips/{clipId}/media/renditions/{name}", httpx.WithUUID("clipId", a.getClipRendition))
-	r.Handle("getClipThumbnail", "GET", "/clips/{clipId}/media/thumbnail", httpx.WithUUID("clipId", a.getClipThumbnail))
+	r.Handle("getClipRendition", "GET", "/clips/{clipId}/media/renditions/{name}", httpx.WithUUID("clipId", a.getClipRendition), optional)
+	r.Handle("getClipThumbnail", "GET", "/clips/{clipId}/media/thumbnail", httpx.WithUUID("clipId", a.getClipThumbnail), optional)
 	r.Handle("downloadClip", "GET", "/clips/{clipId}/media/download", httpx.WithUUID("clipId", a.downloadClip), gate)
 	r.Handle("getUserAsset", "GET", "/assets/users/{key...}", a.getUserAsset)
 	r.Handle("getGameAsset", "GET", "/assets/games/{key...}", a.getGameAsset)

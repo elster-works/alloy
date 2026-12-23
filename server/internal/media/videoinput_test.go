@@ -73,7 +73,7 @@ func TestDASHFixtureReadsOtherFilesWhenProbedBare(t *testing.T) {
 	work := filepath.Join(dir, "work")
 	testutil.NoError(t, os.Mkdir(work, 0o755))
 	path := writeFile(t, filepath.Join(work, "source"), []byte(referenceFiles(secret)["dash relative"]))
-	out, err := tools.probeInput(context.Background(), []string{path})
+	out, err := tools.probeInput(context.Background(), []string{path}, false)
 	if err != nil {
 		t.Fatalf("bare probe of the DASH fixture failed (%v); the fixture no longer exercises the hole", err)
 	}
@@ -127,7 +127,7 @@ func TestVideoInputsRefuseReferenceFormats(t *testing.T) {
 					t.Fatalf("ffprobe with the input options read the file: %s", probeOut.buf.String())
 				}
 
-				step := exactCutStep(160, 120, nil)
+				step := exactCutStep(160, 120, nil, 0)
 				settings := DefaultSettings()
 				outputs := []string{}
 				if _, err := tools.EncodeRendition(ctx, EncodeOptions{

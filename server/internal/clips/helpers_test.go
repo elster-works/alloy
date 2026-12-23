@@ -15,6 +15,8 @@ func TestSanitizeTag(t *testing.T) {
 		strings.Repeat("a", 60): strings.Repeat("a", 50),
 		"Straße":                "straße",
 		"日本語タグ":                 "日本語タグ",
+		// Letters outside the BMP count once, although UTF-16 takes two units.
+		strings.Repeat("𝒶", 60): strings.Repeat("𝒶", 50),
 	}
 	for in, want := range cases {
 		if got := SanitizeTag(in); got != want {
@@ -30,7 +32,7 @@ func TestSanitizeTag(t *testing.T) {
 
 func TestDownloadNames(t *testing.T) {
 	if got := ContentDisposition("My clip: ünïcode (1)*'.mp4"); got !=
-		`attachment; filename="My_clip_n_code_1_.mp4"; filename*=UTF-8''My%20clip%3A%20%C3%BCn%C3%AFcode%20(1)*'.mp4` {
+		`attachment; filename="My_clip_n_code_1_.mp4"; filename*=UTF-8''My%20clip%3A%20%C3%BCn%C3%AFcode%20%281%29%2A%27.mp4` {
 		t.Errorf("ContentDisposition = %s", got)
 	}
 	cases := []struct {
@@ -74,8 +76,16 @@ func TestResolveTrimRange(t *testing.T) {
 			t.Errorf("ResolveTrimRange(%d, %d, %d) = %+v, want %+v", c.start, c.end, c.duration, got, c.want)
 		}
 	}
-	if !TrimShowsFrame(false, 0, 0, 30000, 30000) || TrimShowsFrame(true, 1000, 2000, 2001, 30000) ||
-		!TrimShowsFrame(true, 1000, 2000, 1000, 30000) {
-		t.Error("TrimShowsFrame")
+	for _, c := range []struct {
+		trimmed bool
+		timeMs  int64
+		want    bool
+	}{
+		{true, 999, false}, {true, 1000, true}, {true, 1999, true}, {true, 2000, false}, {true, 2001, false},
+		{false, 0, true}, {false, 2000, true}, {false, 30000, true}, {false, 30001, false},
+	} {
+		if got := TrimShowsFrame(c.trimmed, 1000, 2000, c.timeMs, 30000); got != c.want {
+			t.Errorf("TrimShowsFrame(trimmed %v, %d) = %v", c.trimmed, c.timeMs, got)
+		}
 	}
 }

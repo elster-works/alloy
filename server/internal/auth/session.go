@@ -187,6 +187,9 @@ type Sessions struct {
 	cacheMax int
 	cacheMu  sync.RWMutex
 	cache    map[string]cachedSession
+	// cacheEpoch counts invalidations. A lookup caches what it read only if
+	// none happened since, because the row may be from before the change.
+	cacheEpoch uint64
 }
 
 type cachedSession struct {
@@ -214,6 +217,7 @@ func (s *Sessions) EnableCache(ttl time.Duration, maxEntries int) {
 // InvalidateTokenHash drops one cached session by token hash.
 func (s *Sessions) InvalidateTokenHash(hash string) {
 	s.cacheMu.Lock()
+	s.cacheEpoch++
 	delete(s.cache, hash)
 	s.cacheMu.Unlock()
 }
@@ -221,6 +225,7 @@ func (s *Sessions) InvalidateTokenHash(hash string) {
 // InvalidateUser drops every cached session belonging to userID.
 func (s *Sessions) InvalidateUser(userID string) {
 	s.cacheMu.Lock()
+	s.cacheEpoch++
 	for hash, entry := range s.cache {
 		if entry.data.User.ID == userID {
 			delete(s.cache, hash)
@@ -232,6 +237,7 @@ func (s *Sessions) InvalidateUser(userID string) {
 // InvalidateSession drops one cached session or API token by ID.
 func (s *Sessions) InvalidateSession(sessionID string) {
 	s.cacheMu.Lock()
+	s.cacheEpoch++
 	for hash, entry := range s.cache {
 		if entry.data.Session.ID == sessionID {
 			delete(s.cache, hash)
@@ -244,34 +250,33 @@ func (s *Sessions) InvalidateSession(sessionID string) {
 // InvalidateAll drops every cached session (used when a permission group changes).
 func (s *Sessions) InvalidateAll() {
 	s.cacheMu.Lock()
+	s.cacheEpoch++
 	clear(s.cache)
 	s.cacheMu.Unlock()
 }
 
-func (s *Sessions) cacheGet(hash string, now time.Time) (*SessionData, bool) {
+// cacheGet returns the cached session, if any, and the epoch to pass to
+// cachePut with what the caller reads from here on.
+func (s *Sessions) cacheGet(hash string, now time.Time) (*SessionData, uint64) {
 	s.cacheMu.RLock()
-	if s.cacheTTL <= 0 || s.cache == nil {
-		s.cacheMu.RUnlock()
-		return nil, false
-	}
+	epoch := s.cacheEpoch
 	entry, ok := s.cache[hash]
 	s.cacheMu.RUnlock()
 	if !ok {
-		return nil, false
+		return nil, epoch
 	}
 	sessionExpired := !entry.data.Session.ExpiresAt.IsZero() && !entry.data.Session.ExpiresAt.After(now)
 	if !entry.expiresAt.After(now) || sessionExpired {
-		s.InvalidateTokenHash(hash)
-		return nil, false
+		return nil, epoch
 	}
 	cp := entry.data
-	return &cp, true
+	return &cp, epoch
 }
 
-func (s *Sessions) cachePut(hash string, data *SessionData, now time.Time) {
+func (s *Sessions) cachePut(hash string, data *SessionData, now time.Time, epoch uint64) {
 	s.cacheMu.Lock()
-	if s.cacheTTL <= 0 || s.cache == nil {
-		s.cacheMu.Unlock()
+	defer s.cacheMu.Unlock()
+	if s.cacheTTL <= 0 || s.cache == nil || s.cacheEpoch != epoch {
 		return
 	}
 	if len(s.cache) >= s.cacheMax {
@@ -288,7 +293,6 @@ func (s *Sessions) cachePut(hash string, data *SessionData, now time.Time) {
 		}
 	}
 	s.cache[hash] = cachedSession{data: *data, expiresAt: now.Add(s.cacheTTL)}
-	s.cacheMu.Unlock()
 }
 
 // BearerToken extracts the token from an Authorization: Bearer <token> header,
@@ -439,28 +443,38 @@ func (s *Sessions) resolveBearer(r *http.Request) (*SessionData, error) {
 	return data, err
 }
 
-// Get returns the request's authenticated session or personal API token:
-// when an Authorization header is present, only Bearer authentication is
-// attempted (never falling back to cookies); otherwise the web session cookie
-// is resolved.
-func (s *Sessions) Get(r *http.Request) (*SessionData, error) {
-	if r.Header.Get("Authorization") != "" {
+// lookup resolves the request's session from the credentials the caller reads.
+// An Authorization header decides alone: a cookie beside it is ignored.
+func (s *Sessions) lookup(r *http.Request, cookie, bearer bool) (*SessionData, error) {
+	if bearer && (!cookie || r.Header.Get("Authorization") != "") {
 		return s.resolveBearer(r)
 	}
 	return s.resolveCookie(r)
 }
 
+// read is lookup for handlers. It panics when the route's middleware does not
+// declare the credentials the handler reads: the declaration is what the spec
+// is tested against, so a missing one is a wiring bug.
+func (s *Sessions) read(r *http.Request, cookie, bearer bool) (*SessionData, error) {
+	if access := httpx.RouteAccess(r.Context()); access != nil && (cookie && !access.Cookie || bearer && !access.Bearer) {
+		panic("auth: the route reads a credential it does not declare; add Optional or OptionalWeb")
+	}
+	return s.lookup(r, cookie, bearer)
+}
+
+// Get returns the request's authenticated session or personal API token:
+// when an Authorization header is present, only Bearer authentication is
+// attempted (never falling back to cookies); otherwise the web session cookie
+// is resolved.
+func (s *Sessions) Get(r *http.Request) (*SessionData, error) { return s.read(r, true, true) }
+
 // GetWeb returns the request's browser cookie session, or nil when absent or
 // not a web session. Bearer tokens are ignored.
-func (s *Sessions) GetWeb(r *http.Request) (*SessionData, error) {
-	return s.resolveCookie(r)
-}
+func (s *Sessions) GetWeb(r *http.Request) (*SessionData, error) { return s.read(r, true, false) }
 
 // GetBearer returns the request's Bearer device session or personal API token,
 // or nil when absent or invalid. Cookies are ignored.
-func (s *Sessions) GetBearer(r *http.Request) (*SessionData, error) {
-	return s.resolveBearer(r)
-}
+func (s *Sessions) GetBearer(r *http.Request) (*SessionData, error) { return s.read(r, false, true) }
 
 // ReadViewer returns the account a public read route answers for: the active
 // signed-in user when the request may read clips as them (clips:read or
@@ -492,12 +506,16 @@ func (s *Sessions) resolveSession(r *http.Request, token string) (*SessionData, 
 	ctx := r.Context()
 	now := s.now()
 	hash := HashToken(token)
-	if cached, ok := s.cacheGet(hash, now); ok {
-		if err := s.touch(ctx, r, &cached.Session, now); err != nil {
+	cached, epoch := s.cacheGet(hash, now)
+	if cached != nil {
+		if live, err := s.touch(ctx, r, &cached.Session, now); err != nil || !live {
+			if err == nil {
+				s.InvalidateTokenHash(hash)
+			}
 			return nil, err
 		}
 		if cached.Session.UpdatedAt.Equal(now) {
-			s.cachePut(hash, cached, now)
+			s.cachePut(hash, cached, now, epoch)
 		}
 		return cached, nil
 	}
@@ -516,32 +534,51 @@ func (s *Sessions) resolveSession(r *http.Request, token string) (*SessionData, 
 	if err != nil {
 		return nil, err
 	}
-	if err := s.touch(ctx, r, &data.Session, now); err != nil {
+	if live, err := s.touch(ctx, r, &data.Session, now); err != nil || !live {
 		return nil, err
 	}
-	s.cachePut(hash, &data, now)
+	s.cachePut(hash, &data, now, epoch)
 	return &data, nil
 }
 
 // touch moves the idle deadline and records the client address, at most once
-// per sessionTouchInterval, so ordinary requests stay read-only.
-func (s *Sessions) touch(ctx context.Context, r *http.Request, session *Session, now time.Time) error {
+// per sessionTouchInterval, so ordinary requests stay read-only. It reports
+// false when the session ended since it was read.
+func (s *Sessions) touch(ctx context.Context, r *http.Request, session *Session, now time.Time) (live bool, err error) {
 	if !session.LastSeenAt.Add(sessionTouchInterval).Before(now) {
-		return nil
+		return true, nil
 	}
 	expiresAt := now.Add(sessionIdleTTL)
 	ipAddress := db.NullIfEmpty(s.ips.ClientIP(r))
-	_, err := s.pool.Exec(ctx,
+	tag, err := s.pool.Exec(ctx,
 		`update auth_session
 		 set last_seen_at = $2, expires_at = $3, ip_address = $4, updated_at = $2
 		 where id = $1`,
 		session.ID, now, expiresAt, ipAddress,
 	)
-	if err != nil {
-		return err
+	if err != nil || tag.RowsAffected() == 0 {
+		return false, err
 	}
 	session.LastSeenAt, session.ExpiresAt, session.IPAddress, session.UpdatedAt = now, expiresAt, ipAddress, now
-	return nil
+	return true, nil
+}
+
+// ErrSessionEnded is returned when the browser session a change relies on was
+// signed out or revoked while the request was running.
+var ErrSessionEnded = errors.New("session has ended")
+
+// HoldWebSession keeps the user's browser session from ending until tx does,
+// so that a credential created in tx cannot outlive a revocation that came
+// first. Lock the user row before calling it, as revocations do.
+func HoldWebSession(ctx context.Context, tx pgx.Tx, userID, sessionID string) error {
+	var present bool
+	err := tx.QueryRow(ctx, `select true from auth_session
+		where id = $1 and user_id = $2 and client_kind = 'web' and expires_at > now() for share`,
+		sessionID, userID).Scan(&present)
+	if db.IsNoRows(err) {
+		return ErrSessionEnded
+	}
+	return err
 }
 
 // Create signs userID in from this request and returns the new web session's
@@ -566,10 +603,8 @@ func (s *Sessions) CreateDevice(ctx context.Context, r *http.Request, userID str
 func (s *Sessions) create(ctx context.Context, r *http.Request, userID string, grant *DeviceGrant) (token string, data *SessionData, err error) {
 	token = RandomToken(32)
 	now := s.now()
-	userAgent := r.UserAgent()
-	if len(userAgent) > userAgentMaxLength {
-		userAgent = userAgent[:userAgentMaxLength]
-	}
+	// Go accepts any byte from 0x80 up in a header value.
+	userAgent := db.CleanText(r.UserAgent(), userAgentMaxLength)
 	data = &SessionData{}
 	err = db.Tx(ctx, s.pool, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx,
@@ -591,15 +626,8 @@ func (s *Sessions) create(ctx context.Context, r *http.Request, userID string, g
 		perms := []string{}
 		if grant != nil {
 			// A sign-out or revocation since approval also invalidates the
-			// code. Hold the session until the new one has been issued.
-			var present bool
-			err = tx.QueryRow(ctx, `select true from auth_session
-				where id = $1 and user_id = $2 and client_kind = 'web' and expires_at > now() for share`,
-				grant.BrowserSessionID, userID).Scan(&present)
-			if db.IsNoRows(err) {
-				return ErrInactiveAccount
-			}
-			if err != nil {
+			// code.
+			if err := HoldWebSession(ctx, tx, userID, grant.BrowserSessionID); err != nil {
 				return err
 			}
 			granted := IntersectPerms(data.User.Perms, grant.Perms)
@@ -633,25 +661,32 @@ func (s *Sessions) create(ctx context.Context, r *http.Request, userID string, g
 	return token, data, nil
 }
 
-// IsActive reports whether a session or personal API token is still active for
-// an active account. Long-lived requests such as event streams authenticate
-// once, then poll this to notice a sign-out, a revocation from another device,
-// expiry, or a disabled account.
-func (s *Sessions) IsActive(ctx context.Context, sessionID string) (bool, error) {
-	var found bool
-	now := s.now()
+// reload returns data as the database has it now, past the session cache: the
+// account's status and group permissions, and the credential's own. It returns
+// nil when the credential has expired or been revoked.
+func (s *Sessions) reload(ctx context.Context, data *SessionData) (*SessionData, error) {
+	credential := `auth_session c where c.id = $1 and c.expires_at > $2`
+	if data.Session.ClientKind == ClientKindAPIToken {
+		credential = `api_token c where c.id = $1 and (c.expires_at is null or c.expires_at > $2)`
+	}
+	out := *data
+	var sessionPerms, userPerms string
 	err := s.pool.QueryRow(ctx,
-		`select exists (
-		   select 1 from auth_session s
-		   join "user" u on u.id = s.user_id
-		   where s.id = $1 and s.expires_at > $2 and u.status = 'active'
-		 ) or exists (
-		   select 1 from api_token t
-		   join "user" u on u.id = t.user_id
-		   where t.id = $1 and (t.expires_at is null or t.expires_at > $2) and u.status = 'active'
-		 )`, sessionID, now,
-	).Scan(&found)
-	return found, err
+		`select u.status, `+userPermsSubquery+`, array_to_string(live.permissions, ',')
+		 from (select c.user_id, c.permissions from `+credential+`) live
+		 join "user" u on u.id = live.user_id`,
+		data.Session.ID, s.now(),
+	).Scan(&out.User.Status, &userPerms, &sessionPerms)
+	if db.IsNoRows(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	out.User.Perms = ParsePermCSV(userPerms)
+	out.Session.Perms = ParsePermCSV(sessionPerms)
+	out.Session.Permissions = out.Session.Perms.Names()
+	return &out, nil
 }
 
 // DeleteCurrent ends the session of the request's web cookie, if any.
@@ -662,9 +697,7 @@ func (s *Sessions) DeleteCurrent(ctx context.Context, r *http.Request) error {
 	}
 	hash := HashToken(token)
 	_, err := s.pool.Exec(ctx, `delete from auth_session where token_hash = $1 and client_kind = 'web'`, hash)
-	if err == nil {
-		s.InvalidateTokenHash(hash)
-	}
+	s.InvalidateTokenHash(hash)
 	return err
 }
 
@@ -712,16 +745,22 @@ func (s *Sessions) ListForUser(ctx context.Context, userID, currentID string) ([
 // tokens are intentionally unaffected.
 func (s *Sessions) DeleteOthers(ctx context.Context, userID, keepID string) (int, error) {
 	var revoked int
-	err := s.pool.QueryRow(ctx,
-		`with deleted as (
-		   delete from auth_session where user_id = $1 and id <> $2 returning expires_at
-		 )
-		 select count(*) filter (where expires_at > $3) from deleted`,
-		userID, keepID, s.now(),
-	).Scan(&revoked)
-	if err == nil {
-		s.InvalidateUser(userID)
-	}
+	err := db.Tx(ctx, s.pool, func(tx pgx.Tx) error {
+		// Waits for a device sign-in that one of these sessions approved, so
+		// that the delete sees the new session too.
+		if _, err := tx.Exec(ctx, `select id from "user" where id = $1 for update`, userID); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx,
+			`with deleted as (
+			   delete from auth_session where user_id = $1 and id <> $2 returning expires_at
+			 )
+			 select count(*) filter (where expires_at > $3) from deleted`,
+			userID, keepID, s.now(),
+		).Scan(&revoked)
+	})
+	// The commit may have gone through although its answer was lost.
+	s.InvalidateUser(userID)
 	return revoked, err
 }
 
@@ -729,8 +768,6 @@ func (s *Sessions) DeleteOthers(ctx context.Context, userID, keepID string) (int
 func (s *Sessions) DeleteForUser(ctx context.Context, userID, sessionID string) (bool, error) {
 	tag, err := s.pool.Exec(ctx,
 		`delete from auth_session where id = $1 and user_id = $2`, sessionID, userID)
-	if err == nil && tag.RowsAffected() > 0 {
-		s.InvalidateSession(sessionID)
-	}
+	s.InvalidateSession(sessionID)
 	return tag.RowsAffected() > 0, err
 }

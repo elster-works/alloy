@@ -44,10 +44,10 @@ type VisibilityAction = {
   label: string
   pendingLabel: string
   privacy: ClipPrivacy
-  copyLink: boolean
   icon: typeof GlobeIcon
   success: string
-  copyFailure?: string
+  /** For actions that also copy the link: the privacy saved, the copy failed. */
+  copyFailure: string | null
 }
 
 const VISIBILITY_ACTIONS = {
@@ -55,7 +55,6 @@ const VISIBILITY_ACTIONS = {
     label: t("Post"),
     pendingLabel: t("Posting..."),
     privacy: "public",
-    copyLink: true,
     icon: GlobeIcon,
     success: t("Clip posted"),
     copyFailure: t("Posted, but couldn't copy the link"),
@@ -64,15 +63,14 @@ const VISIBILITY_ACTIONS = {
     label: t("Unpost"),
     pendingLabel: t("Unposting..."),
     privacy: "unlisted",
-    copyLink: false,
     icon: EyeOffIcon,
     success: t("Clip unposted"),
+    copyFailure: null,
   },
   "create-link": {
     label: t("Create Link"),
     pendingLabel: t("Creating link..."),
     privacy: "unlisted",
-    copyLink: true,
     icon: Link2Icon,
     success: t("Link created"),
     copyFailure: t("Link created, but couldn't copy it"),
@@ -81,9 +79,9 @@ const VISIBILITY_ACTIONS = {
     label: t("Disable Link"),
     pendingLabel: t("Disabling link..."),
     privacy: "private",
-    copyLink: false,
     icon: Link2OffIcon,
     success: t("Clip link disabled"),
+    copyFailure: null,
   },
 } as const satisfies Record<VisibilityIntent, VisibilityAction>
 
@@ -123,57 +121,75 @@ export function useClipRowMetadataDraft(
   }))
 }
 
+/**
+ * One press of a visibility action. "Try again" repeats the attempt that
+ * failed, not whatever the button would do for the clip's current privacy.
+ */
+type VisibilityAttempt = {
+  intent: VisibilityIntent
+  /** Set once the privacy is saved: only copying this link is left. */
+  linkToCopy: string | null
+}
+
 /** Metadata sheet: the dialog editor's fields and dirty tracking, inline. */
 export function ClipEditorDetails(props: ClipDetailsProps) {
   const saveFeedback = useActionFeedback()
   const visibilityFeedback = useActionFeedback()
-  const [activeVisibilityIntent, setActiveVisibilityIntent] =
-    createSignal<VisibilityIntent | null>(null)
+  const [attempt, setAttempt] = createSignal<VisibilityAttempt | null>(null)
+  // The edits a failed save was for. Editing further makes that failure, and
+  // its "Try again", out of date.
+  const [savedInput, setSavedInput] = createSignal<string | null>(null)
+  const currentInput = () => JSON.stringify(props.metadata.changes())
+  const saveFailed = () =>
+    saveFeedback.feedback().state === "error" && savedInput() === currentInput()
   const saving = () => saveFeedback.feedback().state === "pending"
   const visibilityPending = () =>
     visibilityFeedback.feedback().state === "pending"
 
-  const copyClipLink = (clip: ClipRow) =>
-    copyTextToClipboard(
-      absoluteClipHref(
-        clip.gameRef?.slug ?? null,
-        clip.id,
-        window.location.origin,
-      ),
-      {
-        action: "copy clip link",
-      },
-    )
-
   // Visibility changes save immediately from the action controls — they're
   // publish/link actions, not draft fields like the rest of the form.
-  const updateVisibility = (intent: VisibilityIntent) => {
+  const runVisibility = ({ intent, linkToCopy }: VisibilityAttempt) => {
+    if (visibilityPending()) return
     const action = VISIBILITY_ACTIONS[intent]
-    if (visibilityPending() || action.privacy === props.row.privacy) return
     const clipId = props.row.id
-    setActiveVisibilityIntent(intent)
+    saveFeedback.reset()
+    setAttempt({ intent, linkToCopy })
     void visibilityFeedback.run(async () => {
-      const updated = await updateClip(clipId, { privacy: action.privacy })
-      if (action.copyLink && !(await copyClipLink(updated))) {
-        throw new Error(
-          ("copyFailure" in action ? action.copyFailure : undefined) ??
-            t("Visibility updated, but couldn't copy the link"),
+      let link = linkToCopy
+      if (link === null) {
+        const clip = await updateClip(clipId, { privacy: action.privacy })
+        if (action.copyFailure === null) return
+        link = absoluteClipHref(
+          clip.gameRef?.slug ?? null,
+          clip.id,
+          window.location.origin,
         )
+        setAttempt({ intent, linkToCopy: link })
       }
+      if (!(await copyTextToClipboard(link, { action: "copy clip link" })))
+        throw new Error(action.copyFailure ?? undefined)
     }, t("Couldn't update visibility"))
+  }
+  const updateVisibility = (intent: VisibilityIntent) => {
+    if (VISIBILITY_ACTIONS[intent].privacy === props.row.privacy) return
+    runVisibility({ intent, linkToCopy: null })
   }
 
   // Save commits everything outstanding at once: the field edits and any
   // pending media edit from the stage. The two server calls are independent.
   const handleSave = () => {
     const draft = props.metadata
-    if (saving() || props.mediaPending || draft.titleInvalid()) return
+    if (primaryDisabled()) return
+    visibilityFeedback.reset()
     if (props.canSaveMedia) void props.onSaveMedia()
     const input = draft.changes()
     if (!input) return
     const clipId = props.row.id
+    const finishSave = draft.startSave()
+    setSavedInput(JSON.stringify(input))
     void saveFeedback.run(async () => {
       await updateClip(clipId, input)
+      finishSave()
     }, t("Couldn't save changes"))
   }
 
@@ -186,16 +202,19 @@ export function ClipEditorDetails(props: ClipDetailsProps) {
     VISIBILITY_ACTIONS[
       visibilityFeedbackIntent(
         props.row.privacy,
-        activeVisibilityIntent(),
+        attempt()?.intent ?? null,
         visibilityFeedback.feedback().state !== "idle",
       )
     ]
+  const failedAttempt = () =>
+    visibilityFeedback.feedback().state === "error" ? attempt() : null
 
   const primaryPublishes = () => !props.metadata.dirty() && !props.canSaveMedia
   const primaryDisabled = () =>
-    primaryPublishes()
-      ? visibilityPending() || props.deleting
-      : props.metadata.titleInvalid() || saving() || props.mediaPending
+    visibilityPending() ||
+    (primaryPublishes()
+      ? props.deleting
+      : props.metadata.invalid() || saving() || props.mediaPending)
   const primaryLabel = () =>
     primaryPublishes()
       ? visibilityPending()
@@ -206,10 +225,13 @@ export function ClipEditorDetails(props: ClipDetailsProps) {
         : t("Save")
   const primaryIcon = () =>
     primaryPublishes() ? profileVisibilityAction().icon : SaveIcon
-  const primaryFeedback = () =>
-    primaryPublishes() ? visibilityFeedback.feedback() : saveFeedback.feedback()
+  const primaryState = () => {
+    if (primaryPublishes()) return visibilityFeedback.feedback().state
+    const { state } = saveFeedback.feedback()
+    return state === "error" && !saveFailed() ? "idle" : state
+  }
   const actionError = () =>
-    saveFeedback.feedback().message ??
+    (saveFailed() ? saveFeedback.feedback().message : null) ??
     visibilityFeedback.feedback().message ??
     props.mediaError
   const actionsDisabled = () =>
@@ -264,7 +286,7 @@ export function ClipEditorDetails(props: ClipDetailsProps) {
               type="button"
               variant="primary"
               disabled={primaryDisabled()}
-              state={primaryFeedback().state}
+              state={primaryState()}
               pendingLabel={primaryLabel()}
               successLabel={
                 primaryPublishes()
@@ -274,8 +296,10 @@ export function ClipEditorDetails(props: ClipDetailsProps) {
               errorLabel={t("Try again")}
               class="rounded-r-none"
               onClick={() => {
-                if (primaryPublishes()) updateVisibility(profileIntent())
-                else handleSave()
+                const failed = failedAttempt()
+                if (!primaryPublishes()) handleSave()
+                else if (failed) runVisibility(failed)
+                else updateVisibility(profileIntent())
               }}
             >
               <Dynamic component={primaryIcon()} />
@@ -298,7 +322,8 @@ export function ClipEditorDetails(props: ClipDetailsProps) {
                 <ChevronUpIcon />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" side="top" class="w-52">
-                <Show when={!primaryPublishes()}>
+                {/* While the button repeats a failed action, both stay here. */}
+                <Show when={!primaryPublishes() || failedAttempt()}>
                   <DropdownMenuItem
                     disabled={visibilityPending()}
                     onSelect={() => updateVisibility(profileIntent())}

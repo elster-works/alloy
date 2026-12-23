@@ -437,14 +437,23 @@ func TestDeletionBackoffAfterFailure(t *testing.T) {
 	}
 	testutil.Exec(t, pool, `update storage_deletion set next_attempt_at = now() - interval '1 second'`)
 
-	// A failure recorded against a revision a producer has since replaced
-	// is dropped: the new intent owns the row.
+	// An error Postgres cannot store as it is must not stall the ledger.
 	row, _, err := s.Deletions.selectNext(ctx)
 	testutil.NoError(t, err)
+	recorded, err := s.Deletions.recordFailure(ctx, row, "unlink \x00\xff"+strings.Repeat("ü", 600), time.Now())
+	if err != nil || !recorded {
+		t.Fatalf("binary failure recorded = %v, %v", recorded, err)
+	}
+	if stored, _ := readLedger(t, pool, NamespaceClips, key); *stored.lastError != "unlink \uFFFD"+strings.Repeat("ü", lastErrorLimit-8) {
+		t.Fatalf("stored failure %q", *stored.lastError)
+	}
+
+	// A failure recorded against a revision a producer has since replaced
+	// is dropped: the new intent owns the row.
 	if _, err := EnqueueDeletion(ctx, pool, DeletionInput{Namespace: NamespaceClips, Key: key, Reason: "again", Source: DeletionSource{Type: "t"}}); err != nil {
 		t.Fatal(err)
 	}
-	recorded, err := s.Deletions.recordFailure(ctx, row, "stale", time.Now())
+	recorded, err = s.Deletions.recordFailure(ctx, row, "stale", time.Now())
 	if err != nil || recorded {
 		t.Fatalf("stale failure recorded = %v, %v", recorded, err)
 	}

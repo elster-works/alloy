@@ -65,7 +65,8 @@ type Storage struct {
 // values that now equal their default (the environment caught up with the
 // admin's choice), and logs each environment variable a saved value
 // overrides. Invalid FUNKBILD_* variables fail with an error naming them.
-// Saved values that no longer validate are ignored, not fatal.
+// Saved values that no longer validate are ignored, not fatal. An OIDC
+// provider that is enabled but cannot sign anyone in is only logged.
 func Load(ctx context.Context, pool *pgxpool.Pool, e *env.Env, log *slog.Logger) (*Store, error) {
 	defaults, err := parseEnv(e)
 	if err != nil {

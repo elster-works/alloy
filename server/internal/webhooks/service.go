@@ -19,6 +19,8 @@ const (
 	retryBackoff  = 30 * time.Second
 	minRetryAfter = time.Second
 	maxRetryAfter = 15 * time.Minute
+	// lastErrorMaxChars bounds the error stored for a failed delivery.
+	lastErrorMaxChars = 500
 )
 
 // Options configures a Service. Only Pool and PublicServerURL are required.
@@ -41,6 +43,10 @@ type Service struct {
 	now    func() time.Time
 	sender *Sender
 	worker *work.SerialWorker
+
+	// pendingRecord holds an outcome whose DB write failed, retried with
+	// backpressure before sending another delivery. Only the worker uses it.
+	pendingRecord *outcome
 }
 
 // New builds a stopped service.

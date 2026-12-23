@@ -8,6 +8,7 @@
 {
   config,
   lib,
+  options,
   pkgs,
   ...
 }:
@@ -35,16 +36,62 @@ let
       childString = toString child;
     in
     childString == parentString || lib.hasPrefix "${parentString}/" childString;
-  fsStoragePaths = [
+  fsStoragePaths = map toString [
     cfg.storage.fs.clipsPath
     cfg.storage.fs.thumbnailsPath
     cfg.storage.fs.assetsPath
   ];
-  serverExternalWritePaths = lib.unique (
-    lib.optionals (managedStateDirectory == null) [ cfg.stateDir ]
-    ++ lib.filter (path: !(pathIsUnder cfg.stateDir path)) fsStoragePaths
+  # Storage the server cannot create itself: the state directory is the only
+  # other place it may write to.
+  externalStoragePaths = lib.unique (
+    lib.filter (path: !(pathIsUnder cfg.stateDir path)) fsStoragePaths
   );
+  # "-" lets systemd set up ReadWritePaths before createStorage runs;
+  # createStorage then creates missing paths and fails if any cannot be created.
+  serverExternalWritePaths =
+    lib.optionals (managedStateDirectory == null) [ cfg.stateDir ]
+    ++ map (path: "-${path}") externalStoragePaths;
+  # Runs as root before each start, when the mounts the paths are on are up;
+  # systemd-tmpfiles at boot would come before network mounts. An existing
+  # directory is left alone, whatever it holds. systemd-tmpfiles creates
+  # missing parents as root and refuses a path that an unprivileged owner of a
+  # directory on the way could redirect.
+  createStorage = pkgs.writeShellScript "${name}-create-storage" ''
+    for path in ${lib.escapeShellArgs externalStoragePaths}; do
+      if [ -d "$path" ]; then
+        continue
+      fi
+      echo "d $path 0750 ${cfg.user} ${cfg.group} - -" \
+        | ${config.systemd.package}/bin/systemd-tmpfiles --create -
+      if [ ! -d "$path" ]; then
+        echo "The storage directory $path does not exist and could not be created." >&2
+        echo "Create it as a directory that ${cfg.user}:${cfg.group} can write to." >&2
+        exit 1
+      fi
+    done
+  '';
+  storagePathNote = "A path outside stateDir is created with mode 0750 for the service user when it is missing. Declare the mount it is on in fileSystems, so that the service waits for it.";
   isDatabaseUnixSocket = lib.hasPrefix "/" cfg.database.host;
+  # The database is the PostgreSQL that NixOS runs on this host, managed by
+  # this module or not. Another server may use any port.
+  isDatabaseLocalService =
+    cfg.database.enable
+    || (
+      config.services.postgresql.enable
+      && builtins.elem cfg.database.host (
+        map lib.trim (
+          lib.splitString "," (
+            config.services.postgresql.settings.unix_socket_directories or "/run/postgresql"
+          )
+        )
+      )
+    );
+  isDatabasePortSet =
+    options.services.${name}.database.port.highestPrio < (lib.mkOptionDefault null).priority;
+  # What the local PostgreSQL ends up with, even if the host overrides it.
+  databasePort = toString (
+    if cfg.database.enable then config.services.postgresql.settings.port else cfg.database.port
+  );
   databaseConnectHost =
     if lib.hasPrefix "[" cfg.database.host then
       cfg.database.host
@@ -54,9 +101,9 @@ let
       cfg.database.host;
   databaseUrl =
     if isDatabaseUnixSocket then
-      "postgresql://${cfg.database.user}@localhost/${cfg.database.name}?host=${cfg.database.host}"
+      "postgresql://${cfg.database.user}@localhost:${databasePort}/${cfg.database.name}?host=${cfg.database.host}"
     else
-      "postgresql://${cfg.database.user}@${databaseConnectHost}:${toString cfg.database.port}/${cfg.database.name}";
+      "postgresql://${cfg.database.user}@${databaseConnectHost}:${databasePort}/${cfg.database.name}";
   hasEnv = name: builtins.hasAttr name cfg.environment;
   effectivePublicServerUrl =
     if hasEnv "PUBLIC_SERVER_URL" then cfg.environment.PUBLIC_SERVER_URL else cfg.publicServerUrl;
@@ -227,7 +274,10 @@ in
       type = lib.types.listOf lib.types.str;
       default = [ ];
       example = [ "https://funkbild.example.com" ];
-      description = "Additional trusted browser origins for Funkbild requests.";
+      description = ''
+        Additional origins whose pages may call the API from the browser. They
+        may change data only on the same site as `publicServerUrl`.
+      '';
     };
 
     trustedProxies = lib.mkOption {
@@ -335,21 +385,21 @@ in
           type = lib.types.path;
           default = "${cfg.stateDir}/storage/clips";
           defaultText = lib.literalExpression ''"''${config.services.${name}.stateDir}/storage/clips"'';
-          description = "Filesystem root for clip sources and derived clip media.";
+          description = "Filesystem root for clip sources and derived clip media. ${storagePathNote}";
         };
 
         thumbnailsPath = lib.mkOption {
           type = lib.types.path;
           default = "${cfg.stateDir}/storage/thumbnails";
           defaultText = lib.literalExpression ''"''${config.services.${name}.stateDir}/storage/thumbnails"'';
-          description = "Filesystem root for clip thumbnails.";
+          description = "Filesystem root for clip thumbnails. ${storagePathNote}";
         };
 
         assetsPath = lib.mkOption {
           type = lib.types.path;
           default = "${cfg.stateDir}/storage/assets";
           defaultText = lib.literalExpression ''"''${config.services.${name}.stateDir}/storage/assets"'';
-          description = "Filesystem root for misc assets: user avatars/banners and admin-authored game assets.";
+          description = "Filesystem root for misc assets: user avatars/banners and admin-authored game assets. ${storagePathNote}";
         };
       };
 
@@ -483,8 +533,15 @@ in
 
       port = lib.mkOption {
         type = lib.types.port;
-        default = 5432;
-        description = "Port of the PostgreSQL server.";
+        default = if isDatabaseLocalService then config.services.postgresql.settings.port else 5432;
+        defaultText = lib.literalExpression "config.services.postgresql.settings.port for the local PostgreSQL, else 5432";
+        description = ''
+          Port of the PostgreSQL server. With a Unix socket directory as host it
+          selects the socket, whose file name holds the port. With
+          database.enable, a port set here is also the one the local PostgreSQL
+          server uses. Several instances share that server, so set it in one
+          place, here or in services.postgresql.settings.port.
+        '';
       };
     };
   };
@@ -541,9 +598,10 @@ in
 
     services.postgresql = lib.mkIf cfg.database.enable {
       enable = true;
-      settings = lib.mkIf isDatabaseUnixSocket {
-        unix_socket_directories = cfg.database.host;
-      };
+      settings = lib.mkMerge [
+        (lib.mkIf isDatabaseUnixSocket { unix_socket_directories = cfg.database.host; })
+        (lib.mkIf isDatabasePortSet { port = cfg.database.port; })
+      ];
       ensureDatabases = lib.mkIf cfg.database.createDB [ cfg.database.name ];
       ensureUsers = lib.mkIf cfg.database.createDB [
         {
@@ -555,10 +613,6 @@ in
     };
 
     networking.firewall.allowedTCPPorts = lib.mkIf cfg.openFirewall [ cfg.port ];
-
-    systemd.tmpfiles.rules = map (path: "e ${path} 0750 ${cfg.user} ${cfg.group} - -") (
-      lib.filter (path: !(pathIsUnder cfg.stateDir path)) fsStoragePaths
-    );
 
     systemd.services.${name} = {
       description = if name == "funkbild-server" then "Funkbild server" else "Funkbild server (${name})";
@@ -576,6 +630,8 @@ in
       ]
       ++ lib.optional cfg.database.enable "postgresql.target"
       ++ lib.optional ml.enable "${mlUnit}.service";
+      # Never start on the empty mount point of a file system that is not up.
+      unitConfig.RequiresMountsFor = lib.unique ([ cfg.stateDir ] ++ fsStoragePaths);
 
       environment = {
         DATABASE_URL = databaseUrl;
@@ -586,11 +642,9 @@ in
         FUNKBILD_STORAGE_FS_THUMBNAILS_PATH = toString cfg.storage.fs.thumbnailsPath;
         FUNKBILD_STORAGE_FS_ASSETS_PATH = toString cfg.storage.fs.assetsPath;
         PGHOST = cfg.database.host;
+        PGPORT = databasePort;
         PGUSER = cfg.database.user;
         PGDATABASE = cfg.database.name;
-      }
-      // lib.optionalAttrs (!isDatabaseUnixSocket) {
-        PGPORT = toString cfg.database.port;
       }
       // lib.optionalAttrs (ml.url != null) {
         FUNKBILD_ML_URL = ml.url;
@@ -620,6 +674,9 @@ in
         ReadWritePaths = serverExternalWritePaths;
       }
       // sandbox
+      // lib.optionalAttrs (externalStoragePaths != [ ]) {
+        ExecStartPre = [ "+${createStorage}" ];
+      }
       // lib.optionalAttrs (cfg.tasksMax != null) {
         TasksMax = cfg.tasksMax;
       }

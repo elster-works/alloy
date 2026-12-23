@@ -38,6 +38,9 @@ type AuthenticationResponse struct {
 	credentialResponse
 	AuthenticatorData string
 	Signature         string
+	// UserHandle is the handle from the passkey's registration.
+	// The signature does not cover it: match it with the stored one.
+	UserHandle string
 }
 
 type fieldIssue struct{ path, message string }
@@ -97,7 +100,7 @@ func (r *AuthenticationResponse) UnmarshalJSON(data []byte) error {
 	r.decode(data, func(inner *fields) {
 		r.AuthenticatorData = inner.str("authenticatorData", true)
 		r.Signature = inner.str("signature", true)
-		inner.str("userHandle", false)
+		r.UserHandle = inner.userHandle()
 	})
 	return nil
 }
@@ -137,6 +140,22 @@ func (f *fields) str(name string, required bool) string {
 		f.add(name, "Expected string")
 	}
 	return s
+}
+
+// userHandle reads the user handle in the form UserHandle writes. It is
+// required: sign-in is always discoverable, and then WebAuthn returns it.
+func (f *fields) userHandle() string {
+	raw, ok := f.raw("userHandle", true)
+	if !ok {
+		return ""
+	}
+	s, isString := jsonString(raw)
+	handle, isBase64URL := decodeBase64URL(s)
+	if !isString || !isBase64URL || len(handle) < 1 || len(handle) > userHandleMaxBytes {
+		f.add("userHandle", "Expected base64url of 1 to 64 bytes")
+		return ""
+	}
+	return encodeBase64URL(handle)
 }
 
 func (f *fields) enum(name string, required bool, allowed []string) string {

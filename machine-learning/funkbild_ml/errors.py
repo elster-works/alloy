@@ -28,7 +28,8 @@ class ModelDownloadingError(ModelUnavailableError):
 
 
 class InvalidBundleError(Exception):
-    """Raised when `model_config.json` or `labels.json` of a bundle cannot be used."""
+    """Raised when a file of a bundle cannot be used: its description, its labels
+    or the model itself."""
 
     def __init__(self, model_dir: Path, reason: str) -> None:
         super().__init__(f"The bundle in {model_dir} cannot be used: {reason}")

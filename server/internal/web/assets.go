@@ -48,6 +48,8 @@ type file struct {
 	precompressible bool
 	identity        variant
 	br, gzip        *variant
+	// codings lists the compressed variants, the preferred (smaller) one first.
+	codings []httpx.Encoding
 }
 
 type variant struct {
@@ -99,15 +101,19 @@ func newFile(path, cacheControl string, lookup func(string) (int64, bool)) *file
 		identity:        variant{path: path, contentLength: headerValue(strconv.FormatInt(size, 10))},
 	}
 	if kind.precompressible {
-		compressed := func(path, encoding string) *variant {
+		compressed := func(path string, encoding httpx.Encoding) *variant {
 			size, ok := lookup(path)
 			if !ok {
 				return nil
 			}
-			return &variant{path: path, contentLength: headerValue(strconv.FormatInt(size, 10)), encoding: headerValue(encoding)}
+			return &variant{path: path, contentLength: headerValue(strconv.FormatInt(size, 10)), encoding: headerValue(string(encoding))}
 		}
-		f.br = compressed(path+".br", "br")
-		f.gzip = compressed(path+".gz", "gzip")
+		if f.br = compressed(path+".br", httpx.Brotli); f.br != nil {
+			f.codings = append(f.codings, httpx.Brotli)
+		}
+		if f.gzip = compressed(path+".gz", httpx.Gzip); f.gzip != nil {
+			f.codings = append(f.codings, httpx.Gzip)
+		}
 	}
 	return f
 }
@@ -217,42 +223,15 @@ func fileETag(path string) (string, error) {
 	return `"` + hex.EncodeToString(sum.Sum(nil)[:8]) + `"`, nil
 }
 
-// acceptedEncodings reports whether Accept-Encoding accepts br and gzip.
-// Entries are split at ';', the coding compared case-insensitively, and an
-// entry whose first q parameter is zero is refused. Any other q accepts;
-// q-values do not rank, and '*' is not expanded.
-func acceptedEncodings(header string) (br, gzip bool) {
-	for header != "" && !(br && gzip) {
-		var entry string
-		entry, header, _ = strings.Cut(header, ",")
-		coding, params, _ := strings.Cut(strings.TrimSpace(entry), ";")
-		switch {
-		case strings.EqualFold(coding, "br"):
-			br = br || !refusedByQuality(params)
-		case strings.EqualFold(coding, "gzip"):
-			gzip = gzip || !refusedByQuality(params)
-		}
+// variantFor picks the stored variant the client prefers.
+func (f *file) variantFor(r *http.Request) *variant {
+	switch httpx.NegotiateEncoding(r.Header["Accept-Encoding"], f.codings...) {
+	case httpx.Brotli:
+		return f.br
+	case httpx.Gzip:
+		return f.gzip
 	}
-	return br, gzip
-}
-
-func refusedByQuality(params string) bool {
-	for params != "" {
-		var param string
-		param, params, _ = strings.Cut(params, ";")
-		param = strings.TrimSpace(param)
-		if len(param) < 2 || (param[0] != 'q' && param[0] != 'Q') || param[1] != '=' {
-			continue
-		}
-		// Number(""), like Number("0.0"), is zero in JavaScript.
-		value := strings.TrimSpace(param[2:])
-		if value == "" {
-			return true
-		}
-		q, err := strconv.ParseFloat(value, 64)
-		return err == nil && q == 0
-	}
-	return false
+	return &f.identity
 }
 
 // serveFile answers a GET or HEAD for an indexed file. Fixed static files
@@ -260,16 +239,7 @@ func refusedByQuality(params string) bool {
 // hashed assets get no validator. There is no Last-Modified or Range
 // handling: http.ServeContent would add them.
 func serveFile(w http.ResponseWriter, r *http.Request, f *file) error {
-	v := &f.identity
-	if f.br != nil || f.gzip != nil {
-		br, gzip := acceptedEncodings(r.Header.Get("Accept-Encoding"))
-		switch {
-		case br && f.br != nil:
-			v = f.br
-		case gzip && f.gzip != nil:
-			v = f.gzip
-		}
-	}
+	v := f.variantFor(r)
 
 	if v.etag != nil && httpx.IfNoneMatch(r, v.etag[0]) {
 		setCacheHeaders(w.Header(), f, v)

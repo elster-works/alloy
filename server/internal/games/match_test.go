@@ -27,8 +27,8 @@ func TestMatchNames(t *testing.T) {
 	insertClip(t, env.pool, clipSpec{author: viewer.ID, game: portalB})
 	// Known to the catalogue under another name: found through SteamGridDB,
 	// with the row's own artwork.
-	testutil.Exec(t, env.pool, `insert into game (steamgriddb_id, source, name, slug, icon_url)
-		values (40, 'steamgriddb', 'CS2 (2023)', 'cs2', 'https://cdn.example/cs2.png')`)
+	testutil.Exec(t, env.pool, `insert into game (steamgriddb_id, source, name, name_key, slug, icon_url)
+		values (40, 'steamgriddb', 'CS2 (2023)', 'cs2 2023', 'cs2', 'https://cdn.example/cs2.png')`)
 
 	env.fake.Data("/search/autocomplete/Counter-Strike%202", `[{"id":41,"name":"Counter-Strike"},{"id":40,"name":"CS2"}]`)
 	env.fake.Data("/search/autocomplete/Celeste", `[
