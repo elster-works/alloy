@@ -1,48 +1,41 @@
 import { useLocation } from "@solidjs/router"
-import { createEffect, createSignal, For, Match, Show, Switch } from "solid-js"
+import {
+  Collapsible,
+  CollapsiblePanel,
+  CollapsibleTrigger,
+} from "@ui-sdk/solid/collapsible"
+import { createEffect, createSignal, For, Show } from "solid-js"
 
-import { t, tp } from "@/i18n"
+import { t } from "@/i18n"
 import { hasPermission } from "@/lib/auth-access"
-import { NumberBadge } from "@/ui/components/badge"
-import { Button } from "@/ui/components/button"
 import { ConfirmDeleteDialog } from "@/ui/components/confirm-delete-dialog"
-import {
-  Popover,
-  PopoverContent,
-  PopoverHeader,
-  PopoverTitle,
-  PopoverTrigger,
-} from "@/ui/components/popover"
-import { Spinner } from "@/ui/components/spinner"
-import {
-  ArrowRightIcon,
-  CheckIcon,
-  ListChecksIcon,
-  TriangleAlertIcon,
-} from "@/ui/icons"
+import { useEventListener } from "@/ui/hooks/use-event-listener"
+import { ChevronDownIcon, ChevronUpIcon } from "@/ui/icons"
 import { cn } from "@/ui/lib/utils"
 
 import { GlobalUploadControl } from "./global-upload-control"
-import { QueueItemRow, QueueProgressBar } from "./queue-progress"
+import { QueueItemRow, QueueLead } from "./queue-progress"
 import type { QueueItem } from "./upload-queue-types"
 import { useUploadQueueSummary } from "./use-upload-queue-summary"
 
 /**
- * The upload queue in the corner of every page. On wide screens it also holds
- * the file picker, which stays available while other clips transfer or encode.
- * A phone has the picker in its bottom bar (`compact`), so there the queue
- * only takes up room while it has something to follow.
+ * The file picker and the upload queue in the corner of every page, in one
+ * container. The queue joins the picker only while it has something to
+ * follow: the current clip sits beside the button, and the container grows
+ * upwards to list the rest. A phone has the picker in its bottom bar
+ * (`compact`), so there only the queue shows.
  */
-export function UploadCenter(props: { compact: boolean }) {
+export function UploadCenter(props: {
+  compact: boolean
+  /** Out of sight behind the upload editor, still following the queue. */
+  hidden: boolean
+}) {
+  let shell: HTMLDivElement | undefined
   const [open, setOpen] = createSignal(false)
   const summary = useUploadQueueSummary()
-  const activeCount = () => summary()?.activeCount ?? 0
-  const failedCount = () => summary()?.failedCount ?? 0
-  const itemCount = () => summary()?.items.length ?? 0
-  const progress = () => summary()?.progress ?? null
 
-  // Finished work stays on a phone's screen until the queue was opened, so its
-  // outcome isn't missed. Then the button leaves with the page: closing the
+  // Finished work stays on screen until the queue was opened, so its outcome
+  // isn't missed. Then the queue leaves with the page: closing the
   // queue must not move a toast that the same tap is about to press.
   const location = useLocation()
   const unsettled = () => summary()?.unsettled ?? false
@@ -84,146 +77,132 @@ export function UploadCenter(props: { compact: boolean }) {
     if (!unsettled()) seen = true
   }
 
-  // The dialog outlives the popover, and the row it was opened from.
+  const showQueue = () => summary() !== null && (unsettled() || following())
+
+  // The queue can empty out, or the editor cover it, while it is open.
+  createEffect(
+    () => props.hidden || !showQueue(),
+    (gone) => {
+      if (gone) setOpen(false)
+    },
+  )
+  // On the document, so an Escape used here doesn't reach the page's own
+  // handlers on the window.
+  useEventListener(
+    document,
+    "keydown",
+    (event) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return
+      event.preventDefault()
+      changeOpen(false)
+    },
+    undefined,
+    open,
+  )
+  // Capture sees the click before a row it removes has left the shell.
+  useEventListener(
+    document,
+    "click",
+    (event) => {
+      if (event.target instanceof Node && shell?.contains(event.target)) return
+      changeOpen(false)
+    },
+    true,
+    open,
+  )
+
+  // The dialog outlives the queue, and the row it was opened from.
   const [deleting, setDeleting] = createSignal<QueueItem | null>(null)
   const [confirming, setConfirming] = createSignal(false)
   const askToDelete = (item: QueueItem) => {
     setDeleting(item)
     setConfirming(true)
-    setOpen(false)
+    changeOpen(false)
   }
 
   return (
     <>
-      <Show when={!props.compact || unsettled() || following()}>
-        <div
+      <Show when={!props.hidden && (!props.compact || showQueue())}>
+        <Collapsible
+          ref={(element) => (shell = element)}
           data-slot="upload-center"
-          class="bg-popover border-border fixed right-[var(--app-content-padding)] bottom-6 z-30 flex items-center gap-1 rounded-full border p-1 shadow-lg max-md:bottom-[calc(var(--bottomnav-h)+env(safe-area-inset-bottom)+12px)]"
+          open={open()}
+          onOpenChange={changeOpen}
+          class={cn(
+            "fixed right-[var(--app-content-padding)] bottom-6 z-30 rounded-[27px] border max-md:bottom-[calc(var(--bottomnav-h)+env(safe-area-inset-bottom)+12px)]",
+            // The shell keeps its box without a queue, so the picker stays put
+            // when one arrives.
+            showQueue()
+              ? "bg-popover border-border w-[420px] max-w-[calc(100vw-2*var(--app-content-padding))] shadow-lg"
+              : "border-transparent",
+          )}
         >
-          <Show when={!props.compact}>
-            <GlobalUploadControl variant="floating" />
-          </Show>
-          <Popover open={open()} onOpenChange={changeOpen}>
-            <PopoverTrigger
-              render={(triggerProps) => (
-                <button
-                  {...triggerProps}
-                  type="button"
-                  aria-label={
-                    summary()
-                      ? t("Upload center: {label}", {
-                          label: summary()?.label ?? "",
-                        })
-                      : t("Upload center")
-                  }
-                  title={t("Upload center")}
-                  class={cn(
-                    "relative inline-flex h-11 min-w-11 shrink-0 items-center justify-center gap-2 overflow-hidden rounded-full px-3 text-sm font-semibold outline-none",
-                    "text-foreground transition-colors duration-[var(--duration-fast)] ease-[var(--ease-out)]",
-                    "hover:bg-surface-raised data-open:bg-surface-raised",
-                    "focus-visible:ring-ring focus-visible:ring-offset-background focus-visible:ring-2 focus-visible:ring-offset-2",
-                  )}
-                >
-                  <Switch fallback={<ListChecksIcon class="size-5" />}>
-                    <Match when={activeCount() > 0}>
-                      <Spinner class="text-accent size-4" />
-                    </Match>
-                    <Match when={failedCount() > 0}>
-                      <TriangleAlertIcon class="text-warning size-4" />
-                    </Match>
-                    <Match when={itemCount() > 0}>
-                      <CheckIcon class="text-success size-5" />
-                    </Match>
-                  </Switch>
-                  <Show when={activeCount() > 0 || failedCount() > 0}>
-                    <span>{summary()?.label}</span>
-                  </Show>
-                  <Show when={activeCount() > 0 && progress() !== null}>
-                    <span class="text-foreground-dim tabular-nums">
-                      {Math.round(progress() ?? 0)}%
-                    </span>
-                  </Show>
-                  <Show when={activeCount() > 1}>
-                    <NumberBadge aria-hidden="true">
-                      {activeCount() > 99 ? "99+" : activeCount()}
-                    </NumberBadge>
-                  </Show>
-                  <Show when={activeCount() > 0}>
-                    {/* The pill's bottom edge doubles as the overall progress. */}
-                    <QueueProgressBar
-                      value={progress() ?? 0}
-                      indeterminate={progress() === null}
-                      label={summary()?.label}
-                      class="pointer-events-none absolute inset-x-0 bottom-0 [&>div]:h-0.5 [&>div]:rounded-none [&>div]:bg-transparent"
-                    />
-                  </Show>
-                </button>
-              )}
-            />
-            <PopoverContent
-              align="end"
-              side="top"
-              sideOffset={10}
-              class="max-h-[calc(100dvh-var(--header-h)-6rem)] w-[420px] max-w-[calc(100vw-2rem)] gap-0 overflow-hidden border p-0 ring-0 max-md:max-h-[calc(100dvh-var(--header-h)-var(--bottomnav-h)-6rem)]"
+          <Show when={showQueue()}>
+            <CollapsiblePanel
+              role="region"
+              aria-label={t("Uploads")}
+              class="h-(--collapsible-panel-height) overflow-hidden rounded-t-[26px] transition-[height] duration-[var(--duration-base)] ease-[var(--ease-out)] data-ending-style:h-0 data-starting-style:h-0 motion-reduce:transition-none"
             >
-              <PopoverHeader>
-                <PopoverTitle class="text-sm font-semibold">
-                  {t("Uploads")}
-                </PopoverTitle>
-                <div class="text-foreground-muted text-xs font-semibold tabular-nums">
-                  {itemCount() === 0
-                    ? t("empty")
-                    : tp(itemCount(), "{count} item", "{count} items")}
-                </div>
-              </PopoverHeader>
-              <div class="max-h-[28rem] min-h-0 flex-1 overflow-y-auto px-2 py-2">
-                <Show
-                  when={summary()}
-                  fallback={
-                    <div class="flex flex-col items-center justify-center gap-1 px-6 py-8 text-center">
-                      <p class="text-foreground text-sm font-medium">
-                        {t("Nothing in the queue")}
-                      </p>
-                      <p class="text-foreground-muted text-xs font-semibold">
-                        {t("New uploads and processing jobs appear here.")}
-                      </p>
-                    </div>
-                  }
+              <div class="max-h-[min(28rem,calc(100dvh-var(--header-h)-7rem))] overflow-y-auto px-2 py-2 max-md:max-h-[calc(100dvh-var(--header-h)-var(--bottomnav-h)-7rem)]">
+                {/* Keyed by id: a progress tick rebuilds the item, not the row. */}
+                <For each={summary()?.items ?? []} keyed={(item) => item.id}>
+                  {(item) => (
+                    <QueueItemRow item={item()} onDelete={askToDelete} />
+                  )}
+                </For>
+              </div>
+            </CollapsiblePanel>
+          </Show>
+          <div
+            class={cn(
+              "flex items-center gap-1 border-t p-1",
+              open() ? "border-border" : "-mt-px border-transparent",
+            )}
+          >
+            <Show when={showQueue()}>
+              <Show when={open() && hasPermission("clips:read")}>
+                <a
+                  href="/library"
+                  onClick={() => changeOpen(false)}
+                  class="text-foreground-muted hover:text-foreground focus-visible:ring-ring inline-flex h-11 min-w-0 items-center rounded-full px-4 text-sm font-medium transition-colors duration-[var(--duration-fast)] outline-none focus-visible:ring-2"
                 >
+                  <span class="truncate">{t("Open library")}</span>
+                </a>
+              </Show>
+              <CollapsibleTrigger
+                aria-label={t("Upload center: {label}", {
+                  label: summary()?.label ?? "",
+                })}
+                class={cn(
+                  "text-foreground hover:bg-foreground/5 focus-visible:ring-ring flex h-11 items-center gap-2.5 rounded-full pr-3 text-left transition-colors duration-[var(--duration-fast)] ease-[var(--ease-out)] outline-none focus-visible:ring-2",
+                  open()
+                    ? "bg-foreground/5 ml-auto shrink-0 pl-3"
+                    : "min-w-0 flex-1 pl-3.5",
+                )}
+              >
+                <Show when={!open() && summary()}>
                   {(current) => (
-                    <div class="flex flex-col">
-                      {/* Keyed by id: a progress tick rebuilds the item, not the row. */}
-                      <For each={current().items} keyed={(item) => item.id}>
-                        {(item) => (
-                          <QueueItemRow item={item()} onDelete={askToDelete} />
-                        )}
-                      </For>
-                    </div>
+                    <QueueLead
+                      item={current().lead}
+                      others={current().others}
+                    />
                   )}
                 </Show>
-              </div>
-              <Show when={hasPermission("clips:read")}>
-                <div class="border-border shrink-0 border-t p-2">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    class="text-foreground-muted w-full justify-between"
-                    render={(linkProps) => (
-                      <a
-                        {...linkProps}
-                        href="/library"
-                        onClick={() => setOpen(false)}
-                      >
-                        <span>{t("Open library")}</span>
-                        <ArrowRightIcon class="text-foreground-dim size-4" />
-                      </a>
-                    )}
-                  />
-                </div>
-              </Show>
-            </PopoverContent>
-          </Popover>
-        </div>
+                <Show
+                  when={open()}
+                  fallback={
+                    <ChevronUpIcon class="text-foreground-dim size-5 shrink-0" />
+                  }
+                >
+                  <ChevronDownIcon class="size-5 shrink-0" />
+                </Show>
+              </CollapsibleTrigger>
+            </Show>
+            <Show when={!props.compact}>
+              <GlobalUploadControl variant="floating" />
+            </Show>
+          </div>
+        </Collapsible>
       </Show>
       <ConfirmDeleteDialog
         open={confirming()}

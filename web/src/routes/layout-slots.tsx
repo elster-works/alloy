@@ -75,9 +75,9 @@ export function AppShellExtras(props: {
         <Loading fallback={null}>
           <UploadFlow />
         </Loading>
-        <Show when={!props.editorOpen && ownClipCapabilities().upload}>
+        <Show when={ownClipCapabilities().upload}>
           <Loading fallback={null}>
-            <UploadCenter compact={isMobile()} />
+            <UploadCenter compact={isMobile()} hidden={props.editorOpen} />
           </Loading>
         </Show>
       </Show>
