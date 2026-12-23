@@ -710,6 +710,28 @@ test("player shortcuts work only while focus is inside the player, on desktop an
     await page.keyboard.press("End")
     await expect(volume).toHaveAttribute("aria-valuenow", "100")
 
+    // Pressing keys in the player rings nothing. Only Tab does, until the
+    // pointer is used again.
+    const ring = () =>
+      player.evaluate(
+        (element) => getComputedStyle(element, "::after").boxShadow,
+      )
+    await player.focus()
+    await expect(player).toHaveAttribute("data-focus-ring", "false")
+    const noRing = await ring()
+    for (const key of ["Shift", "Meta", "m", "m"]) {
+      await page.keyboard.press(key)
+      await expect(player).toHaveAttribute("data-focus-ring", "false")
+    }
+    await page.keyboard.press("Tab")
+    await expect(player).not.toBeFocused()
+    await page.keyboard.press("Shift+Tab")
+    await expect(player).toBeFocused()
+    await expect(player).toHaveAttribute("data-focus-ring", "true")
+    expect(await ring()).not.toBe(noRing)
+    await dialog.getByRole("heading", { name: "Shortcut clip B" }).click()
+    await expect(player).toHaveAttribute("data-focus-ring", "false")
+
     // Stepping replaces the player, and the new one takes the focus back.
     await player.focus()
     await page.keyboard.press("ArrowRight")
