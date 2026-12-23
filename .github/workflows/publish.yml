@@ -147,7 +147,7 @@ jobs:
             if [[ "$version" != "$current" ]]; then
               git config user.name "github-actions[bot]"
               git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-              node scripts/update-release-package-versions.mjs "$version"
+              python3 scripts/update-release-package-versions.py "$version"
               git commit -m "chore: release $tag" -- package.json
             fi
             push=true
