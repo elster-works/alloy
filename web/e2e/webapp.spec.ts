@@ -808,7 +808,7 @@ test.describe("page titles", () => {
   test("follow pages, clips and settings, and come back", async ({ page }) => {
     await signIn(page)
     await page.goto("/")
-    await expect(page).toHaveTitle("Clips | Funkbild")
+    await expect(page).toHaveTitle("Funkbild")
     const nav = page.getByRole("navigation", { name: "Primary" })
     for (const name of ["Games", "Library", "Screenshots"]) {
       await nav.getByRole("link", { name, exact: true }).click()
@@ -838,6 +838,8 @@ test.describe("page titles", () => {
     await expect(page).toHaveTitle("Webhooks · Settings | Funkbild")
     await page.getByRole("button", { name: "Close settings" }).click()
     await expect(page).toHaveTitle("Screenshots | Funkbild")
+    await nav.getByRole("link", { name: "Clips", exact: true }).click()
+    await expect(page).toHaveTitle("Funkbild")
   })
 
   test("name shared clips, profiles and missing pages", async ({ page }) => {
