@@ -148,7 +148,17 @@
         nixos-module-vm = moduleTests.vm;
       };
 
-      devShells.${system}.default = pkgs.callPackage ./nix/dev-shell.nix { };
+      # Packages and the module are Linux-only; development also works on Apple
+      # silicon. nixpkgs no longer supports x86_64-darwin.
+      devShells =
+        nixpkgs.lib.genAttrs
+          [
+            system
+            "aarch64-darwin"
+          ]
+          (devSystem: {
+            default = nixpkgs.legacyPackages.${devSystem}.callPackage ./nix/dev-shell.nix { };
+          });
 
       nixosModules.default = import ./nix/module.nix { inherit self; };
 

@@ -1,7 +1,8 @@
 # Nix packaging
 
-`flake.nix` exposes the Linux server package, container images, NixOS module,
-and development shell. `.#funkbild` is the Go server (`server/`) serving the
+`flake.nix` exposes the server package, container images, and NixOS module for
+`x86_64-linux`, and the development shell for `x86_64-linux` and
+`aarch64-darwin`. `.#funkbild` is the Go server (`server/`) serving the
 SolidJS web app (`web/`) and `.#funkbild-web` the web app alone. `.#dockerImage` is the
 server's container image. `.#funkbild-ml` is the game classifier the server can
 call (`machine-learning`), and `.#mlDockerImage` is its container image.
@@ -54,7 +55,8 @@ call (`machine-learning`), and `.#mlDockerImage` is its container image.
 - `dev-dotenv.sh` and `dev-postgres.sh` back its entry hook. The first creates
   `.env` from `.env.example` with generated local secrets. The second runs
   the repo-local Postgres from `data/postgres` on a Unix socket under
-  `$XDG_RUNTIME_DIR`; the shell exposes it as `funkbild-postgres start|stop`.
+  `$XDG_RUNTIME_DIR`, or `/tmp` where that is unset, as on macOS; the shell
+  exposes it as `funkbild-postgres start|stop`.
 
 The top-level `pnpmConfigHook` uses the pnpm executable in `nativeBuildInputs`.
 `fetchPnpmDeps` receives that same pinned package explicitly. Neither should
