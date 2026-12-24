@@ -25,6 +25,9 @@ func TestUploadPartDeadlines(t *testing.T) {
 	user, client := f.NewUser(testutil.UserOptions{})
 	cookie := "Cookie: " + testutil.SessionCookie(t, f.Pool, user.ID).String()
 	timeouts := httpxtest.Fast()
+	// Allow for scheduling delays between writes on busy runners. The
+	// three-second retry still needs multiple deadline extensions.
+	timeouts.BodyStall = time.Second
 	addr := httpxtest.Serve(t, httpx.ObserveWithTimeouts(slog.New(slog.DiscardHandler), timeouts, f.Handler))
 
 	const size = 64 << 10
@@ -64,17 +67,16 @@ func TestUploadPartDeadlines(t *testing.T) {
 	if status := sendPart(stalled, 10*time.Millisecond, 8<<10); status != http.StatusRequestTimeout {
 		t.Fatalf("stalled part: status %d, want 408", status)
 	}
-	if elapsed := time.Since(start); elapsed > timeouts.BodyStall+3*time.Second {
+	if elapsed := time.Since(start); elapsed < timeouts.BodyStall || elapsed > timeouts.BodyStall+3*time.Second {
 		t.Errorf("stalled part cut off after %s", elapsed)
 	}
-	// The interrupted part is retried, slowly but above the rate (20 KB/s
-	// against 3.4 KB/s): about 3 s, ten times the fixed body deadline.
+	// Retry the interrupted part at 20 KiB/s, above the 1 KiB/s minimum.
 	start = time.Now()
 	if status := sendPart(stalled, 100*time.Millisecond, size); status != http.StatusNoContent {
 		t.Fatalf("slow honest part: status %d, want 204", status)
 	}
-	if elapsed := time.Since(start); elapsed < 5*timeouts.Body {
-		t.Errorf("the slow part took only %s; it should outlast the fixed deadline", elapsed)
+	if elapsed := time.Since(start); elapsed < max(5*timeouts.Body, 2*timeouts.BodyStall) {
+		t.Errorf("the slow part took only %s; it should outlast both deadlines", elapsed)
 	}
 	client.Do("POST", "/api/v1/clips/"+stalled+"/upload/complete", nil).Expect(t, http.StatusNoContent)
 }
