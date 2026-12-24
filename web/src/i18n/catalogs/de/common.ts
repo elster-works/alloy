@@ -28,7 +28,6 @@ export const COMMON_MESSAGES = {
   Edit: "Bearbeiten",
   Enabled: "Aktiviert",
   "Go back": "Zurück",
-  "Go forward": "Vorwärts",
   "Go home": "Zur Startseite",
   Hide: "Ausblenden",
   Home: "Start",
