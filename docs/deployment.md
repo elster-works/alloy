@@ -5,8 +5,9 @@ image (`ghcr.io/elster-works/funkbild`). Both bundle the Go server, the built we
 embedded SQL migrations, and `ffmpeg`.
 
 For NixOS module options, multi-instance setups, and systemd sandboxing, see
-[`nix/README.md`](../nix/README.md). For every environment variable and the
-backup/restore procedure, see [`environment.md`](environment.md).
+[`nixos.md`](nixos.md). For first-run admin setup and accounts, see
+[`setup.md`](setup.md). For every environment variable and the backup/restore
+procedure, see [`environment.md`](environment.md).
 
 ## Docker Compose
 
@@ -80,7 +81,11 @@ funkbild-ml:
 
 Declare `funkbild-ml-cache:` under the top-level `volumes:` key, then set
 `FUNKBILD_ML_URL: http://funkbild-ml:3003` on the `funkbild` service (or set it
-under **Settings → Administration → Game suggestions**). See
+under **Settings → Administration → Game suggestions**). The default model
+(`elster-works/funkbild-game-classifier-v1`, ~190 MiB) is downloaded from
+Hugging Face on first use. On NixOS,
+`services.funkbild-server.machineLearning.enable` runs the classifier alongside
+the server; see [`nixos.md`](nixos.md#game-classifier). See
 [`machine-learning/README.md`](../machine-learning/README.md) for cache
 permissions, offline bundles, and worker tuning.
 

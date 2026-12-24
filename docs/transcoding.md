@@ -10,7 +10,7 @@ ladder. All transcoding variables are listed in
 ## Deferred draft renditions
 
 Untrimmed private videos uploaded with `deferRenditions` (including everything
-uploaded by a `clips:upload_draft` token such as `alloy-sync`) skip rendition
+uploaded by a `clips:upload_draft` token such as `funkbild-sync`) skip rendition
 encoding on upload. Funkbild extracts a poster, thumbnails, and the editor audio
 waveform, then serves the uploaded source file directly while the clip stays an
 untrimmed private draft.

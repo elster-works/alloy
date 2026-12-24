@@ -6,7 +6,7 @@ The Funkbild server sends clip frames to `funkbild-ml` for game suggestions at u
 
 ## 2. Model preparation
 
-[alloy-ml-models](https://github.com/zekurio/alloy-ml-models) prepares the dataset, trains the classifier and exports the bundle described below. To test a local export, point `MACHINE_LEARNING_CACHE_FOLDER` at the models repository's `data/ml/model-cache` directory and request the plain model name.
+[funkbild-ml-models](https://github.com/elster-works/funkbild-ml-models) prepares the dataset, trains the classifier and exports the bundle described below. To test a local export, point `MACHINE_LEARNING_CACHE_FOLDER` at the models repository's `data/ml/model-cache` directory and request the plain model name.
 
 ## 3. Model Bundle Contract
 
@@ -44,7 +44,7 @@ A model name is a Hugging Face repository id or a plain name. Anything else is i
    ```json
    {
      "schema_version": 1,
-     "model_name": "alloy-game-v1",
+     "model_name": "funkbild-game-v1",
      "architecture": "convnext_small.fb_in22k_ft_in1k",
      "input_size": [224, 224],
      "resize_mode": "direct",
@@ -200,7 +200,7 @@ Response `200 OK` JSON:
   "state": "cached",
   "error": null,
   "config": {
-    "modelName": "alloy-game-v1",
+    "modelName": "funkbild-game-v1",
     "numClasses": 73,
     "trainedAt": "2026-12-10T17:46:15Z",
     "architecture": "convnext_small.fb_in22k_ft_in1k"
