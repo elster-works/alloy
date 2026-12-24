@@ -2,7 +2,7 @@
 
 Funkbild uses permission groups to control what accounts can do and how much clip
 storage they can hold. The same permission names scope device sessions (such as
-`alloy-sync`) and personal API tokens.
+`funkbild-sync`) and personal API tokens.
 
 ## Permissions
 
@@ -44,7 +44,7 @@ an optional **OIDC claim value** on each group for SSO mapping (see
 
 ## Device sessions and personal API tokens
 
-Native clients (like `alloy-sync`) sign in with a browser-approved device
+Native clients (like `funkbild-sync`) sign in with a browser-approved device
 session; scripts and integrations can use personal API tokens (`funkbild_pat_...`),
 created under **Settings → Account → API tokens**.
 

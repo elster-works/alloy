@@ -2,7 +2,7 @@
 
 Funkbild does not include a built-in recorder. Capture gameplay with your GPU
 driver, your OS tools, or OBS Studio, save files to a local folder, and either
-upload them in the browser or let `alloy-sync` watch that folder and upload new
+upload them in the browser or let `funkbild-sync` watch that folder and upload new
 captures as private drafts.
 
 ## What Funkbild expects
@@ -15,7 +15,7 @@ Configure your recorder with these constraints in mind:
   waveforms, trims, and renditions. If your recorder splits game audio and
   microphone onto separate tracks, mix them onto Track 1.
 - **Codecs and HDR:** H.264, H.265/HEVC, and AV1 are accepted, including HDR
-  (PQ and HLG). Private drafts uploaded by `alloy-sync` play directly from the
+  (PQ and HLG). Private drafts uploaded by `funkbild-sync` play directly from the
   source file until you trim or publish them, so **H.264 + AAC** is the safest
   choice if you want untrimmed drafts to play in every browser.
 
@@ -128,7 +128,7 @@ see Apple's guides to
 
 - **Screenshots** (`Shift+Cmd+3`, `Shift+Cmd+4`, or `Shift+Cmd+5`) save as
   `.png` by default. Set **Options → Save to** to a folder watched by
-  `alloy-sync` to sync them automatically.
+  `funkbild-sync` to sync them automatically.
 - **Screen recordings** save as `.mov`, have no replay buffer, and do not
   capture system audio on their own, so prefer OBS Studio for video clips.
 
@@ -165,6 +165,6 @@ Steam Overlay, including non-Steam games. See the
 [Steam Game Recording FAQ](https://help.steampowered.com/en/faqs/view/23B7-49AD-4A28-9590).
 
 Steam stores its background timeline in an internal segmented format, not plain
-`.mp4` files, so `alloy-sync` cannot watch Steam's raw recording directory
+`.mp4` files, so `funkbild-sync` cannot watch Steam's raw recording directory
 directly. After clipping a moment in Steam, use **Share → Export video file** to
 save an `.mp4` into your watched folder (or upload it in the browser).

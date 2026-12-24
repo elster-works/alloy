@@ -10,7 +10,7 @@ A model name is one of two things.
 | --------------------- | ----------------------------------------------- | ---------------------------------------------------------------------- | ---------- |
 | Repository id         | `elster-works/funkbild-game-classifier-v1`      | `_hf/elster-works/funkbild-game-classifier-v1/`                        | yes        |
 | Repository id, pinned | `elster-works/funkbild-game-classifier-v1@v1.0` | `_hf/elster-works/funkbild-game-classifier-v1@v1.0/`                   | yes        |
-| Plain name            | `alloy-game-v1`                                 | `alloy-game-v1/`                                                       | no         |
+| Plain name            | `funkbild-game-v1`                              | `funkbild-game-v1/`                                                    | no         |
 
 A repository id is `owner/name` on Hugging Face. `@revision` pins a branch, a tag or a commit sha. It must match
 
@@ -79,7 +79,7 @@ If the preload model is on disk, startup waits until it is loaded. If it has to 
 
 ## Local development
 
-Dataset preparation, training and ONNX export live in [alloy-ml-models](https://github.com/zekurio/alloy-ml-models). To use its local exports, set `MACHINE_LEARNING_CACHE_FOLDER` to the absolute path of that checkout’s `data/ml/model-cache` directory.
+Dataset preparation, training and ONNX export live in [funkbild-ml-models](https://github.com/elster-works/funkbild-ml-models). To use its local exports, set `MACHINE_LEARNING_CACHE_FOLDER` to the absolute path of that checkout’s `data/ml/model-cache` directory.
 
 ```bash
 cd machine-learning
@@ -166,7 +166,7 @@ No body, `{}` and a `null` or empty `modelName` all mean the default model. The 
   "state": "cached",
   "error": null,
   "config": {
-    "modelName": "alloy-game-v1",
+    "modelName": "funkbild-game-v1",
     "numClasses": 73,
     "trainedAt": "2026-12-10T17:46:15Z",
     "architecture": "convnext_small.fb_in22k_ft_in1k"

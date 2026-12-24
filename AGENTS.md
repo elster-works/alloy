@@ -2,7 +2,7 @@
 
 Funkbild is a self-hosted Medal.tv alternative built as a Go API server and a
 SolidJS web app. The desktop recording client lives in a separate repository
-(`alloy-desktop`, currently WIP).
+(`funkbild-desktop`, currently WIP).
 
 Read each directory's README for subsystem-specific setup and conventions.
 Refactor when it simplifies the requested change. Leave unrelated working-tree
@@ -19,7 +19,7 @@ changes alone.
   catalogs in `web/src/i18n`.
 - `machine-learning`: `funkbild-ml` game-classifier service for upload suggestions.
   Dataset preparation and training live in
-  [alloy-ml-models](https://github.com/zekurio/alloy-ml-models).
+  [funkbild-ml-models](https://github.com/elster-works/funkbild-ml-models).
 - `nix`: packages, container image, NixOS module, and development shell.
 - `tools/oxlint`: custom lint rules.
 - `scripts`: TypeScript tooling for releases, brand assets, API types, and translations.
@@ -45,7 +45,7 @@ changes alone.
   Update the spec first, then the server, then regenerate web types with
   `pnpm gen:api`. Never edit `web/src/api/schema.gen.ts` by hand.
   Validate runtime inputs; use plain TypeScript types otherwise.
-- **Brand assets**: [elster-works/alloy-brand](https://github.com/elster-works/alloy-brand)
+- **Brand assets**: [elster-works/funkbild-brand](https://github.com/elster-works/funkbild-brand)
   is the source of truth for the shared icons, mark geometry and wordmark.
   Local copies stay checked in (`public/` and `web/src/ui/brand/`) and are
   pinned in `brand.json`. Refresh with `pnpm brand:sync` (or

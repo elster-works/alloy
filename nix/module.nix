@@ -1,5 +1,5 @@
 # `name` sets the option path (services.<name>) and the unit
-# (<name>.service), so one host can run several instances; see README.md.
+# (<name>.service), so one host can run several instances; see ../docs/nixos.md.
 {
   self,
   name ? "funkbild-server",
