@@ -3,6 +3,7 @@ package mediaqueue
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -428,6 +429,96 @@ func TestTranscodingChangeBumpsGenerationAndRequeues(t *testing.T) {
 	again, err := SynchronizeMediaGeneration(f.ctx, mustTx(t, f), f.config.Transcoding())
 	if err != nil || again.Generation != 2 {
 		t.Fatalf("resync = %+v %v", again, err)
+	}
+}
+
+func TestLadderChangeKeepsEncodedRenditions(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	q := f.newQueue(1)
+	var mu sync.Mutex
+	var stages []string
+	q.onStage = func(_ context.Context, id, stage string, tier *stageTier) {
+		if stage == "downloading" && f.state(id).EncodeProgress != 0 {
+			t.Error("a new run starts with the progress of the last one")
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if tier != nil {
+			stage = fmt.Sprintf("%s %d/%d", tier.Name, tier.Index, tier.Count)
+		}
+		stages = append(stages, stage)
+	}
+	f.start(q)
+	id := f.insertClip(clipOptions{trimStart: new(int64(300)), trimEnd: new(int64(1200))})
+	q.Wake()
+	first := f.waitIdle(id)
+	if !slices.Equal(first.Renditions, []string{"144p10", "144p5"}) {
+		t.Fatalf("first run: %+v", first)
+	}
+	both := f.config.Transcoding().Tiers
+	change := func(generation int, tiers ...config.RenditionTier) (clipState, []string) {
+		t.Helper()
+		mu.Lock()
+		stages = nil
+		mu.Unlock()
+		_, err := f.config.UpdateTranscoding(f.ctx, config.TranscodingRequest{
+			Tiers: httpx.Optional[[]config.RenditionTier]{Set: true, Value: tiers},
+		}, TranscodingHook)
+		testutil.NoError(t, err)
+		s := f.waitState(id, func(s clipState) bool {
+			return s.EncodeGeneration == generation && s.EncodeRunID == nil && s.EncodeRequestID == nil
+		})
+		mu.Lock()
+		defer mu.Unlock()
+		return s, slices.Clone(stages)
+	}
+
+	// The remaining tier keeps its file under its new name, and nothing runs.
+	dropped, ran := change(2, both[0])
+	if len(ran) != 0 || !slices.Equal(dropped.Renditions, []string{"144p"}) ||
+		!slices.Equal(dropped.RenditionKeys, first.RenditionKeys[:1]) {
+		t.Fatalf("after dropping a tier: ran %v, %+v", ran, dropped)
+	}
+	if deref(dropped.CutKey) != deref(first.CutKey) || deref(dropped.ThumbKey) != deref(first.ThumbKey) || dropped.EncodeProgress != 100 {
+		t.Errorf("dropping a tier touched other media: %+v", dropped)
+	}
+	f.drainDeletions()
+	if !f.exists(f.storage.Clips, first.RenditionKeys[0]) || f.exists(f.storage.Clips, first.RenditionKeys[1]) {
+		t.Error("want the kept rendition's file, and only that")
+	}
+
+	// Only the tier that is new gets encoded.
+	added, ran := change(3, both...)
+	if !slices.Contains(ran, "144p5 1/1") || slices.ContainsFunc(ran, func(s string) bool { return strings.HasPrefix(s, "144p10") }) {
+		t.Errorf("after adding a tier: ran %v", ran)
+	}
+	if !slices.Equal(added.Renditions, first.Renditions) || added.RenditionKeys[0] != first.RenditionKeys[0] ||
+		added.RenditionKeys[1] == first.RenditionKeys[1] || deref(added.ThumbKey) != deref(first.ThumbKey) {
+		t.Errorf("after adding a tier: %+v", added)
+	}
+	f.drainDeletions()
+	for _, key := range added.RenditionKeys {
+		if !f.exists(f.storage.Clips, key) {
+			t.Errorf("rendition file %s is gone", key)
+		}
+	}
+
+	// The link preview moves without an encode.
+	both[1].OG = new(true)
+	preview, ran := change(4, both...)
+	if len(ran) != 0 || !slices.Equal(preview.RenditionKeys, added.RenditionKeys) {
+		t.Errorf("after moving the link preview: ran %v, %+v", ran, preview)
+	}
+	if og := testutil.Value[string](t, f.pool, `select name from clip_rendition where clip_id = $1 and is_og`, id); og != "144p5" {
+		t.Errorf("link preview rendition = %s", og)
+	}
+	// A rendition that went missing is encoded again, whatever the
+	// fingerprint says.
+	testutil.Exec(t, f.pool, `delete from clip_rendition where clip_id = $1 and name = '144p10'`, id)
+	healed, ran := change(5, both[0])
+	if !slices.Contains(ran, "144p 1/1") || !slices.Equal(healed.Renditions, []string{"144p"}) {
+		t.Errorf("after losing a rendition: ran %v, %+v", ran, healed)
 	}
 }
 

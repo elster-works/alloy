@@ -22,6 +22,9 @@ const gopSeconds = 2
 // output directory.
 const RenditionFilename = "media.mp4"
 
+// hdrNameSuffix ends the name of every HDR rendition and of no other.
+const hdrNameSuffix = "-hdr"
+
 // LadderStep is one rendition to encode for a particular source.
 type LadderStep struct {
 	Tier Tier
@@ -79,7 +82,7 @@ func ExpectedLadder(s Settings, facts FingerprintFacts) []LadderStep {
 		step.OG = false
 		// Include fps and codec even when only one tier enables HDR. Toggling
 		// a sibling must not change this rendition's identity.
-		step.Name = fmt.Sprintf("%dp%d-%s-hdr", step.Height, step.FPS, step.Codec)
+		step.Name = fmt.Sprintf("%dp%d-%s%s", step.Height, step.FPS, step.Codec, hdrNameSuffix)
 		steps = append(steps, step)
 	}
 	return steps

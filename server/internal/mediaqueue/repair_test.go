@@ -177,6 +177,8 @@ func TestRepairPolicy(t *testing.T) {
 		removeThumb   bool
 		want          action
 		probeDuration bool
+		// encodes is how many renditions a full run has to encode again.
+		encodes int
 	}{
 		{name: "thumbnail key null", want: actionThumbnail, removeThumb: true,
 			sql: `update clip set thumb_key = null, thumb_blur_hash = null where id = $1`},
@@ -212,11 +214,13 @@ func TestRepairPolicy(t *testing.T) {
 		// The policy compares the stored fingerprint with the expected one
 		// before it looks at the thumbnail, so a null fingerprint is a full
 		// run.
-		{name: "thumbnail null, fingerprint null", want: actionFull, removeThumb: true,
+		{name: "thumbnail null, fingerprint null", want: actionFull, removeThumb: true, encodes: 2,
 			sql: `update clip set thumb_key = null, thumb_blur_hash = null, encode_fingerprint = null where id = $1`},
-		{name: "thumbnail null, older ladder", want: actionFull, removeThumb: true,
+		// Only one tier's bitrate differs.
+		{name: "thumbnail null, older ladder", want: actionFull, removeThumb: true, encodes: 1,
 			sql:  `update clip set thumb_key = null, thumb_blur_hash = null, encode_fingerprint = $2 where id = $1`,
 			args: func(f *fixture) []any { return []any{staleSettings(f)} }},
+		// The run probes the source again and finds the renditions current.
 		{name: "thumbnail null, frame rate unknown", want: actionFull, removeThumb: true,
 			sql: `update clip set thumb_key = null, thumb_blur_hash = null, source_fps = null where id = $1`},
 	}
@@ -317,11 +321,17 @@ func TestRepairPolicy(t *testing.T) {
 					t.Errorf("generation = %d", after.EncodeGeneration)
 				}
 			case actionFull:
-				if encodes != 2 {
-					t.Errorf("full run encoded %d renditions, want 2", encodes)
+				if encodes != tc.encodes {
+					t.Errorf("full run encoded %d renditions, want %d", encodes, tc.encodes)
 				}
-				if slices.Equal(after.RenditionKeys, base.RenditionKeys) || len(after.Renditions) != 2 {
-					t.Errorf("ladder not replaced: %v", after.RenditionKeys)
+				replaced := 0
+				for _, key := range after.RenditionKeys {
+					if !slices.Contains(base.RenditionKeys, key) {
+						replaced++
+					}
+				}
+				if replaced != tc.encodes || !slices.Equal(after.Renditions, base.Renditions) {
+					t.Errorf("%d renditions replaced, want %d: %v", replaced, tc.encodes, after.RenditionKeys)
 				}
 				if deref(after.SourceKey) != deref(base.SourceKey) || after.ThumbKey == nil {
 					t.Errorf("source %v thumb %v", deref(after.SourceKey), deref(after.ThumbKey))

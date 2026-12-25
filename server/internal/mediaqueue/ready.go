@@ -112,20 +112,14 @@ func (q *Queue) commitReadyTx(ctx context.Context, tx pgx.Tx, claim *Claim, patc
 		return readyResult{}, err
 	}
 
-	previous, err := db.Collect(ctx, tx, pgx.RowTo[string], `delete from clip_rendition where clip_id = $1 returning storage_key`, clipID)
+	previous, err := replaceRenditions(ctx, tx, clipID, renditions)
 	if err != nil {
 		return readyResult{}, err
 	}
 	keys = append(keys, previous...)
-	retained := derefAll(&patch.SourceKey, patch.WaveformKey, patch.CutKey, patch.ThumbKey)
-	for _, r := range renditions {
-		retained = append(retained, r.StorageKey)
-	}
+	retained := append(derefAll(&patch.SourceKey, patch.WaveformKey, patch.CutKey, patch.ThumbKey), renditionKeys(renditions)...)
 	intents := storage.MediaAssetDeletionIntents(keys, retained, "media output replaced", runSource(runID))
 	if err := storage.EnqueueDeletions(ctx, tx, intents); err != nil {
-		return readyResult{}, err
-	}
-	if err := insertRenditions(ctx, tx, clipID, renditions); err != nil {
 		return readyResult{}, err
 	}
 	staged, err := uploads.DeleteUploadTicketsWithStorageIntents(ctx, tx, clipID, "media source committed")
@@ -144,6 +138,24 @@ func (q *Queue) commitReadyTx(ctx context.Context, tx pgx.Tx, claim *Claim, patc
 		}
 	}
 	return result, nil
+}
+
+func renditionKeys(renditions []renditionRecord) []string {
+	keys := make([]string, len(renditions))
+	for i, r := range renditions {
+		keys[i] = r.StorageKey
+	}
+	return keys
+}
+
+// replaceRenditions makes renditions the clip's whole ladder and returns the
+// storage keys of the previous one, which may still be in use in the new.
+func replaceRenditions(ctx context.Context, tx pgx.Tx, clipID string, renditions []renditionRecord) ([]string, error) {
+	previous, err := db.Collect(ctx, tx, pgx.RowTo[string], `delete from clip_rendition where clip_id = $1 returning storage_key`, clipID)
+	if err != nil {
+		return nil, err
+	}
+	return previous, insertRenditions(ctx, tx, clipID, renditions)
 }
 
 func insertRenditions(ctx context.Context, tx pgx.Tx, clipID string, renditions []renditionRecord) error {

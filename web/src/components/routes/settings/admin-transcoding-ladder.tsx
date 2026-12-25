@@ -208,7 +208,9 @@ export function TranscodingLadder(props: {
         </div>
       </div>
       <p class="text-foreground-dim text-sm leading-5">
-        {t("Existing clips re-encode in the background.")}
+        {t(
+          "Existing clips update in the background. Only new or changed tiers are encoded.",
+        )}
       </p>
       <Show when={props.validation.formMessage}>
         {(message) => (

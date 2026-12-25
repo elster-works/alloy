@@ -52,6 +52,26 @@ func TestChooseAction(t *testing.T) {
 			in.settings.Tiers = slices.Clone(in.settings.Tiers)
 			in.settings.Tiers[1].MaxrateKbps++
 		}, actionFull},
+		{"tier dropped", func(in *scenario) { in.settings.Tiers = in.settings.Tiers[:1] }, actionLadder},
+		{"tier dropped, forced", func(in *scenario) {
+			in.settings.Tiers = in.settings.Tiers[:1]
+			in.Force = true
+		}, actionFull},
+		{"tier dropped, cut missing", func(in *scenario) {
+			in.settings.Tiers = in.settings.Tiers[:1]
+			in.Facts = trimmed
+			in.EncodeFingerprint = &trimmedFP
+		}, actionFull},
+		{"tier dropped, HDR unknown", func(in *scenario) {
+			in.settings.Tiers = slices.Clone(in.settings.Tiers[:1])
+			in.settings.Tiers[0].HDR = true
+		}, actionProbeHDR},
+		{"other link preview", func(in *scenario) {
+			in.settings.Tiers = slices.Clone(in.settings.Tiers)
+			in.settings.Tiers[0].OG, in.settings.Tiers[1].OG = false, true
+		}, actionLadder},
+		{"renditions no longer wanted", func(in *scenario) { in.DeferRenditions = true }, actionLadder},
+		{"renditions wanted at last", func(in *scenario) { in.EncodeFingerprint = new(sourceOnlyFingerprint) }, actionFull},
 		// Only what the ladder asks for counts, not what encodes it.
 		{"other encoder", func(in *scenario) { in.settings.HardwareAcceleration = media.AccelQSV }, actionSkip},
 		{"no fingerprint", func(in *scenario) { in.EncodeFingerprint = nil }, actionFull},

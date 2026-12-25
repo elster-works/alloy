@@ -189,8 +189,8 @@ export const ADMIN_MESSAGES = {
     "Gib positive Limits bis zu {size} MiB oder {pixels} Megapixeln ein.",
   "Enter the repository as owner/name, not its web address.":
     "Gib das Repository als owner/name ein, nicht seine Webadresse.",
-  "Existing clips re-encode in the background.":
-    "Vorhandene Clips werden im Hintergrund neu codiert.",
+  "Existing clips update in the background. Only new or changed tiers are encoded.":
+    "Vorhandene Clips werden im Hintergrund angepasst. Nur neue oder geänderte Stufen werden codiert.",
   FFmpeg: "FFmpeg",
   Fade: "Ausblendung",
   "Failed to load users": "Nutzer konnten nicht geladen werden",

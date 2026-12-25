@@ -6950,11 +6950,13 @@ paths:
 
         Side effect: a change bumps the media encode generation in the same
         transaction as the save. New clips use the new settings. The media
-        worker then checks every existing clip in the background and
-        re-encodes those whose own renditions would come out different: a
-        changed codec, audio bitrate or tier counts, but not a tier the clip
-        is too small for, nor the hardware acceleration or VAAPI device.
-        Clips whose encode failed before are tried again.
+        worker then checks every existing clip in the background and encodes
+        the renditions that are missing or would come out different: a
+        changed codec or tier counts, but not a tier the clip is too small
+        for, nor the hardware acceleration or VAAPI device. A changed audio
+        bitrate re-encodes all of them. Renditions of a removed tier are
+        deleted, and the ones that stay are not encoded again, though their
+        `name` can change. Clips whose encode failed before are tried again.
       security:
         - sessionCookie: []
         - bearerAuth: []

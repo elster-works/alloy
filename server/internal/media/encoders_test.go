@@ -2,6 +2,7 @@ package media
 
 import (
 	"encoding/json"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -207,6 +208,61 @@ func TestEncodeFingerprint(t *testing.T) {
 	other.Tiers[0].MaxrateKbps++
 	if got := EncodeFingerprint(other, facts); got != original {
 		t.Errorf("fingerprint %s changed with unrelated settings", got)
+	}
+}
+
+func TestReusableSteps(t *testing.T) {
+	ladder := func(tiers ...Tier) Settings {
+		s := DefaultSettings()
+		s.Tiers = tiers
+		return s
+	}
+	high := Tier{Height: 1080, MaxFPS: 60, MaxrateKbps: 8000}
+	low := Tier{Height: 1080, MaxFPS: 30, MaxrateKbps: 4000}
+	hevc := Tier{Height: 1080, MaxFPS: 60, MaxrateKbps: 8000, Codec: CodecHEVC}
+	hdr := hevc
+	hdr.HDR = true
+	preview := low
+	preview.OG = true
+	faster := low
+	faster.MaxrateKbps++
+	audio := ladder(high, low)
+	audio.AudioBitrateKbps++
+
+	sdr := FingerprintFacts{Height: 1080, SourceFPS: 60}
+	pq := FingerprintFacts{Height: 1080, SourceFPS: 60, SourceHDR: true}
+	start, end, later := int64(0), int64(1000), int64(2000)
+	cut := FingerprintFacts{Height: 1080, SourceFPS: 60, TrimStartMs: &start, TrimEndMs: &end}
+	recut := FingerprintFacts{Height: 1080, SourceFPS: 60, TrimStartMs: &start, TrimEndMs: &later}
+	cases := []struct {
+		name     string
+		old, new Settings
+		was, is  FingerprintFacts
+		want     map[string]string
+	}{
+		{"a dropped tier renames its sibling", ladder(high, low), ladder(high), sdr, sdr, map[string]string{"1080p": "1080p60"}},
+		{"an added tier too", ladder(high), ladder(high, low), sdr, sdr, map[string]string{"1080p60": "1080p"}},
+		{"another link preview tier", ladder(high, low), ladder(high, preview), sdr, sdr,
+			map[string]string{"1080p60": "1080p60", "1080p30": "1080p30"}},
+		{"another bitrate", ladder(high, low), ladder(high, faster), sdr, sdr, map[string]string{"1080p60": "1080p60"}},
+		{"another codec", ladder(high), ladder(hevc), sdr, sdr, map[string]string{}},
+		{"the same cut", ladder(high, low), ladder(high), cut, cut, map[string]string{"1080p": "1080p60"}},
+		{"another cut", ladder(high, low), ladder(high), cut, recut, nil},
+		{"a new cut", ladder(high, low), ladder(high), sdr, cut, nil},
+		{"another audio bitrate", ladder(high, low), audio, sdr, sdr, nil},
+		// An HDR rendition never stands in for the SDR one of the same codec.
+		{"HDR turned off", ladder(hdr), ladder(hevc), pq, pq, map[string]string{"1080p": "1080p"}},
+		{"HDR turned on", ladder(hevc), ladder(hdr), pq, pq, map[string]string{"1080p": "1080p"}},
+		{"a source found to be HDR", ladder(high), ladder(high), sdr, pq, nil},
+	}
+	for _, tc := range cases {
+		got := ReusableSteps(EncodeFingerprint(tc.old, tc.was), tc.new, tc.is)
+		if !maps.Equal(got, tc.want) || (got == nil) != (tc.want == nil) {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	if got := ReusableSteps("source-only", ladder(high), sdr); got != nil {
+		t.Errorf("no ladder: got %v", got)
 	}
 }
 
