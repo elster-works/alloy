@@ -91,7 +91,7 @@ function ApiTokensList() {
     <SettingsSubsection
       id="api-tokens"
       title={t("API tokens")}
-      hint={t(
+      description={t(
         "Personal tokens for scripts and automations. Tokens can only use permissions your account holds.",
       )}
       action={

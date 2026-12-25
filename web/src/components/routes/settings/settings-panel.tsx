@@ -3,6 +3,7 @@ import { children, For, Show } from "solid-js"
 
 import { useRegisterSettingsSection } from "@/components/routes/settings/settings-sections-context"
 import { t } from "@/i18n"
+import { InfoTooltip } from "@/ui/components/info-tooltip"
 import {
   Select,
   SelectContent,
@@ -30,8 +31,10 @@ export function SettingsSubsection(props: {
    * it, for a panel whose only section would repeat the panel's heading.
    */
   titleHidden?: boolean
-  /** Guidance visible alongside the controls it explains. */
+  /** Technical nuance shown in a tooltip beside the title. */
   hint?: JSX.Element
+  /** Guidance visible alongside the controls it explains. */
+  description?: JSX.Element
   /** Optional button for the section, e.g. the one that adds to its list. */
   action?: JSX.Element
   children?: JSX.Element
@@ -49,17 +52,22 @@ export function SettingsSubsection(props: {
         fallback={<h3 class="sr-only">{props.title}</h3>}
       >
         <SettingsIntro action={props.action}>
-          <h3
+          <div
             class={[
-              "text-foreground text-md font-semibold tracking-[var(--tracking-tight)] md:text-lg",
+              "flex items-center gap-1.5",
               { "sr-only": props.titleHidden ?? false },
             ]}
           >
-            {props.title}
-          </h3>
-          <Show when={props.hint && !props.titleHidden}>
+            <h3 class="text-foreground text-md font-semibold tracking-[var(--tracking-tight)] md:text-lg">
+              {props.title}
+            </h3>
+            <Show when={props.hint && !props.titleHidden}>
+              {(hint) => <InfoTooltip>{hint()}</InfoTooltip>}
+            </Show>
+          </div>
+          <Show when={props.description && !props.titleHidden}>
             <p class="text-foreground-dim max-w-prose text-sm leading-5 text-pretty">
-              {props.hint}
+              {props.description}
             </p>
           </Show>
         </SettingsIntro>
