@@ -130,12 +130,13 @@ export function TranscodingLadder(props: {
             {(tier, index) => {
               const rowErrors = () => props.validation.rows[index()]
               // Below the table width a tier is a card: its name and row
-              // controls on one line, then the fields. A phone gives the
-              // codec its own line; a wider panel fits it beside the numbers.
+              // controls on one line, then the fields in the table's order. A
+              // phone gives codec and HDR their own line; a wider panel fits
+              // them beside the numbers.
               return (
                 <div
                   class={cn(
-                    "grid grid-cols-[1fr_1fr_1.25fr] gap-3 p-3 @xl:grid-cols-[1fr_1fr_1.25fr_2.25fr]",
+                    "grid grid-cols-[1fr_1fr_1.25fr] gap-3 p-3 @xl:grid-cols-[1fr_1fr_1.25fr_2.5fr_auto]",
                     LADDER_TABLE_CLASS,
                   )}
                 >
@@ -156,27 +157,21 @@ export function TranscodingLadder(props: {
                       />
                     )}
                   </For>
-                  <LadderCodecField
-                    value={tier().codec}
-                    defaultCodec={props.values.videoCodec}
-                    error={rowErrors()?.codec}
-                    class="col-span-full @xl:col-span-1"
-                    onChange={(codec) => updateTier(index(), { codec })}
-                  />
-                  <div class="col-span-full row-start-4 flex items-center gap-2 @xl:row-start-3 @[52rem]:col-span-1 @[52rem]:row-auto @[52rem]:justify-center">
-                    <span class="text-foreground-muted text-xs font-medium @[52rem]:hidden">
-                      HDR
-                    </span>
-                    <Switch
-                      size="sm"
-                      aria-label={t("HDR for {tier}", {
-                        tier: tierNames()[index()],
-                      })}
+                  <div class="col-span-full flex gap-3 @xl:contents">
+                    <LadderCodecField
+                      value={tier().codec}
+                      defaultCodec={props.values.videoCodec}
+                      error={rowErrors()?.codec}
+                      class="flex-1"
+                      onChange={(codec) => updateTier(index(), { codec })}
+                    />
+                    <LadderHdrField
+                      tierName={tierNames()[index()]}
                       checked={tier().hdr}
-                      onCheckedChange={(hdr) => updateTier(index(), { hdr })}
+                      onChange={(hdr) => updateTier(index(), { hdr })}
                     />
                   </div>
-                  <div class="col-span-2 col-start-2 row-start-1 flex items-center justify-end gap-2 @xl:col-span-3 @[52rem]:contents">
+                  <div class="col-span-2 col-start-2 row-start-1 flex items-center justify-end gap-2 @xl:col-span-4 @[52rem]:contents">
                     <LadderPreviewRadio
                       name={ogRadioName}
                       checked={index() === ogIndex()}
@@ -312,6 +307,28 @@ function LadderCodecField(props: {
           </For>
         </SelectContent>
       </Select>
+    </LadderFieldFrame>
+  )
+}
+
+function LadderHdrField(props: {
+  tierName: string
+  checked: boolean
+  onChange: (checked: boolean) => void
+}) {
+  const id = createUniqueId()
+  return (
+    <LadderFieldFrame id={id} label="HDR">
+      {/* As tall as the codec select, to center the switch on its line. */}
+      <div class="flex h-8 items-center @[52rem]:justify-center">
+        <Switch
+          id={id}
+          size="sm"
+          aria-label={t("HDR for {tier}", { tier: props.tierName })}
+          checked={props.checked}
+          onCheckedChange={(checked) => props.onChange(checked)}
+        />
+      </div>
     </LadderFieldFrame>
   )
 }

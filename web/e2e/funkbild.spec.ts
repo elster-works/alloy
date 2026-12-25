@@ -142,6 +142,25 @@ test("save HDR independently for each rendition tier", async ({ page }) => {
   }
 })
 
+test("keep a tier's HDR switch beside its codec at every width", async ({
+  page,
+}) => {
+  await page.goto("/settings/admin/transcoding")
+  const ladder = page.locator("#settings-section-ladder")
+  const hdr = ladder.getByRole("switch", { name: "HDR for 144p10" })
+  const codec = ladder.getByRole("combobox").first()
+  for (const width of [1600, 1100, 768, 390]) {
+    await page.setViewportSize({ width, height: 800 })
+    await expect(async () => {
+      const [left, right] = [await codec.boundingBox(), await hdr.boundingBox()]
+      if (!left || !right) throw new Error("The tier is not visible")
+      expect(right.x).toBeGreaterThan(left.x + left.width)
+      expect(right.y).toBeGreaterThan(left.y)
+      expect(right.y + right.height).toBeLessThan(left.y + left.height)
+    }).toPass({ timeout: 5000 })
+  }
+})
+
 test("keep a sign-in provider draft across immediate registration changes", async ({
   page,
 }) => {
