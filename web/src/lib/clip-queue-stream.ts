@@ -10,7 +10,12 @@ import { apiUrl, retryAfterSeconds } from "@/api/client"
 import type { QueueClip, QueueEvent } from "@/api/schema.gen"
 
 import { clipListEdits } from "./clip-edits"
-import { clipEncodeFields, invalidateClipCaches } from "./clip-queries"
+import {
+  clipEncodeFields,
+  invalidateClipCaches,
+  invalidateClips,
+  refreshClip,
+} from "./clip-queries"
 import { type ContractJsonValue, isObjectRecord } from "./contracts"
 import { currentUser, recheckSession } from "./session"
 
@@ -20,6 +25,8 @@ import { currentUser, recheckSession } from "./session"
 // Several events and actions can arrive in one tick, before a signal write is
 // readable. Keep the latest state here and publish what readers may see.
 let rows: QueueClip[] = []
+/** Whether the current user's stream has sent a snapshot before. */
+let connected = false
 /** Clips a server action is taking out of the queue; see `hideQueueClip`. */
 const hidden = new Set<string>()
 const [visible, setVisible] = createSignal<QueueClip[]>([], {
@@ -129,29 +136,61 @@ function parseEvent(
   return null
 }
 
-/** Patch mounted lists and report whether this encode just finished. */
-function syncQueueClip(
-  previous: QueueClip | undefined,
-  row: QueueClip,
-): boolean {
-  clipListEdits.emit({ id: row.id, patch: clipEncodeFields(row) })
-  return Boolean(previous?.encodeActive && !row.encodeActive)
+interface QueueChange {
+  /** Undefined for a clip that just joined the queue. */
+  previous: QueueClip | undefined
+  row: QueueClip
+}
+
+/**
+ * Patches mounted lists with the encode state of changed clips, and reads
+ * again what else the changes put out of date. Lists only when a clip became
+ * ready: one that was ready all along, as in a background re-encode, is in
+ * them already and refreshes alone.
+ */
+function syncClips(changes: readonly QueueChange[]) {
+  let published = false
+  let appeared = false
+  for (const { previous, row } of changes) {
+    clipListEdits.emit({ id: row.id, patch: clipEncodeFields(row) })
+    if (!previous) continue
+    if (row.status === "ready" && previous.status !== "ready") {
+      published = true
+      continue
+    }
+    if (row.hasThumb && !previous.hasThumb) appeared = true
+    if (
+      !row.encodeActive &&
+      (previous.encodeActive || previous.renditionCount !== row.renditionCount)
+    )
+      void refreshClip(row.id)
+  }
+  if (published) invalidateClipCaches()
+  else if (appeared) invalidateClips()
+}
+
+function onSnapshot(snapshot: QueueClip[]) {
+  const known = new Map(rows.map((row) => [row.id, row]))
+  // A hidden clip the server no longer lists is gone for good.
+  const listed = new Set(snapshot.map((row) => row.id))
+  for (const id of hidden) if (!listed.has(id)) hidden.delete(id)
+  setQueue(snapshot)
+  syncClips(snapshot.map((row) => ({ previous: known.get(row.id), row })))
+  // The first snapshot is as new as the lists. After a reconnect, a ready
+  // clip nobody has seen before may have finished in between.
+  if (
+    connected &&
+    snapshot.some((row) => row.status === "ready" && !known.has(row.id))
+  )
+    invalidateClipCaches()
+  connected = true
 }
 
 function onEvent(name: string, payload: string) {
   const event = parseEvent(name, payload)
   if (!event) return
   if (Array.isArray(event)) {
-    const previous = new Map(rows.map((row) => [row.id, row]))
-    let completed = false
-    for (const row of event) {
-      if (syncQueueClip(previous.get(row.id), row)) completed = true
-    }
-    // A hidden clip the server no longer lists is gone for good.
-    const listed = new Set(event.map((row) => row.id))
-    for (const id of hidden) if (!listed.has(id)) hidden.delete(id)
-    setQueue(event)
-    if (completed) invalidateClipCaches()
+    onSnapshot(event)
     return
   }
 
@@ -161,7 +200,7 @@ function onEvent(name: string, payload: string) {
   switch (event.type) {
     case "upsert":
       setQueue(previous ? rows.with(index, event.clip) : [event.clip, ...rows])
-      if (syncQueueClip(previous, event.clip)) invalidateClipCaches()
+      syncClips([{ previous, row: event.clip }])
       break
     case "progress": {
       const { encodeProgress } = event
@@ -172,9 +211,13 @@ function onEvent(name: string, payload: string) {
     }
     case "remove":
       hidden.delete(id)
-      if (previous) setQueue(rows.filter((row) => row.id !== id))
-      // A dismissed clip also leaves the queue when re-encoding finishes.
-      if (previous) invalidateClipCaches()
+      if (!previous) break
+      setQueue(rows.filter((row) => row.id !== id))
+      // The clip was deleted, or it was dismissed and is idle now. An
+      // unfinished one is then either gone from the lists or new to them.
+      if (previous.status === "pending" || previous.status === "processing")
+        invalidateClipCaches()
+      else void refreshClip(id)
   }
 }
 
@@ -312,6 +355,7 @@ createRoot(() => {
       disconnect()
       // The next connection (or user) starts from its own snapshot.
       hidden.clear()
+      connected = false
       setQueue([])
     }
   })

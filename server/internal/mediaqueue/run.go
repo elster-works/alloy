@@ -39,14 +39,16 @@ func (q *Queue) runPipeline(ctx context.Context, claim *Claim, settings media.Se
 	}
 	contentType := *row.SourceContentType
 
+	// Before the first stage is announced, which would otherwise show the
+	// finished progress of the clip's previous encode.
+	if err := abortUnless(q.beginProcessing(ctx, claim)); err != nil {
+		return err
+	}
 	sourcePath, err := q.acquireSourceFile(ctx, claim, contentType, w.workDir)
 	if err != nil {
 		return err
 	}
 	if err := q.ensureStillPresent(ctx, claim); err != nil {
-		return err
-	}
-	if err := abortUnless(q.beginProcessing(ctx, claim)); err != nil {
 		return err
 	}
 	if err := abortUnless(q.commitStage(ctx, claim, "processing", nil)); err != nil {
@@ -80,9 +82,10 @@ func (q *Queue) runPipeline(ctx context.Context, claim *Claim, settings media.Se
 	}
 	sourceFPS := media.PersistedSourceFPS(probe.FPS)
 	facts := media.FingerprintFacts{Height: probe.Height, SourceFPS: sourceFPS, SourceHDR: probe.HDR, TrimStartMs: row.TrimStartMs, TrimEndMs: row.TrimEndMs}
-	var ladder []media.LadderStep
-	if !claim.DeferRenditions {
-		ladder = media.ExpectedLadder(settings, facts)
+	ladder := claim.ladder(settings, facts)
+	encoded, err := q.encodedRenditions(ctx, claim, settings, facts)
+	if err != nil {
+		return err
 	}
 
 	writer := &progressWriter{
@@ -94,7 +97,7 @@ func (q *Queue) runPipeline(ctx context.Context, claim *Claim, settings media.Se
 			}
 		},
 	}
-	progress := newProgressTracker(ladder, writer.write)
+	progress := newProgressTracker(missingSteps(ladder, encoded), writer.write)
 
 	sourceKey, sourceSize, err := q.resolveSourceAsset(ctx, claim, w, sourcePath)
 	if err != nil {
@@ -140,12 +143,18 @@ func (q *Queue) runPipeline(ctx context.Context, claim *Claim, settings media.Se
 	}
 	// Publish the poster before the encode ladder so viewers see a real
 	// thumbnail for the whole encode instead of only the BlurHash. A poster
-	// the owner picked stays while the cut still shows its frame. Otherwise
-	// extraction is best effort: a first publish can proceed without a
-	// thumbnail, while a re-run keeps an automatic thumbnail when no usable
-	// frame exists. A re-trim already dropped any poster the new cut does
-	// not show.
+	// the owner picked stays while the cut still shows its frame, and an
+	// automatic one while only the ladder changes: the same frame under a new
+	// URL would make every open page load it again. Otherwise extraction is
+	// best effort: a first publish can proceed without a thumbnail, while a
+	// re-run keeps an automatic thumbnail when no usable frame exists. A
+	// re-trim already dropped any poster the new cut does not show.
 	thumb := pickedPoster(row, cutRange, probe.DurationMs)
+	if thumb == nil && claim.reusable(settings, facts) != nil {
+		if previous := previousAutomaticPoster(row); previous.ThumbKey != nil {
+			thumb = previous
+		}
+	}
 	outcome := posterNotTried
 	if thumb == nil {
 		var poster *media.Poster
@@ -182,7 +191,7 @@ func (q *Queue) runPipeline(ctx context.Context, claim *Claim, settings media.Se
 	q.hub.PublishUpsert(ctx, row.AuthorID, id)
 	progress.complete(posterPhaseCost)
 
-	renditions, err := q.encodeAndUploadRenditions(ctx, claim, w, sourcePath, ladder, settings, cutRange, durationMs, hardwareFailed, progress)
+	renditions, err := q.encodeAndUploadRenditions(ctx, claim, w, sourcePath, ladder, encoded, settings, cutRange, durationMs, hardwareFailed, progress)
 	if err != nil {
 		return err
 	}
@@ -364,21 +373,28 @@ func (q *Queue) encodeAndPublishCut(ctx context.Context, claim *Claim, w *runWor
 	}, nil
 }
 
-// encodeAndUploadRenditions encodes the ladder from the original source and
-// uploads each rendition under a run-scoped key. The keys stay unpublished
-// until the ready commit swaps the whole ladder in one transaction.
-func (q *Queue) encodeAndUploadRenditions(ctx context.Context, claim *Claim, w *runWorkspace, sourcePath string, ladder []media.LadderStep, settings media.Settings, cutRange *trim, durationMs int64, hardwareFailed bool, progress *progressTracker) ([]renditionRecord, error) {
+// encodeAndUploadRenditions encodes the steps of the ladder that are not in
+// encoded yet from the original source and uploads each rendition under a
+// run-scoped key. The keys stay unpublished until the ready commit swaps the
+// whole ladder in one transaction.
+func (q *Queue) encodeAndUploadRenditions(ctx context.Context, claim *Claim, w *runWorkspace, sourcePath string, ladder []media.LadderStep, encoded map[string]renditionRecord, settings media.Settings, cutRange *trim, durationMs int64, hardwareFailed bool, progress *progressTracker) ([]renditionRecord, error) {
 	var mediaTrim *media.Trim
 	if cutRange != nil {
 		mediaTrim = &media.Trim{StartMs: cutRange.startMs, EndMs: cutRange.endMs}
 	}
 	renditions := make([]renditionRecord, 0, len(ladder))
+	missing, started := len(missingSteps(ladder, encoded)), 0
 	for _, step := range ladder {
+		if rendition, ok := encoded[step.Name]; ok {
+			renditions = append(renditions, rendition)
+			continue
+		}
 		if err := q.ensureStillPresent(ctx, claim); err != nil {
 			return nil, err
 		}
+		started++
 		cost := tierCost(step.Height, step.FPS)
-		tier := &stageTier{Name: step.Name, Index: len(renditions) + 1, Count: len(ladder)}
+		tier := &stageTier{Name: step.Name, Index: started, Count: missing}
 		if err := abortUnless(q.commitStage(ctx, claim, "encoding", tier)); err != nil {
 			return nil, err
 		}
@@ -386,7 +402,7 @@ func (q *Queue) encodeAndUploadRenditions(ctx context.Context, claim *Claim, w *
 		if hardwareFailed {
 			encodeSettings.HardwareAcceleration = media.AccelNone
 		}
-		encoded, err := q.tools.EncodeRendition(ctx, media.EncodeOptions{
+		output, err := q.tools.EncodeRendition(ctx, media.EncodeOptions{
 			SrcPath:          sourcePath,
 			OutDir:           filepath.Join(w.workDir, "rendition-"+step.Name),
 			Settings:         encodeSettings,
@@ -400,19 +416,19 @@ func (q *Queue) encodeAndUploadRenditions(ctx context.Context, claim *Claim, w *
 			return nil, err
 		}
 		key := storage.RunScopedRenditionKey(claim.ID, claim.RunID, step.Name)
-		if _, err := w.upload(ctx, encoded.Path, key); err != nil {
+		if _, err := w.upload(ctx, output.Path, key); err != nil {
 			return nil, err
 		}
-		_ = os.Remove(encoded.Path)
+		_ = os.Remove(output.Path)
 		renditions = append(renditions, renditionRecord{
 			Name:       step.Name,
 			IsOG:       step.OG,
-			Height:     encoded.Height,
-			Width:      encoded.Width,
-			FPS:        encoded.FPS,
+			Height:     output.Height,
+			Width:      output.Width,
+			FPS:        output.FPS,
 			StorageKey: key,
-			Codecs:     encoded.Codecs,
-			SizeBytes:  encoded.SizeBytes,
+			Codecs:     output.Codecs,
+			SizeBytes:  output.SizeBytes,
 		})
 		progress.complete(cost)
 	}

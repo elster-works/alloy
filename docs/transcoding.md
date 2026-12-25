@@ -55,8 +55,12 @@ of that when the source itself has a low bitrate.
 Funkbild keeps the renditions of existing clips until the ones they should have
 change. After you save new settings, it checks every clip in the background:
 
-- A new codec, audio bitrate, or tier bitrate, height, or frame rate re-encodes
-  the clips it applies to. A new 1440p tier leaves clips recorded in 1080p alone.
+- A new tier, or a tier with another codec, bitrate, height, or frame rate, is
+  encoded for the clips it applies to. Their other renditions stay as they are. A
+  new 1440p tier leaves clips recorded in 1080p alone.
+- Removing a tier deletes its renditions and re-encodes nothing. Neither does
+  choosing another tier for link previews.
+- A new audio bitrate re-encodes every rendition.
 - Another hardware encoder, or an update of Funkbild or `ffmpeg`, re-encodes
   nothing. To redo one clip anyway, an admin can use **Re-encode** in its menu.
 

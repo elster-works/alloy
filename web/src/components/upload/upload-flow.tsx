@@ -1,6 +1,5 @@
 import { createEffect, onSettled, Show } from "solid-js"
 
-import { invalidateClipCaches, invalidateClips } from "@/lib/clip-queries"
 import { uploadQueue, useUploadQueueStream } from "@/lib/clip-queue-stream"
 import { currentSession } from "@/lib/session"
 import { useBeforeUnload } from "@/ui/hooks/use-event-listener"
@@ -22,31 +21,6 @@ export function UploadFlow() {
 function AuthedUploadFlow() {
   useUploadQueueStream()
   onSettled(() => disposeUploads)
-
-  // Seed from the initial SSE snapshot silently so connecting on boot does
-  // not trigger a redundant full-app cache invalidation; invalidate only when
-  // a clip newly reaches ready or gains a thumbnail afterwards.
-  const ready = new Set<string>()
-  const thumbnails = new Set<string>()
-  let seeded = false
-  createEffect(uploadQueue, (rows) => {
-    if (!seeded) {
-      if (rows.length > 0) seeded = true
-      for (const row of rows) {
-        if (row.hasThumb) thumbnails.add(row.id)
-        if (row.status === "ready") ready.add(row.id)
-      }
-      return
-    }
-    const beforeReady = ready.size
-    const beforeThumbnails = thumbnails.size
-    for (const row of rows) {
-      if (row.hasThumb) thumbnails.add(row.id)
-      if (row.status === "ready") ready.add(row.id)
-    }
-    if (ready.size !== beforeReady) invalidateClipCaches()
-    else if (thumbnails.size !== beforeThumbnails) invalidateClips()
-  })
 
   createEffect(
     () => {

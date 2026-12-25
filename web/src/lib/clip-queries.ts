@@ -24,6 +24,7 @@ import {
 import { errorMessage } from "./error-message"
 import { getFeedChips } from "./feed-queries"
 import { getGame, getGameCreators, getGamesList } from "./game-queries"
+import { isHttpNotFound } from "./http-not-found"
 import { createInfiniteList, type InfiniteList } from "./infinite-list"
 import { queryPrefix } from "./query-keys"
 import { retryRateLimited } from "./retry-rate-limited"
@@ -181,11 +182,34 @@ export function warmClipDetailCache(row: Clip): void {
     .finally(() => warming.delete(row.id))
 }
 
-/** Shows a server-returned clip everywhere it is loaded and marks cached list pages stale. */
-function applyClipRow(row: Clip): void {
+/** Shows a server-returned clip everywhere it is loaded. */
+function showClipRow(row: Clip): void {
   warmedAt.delete(row.id)
   clipListEdits.emit({ id: row.id, patch: row })
   if (hasQueryEntry(getClip, row.id)) setQueryValue(getClip, [row.id], row)
+}
+
+/**
+ * Reads one clip again after the server changed its media, without touching
+ * the lists around it: reading those again dims them and takes them back to
+ * page one. A clip that is gone leaves them. Never rejects.
+ */
+export async function refreshClip(clipId: string): Promise<void> {
+  try {
+    showClipRow(await api.getClip({ path: { clipId } }))
+  } catch (cause) {
+    if (!isHttpNotFound(cause)) {
+      clientLogger.warn(`[clips] Failed to refresh clip ${clipId}.`, cause)
+      return
+    }
+    clipListEdits.emit({ id: clipId, remove: true })
+    invalidateDeletedClips()
+  }
+}
+
+/** Shows a server-returned clip everywhere it is loaded and marks cached list pages stale. */
+function applyClipRow(row: Clip): void {
+  showClipRow(row)
   revalidate([
     getUserClipsPage.key,
     getProfileMediaPage.key,
@@ -274,7 +298,7 @@ export function invalidateClipCaches(): void {
   revalidate([queryPrefix.clips, ...listingKeys, ...derivedKeys])
 }
 
-/** An upload finished or was removed. */
+/** An upload got its thumbnail, so the owner's lists can show it. */
 export function invalidateClips(): void {
   revalidate([queryPrefix.clips, ...derivedKeys])
 }

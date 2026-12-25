@@ -496,7 +496,7 @@ function SettingsSectionView(props: {
           render={(navProps) => (
             <nav aria-label={t("Settings")} {...navProps} />
           )}
-          class="min-h-0 flex-1"
+          class="peer min-h-0 flex-1"
           viewportRef={(element) => (menu = element)}
           viewportClass="flex flex-col gap-5 overscroll-contain px-3 pt-1 pb-4"
         >
@@ -558,7 +558,8 @@ function SettingsSectionView(props: {
             <EmptySearch />
           </Show>
         </ScrollArea>
-        <SettingsBuildInfo class="text-foreground-faint shrink-0 px-6 pt-2 pb-4" />
+        {/* The line marks where a menu too long for the window is cut off. */}
+        <SettingsBuildInfo class="text-foreground-faint peer-data-overflow-y:border-border shrink-0 border-t border-transparent px-6 pt-3 pb-4" />
       </div>
 
       {/* On a phone a section replaces the menu, so it pushes in over it. */}

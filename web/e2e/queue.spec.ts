@@ -1,7 +1,14 @@
 import { expect, test, type Page } from "@playwright/test"
 
 import type { Clip, QueueClip } from "../src/api/schema.gen"
-import { fixturePath, mockPermissions, refuse, signIn } from "./helpers"
+import {
+  createClip,
+  deleteClipQuietly,
+  fixturePath,
+  mockPermissions,
+  refuse,
+  signIn,
+} from "./helpers"
 
 const EVENTS = "**/api/v1/me/clip-queue/events"
 const CREATE = /\/api\/v1\/clips$/
@@ -454,6 +461,68 @@ test("the queue joins the Upload button only while there is something to follow"
     .click()
   await expect(center(page)).toHaveCount(0)
   await expect(upload).toBeVisible()
+})
+
+test("a background re-encode refreshes its clip and leaves the page alone", async ({
+  page,
+}) => {
+  const queued = await createClip(page, "First in line", { video: true })
+  const dismissed = await createClip(page, "Second in line", { video: true })
+  try {
+    // An older clip isn't in the queue until its turn comes, and leaves it
+    // once it is done.
+    const dismissal = `/api/v1/clips/${dismissed.id}/queue-dismissal`
+    expect((await page.request.post(dismissal)).status()).toBe(204)
+    const stream = page.waitForResponse(EVENTS)
+    await page.goto("/")
+    await stream
+    const card = page.getByRole("link", { name: "First in line" }).first()
+    await expect(card).toBeVisible()
+    await expect(
+      page.getByRole("link", { name: "Second in line" }).first(),
+    ).toBeVisible()
+
+    const reads: string[] = []
+    page.on("request", (request) => {
+      const { pathname } = new URL(request.url())
+      // The account's theme may still be loading.
+      if (
+        request.resourceType() === "fetch" &&
+        !pathname.startsWith("/api/v1/me/")
+      )
+        reads.push(pathname)
+    })
+    // A list dims while it is read again.
+    await page.evaluate(() => {
+      new MutationObserver(() => {
+        if (document.querySelector("main [aria-busy=true]"))
+          document.documentElement.dataset.dimmed = "true"
+      }).observe(document.body, { attributes: true, subtree: true })
+    })
+
+    const expected: string[] = []
+    for (const { id, title } of [queued, dismissed]) {
+      const encode = await page.request.post(`/api/v1/clips/${id}/re-encode`)
+      expect(encode.status()).toBe(200)
+      await expect(center(page)).toContainText(title)
+      expected.push(`/api/v1/clips/${id}`)
+      await expect.poll(() => reads).toEqual(expected)
+    }
+    await expect(page.locator("html")).not.toHaveAttribute("data-dimmed")
+
+    // The card previews the new file, not the one the encode replaced.
+    const { renditions } = await readClip(page, queued.id)
+    const version = renditions.at(-1)?.version
+    expect(version).not.toBe(queued.renditions.at(-1)?.version)
+    const preview = page.waitForRequest((request) =>
+      request.url().includes(`/renditions/144p5?v=${version}`),
+    )
+    await card.hover()
+    await preview
+  } finally {
+    await deleteClipQuietly(page, queued.id)
+    await deleteClipQuietly(page, dismissed.id)
+  }
 })
 
 test("finished clips say who can see them, and a refused removal undoes itself", async ({

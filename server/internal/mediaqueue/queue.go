@@ -385,6 +385,8 @@ func (q *Queue) processRun(ctx context.Context, cancel context.CancelCauseFunc, 
 		// the server down with it once more.
 		log.Warn(attemptsExhaustedReason)
 		err = q.failRun(bg, claim, snap, act, attemptsExhaustedReason)
+	case act == actionLadder:
+		err = q.runLadderUpdate(ctx, claim, snap.settings)
 	case act == actionThumbnail:
 		err = q.runThumbnailBackfill(ctx, claim)
 	default:
