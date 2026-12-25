@@ -128,14 +128,16 @@ export function UploadLimitsSettingsContent(props: { config: AdminConfig }) {
       <SettingsSubsection
         id="screenshots"
         title={t("Screenshots")}
-        hint={t("Applies to new uploads, edits, and queued screenshots.")}
+        description={t(
+          "Applies to new uploads, edits, and queued screenshots.",
+        )}
       >
         {renderFields(SCREENSHOTS)}
       </SettingsSubsection>
       <SettingsSubsection
         id="other-images"
         title={t("Profile images & artwork")}
-        hint={t("Limits apply before resizing (24 MP decode cap).")}
+        description={t("Limits apply before resizing (24 MP decode cap).")}
       >
         {renderFields(ARTWORK)}
       </SettingsSubsection>
@@ -218,7 +220,9 @@ function StorageLimitsSettings(props: { config: AdminConfig }) {
     <SettingsSubsection
       id="storage-limits"
       title={t("Storage & uploads")}
-      hint={t("Fallback storage quota and lifetime for future upload links.")}
+      description={t(
+        "Fallback storage quota and lifetime for future upload links.",
+      )}
     >
       <SettingRows>
         <SettingRow

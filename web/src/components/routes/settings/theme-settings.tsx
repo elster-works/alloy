@@ -112,7 +112,7 @@ export function ThemeSettings() {
       <SettingsSubsection
         id="themes"
         title={t("Themes")}
-        hint={t(
+        description={t(
           "Pick a theme for both modes, or one of its swatches for just light or dark.",
         )}
         action={

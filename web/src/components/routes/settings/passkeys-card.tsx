@@ -56,7 +56,9 @@ export function PasskeysCard(props: {
     <SettingsSubsection
       id="passkeys"
       title={t("Passkeys")}
-      hint={t("Sign in without a password using your device or hardware key.")}
+      description={t(
+        "Sign in without a password using your device or hardware key.",
+      )}
       action={<PasskeyNameDialog applyWrite={props.applyWrite} />}
     >
       <Show

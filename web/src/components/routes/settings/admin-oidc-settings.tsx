@@ -165,7 +165,7 @@ export function OidcSettings(props: { config: AdminConfig }) {
       <SettingsSubsection
         id="single-sign-on"
         title={t("Single sign-on")}
-        hint={t(
+        description={t(
           "OpenID Connect. Leave fields empty to use the placeholder defaults.",
         )}
       >
@@ -249,7 +249,7 @@ export function OidcSettings(props: { config: AdminConfig }) {
       <SettingsSubsection
         id="single-sign-on-advanced"
         title={t("Advanced")}
-        hint={t(
+        description={t(
           "Manual endpoints for OpenID Connect providers without discovery, and claim mappings.",
         )}
         action={

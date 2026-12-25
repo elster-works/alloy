@@ -39,7 +39,9 @@ function RecoveryKeySubsection(props: {
     <SettingsSubsection
       id="recovery-key"
       title={t("Recovery key")}
-      hint={t("Shown once. Recovers your account if you lose all passkeys.")}
+      description={t(
+        "Shown once. Recovers your account if you lose all passkeys.",
+      )}
       action={props.action}
     >
       {props.children}
